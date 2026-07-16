@@ -1,0 +1,26 @@
+# macOS
+.DS_Store
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Logs
+*.log
+
+# Personal Claude Code instructions and permissions
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Editor-specific temporary files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
