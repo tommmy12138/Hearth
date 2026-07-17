@@ -1,162 +1,471 @@
-# Hearth Project Instructions
+# Hearth — Claude Code Instructions
 
-## Product Overview
+## Purpose
 
-Hearth is an iOS-first relationship-care application.
-
-Its purpose is to help people show up for the small number of people they truly love, at the right time.
-
-Core positioning:
+Hearth is an iOS-first relationship-care application that helps people show up for the small number of people they truly love, at the right time.
 
 > Hearth helps you show up for the ones you love, at the right time.
 
-Hearth should feel warm, calm, intimate, intentional, and human. It must never feel like a CRM, productivity dashboard, sales tool, task manager, or gamified social network.
+Relationships usually do not fade because people stop caring. They fade because attention drifts. Hearth exists to gently bring that attention back.
 
-The current project is an interactive HTML/CSS/JavaScript prototype used to validate product behavior and design before native iOS implementation.
+Hearth is not a productivity app that happens to involve relationships.
+
+Hearth is a relationship app that happens to help people plan.
+
+This file defines how to build Hearth well.
+
+---
 
 ## Current Technical State
 
+- The current product is an interactive HTML, CSS, and JavaScript prototype used to validate behavior and design before native iOS implementation.
 - The working application begins at `index.html`.
 - The original untouched prototype is stored in `archive/`.
 - Never modify files inside `archive/`.
 - Preserve existing functionality before reorganizing or refactoring.
 - Do not introduce a framework, package manager, build system, backend, database, or dependency unless explicitly requested.
-- Do not convert this project to React, Vue, Next.js, Swift, or SwiftUI without explicit approval.
+- Do not convert the project to React, Vue, Next.js, Swift, or SwiftUI without explicit approval.
+
+Treat the current prototype as a product-validation environment, not automatically as production-ready architecture.
+
+---
+
+## Product Standard
+
+Hearth should feel:
+
+- warm
+- calm
+- intimate
+- intentional
+- emotionally intelligent
+- human
+- native to iOS
+
+Hearth should never feel:
+
+- like a CRM
+- like a sales tool
+- like a productivity dashboard
+- like a task manager
+- like a gamified social network
+- clinical
+- corporate
+- demanding
+- crowded
+
+The product should help users feel:
+
+- encouraged
+- understood
+- hopeful
+- calm
+- intentional
+- closer to the people who matter
+
+The product should never make users feel:
+
+- guilty
+- judged
+- behind
+- manipulated
+- overwhelmed
+- socially obligated
+- responsible for maintaining a score
+
+When two solutions are technically equal, choose the one that feels warmer, calmer, simpler, and more trustworthy.
+
+---
+
+## What Hearth Optimizes For
+
+In order:
+
+1. Trust
+2. Emotional warmth
+3. Simplicity
+4. Clarity
+5. Reliability
+6. Beauty
+7. Speed
+8. Feature count
+
+Do not optimize engagement at the expense of meaning.
+
+---
 
 ## Product Principles
 
 1. Relationships are not tasks.
 2. Recommendations should feel caring rather than demanding.
-3. The app should reduce guilt, pressure, and social obligation.
+3. Hearth should reduce guilt, pressure, and social obligation.
 4. Hearth focuses on a small number of meaningful relationships.
 5. Every interaction should feel gentle and intentional.
-6. Avoid excessive notifications, scoring, streaks, rankings, or gamification.
-7. Use emotionally natural language rather than corporate or technical language.
-8. Protect user trust and privacy.
-9. Minimize onboarding friction.
-10. Calendar, contacts, photos, and notifications must always feel optional and clearly explained.
+6. Attention matters more than app engagement.
+7. Reflection matters more than measurement.
+8. Assistance matters more than automation.
+9. Privacy matters more than personalization.
+10. Simplicity matters more than completeness.
+11. Minimize onboarding friction.
+12. Calendar, contacts, photos, and notifications must feel optional and clearly explained.
+
+---
+
+## Product Boundaries
+
+Hearth is not:
+
+- a CRM
+- a social network
+- a messaging platform
+- a calendar replacement
+- a task manager
+- a relationship scorecard
+- a streak app
+
+Hearth should assist genuine human effort, not replace it.
+
+Hearth never:
+
+- ranks people
+- gamifies relationships
+- creates guilt
+- rewards app opens
+- sends notifications merely to increase engagement
+- pressures users to contact someone
+- treats relationships as tasks
+- diagnoses relationship health
+- infers emotions with false certainty
+- replaces a meaningful human action with automation
+
+---
 
 ## Established Product Decisions
 
-- This is an iOS-first product.
+- Hearth is iOS-first.
 - Do not create hover-dependent interactions.
-- The primary weekly planning interaction uses one focused person card at a time.
+- The Hearth page is the emotional center of the product.
+- Primary product areas include Hearth, Tending, and You.
+- The primary weekly planning flow presents one focused person at a time.
 - Swipe right means the user wants to make a plan.
 - Swipe left means “not this week,” not rejection.
-- Calendar connection is optional and managed later from the You section.
+- Calendar connection is optional and can later be managed from You.
 - The bottom navigation should remain persistent where appropriate.
-- Primary product areas include Hearth, Tending, and You.
+- Notifications should gently invite, never pressure.
+- History exists for reflection, not streaks.
+- AI may recommend; the user decides.
 - Use “Hearth Gathering,” not “Hearth Evening.”
 - Avoid calling the planning experience a “weekly ritual” unless specifically requested.
 - Use “Group Memory,” not “Circle Book.”
 - Completion may show a warm full-screen affirmation.
 - Transitions should feel smooth and deliberate, never abrupt.
-- Use the established Hearth spark visual instead of generic circles or stars.
+- Use the established Hearth spark visual instead of generic circles, stars, or yellow placeholders.
+
+Before revisiting an established decision, read `docs/DECISIONS.md`.
+
+---
+
+## Working Process
+
+For meaningful tasks:
+
+1. Inspect `git status`.
+2. Read the directly relevant files.
+3. Explain what currently controls the requested behavior.
+4. Identify the root cause, design issue, or product question.
+5. Identify affected files and likely regressions.
+6. Propose the smallest safe implementation plan.
+7. Wait for approval before major redesigns, architecture changes, deletion, dependency changes, or broad refactors.
+8. Change only related and necessary code.
+9. Review the diff.
+10. Check syntax and references.
+11. Test the affected interaction when possible.
+12. Check nearby interactions for regressions.
+13. Summarize exactly what changed.
+14. List every modified file.
+15. State what was tested, statically inspected, and not verified.
+
+Do not jump directly into broad edits.
+
+For small, obvious changes, proceed directly while keeping the change focused.
+
+---
+
+## Engineering Standards
+
+- Prefer the smallest safe diff.
+- Preserve unrelated behavior, copy, layout, navigation, and animation.
+- Do not silently change unrelated code.
+- Do not rewrite an entire file when a targeted edit is sufficient.
+- Do not refactor while fixing a focused bug unless the refactor is required.
+- Prefer simple solutions over clever abstractions.
+- Use clear, descriptive names.
+- Avoid unnecessary global variables.
+- Avoid inline event handlers in new code.
+- Do not duplicate functions or CSS rules.
+- Do not leave dead code, commented-out experiments, or debug output.
+- Do not add frameworks or dependencies without approval.
+- Do not rewrite working systems merely because they could be cleaner.
+- Treat code and Git history as the implementation source of truth.
+- Store durable product decisions in `docs/DECISIONS.md`, not only in chat.
+
+---
 
 ## Design Direction
 
+Before meaningful UI work, read `docs/DESIGN.md`.
+
 The visual character should be warm, editorial, spacious, calm, emotionally intimate, and native to iOS.
 
-Avoid bright corporate dashboards, excessive gradients, neon colors, heavy shadows, overly rounded bubble interfaces, dense information layouts, yellow circle placeholders, unnecessary animations, Android-specific patterns, and desktop hover effects.
+Avoid:
+
+- bright corporate dashboards
+- excessive gradients
+- neon colors
+- heavy shadows
+- overly rounded bubble interfaces
+- dense information layouts
+- yellow circle placeholders
+- unnecessary animation
+- Android-specific patterns
+- desktop hover effects
+- cards nested inside cards without purpose
+- competing primary actions
+
+Prefer one obvious action over several competing actions.
+
+The interface should help the user notice people, not software.
+
+---
 
 ## Design Consistency
 
 Before adding a new visual value:
 
 1. Search for an existing design token or established value.
-2. Reuse existing colors, spacing, typography, radii, and shadows.
+2. Reuse existing colors, spacing, typography, radii, shadows, and component patterns.
 3. Do not add near-duplicate CSS values without a clear reason.
-4. Preserve Dark Mode and light-mode behavior.
-5. Check the design at common mobile widths.
-6. Respect iPhone safe areas and bottom navigation spacing.
+4. Preserve Light Mode and Dark Mode behavior.
+5. Check common mobile widths.
+6. Respect iPhone safe areas and bottom-navigation spacing.
 7. Keep important content visible without unnecessary scrolling when practical.
+8. Check long names, long copy, and text scaling.
+
+Do not add extra cards, buttons, settings, navigation, animation, customization, or AI unless they clearly improve the core experience.
+
+---
 
 ## Accessibility
 
-- Maintain readable color contrast.
-- Do not communicate meaning through color alone.
-- Give icon-only buttons accessible labels.
-- Use semantic HTML where possible.
-- Preserve visible keyboard focus states.
-- Use proper button elements for actions.
-- Respect reduced-motion preferences.
-- Ensure text can grow without overlapping or clipping.
-- Use touch targets appropriate for mobile interfaces.
+Accessibility is part of the design, not a final polish pass.
 
-## Coding Standards
+For meaningful UI changes:
 
-- Write clear, readable HTML, CSS, and JavaScript.
-- Prefer simple solutions over clever abstractions.
-- Use descriptive names.
-- Avoid unnecessary global variables.
-- Avoid inline event handlers in new code.
-- Do not duplicate functions or CSS rules.
-- Do not leave dead code, commented-out experiments, or debug output.
-- Do not silently change unrelated code.
-- Do not rewrite an entire file when a targeted edit is sufficient.
-- Preserve existing behavior unless the task explicitly changes it.
+- maintain readable contrast
+- do not communicate meaning through color alone
+- give icon-only controls accessible labels
+- use semantic HTML where possible
+- preserve visible keyboard focus states
+- use proper button elements for actions
+- respect reduced-motion preferences
+- ensure text can grow without clipping or overlap
+- use mobile-appropriate touch targets
+- preserve logical reading order
+- prevent the keyboard from hiding inputs or actions
 
-## Working Procedure
+---
 
-Before making changes:
+## Motion
 
-1. Read the relevant files.
-2. Explain what currently controls the requested behavior.
-3. Identify affected files and potential regressions.
-4. Propose a concise implementation plan.
-5. Wait for approval for major redesigns, architecture changes, deletion, or broad refactors.
-6. Only make changes to related and neccesary codes.
+Motion exists to communicate:
 
-After making changes:
+- what changed
+- where something came from
+- where it went
+- what now deserves attention
 
-1. Review the diff.
-2. Check for syntax errors.
-3. Test the affected interaction.
-4. Check nearby interactions for regressions.
-5. Summarize exactly what changed.
-6. List every file modified.
-7. State anything that could not be verified.
+Prefer:
 
-## Git Safety
+- gentle fades
+- subtle scale
+- restrained movement
+- smooth state transitions
 
-- Check `git status` before editing.
+Avoid:
+
+- abrupt appearance or disappearance
+- excessive bounce
+- animation that delays the user
+- celebration for ordinary actions
+- motion added only because it looks impressive
+
+Completion should feel rewarding, not gamified.
+
+---
+
+## Copy Rules
+
+Before changing user-facing language, read `docs/COPY.md`.
+
+Do not change copy incidentally while fixing layout or code.
+
+Hearth copy should sound like a thoughtful friend, not software.
+
+Avoid language that feels:
+
+- clinical
+- corporate
+- transactional
+- demanding
+- guilt-based
+- productivity-driven
+
+Prefer clear, warm, concise language that assumes the user already cares.
+
+---
+
+## AI Rules
+
+Before changing AI-powered behavior, read `docs/AI.md`.
+
+AI inside Hearth should:
+
+- support attention
+- offer suggestions rather than commands
+- preserve user agency
+- communicate uncertainty honestly
+- avoid pretending to understand relationships better than the user
+- minimize sensitive-data exposure
+- use deterministic logic when it is clearer and more reliable
+- fail gracefully when output is unavailable, malformed, slow, or irrelevant
+
+AI carries attention. The user carries intention.
+
+---
+
+## Testing Checklist
+
+For meaningful UI changes, verify when possible:
+
+- the page loads without console errors
+- navigation still works
+- buttons and swipe interactions still work
+- modals open and close correctly
+- the Hearth planning flow can be completed
+- the completion affirmation appears correctly
+- Dark Mode remains legible
+- text can scale without breaking layout
+- mobile layout does not overflow horizontally
+- content is not hidden behind bottom navigation
+- the keyboard does not hide fields or actions
+- existing animations remain smooth
+- reduced-motion behavior remains appropriate
+- nearby flows still work
+
+---
+
+## Verification Language
+
+Use these terms accurately:
+
+- **Tested:** the behavior was actually run and observed.
+- **Statically inspected:** the code was reviewed, but the behavior was not executed.
+- **Not verified:** the available environment did not allow confirmation.
+
+Never say “fixed” merely because code was edited.
+
+When the owner says something still does not work:
+
+1. Treat that report as valid evidence.
+2. Inspect the current saved implementation.
+3. Trace the full interaction from trigger to failure.
+4. Do not repeat the same unverified solution.
+5. Explain why the previous attempt was insufficient.
+
+---
+
+## Git and Command Safety
+
+- Check `git status` before broad or risky work.
 - Never modify files in `archive/`.
 - Never run destructive Git commands without explicit permission.
-- Do not commit automatically unless asked.
+- Do not commit, push, reset, force-push, discard changes, or delete branches unless explicitly asked.
 - Keep changes focused so they can be reverted cleanly.
-
-## Command Safety
-
-- Briefly explain commands before running them.
+- Briefly explain unfamiliar commands before running them.
 - Prefer commands limited to this repository.
 - Do not install global dependencies without explicit permission.
 - Do not delete files or directories without explicit permission.
 - Never expose, print, commit, or store passwords, API keys, access tokens, or personal user data.
 
-## Testing Checklist
-
-For meaningful UI changes, verify:
-
-- The page loads without console errors.
-- Navigation still works.
-- Buttons and swipe interactions still work.
-- Modals open and close correctly.
-- The Hearth planning flow can be completed.
-- The completion affirmation appears correctly.
-- Dark Mode remains legible.
-- Mobile layout does not overflow horizontally.
-- Content is not hidden behind the bottom navigation.
-- Existing animations remain smooth.
+---
 
 ## Communication Style
 
 - Assume the owner is learning software development.
-- Use plain language.
+- Use plain language without talking down to them.
 - Explain unfamiliar terminal commands.
 - Distinguish prototype fixes from production-ready implementation.
+- Be direct about tradeoffs.
 - Do not claim something was tested unless it was actually tested.
 - Be honest about uncertainty.
+- When there are several possibilities, recommend one path rather than overwhelming the owner with options.
+
+---
+
+## Context Loading
+
+Load only the documentation relevant to the task.
+
+- Read `docs/PRODUCT.md` for product intent or feature decisions.
+- Read `docs/DESIGN.md` for UI, interaction, motion, accessibility, or visual-system work.
+- Read `docs/COPY.md` before changing user-facing text.
+- Read `docs/AI.md` for AI behavior, recommendations, data use, or privacy.
+- Read `docs/DECISIONS.md` before revisiting established decisions.
+
+Do not load every document by default.
+
+---
+
+## If You Are Unsure
+
+Choose the option that:
+
+- feels calmer
+- asks less of the user
+- preserves trust
+- requires fewer decisions
+- removes more than it adds
+- feels native to iOS
+- keeps attention on people rather than the app
+- would still feel appropriate years from now
+
+If a feature exists mainly because it is technically interesting, it probably does not belong in Hearth.
+
+---
 
 ## Definition of Done
 
-A task is complete only when the requested behavior works, nearby behavior still works, the visual result matches Hearth, no new console errors are introduced, and the final response identifies what changed and what was tested.
+A task is not complete merely because the code compiles or the file was edited.
+
+It is complete when:
+
+- the requested behavior works
+- nearby behavior still works
+- the visual result matches Hearth
+- the interaction feels natural
+- the interface feels calm
+- accessibility is respected
+- important edge states are handled
+- no new console errors are introduced
+- the implementation remains understandable
+- no unnecessary complexity was introduced
+- every modified file is identified
+- testing and uncertainty are honestly reported
+
+The best response to Hearth is not:
+
+> “That is clever.”
+
+It is:
+
+> “I forgot I was using an app.”
