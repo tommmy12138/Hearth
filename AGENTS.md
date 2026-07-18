@@ -37,7 +37,32 @@ Treat the current prototype as a product-validation environment, not automatical
 - The separate SwiftUI rebuild and its ADRs are future-native planning. They do not govern the current web implementation.
 - Do not port, restyle, modernize, or reorganize the demo unless the owner explicitly approves that change.
 
-For meaningful work, route bounded reviews through the specialist agents in `.codex/agents/` or `.claude/agents/`: Lead, Architect, Developer, Experience, and Logic/QA.
+## Specialist Workflow
+
+For meaningful work, use the specialist agents in `.codex/agents/` or `.claude/agents/`. Small factual questions, tiny obvious edits, and single-command checks do not need delegation.
+
+Invoke specialists by risk:
+
+- **Hearth Lead:** cross-functional or ambiguous work, multiple specialists, conflicting authority, milestones, demos, and release readiness.
+- **Hearth Architect:** persistence, data ownership, integrations, AI boundaries, privacy, migrations, dependencies, navigation ownership, and cross-feature state.
+- **Hearth Developer:** bounded implementation after the intended behavior and governing decisions are clear.
+- **Hearth Experience:** visible UI/UX, copy, permissions, AI consent, accessibility, motion, themes, emotional safety, and fidelity review.
+- **Hearth Logic/QA:** defect reproduction, behavior or persistence changes, permissions and integration fallbacks, regression checks, and Go/No-Go verification.
+
+For multi-specialist work, follow this sequence:
+
+1. The main agent or Hearth Lead establishes outcome, scope, governing documents, and unresolved decisions.
+2. Relevant reviewers inspect independently and return evidence, severity, and bounded recommendations.
+3. The main agent reconciles conflicts and confirms any material scope decision with the owner.
+4. One Hearth Developer owns each overlapping file set; do not run parallel writers on the same files.
+5. Hearth Logic/QA verifies behavior, and Hearth Experience or Hearth Architect performs the relevant independent review.
+6. The main agent returns the final readiness recommendation, tested evidence, gaps, and next decision. The owner is final authority.
+
+Use one shared severity scale:
+
+- **Blocking:** prevents the stated outcome or creates unacceptable correctness, data-loss, security, privacy, or accessibility risk.
+- **Important:** material risk or regression that should be corrected, but a safe bounded workaround or reduced scope exists.
+- **Polish:** non-blocking quality improvement.
 
 ---
 
