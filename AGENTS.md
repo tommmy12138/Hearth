@@ -20,13 +20,24 @@ This file defines how to build Hearth well.
 
 - The current product is an interactive HTML, CSS, and JavaScript prototype used to validate behavior and design before native iOS implementation.
 - The working application begins at `index.html`.
-- The original untouched prototype is stored in `archive/`.
+- `archive/` is reserved; the complete pre-hardening browser baseline is Git commit `e514613`.
 - Never modify files inside `archive/`.
 - Preserve existing functionality before reorganizing or refactoring.
 - Do not introduce a framework, package manager, build system, backend, database, or dependency unless explicitly requested.
 - Do not convert the project to React, Vue, Next.js, Swift, or SwiftUI without explicit approval.
 
 Treat the current prototype as a product-validation environment, not automatically as production-ready architecture.
+
+### July 22, 2026 demo release
+
+- This repository is the canonical runnable product for the July 22 demo and its first tester cohort.
+- The current HTML/CSS/JavaScript experience is the approved visual and interaction baseline.
+- Preserve the exact navigation composition, Hearth spark, editorial typography, warm themes, spatial rhythm, copy tone, and focused-person interactions documented in `docs/DEMO_BASELINE.md`.
+- Demo hardening may improve reliability, accessibility, restoration, and failure handling without redesigning the visible experience.
+- The separate SwiftUI rebuild and its ADRs are future-native planning. They do not govern the current web implementation.
+- Do not port, restyle, modernize, or reorganize the demo unless the owner explicitly approves that change.
+
+For meaningful work, route bounded reviews through the specialist agents in `.codex/agents/` or `.claude/agents/`: Lead, Architect, Developer, Experience, and Logic/QA.
 
 ---
 

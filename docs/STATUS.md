@@ -1,0 +1,43 @@
+# Hearth Documentation Status
+
+**Release track:** July 22, 2026 browser demo and first tester cohort  
+**Last reviewed:** 2026-07-17
+
+## Authority order for the current demo
+
+1. The owner's explicit current instruction
+2. `docs/DEMO_BASELINE.md`
+3. `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/COPY.md`, `docs/AI.md`, and `docs/DECISIONS.md`
+4. Verified behavior in `index.html`, `css/styles.css`, and `js/app.js`
+5. Imported planning documents, when they do not conflict with the sources above
+
+## Active demo authority
+
+| Document | Status |
+|---|---|
+| `DEMO_BASELINE.md` | Approved release baseline |
+| `PRODUCT.md` | Approved current product direction |
+| `DESIGN.md` | Approved current experience direction |
+| `COPY.md` | Approved current language direction |
+| `AI.md` | Approved current AI and privacy boundaries |
+| `DECISIONS.md` | Approved current decisions |
+| `ROUTING.md` | Active work routing |
+| `DEMO_TEST_REPORT.md` | Current release-candidate evidence |
+
+## Imported planning system
+
+- `docs/foundation/`, `docs/product/`, `docs/experience/`, and `docs/features/` are planning references until reconciled with the active demo authority.
+- `docs/architecture/` describes the future-native track unless a document explicitly says it governs the browser demo.
+- SwiftUI, typed-navigation, SwiftData, and native persistence ADRs are inactive for the browser implementation.
+- `docs/engineering/` may guide demo work only where its instructions apply to HTML, CSS, JavaScript, browser storage, accessibility, or Git safety.
+- Imported feature specifications are not evidence that a behavior is implemented or tested.
+
+## Audit status
+
+| Document | Status |
+|---|---|
+| `audits/prototype-feature-inventory.md` | Audit in progress against the available repository |
+| `audits/prototype-traceability-matrix.md` | Audit in progress against the available repository |
+| `audits/legacy-reference-audit.md` | Superseded for the demo where it conflicts with `DEMO_BASELINE.md` |
+
+No imported Proposed, Draft, or future-native document overrides the current demo baseline without explicit owner approval recorded in `docs/DECISIONS.md`.
