@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -53,14 +53,14 @@
   <div class="screen" id="screen-circle" style="display:none">
     <div class="scroll" style="padding-top:20px">
       <div class="circle-actions ui">
-        <button class="circle-action" onclick="openSpark()">
+        <button class="circle-action" onclick="openAddOrSpark()">
           <span class="ca-plus">+</span>
-          <span class="ca-label">Add a spark</span>
+          <span class="ca-label">Add someone</span>
           
         </button>
         <button class="circle-action" onclick="openGroupCreator()">
           <span class="ca-plus">+</span>
-          <span class="ca-label">Add a group</span>
+          <span class="ca-label">Add a category</span>
           
         </button>
       </div>
@@ -80,7 +80,7 @@
 
       <!-- the fire's words, centered in the calm dark -->
       <div class="hh-words">
-        <div class="hh-greet" id="hhGreet">Good evening, <span class="warm">Tsun</span>.</div>
+        <div class="hh-greet" id="hhGreet">Good evening.</div>
         <div class="hh-prompt" id="hhPrompt">Anyone on your heart?</div>
         <div class="hh-listen" id="hhListen"></div>
         <div class="hh-timer" id="hhTimer"></div>
@@ -126,21 +126,21 @@
             <button onclick="go('circle')">Add memory</button>
           </div>
           <div class="tales-library-tabs ui" role="tablist" aria-label="Tales library sections">
-            <button class="tales-library-tab active" data-tales-tab="people" onclick="setTalesTab('people')">People</button>
-            <button class="tales-library-tab" data-tales-tab="recent" onclick="setTalesTab('recent')">Recent</button>
-            <button class="tales-library-tab" data-tales-tab="groups" onclick="setTalesTab('groups')">Groups</button>
-            <button class="tales-library-tab" data-tales-tab="shared" onclick="setTalesTab('shared')">Shared</button>
+            <button id="talesTabPeople" class="tales-library-tab active" role="tab" aria-selected="true" aria-controls="talesPanelPeople" data-tales-tab="people" onclick="setTalesTab('people')">People</button>
+            <button id="talesTabRecent" class="tales-library-tab" role="tab" aria-selected="false" aria-controls="talesPanelRecent" data-tales-tab="recent" onclick="setTalesTab('recent')">Recent</button>
+            <button id="talesTabGroups" class="tales-library-tab" role="tab" aria-selected="false" aria-controls="talesPanelGroups" data-tales-tab="groups" onclick="setTalesTab('groups')">Groups</button>
+            <button id="talesTabShared" class="tales-library-tab" role="tab" aria-selected="false" aria-controls="talesPanelShared" data-tales-tab="shared" onclick="setTalesTab('shared')">Shared</button>
           </div>
-          <div class="tales-library-panel active" data-tales-panel="people">
+          <div id="talesPanelPeople" class="tales-library-panel active" role="tabpanel" aria-labelledby="talesTabPeople" data-tales-panel="people">
             <div id="talesBookList" class="tales-book-list"></div>
           </div>
-          <div class="tales-library-panel" data-tales-panel="recent">
+          <div id="talesPanelRecent" class="tales-library-panel" role="tabpanel" aria-labelledby="talesTabRecent" data-tales-panel="recent">
             <div id="storyList" class="tales-memory-list"></div>
           </div>
-          <div class="tales-library-panel" data-tales-panel="groups">
+          <div id="talesPanelGroups" class="tales-library-panel" role="tabpanel" aria-labelledby="talesTabGroups" data-tales-panel="groups">
             <div id="talesCircleBooks"></div>
           </div>
-          <div class="tales-library-panel" data-tales-panel="shared">
+          <div id="talesPanelShared" class="tales-library-panel" role="tabpanel" aria-labelledby="talesTabShared" data-tales-panel="shared">
             <div id="talesChapters"></div>
           </div>
         </section>
@@ -182,24 +182,24 @@
   <div class="screen" id="screen-profile" style="display:none">
     <div class="scroll" style="padding-top:20px">
       <div class="profile-card ui">
-        <div class="prof-avatar">T</div>
-        <div><div class="prof-name">Tsun</div><div class="prof-sub">Keeping <span id="profCount">3</span> people close</div></div>
+        <div class="prof-avatar">H</div>
+        <div><div class="prof-name">Your Hearth</div><div class="prof-sub">Keeping <span id="profCount">0</span> people close</div></div>
       </div>
 
       <div class="settings-group-label ui">Connected</div>
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
-      <div class="prow ui" ><span>Calendar<span class="prow-sub">Helps time care around plans you choose to share</span></span><span id="permToggleCalendar" class="ptog" onclick="hearthToggleCalendar()"><i></i></span></div>
-      <div class="prow ui"><span>Contacts<span class="prow-sub">Lets you choose people without retyping their details</span></span><span id="permToggleContacts" class="ptog" onclick="hearthToggleContacts()"><i></i></span></div>
+      <div class="prow ui" ><span>Calendar<span class="prow-sub">Uses plans you choose to share on supported iOS builds</span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
+      <div class="prow ui"><span>Contacts<span class="prow-sub">Uses a native picker when available; otherwise add people by hand</span></span><button type="button" id="permToggleContacts" class="ptog" role="switch" aria-label="Contacts access" aria-checked="false" onclick="hearthToggleContacts()"><i></i></button></div>
       <div class="prow ui" style="border:none"><span>Photos<span class="prow-sub">Photos come in only through the picker — Hearth never browses your library.</span></span><span class="pval">On</span></div>
 
       <div class="settings-group-label ui">Gentle reminders</div>
       <div class="connected-note ui">Quiet nudges for promises, follow-ups, and your weekly Hearth Gathering. Tap one and Hearth opens right where you can answer.</div>
-      <div class="prow ui"><span>Gentle reminders<span class="prow-sub">Hearth nudges you only for intentions you chose — promises, follow-ups, and your weekly gathering.</span></span><span id="gentleToggleAll" class="ptog on" onclick="toggleGentleReminder('enabled')"><i></i></span></div>
+      <div class="prow ui"><span>Gentle reminders<span class="prow-sub">Hearth nudges you only for intentions you chose — promises, follow-ups, and your weekly gathering.</span></span><button type="button" id="gentleToggleAll" class="ptog on" role="switch" aria-label="Gentle reminders" aria-checked="true" onclick="toggleGentleReminder('enabled')"><i></i></button></div>
       <div class="settings-group-label ui">Data &amp; Intelligence</div>
-      <div class="prow ui" onclick="hearthExportBackup()" style="cursor:pointer"><span>Back up my Hearth<span class="prow-sub">Save everything — people, memories, plans — to a file you keep.</span></span><span class="pval">Export</span></div>
-      <div class="prow ui" onclick="document.getElementById('hearthImportInput').click()" style="cursor:pointer"><span>Restore from backup<span class="prow-sub">Bring a saved Hearth file back onto this device.</span></span><span class="pval">Import</span></div>
+      <button type="button" class="prow ui prow-action" onclick="hearthExportBackup()"><span>Back up my Hearth<span class="prow-sub">Save everything — people, memories, plans — to a file you keep.</span></span><span class="pval">Export</span></button>
+      <button type="button" class="prow ui prow-action" onclick="document.getElementById('hearthImportInput').click()"><span>Restore from backup<span class="prow-sub">Bring a saved Hearth file back onto this device.</span></span><span class="pval">Import</span></button>
       <input type="file" id="hearthImportInput" accept="application/json,.json" style="display:none" onchange="hearthImportBackup(event)">
-      <div class="prow ui" onclick="hearthConfigureAI()" style="cursor:pointer"><span>Hearth intelligence<span class="prow-sub" id="hearthAIStatus">Connect Hearth to its AI so reflections feel truly heard.</span></span><span class="pval" id="hearthAIStatusVal">Set up</span></div>
+      <button type="button" class="prow ui prow-action" onclick="hearthConfigureAI()"><span>Hearth intelligence<span class="prow-sub" id="hearthAIStatus">Advanced prototype: connect your own secure endpoint for optional reflections.</span></span><span class="pval" id="hearthAIStatusVal">Configure</span></button>
       <div class="settings-group-label ui">Appearance</div>
       <div class="prow ui appearance-row">
         <div class="theme-toggle">
@@ -210,7 +210,7 @@
       </div>
 
       <div class="settings-group-label ui">Your people &amp; data</div>
-      <div class="prow ui" onclick="resetState()" style="cursor:pointer"><span style="color:var(--ember-soft)">Reset Hearth</span><span class="pval">↺</span></div>
+      <button type="button" class="prow ui prow-action" onclick="resetState()"><span style="color:var(--ember-soft)">Reset Hearth</span><span class="pval">↺</span></button>
       <div class="prow ui" style="border:none"><span style="color:var(--faint)">About Hearth</span><span class="pval">v0.1</span></div>
     </div>
   </div>
@@ -281,11 +281,11 @@
   <section class="history-nest ui" aria-label="History of caring">
     <div class="history-head">
       <div>
-        <div class="history-kicker">Memory Book</div>
-        <div class="history-title">History of caring</div>
-        <div class="history-sub">Not just a timeline — the moments, patterns, and tenderness behind how you show up.</div>
+        <div class="history-kicker">Profile context</div>
+        <div class="history-title">Recent threads</div>
+        <div class="history-sub">A light preview for showing up. The complete memory archive lives in Tales.</div>
       </div>
-      <button class="mb-add" onclick="openAddMemory()">Add photo/video</button>
+      <button class="mb-add" onclick="openMemoryBookFromProfile(openPersonId)">Open full book</button>
     </div>
     <div id="memoryInsight" class="mb-insight ui"></div>
     <div id="memoryBook" class="memory-book"></div>
@@ -342,18 +342,18 @@
   <button class="save ui" id="detailSave" disabled onclick="saveDetail()">Save</button>
 </div>
 
-<!-- Add a media memory sheet — photo/video only. Reporting stays integrated into the Hearth flow. -->
+<!-- Add a photo memory sheet. Reporting stays integrated into the Hearth flow. -->
 <div class="sheet" id="memorySheet">
   <div class="grab"></div>
-  <div class="sheet-name" id="memoryTitle" style="margin-bottom:4px">Add a photo or video</div>
+  <div class="sheet-name" id="memoryTitle" style="margin-bottom:4px">Add a photo</div>
   <div class="sheet-meta ui">Save a shared moment to <span id="memoryFor">their</span> Memory Book. You can add the story behind it anytime through Hearth.</div>
   <div id="memoryAttachLine" class="mb-attached ui" style="margin:12px 0 2px"></div>
   <div class="mb-photo-row media-only">
     <button class="mb-photo-btn" onclick="document.getElementById('memoryPhotoInput').click()">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:6px"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16 l-5-5-9 9"/></svg>
-      <span id="memoryPhotoLabel">Add a photo or video</span>
+      <span id="memoryPhotoLabel">Add a photo</span>
     </button>
-    <input type="file" id="memoryPhotoInput" accept="image/*,video/*" style="display:none" onchange="attachMemoryPhoto(event)">
+    <input type="file" id="memoryPhotoInput" accept="image/*" style="display:none" onchange="attachMemoryPhoto(event)">
   </div>
   <div id="memoryPhotoPreview" class="mb-photo-preview" style="display:none"></div>
   <button class="save ui" id="memorySave" disabled onclick="saveMemory()">Save to Memory Book</button>
@@ -369,9 +369,9 @@
   </button>
   <div class="or-divider ui"><span>or add by hand</span></div>
   <div class="field ui" style="display:flex;flex-direction:column;align-items:center">
-    <div class="photo-pick" id="addPhotoPick" onclick="pickFormPhoto('add')">
+    <button type="button" class="photo-pick" id="addPhotoPick" aria-label="Add a photo" onclick="pickFormPhoto('add')">
       <span class="pp-plus">+</span>
-    </div>
+    </button>
     <div style="font-family:'Inter',sans-serif;font-size:11px;color:var(--faint);margin-top:6px">Add a photo (optional)</div>
   </div>
   <div class="field ui">
@@ -392,22 +392,22 @@
 <!-- New group / custom category -->
 <div class="sheet" id="groupSheet">
   <div class="grab"></div>
-  <div class="sheet-name" style="margin-bottom:4px">Add a new group</div>
+  <div class="sheet-name" style="margin-bottom:4px">Add a category</div>
   <div class="field ui">
-    <label>Group name</label>
-    <input id="groupName" placeholder="e.g. Youth group" maxlength="24" oninput="checkGroupSave()">
+    <label>Category name</label>
+    <input id="groupName" placeholder="e.g. Neighbors" maxlength="24" oninput="checkGroupSave()">
   </div>
   <div class="field ui">
     <label>Pick a color</label>
     <div class="cat-creator-swatches" id="groupSwatches"></div>
   </div>
-  <button class="save ui" id="groupSaveBtn" disabled onclick="saveGroup()">Add group</button>
+  <button class="save ui" id="groupSaveBtn" disabled onclick="saveGroup()">Add category</button>
 </div>
 
-<!-- Spark sheet — the single "add a person" flow -->
+<!-- New-connection sheet — reached through the single "add someone" flow -->
 <div class="sheet" id="sparkSheet">
   <div class="grab"></div>
-  <div class="sheet-name" style="margin-bottom:4px;color:var(--rekindle)">Add a spark</div>
+  <div class="sheet-name" style="margin-bottom:4px;color:var(--rekindle)">Add a new connection</div>
   <button class="contacts-btn ui" onclick="openContactPicker('spark')">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:17px;height:17px;flex-shrink:0"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19 a6.5 6.5 0 0 1 13 0"/></svg> Choose from contacts
   </button>
@@ -416,9 +416,9 @@
   </button>
   <div class="or-divider ui"><span>or add by hand</span></div>
   <div class="field ui" style="display:flex;flex-direction:column;align-items:center">
-    <div class="photo-pick" id="sparkPhotoPick" onclick="pickFormPhoto('spark')">
+    <button type="button" class="photo-pick" id="sparkPhotoPick" aria-label="Add a photo" onclick="pickFormPhoto('spark')">
       <span class="pp-plus">+</span>
-    </div>
+    </button>
     <div style="font-family:'Inter',sans-serif;font-size:11px;color:var(--faint);margin-top:6px">Add a photo (optional)</div>
   </div>
   <div class="field ui">
@@ -455,21 +455,21 @@
     </div>
   </div>
 
-  <button class="save ui" id="sparkBtn" disabled onclick="saveSpark()" style="background:var(--rekindle)">Add this spark</button>
+  <button class="save ui" id="sparkBtn" disabled onclick="saveSpark()" style="background:var(--rekindle)">Add connection</button>
 </div>
 
 <!-- Choose: known person or new spark -->
 <div class="sheet" id="chooseSheet">
   <div class="grab"></div>
   <div class="sheet-name" style="margin-bottom:4px">Add someone</div>
-  <div class="sheet-meta ui">Is this someone already in your life, or a new spark you just met?</div>
+  <div class="sheet-meta ui">Are they already part of your life, or a new connection you want to remember?</div>
   <button class="choose-opt" onclick="closeSheet(); openAdd()">
-    <span class="co-title">Someone who matters</span>
-    <span class="co-sub">A person you already know — add them to your circle</span>
+    <span class="co-title">Someone in my life</span>
+    <span class="co-sub">Family, a friend, a mentor, or anyone you want to keep close</span>
   </button>
   <button class="choose-opt spark" onclick="closeSheet(); openSpark()">
-    <span class="co-title">A new spark</span>
-    <span class="co-sub">Someone you just met — catch them before they fade</span>
+    <span class="co-title">A new connection</span>
+    <span class="co-sub">Someone you just met and would like to remember</span>
   </button>
 </div>
 

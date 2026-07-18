@@ -110,6 +110,14 @@ function loadExtras(){
   try{ STORIES = JSON.parse(localStorage.getItem('fireside_stories')||'[]'); }catch(e){ STORIES=[]; }
   try{ EVENTS = JSON.parse(localStorage.getItem('fireside_events')||'[]'); }catch(e){ EVENTS=[]; }
   try{ COMMITMENTS = JSON.parse(localStorage.getItem('fireside_commitments')||'[]'); }catch(e){ COMMITMENTS=[]; }
+  // Older builds used "done" for a resolved follow-up while weekly reflection
+  // expected "closed". Normalize that legacy state so completed care is not lost.
+  COMMITMENTS.forEach(c=>{
+    if(c.status==='done'){
+      c.status='closed';
+      c.closed=c.closed||c.completedAt||Date.now();
+    }
+  });
   try{ PLANS = JSON.parse(localStorage.getItem('fireside_plans')||'null'); }catch(e){ PLANS=null; }
   if(!PLANS){ PLANS = seedPlans(); savePlans(); }
 }
@@ -199,7 +207,7 @@ function addCustomCategory(label, colorIndex){
 }
 function isCustomCat(key){ return !!CUSTOM_CATS[key]; }
 
-// Standalone group creator (bottom of the Flames page)
+// Standalone category creator (bottom of My Folks)
 let groupColorIndex=0;
 function openGroupCreator(){
   document.getElementById('groupName').value='';
@@ -227,7 +235,7 @@ function saveGroup(){
   addCustomCategory(name, groupColorIndex);
   closeSheet();
   if(typeof renderPeople==='function') renderPeople();
-  if(typeof showToast==='function') showToast(`"${name}" group added. You'll see it when you add or sort people.`);
+  if(typeof showToast==='function') showToast(`"${name}" category added. It will be available when you add someone.`);
 }
 function deleteCustomCategory(key){
   if(!CUSTOM_CATS[key]) return;
@@ -244,8 +252,8 @@ function cadenceFor(p){
 }
 function daysSinceContact(p){
   if(p.lastTended){ return Math.max(0,(Date.now()-p.lastTended)/86400000); }
-  // seed a plausible gap when no user history exists (no "warmth" — just time since you talked)
-  return {3:2, 2:14, 1:40}[p.warmth] ?? 21;
+  // Unknown history stays unknown. Hearth must never invent when two people last spoke.
+  return null;
 }
 // Mark a person tended right now (resets the "time since contact" clock)
 function tend(p){ p.lastTended = Date.now(); }
@@ -291,7 +299,8 @@ function tendingReason(p){
   const days = daysSinceContact(p);
   const close = closenessRank(p);
   // gentle reconnect only matters once it's genuinely been a while
-  const reconnect = days > cadenceFor(p);
+  const hasHistory = Number.isFinite(days);
+  const reconnect = hasHistory && days > cadenceFor(p);
   const score = close*100 + (reconnect ? Math.min(days,120) : 0);
   let reason;
   if(reconnect){
@@ -322,7 +331,7 @@ function renderPeople(){
       c.innerHTML = `<div class="today-empty ui">
         <div class="today-empty-title">${hasPeople ? "Nothing is asking for your attention right now." : "Your Hearth begins with one person."}</div>
         <div class="today-empty-sub">${hasPeople ? "When you're ready, Hearth Gathering can help you choose one small way to show up this week." : "Add someone who matters, then Hearth can help you carry one thoughtful intention into the week."}</div>
-        <button class="btn primary" style="margin-top:18px" onclick="${hasPeople ? "go('tales');setTimeout(()=>openHearthEvening('arrive'),80)" : "openAdd()"}">${hasPeople ? "Start Hearth Gathering" : "Add a person"}</button>
+        <button class="btn primary" style="margin-top:18px" onclick="${hasPeople ? "go('tales');setTimeout(()=>openHearthEvening('arrive'),80)" : "openAddOrSpark()"}">${hasPeople ? "Start Hearth Gathering" : "Add someone"}</button>
       </div>`;
       if(sr) sr.style.display='none';
     } else {
@@ -414,14 +423,14 @@ function renderCircle(){
   });
   const uncat = PEOPLE.filter(p=>!p.cat || !CATEGORIES[p.cat]);
   if(uncat.length){
-    c.appendChild(catHeader('New sparks', CAT_COLORS._default.solid, uncat.length));
+    c.appendChild(catHeader('New connections', CAT_COLORS._default.solid, uncat.length));
     uncat.forEach(p=> c.appendChild(circleItem(p)) );
   }
   if(!PEOPLE.length){
     c.innerHTML = `<div class="today-empty ui" style="padding-top:32px">
       <div class="today-empty-title">Who belongs close to your Hearth?</div>
       <div class="today-empty-sub">Add one person you want to remember well and show up for intentionally.</div>
-      <button class="btn primary" style="margin-top:18px" onclick="openAdd()">Add a person</button>
+      <button class="btn primary" style="margin-top:18px" onclick="openAddOrSpark()">Add someone</button>
     </div>`;
   }
 }
@@ -445,7 +454,8 @@ function circleItem(p){
   // soft recency — a feeling, never a number
   const days = daysSinceContact(p);
   let recency;
-  if(days < 4) recency = 'you talked recently';
+  if(!Number.isFinite(days)) recency = 'no check-in history yet';
+  else if(days < 4) recency = 'you talked recently';
   else if(days < 21) recency = 'it’s been a couple weeks';
   else recency = 'it’s been a while';
   const up = upcomingDateDays(p);
@@ -622,7 +632,7 @@ function enterHearthHome(){
   if(quote){ quote.classList.remove('show'); }
   hhSetQuote();
 
-  document.getElementById('hhGreet').innerHTML = `${greet}, <span class="warm">Tsun</span>.`;
+  document.getElementById('hhGreet').textContent = `${greet}.`;
 
   if(justShared && !openIntention){
     // continuity — the fire remembers you were just here
@@ -640,9 +650,9 @@ function enterHearthHome(){
   hh.setAttribute('data-state','ember');
   requestAnimationFrame(()=>{ hh.setAttribute('data-state','warm'); });
   startEmbers('idle');
-  // one gentle follow-up on an open intention (takes priority over the nudge)
+  // One gentle follow-up on an open intention takes priority over the generic nudge.
   hhFollowedUp=false;
-  /* Follow-up prompts are no longer auto-shown on Hearth load. */
+  setTimeout(()=>maybeFollowUp(),260);
 }
 
 // ── Ember particle field: drifts up from the bottom bar. Two intensities. ──
@@ -662,6 +672,7 @@ function startEmbers(mode){
 function setEmberMode(mode){ emberMode=mode; }
 function stopEmbers(){ if(emberTimer){ clearTimeout(emberTimer); emberTimer=null; } }
 function spawnEmber(){
+  if(window.HearthMotion?.reduced || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
   const field=document.getElementById('hhEmberField'); if(!field) return;
   const e=document.createElement('span'); e.className='hh-ember';
   const size=(2+Math.random()*3).toFixed(1);
@@ -805,7 +816,7 @@ let pendingMemoryKind='memory';
 // One-tap answer → save + acknowledge. Good shows in book; hard is recorded but not shown.
 function answerIntention(outcome){
   const c=hhActiveIntention; if(!c) return;
-  c.status='done'; c.outcome=outcome; c.completedAt=Date.now(); saveExtras();
+  c.status='closed'; c.outcome=outcome; c.completedAt=Date.now(); c.closed=c.completedAt; saveExtras();
   const p=PEOPLE.find(x=>String(x.id)===String(c.personId));
   const first = c.personName ? c.personName.split(' ')[0] : 'them';
   if(p){
@@ -846,7 +857,7 @@ function closeFollowUp(){ const c=document.getElementById('hhNoticed'); if(c) c.
 
 function intentionDone(id){
   const c=(COMMITMENTS||[]).find(x=>String(x.id)===String(id)); if(!c) return;
-  c.status='done'; c.outcome='kept'; c.completedAt=Date.now();
+  c.status='closed'; c.outcome='kept'; c.completedAt=Date.now(); c.closed=c.completedAt;
   const p=PEOPLE.find(x=>String(x.id)===String(c.personId));
   if(p){ tend(p); save&&save(); if(typeof renderPeople==='function') renderPeople(); }
   saveExtras(); if(typeof renderHearth==='function') renderHearth();
@@ -866,7 +877,7 @@ function intentionDone(id){
 function captureFromFollowUp(personId){
   closeFollowUp();
   // resolve the active intention if there is one
-  if(hhActiveIntention){ hhActiveIntention.status='done'; if(!hhActiveIntention.outcome) hhActiveIntention.outcome='detailed'; hhActiveIntention.completedAt=Date.now(); saveExtras(); }
+  if(hhActiveIntention){ hhActiveIntention.status='closed'; if(!hhActiveIntention.outcome) hhActiveIntention.outcome='detailed'; hhActiveIntention.completedAt=Date.now(); hhActiveIntention.closed=hhActiveIntention.completedAt; saveExtras(); }
   hhActiveIntention=null;
   const rest=document.getElementById('hhRest'); if(rest) rest.textContent='Tap the hearth to talk';
   const pid = isNaN(personId) ? personId : Number(personId);
@@ -874,7 +885,8 @@ function captureFromFollowUp(personId){
   if(!p){ return; }
   openPersonId = p.id;
   pendingMemoryKind = 'reached_out';
-  openAddMemory();
+  if(typeof openFireside==='function') openFireside('followup',p.name);
+  else openAddMemory();
 }
 function intentionNotYet(id){
   const c=(COMMITMENTS||[]).find(x=>String(x.id)===String(id)); if(!c) return;
@@ -1209,12 +1221,14 @@ function hearthCandidateAction(p,c){
 function hearthPriorityCandidates(){
   return PEOPLE.map(p=>{
     const ev=personEventSignal(p);
-    const days=Math.round(daysSinceContact(p));
+    const rawDays=daysSinceContact(p);
+    const days=Number.isFinite(rawDays)?Math.round(rawDays):null;
     const close=closenessRank(p);
-    const overdue=days>cadenceFor(p);
+    const overdue=Number.isFinite(days) && days>cadenceFor(p);
     const timelyScore = ev ? Math.max(0,120-Math.max(0,ev.days)*5) : 0;
     const eventScore = ev ? ev.weightScore : 0;
-    const score = timelyScore + eventScore + close*18 + Math.min(days,90)*0.55 + (overdue?22:0);
+    const recencyScore=Number.isFinite(days)?Math.min(days,90)*0.55:0;
+    const score = timelyScore + eventScore + close*18 + recencyScore + (overdue?22:0);
     const first=p.name.split(' ')[0];
     let reason;
     if(ev) reason = `${ev.text}. Because ${first} is ${CATEGORIES[p.cat]||'someone close'}, this is a good week to tend them intentionally.`;
@@ -1223,7 +1237,7 @@ function hearthPriorityCandidates(){
     const chips=[];
     if(ev) chips.push(`Timely: ${ev.label}`, `Weight: ${ev.weight}`);
     chips.push(`Closeness: ${CATEGORIES[p.cat]||'Personal'}`);
-    chips.push(days<=2?'Recently tended':`${days} days since last touch`);
+    chips.push(!Number.isFinite(days)?'No contact history yet':days<=2?'Recently tended':`${days} days since last touch`);
     return {p, event:ev, days, score, reason, chips, suggested:hearthCandidateAction(p,{event:ev,days})};
   }).sort((a,b)=>b.score-a.score).slice(0,5);
 }
@@ -1436,6 +1450,7 @@ function formatBookDate(ts, withYear=false){
   return d.toLocaleDateString(undefined, withYear?{month:'short',day:'numeric',year:'numeric'}:{month:'short',day:'numeric'});
 }
 function daysLabel(days){
+  if(!Number.isFinite(days)) return 'not recorded yet';
   days=Math.floor(days||0);
   if(days<=0) return 'today';
   if(days===1) return 'yesterday';
@@ -1445,6 +1460,7 @@ function daysLabel(days){
 }
 function bookStateFor(p){
   const days=daysSinceContact(p);
+  if(!Number.isFinite(days)) return {label:'New to Hearth', cls:''};
   if(days<=3) return {label:'Recently tended', cls:'recent'};
   if(days<21) return {label:'Warm thread', cls:''};
   return {label:'Quiet lately', cls:''};
@@ -1547,7 +1563,8 @@ function renderMemoryBook(p){
   if(!el) return;
   const mems = (p.memories||[]).slice()
     .filter(m=> m.tone!=='hard' || m.detailed)
-    .sort((a,b)=>(b.ts||0)-(a.ts||0));
+    .sort((a,b)=>(b.ts||0)-(a.ts||0))
+    .slice(0,2); // My Folks previews context; the complete archive lives in Tales.
   renderBookCover(p, mems);
   const insight=document.getElementById('memoryInsight');
   if(insight) insight.innerHTML = `<b>Hearth noticed</b><br>${bookInsight(p, mems)}`;
@@ -1593,7 +1610,7 @@ function addMemory(personId, {text, photo, mediaType='', source='text', kind='me
 // Featured "Do you remember" must NEVER surface a hard/tender memory unprompted.
 function isResurfaceable(m){ return m.tone!=='hard'; }
 
-// Add photo/video to a person's memory book. Narrative reporting stays in the Hearth flow.
+// Add a photo to a person's memory book. Narrative reporting stays in the Hearth flow.
 let memoryPhotoData = null;
 let memoryMediaType = '';
 function openAddMemory(){
@@ -1605,7 +1622,7 @@ function openAddMemory(){
     const chapter = p.cat==='family' ? 'Family chapter' : (CATEGORIES[p.cat] ? CATEGORIES[p.cat]+' chapter' : 'Personal chapter');
     attachLine.innerHTML = `<span class="mb-chip">Saved to ${escapeHtml(p.name.split(' ')[0])}'s book</span><span class="mb-chip shared">Can also live in ${escapeHtml(chapter)}</span>`;
   }
-  document.getElementById('memoryPhotoLabel').textContent='Add a photo or video';
+  document.getElementById('memoryPhotoLabel').textContent='Add a photo';
   const input=document.getElementById('memoryPhotoInput');
   if(input) input.value='';
   document.getElementById('memoryPhotoPreview').style.display='none';
@@ -1641,8 +1658,7 @@ function saveMemory(){
   if(!openPersonId || !memoryPhotoData) return;
   const personForMemory = PEOPLE.find(x=>x.id===openPersonId);
   const attachedTo = personForMemory && personForMemory.cat==='family' ? ['Family chapter'] : [];
-  const isVideo = (memoryMediaType||'').startsWith('video');
-  addMemory(openPersonId, { text:isVideo ? 'Video saved.' : 'Photo saved.', photo:memoryPhotoData, mediaType:memoryMediaType, source:'media', kind:'memory', tone:'good', detailed:false, attachedTo });
+  addMemory(openPersonId, { text:'Photo saved.', photo:memoryPhotoData, mediaType:memoryMediaType, source:'media', kind:'memory', tone:'good', detailed:false, attachedTo });
   pendingMemoryKind='memory'; hhCaptureTone='good';   // reset after use
   memoryPhotoData=null;
   memoryMediaType='';
@@ -1655,7 +1671,7 @@ function saveMemory(){
   } else {
     document.getElementById('overlay').classList.remove('show');
   }
-  showToast(`${isVideo?'Video':'Photo'} saved to <b>${p?p.name.split(' ')[0]:'their'}</b>'s memory book.`);
+  showToast(`Photo saved to <b>${p?p.name.split(' ')[0]:'their'}</b>'s memory book.`);
 }
 
 function openPerson(id){
@@ -1972,7 +1988,8 @@ function openAdd(){
   g.innerHTML='';
   ['maintain','deepen'].forEach(key=>{
     const v = INTENTS[key];
-    const b=document.createElement('div');
+    const b=document.createElement('button');
+    b.type='button';
     b.className='intent'+(key==='maintain'?' sel':''); b.dataset.k=key;
     b.innerHTML=`<div class="it-name">${v.name}</div><div class="it-desc">${v.desc}</div>`;
     b.onclick=()=>{selectedIntent=key; document.querySelectorAll('.intent').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); checkSave();};
@@ -1998,7 +2015,8 @@ function renderCatPills(container, mode){
   container.innerHTML='';
   const selectedKey = mode==='add' ? selectedCat : selectedSparkCat;
   Object.entries(CATEGORIES).forEach(([key,label])=>{
-    const b=document.createElement('div');
+    const b=document.createElement('button');
+    b.type='button';
     b.className='cat-pill'+(key===selectedKey?' sel':'');
     // custom categories get a small color dot + a long-press/× to remove
     if(isCustomCat(key)){
@@ -2030,7 +2048,8 @@ function renderCatPills(container, mode){
     container.appendChild(b);
   });
   // "+ New" pill
-  const add=document.createElement('div');
+  const add=document.createElement('button');
+  add.type='button';
   add.className='cat-pill cat-pill-new';
   add.textContent='+ New';
   add.onclick=()=>openCatCreator(container, mode);
@@ -2097,7 +2116,7 @@ function openSpark(){
   const hr=document.getElementById('sparkHints');
   hr.innerHTML='';
   SPARK_HINTS.forEach(h=>{
-    const c=document.createElement('div'); c.className='hint-chip'; c.textContent=h;
+    const c=document.createElement('button'); c.type='button'; c.className='hint-chip'; c.textContent=h;
     c.onclick=()=>{ const inp=document.getElementById('sparkNote'); inp.focus(); inp.setAttribute('placeholder', h+' …'); };
     hr.appendChild(c);
   });
@@ -2145,12 +2164,13 @@ function saveSpark(){
   const pending=document.getElementById('sparkNote').value.trim();
   if(pending) sparkNotes.push(pending);
   const cat = selectedSparkCat;
-  const meta = cat ? `${CATEGORIES[cat]} · new spark` : "New spark";
+  const meta = cat ? `${CATEGORIES[cat]} · new connection` : "New connection";
   const firstNote = sparkNotes[0];
   PEOPLE.unshift({id:nextId++, name, cat:cat, meta:meta, intent:"spark",
     why: firstNote ? `You wanted to remember: “${firstNote}.” Reach out while the moment's still warm.`
               : "A new connection worth keeping. Reach out soon, before it slips away.", warmth:1,
-    details: [...sparkNotes], dates: [...sparkDates], photo: sparkFormPhoto||null});
+    details: [...sparkNotes], dates: [...sparkDates], photo: sparkFormPhoto||null,
+    createdAt:new Date().toISOString()});
   save();
   closeSheet();
   renderPeople();
@@ -2164,9 +2184,10 @@ function sparkSpeak(){
     const cat=selectedSparkCat;
     const pending=document.getElementById('sparkNote').value.trim(); if(pending) sparkNotes.push(pending);
     const newId=nextId++;
-    PEOPLE.unshift({id:newId, name, cat:cat, meta: cat?`${CATEGORIES[cat]} · new spark`:'New spark', intent:'spark',
+    PEOPLE.unshift({id:newId, name, cat:cat, meta: cat?`${CATEGORIES[cat]} · new connection`:'New connection', intent:'spark',
       why:"A new connection worth keeping. Reach out soon, before it slips away.", warmth:1,
-      details:[...sparkNotes], dates:[...sparkDates], photo: sparkFormPhoto||null});
+      details:[...sparkNotes], dates:[...sparkDates], photo: sparkFormPhoto||null,
+      createdAt:new Date().toISOString()});
     save(); renderPeople();
   }
   closeSheet();
@@ -2179,7 +2200,7 @@ function savePerson(){
   const catLabel = CATEGORIES[selectedCat] || "Someone who matters";
   PEOPLE.unshift({id:nextId++, name, cat:selectedCat, meta:catLabel, intent:selectedIntent,
     why:"You just added them to your circle — Hearth will help you find warm ways to stay close.", warmth:1,
-    details:[], dates:[], photo: addFormPhoto||null});
+    details:[], dates:[], photo: addFormPhoto||null, createdAt:new Date().toISOString()});
   save();
   closeSheet();
   renderPeople();
@@ -2279,14 +2300,14 @@ function openFireside(mode, personName){
   fsPersonName = personName || null;
   const fs=document.getElementById('fireside');
   // prompt + hints depend on mode
-  if(fsMode==='person'){
+  if(fsMode==='person' || fsMode==='followup'){
     document.getElementById('fsPrompt').textContent = `Tell the Hearth about ${fsPersonName}`;
   } else {
     document.getElementById('fsPrompt').textContent = FS_INVITES[Math.floor(Math.random()*FS_INVITES.length)];
   }
   const hintsEl=document.getElementById('fsHints');
   hintsEl.innerHTML='';
-  (fsMode==='person'?FS_PERSON_HINTS:FS_DAY_HINTS).forEach((h,i)=>{
+  ((fsMode==='person'||fsMode==='followup')?FS_PERSON_HINTS:FS_DAY_HINTS).forEach((h,i)=>{
     const c=document.createElement('div'); c.className='fs-hint'; c.textContent=h;
     c.style.animationDelay=(i*0.3)+'s';
     c.onclick=()=>{ const ta=document.getElementById('fsText'); ta.focus(); ta.setAttribute('placeholder', h+' …'); };
@@ -2298,7 +2319,7 @@ function openFireside(mode, personName){
   fs.style.setProperty('--fireglow', (0.28 + h*0.5).toFixed(2));
   // gentle resting words — invite, never accuse
   const rest=document.getElementById('fsRest');
-  if(fsMode==='person'){
+  if(fsMode==='person' || fsMode==='followup'){
     rest.textContent = "Whatever you'd want to remember about them.";
   } else if(h < 0.4){
     rest.textContent = "Hearth is quiet — and ready when you are. Tell it something.";
@@ -2309,7 +2330,7 @@ function openFireside(mode, personName){
   }
   // reset input + reflection
   document.getElementById('fsText').value='';
-  document.getElementById('fsText').setAttribute('placeholder', fsMode==='person' ? `Or type about ${fsPersonName}, if you'd rather…` : 'Or type a line, if you\'d rather…');
+  document.getElementById('fsText').setAttribute('placeholder', (fsMode==='person'||fsMode==='followup') ? `Or type about ${fsPersonName}, if you'd rather…` : 'Or type a line, if you\'d rather…');
   const ref=document.getElementById('fsReflect'); ref.classList.remove('show'); ref.innerHTML='';
   fsSeconds=0; fsRecording=false;
   fsResetTell();
@@ -2411,9 +2432,9 @@ function nextDetectedSpark(){
 }
 function addDetectedSpark(){
   const name = document.getElementById('detectSheet').dataset.name;
-  PEOPLE.unshift({id:nextId++, name, cat:null, meta:"New spark · from your story", intent:"spark",
-    why:"You mentioned them in your story — a new spark worth keeping close.", warmth:1,
-    details:[], dates:[], photo:null});
+  PEOPLE.unshift({id:nextId++, name, cat:null, meta:"New connection · from your story", intent:"spark",
+    why:"You mentioned them in your story — a new connection worth keeping close.", warmth:1,
+    details:[], dates:[], photo:null, createdAt:new Date().toISOString()});
   save();
   renderPeople();
   document.getElementById('detectSheet').classList.remove('show');
@@ -2461,7 +2482,7 @@ function renderCheckins(){
 }
 function commitFeedback(id, outcome){
   const c=COMMITMENTS.find(x=>String(x.id)===String(id)); if(!c) return;
-  c.status='closed'; c.outcome=outcome; c.closed=Date.now();
+  c.status='closed'; c.outcome=outcome; c.closed=Date.now(); c.completedAt=c.closed;
   const p=PEOPLE.find(x=>x.id===c.personId);
   if(p){
     if(outcome==='good' || outcome==='okay'){ tend(p); }  // resets time-since-contact
@@ -2664,9 +2685,11 @@ function renderTalesLibrary(q){
     });
     const bookCard = (p)=>{
       const cc=catColors(p), mems=personMemories(p), latest=mems[0];
-      const days=Math.floor(daysSinceContact(p));
-      const rec=days<=3;
-      const meta = `${mems.length} saved moment${mems.length===1?'':'s'} · ${days<=1?'recently tended':days+' days since last touch'}`;
+      const rawDays=daysSinceContact(p);
+      const days=Number.isFinite(rawDays)?Math.floor(rawDays):null;
+      const rec=Number.isFinite(days)&&days<=3;
+      const contactLine=!Number.isFinite(days)?'no check-in history yet':days<=1?'recently tended':days+' days since last touch';
+      const meta = `${mems.length} saved moment${mems.length===1?'':'s'} · ${contactLine}`;
       return `<div class="tales-book ${rec?'recent':''}" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}" onclick="openPerson(${p.id})">
         <div class="tales-book-head">
           <div class="avatar sm" style="${avatarBG(p,cc)}">${avatarInner(p)}</div>
@@ -2776,7 +2799,7 @@ function renderHearth(){
     const sparks=PEOPLE.filter(p=>p.intent==='spark').length;
     stats.innerHTML=`
       <div class="hstat"><div class="hstat-num">${storiesThisMonth}</div><div class="hstat-label">stories told</div></div>
-      <div class="hstat"><div class="hstat-num">${sparks}</div><div class="hstat-label">new sparks</div></div>
+      <div class="hstat"><div class="hstat-num">${sparks}</div><div class="hstat-label">new connections</div></div>
       <div class="hstat"><div class="hstat-num">${PEOPLE.length}</div><div class="hstat-label">people tended</div></div>`;
   }
   const list=document.getElementById('storyList');
@@ -2810,7 +2833,7 @@ function openEventPlanner(){
   const order = [...Object.keys(CATEGORIES), '_other'];
   order.forEach(k=>{
     const list = groups[k]; if(!list || !list.length) return;
-    const label = k==='_other' ? 'New sparks' : CATEGORIES[k];
+    const label = k==='_other' ? 'New connections' : CATEGORIES[k];
     const wrap=document.createElement('div');
     wrap.className='evcat';
     const head=document.createElement('button');
@@ -3258,7 +3281,7 @@ saveMemory = function(){
       const fs=document.getElementById('fireside');
       if(fs) fs.classList.remove('recording','has-reflection');
       const prompt=document.getElementById('fsPrompt');
-      if(prompt && mode==='person') prompt.textContent=`Tell the Hearth about ${personName}`;
+      if(prompt && (mode==='person'||mode==='followup')) prompt.textContent=mode==='followup'?`How did it go with ${personName}?`:`Tell the Hearth about ${personName}`;
       scrubTellIcons();
     };
   }
@@ -3667,7 +3690,7 @@ saveMemory = function(){
   function fsSetRest(text){ const rest=q('#fsRest'); if(rest) rest.textContent=text||''; }
   function fsShowConfirm(text, source){
     const fs=q('#fireside'), ref=q('#fsReflect'), ta=q('#fsText');
-    const names = fsMode==='person' && fsPersonName ? [fsPersonName] : (typeof detectMentioned==='function' ? detectMentioned(text||'') : []);
+    const names = (fsMode==='person'||fsMode==='followup') && fsPersonName ? [fsPersonName] : (typeof detectMentioned==='function' ? detectMentioned(text||'') : []);
     const about = names.length ? names[0] : null;
     fsPending = { text: (text||'').trim() || '(voice note)', source: source||'voice', personName: about, mode:fsMode };
     window.__hearthLastPending = fsPending;
@@ -3808,8 +3831,8 @@ saveMemory = function(){
     _openFiresideStable(mode, personName);
     fsPending=null; fsResetTell();
     const prompt=q('#fsPrompt'), rest=q('#fsRest'), ref=q('#fsReflect');
-    if(prompt){ prompt.textContent = mode==='person' && personName ? `Tell the Hearth about ${personName}` : `What's on your mind?`; prompt.style.opacity=''; }
-    if(rest){ rest.textContent = mode==='person' && personName ? `What would you like Hearth to remember about them?` : `What would you like to share?`; }
+    if(prompt){ prompt.textContent = mode==='followup' && personName ? `How did it go with ${personName}?` : mode==='person' && personName ? `Tell the Hearth about ${personName}` : `What's on your mind?`; prompt.style.opacity=''; }
+    if(rest){ rest.textContent = (mode==='person'||mode==='followup') && personName ? `Share only what feels worth remembering.` : `What would you like to share?`; }
     if(ref){ ref.classList.remove('show'); ref.innerHTML=''; }
     window.scrubTellIconsFinal && window.scrubTellIconsFinal(); window.syncHiddenStates && window.syncHiddenStates();
   };
@@ -3913,7 +3936,7 @@ saveMemory = function(){
     const pc=q('#profCount'); if(pc) pc.textContent=(window.PEOPLE||[]).length;
   };
 
-  const ob={step:0, mode:'none', planMode:'person', day:0, time:'20:00', people:[], plans:[], reminder:'This week', when:'This week', intentionOpen:false, lastPlanSaved:false, msg:''};
+  const ob={step:0, mode:'none', planMode:'person', day:0, time:'20:00', people:[], plans:[], reminder:'This week', when:'This week', planText:'', planPersonId:'', groupTitle:'', groupPeopleIds:[], intentionOpen:false, lastPlanSaved:false, msg:''};
   const cleanName=(x)=>String(x||'').trim().replace(/\s+/g,' ');
   const dupe=(name)=> ob.people.some(p=>p.name.toLowerCase()===cleanName(name).toLowerCase());
   function makePerson(name,cat='friends',detail='',extra={}){
@@ -3955,7 +3978,7 @@ saveMemory = function(){
     const cats=window.CATEGORIES||{family:'Family',friends:'Friends',mentors:'Mentors',professional:'Professional connections',special:'Special someone'};
     return Object.keys(cats).map(k=>`<option value="${esc(k)}" ${k===sel?'selected':''}>${esc(catLabel(k))}</option>`).join('');
   }
-  function peopleOptions(){return ob.people.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');}
+  function peopleOptions(){return ob.people.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(ob.planPersonId)?'selected':''}>${esc(p.name)}</option>`).join('');}
   function timingButtons(){return ['Today','This week','Later'].map(r=>`<button type="button" class="${(ob.when||'This week')===r?'on':''}" onclick="hearthOnboarding.setWhen('${r}')">${r}</button>`).join('');}
   function guidance(){
     if(ob.people.length<1) return '';
@@ -4008,13 +4031,13 @@ saveMemory = function(){
       }
     } else if(ob.step===3){
       const hasPeople=ob.people.length>0;
-      const groupChecks = ob.people.map(p=>`<label class="ob-check"><input type="checkbox" name="obGroupPeople" value="${esc(p.id)}" checked><span>${esc(p.name)}</span></label>`).join('');
+      const groupChecks = ob.people.map(p=>`<label class="ob-check"><input type="checkbox" name="obGroupPeople" value="${esc(p.id)}" ${ob.groupPeopleIds.includes(String(p.id))?'checked':''}><span>${esc(p.name)}</span></label>`).join('');
       const saved = ob.lastPlanSaved && ob.plans.length;
       const emptyState = !hasPeople ? `<p class="ob-footnote left">You can skip for now. Add your first person anytime to make Hearth useful.</p>` : '';
       const collapsedActions = hasPeople && !ob.intentionOpen && !saved ? `<div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.startIntention()">Add an intention</button><button class="ob-btn quiet" onclick="hearthOnboarding.next()">Skip for now</button></div>` : '';
       const noPeopleActions = !hasPeople ? `<div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.next()">Continue</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div>` : '';
       const savedConfirm = saved && !ob.intentionOpen ? `<div class="ob-soft-confirm">Kept warm for this week. You’ll see it in Tending.</div><div class="ob-plan-list">${planChips()}</div><div class="ob-actions"><button class="ob-btn" onclick="hearthOnboarding.startIntention()">Add another</button><button class="ob-btn primary" onclick="hearthOnboarding.next()">Continue</button></div>` : '';
-      const form = hasPeople && ob.intentionOpen ? `<div class="ob-intention-card"><textarea class="ob-textarea ob-intention-text" id="obPlanText" placeholder="Ask how their week has been…"></textarea><div class="ob-mini-label">Who is this for?</div>${ob.planMode==='group'?`<input class="ob-input" id="obGroupTitle" placeholder="Group name, e.g. Family"><div class="ob-checks">${groupChecks}</div>`:`<select class="ob-select" id="obPlanPerson">${peopleOptions()}</select>`}<button type="button" class="ob-mini-link" onclick="hearthOnboarding.setPlanMode('${ob.planMode==='group'?'person':'group'}')">${ob.planMode==='group'?'Make this for one person':'+ Make this for a few people'}</button><div class="ob-mini-label">Timing</div><div class="ob-time-pills">${timingButtons()}</div><button class="ob-btn primary" onclick="hearthOnboarding.addPlan()">Save this intention</button></div>` : '';
+      const form = hasPeople && ob.intentionOpen ? `<div class="ob-intention-card"><textarea class="ob-textarea ob-intention-text" id="obPlanText" placeholder="Ask how their week has been…">${esc(ob.planText)}</textarea><div class="ob-mini-label">Who is this for?</div>${ob.planMode==='group'?`<input class="ob-input" id="obGroupTitle" placeholder="Group name, e.g. Family" value="${esc(ob.groupTitle)}"><div class="ob-checks">${groupChecks}</div>`:`<select class="ob-select" id="obPlanPerson">${peopleOptions()}</select>`}<button type="button" class="ob-mini-link" onclick="hearthOnboarding.setPlanMode('${ob.planMode==='group'?'person':'group'}')">${ob.planMode==='group'?'Make this for one person':'+ Make this for a few people'}</button><div class="ob-mini-label">Timing</div><div class="ob-time-pills">${timingButtons()}</div><button class="ob-btn primary" onclick="hearthOnboarding.addPlan()">Save this intention</button></div>` : '';
       card.innerHTML=`${progress()}<div class="ob-kicker">This week</div><h1 class="ob-title ob-title-sm">One small intention for this week?</h1><p class="ob-copy">This is optional. Add one small thing you care about. If you save it, it becomes your first Tending card.</p>${emptyState}${collapsedActions}${noPeopleActions}${form}${savedConfirm}${(hasPeople&&!ob.intentionOpen&&!saved)?`<p class="ob-footnote">This is optional. Hearth can learn as you go.</p>`:''}${(hasPeople&&(ob.intentionOpen||saved))?`<div class="ob-actions"><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div>`:''}`;
     } else if(ob.step===4){
       const people = ob.people.length ? ob.people.map(p=>esc(p.name)).join('<br>') : 'You can add people later.';
@@ -4036,6 +4059,12 @@ saveMemory = function(){
     document.body.classList.remove('onboarding-active');
     const shell=q('#hearthOnboarding');
     if(shell){ shell.classList.remove('show'); shell.setAttribute('aria-hidden','true'); try{shell.inert=true;}catch(e){} }
+  }
+  function capturePlanDraft(){
+    const text=q('#obPlanText'); if(text) ob.planText=text.value;
+    const person=q('#obPlanPerson'); if(person) ob.planPersonId=person.value;
+    const group=q('#obGroupTitle'); if(group) ob.groupTitle=group.value;
+    if(ob.planMode==='group') ob.groupPeopleIds=qa('input[name="obGroupPeople"]:checked').map(x=>String(x.value));
   }
   function addPersonObject(p){
     const name=cleanName(p.name);
@@ -4107,23 +4136,24 @@ saveMemory = function(){
     removePerson(id){ob.people=ob.people.filter(p=>String(p.id)!==String(id)); ob.plans=ob.plans.filter(pl=>String(pl.personId)!==String(id) && !(pl.peopleIds||[]).includes(id)); renderStep();},
     skipPeople(){ob.step=3; ob.intentionOpen=false; ob.lastPlanSaved=false; ob.mode=''; renderStep();},
     photoPicked(ev){const file=ev&&ev.target&&ev.target.files&&ev.target.files[0]; if(!file) return; if(typeof hearthCompressPhoto==='function'){ hearthCompressPhoto(file, 512, 0.82, d=>{ if(d){ ob.personPhoto=d; renderStep(); } }); } else { const reader=new FileReader(); reader.onload=()=>{ob.personPhoto=reader.result; renderStep();}; reader.readAsDataURL(file); }},
-    startIntention(){ob.intentionOpen=true; ob.lastPlanSaved=false; if(!ob.when) ob.when='This week'; renderStep();},
-    setPlanMode(mode){ob.planMode=mode==='group'?'group':'person'; renderStep();},
-    setWhen(r){ob.when=r||'This week'; renderStep();},
+    startIntention(){ob.intentionOpen=true; ob.lastPlanSaved=false; ob.planText=''; ob.planPersonId=ob.people[0]?.id||''; ob.groupTitle=''; ob.groupPeopleIds=ob.people.map(p=>String(p.id)); if(!ob.when) ob.when='This week'; renderStep();},
+    setPlanMode(mode){capturePlanDraft(); ob.planMode=mode==='group'?'group':'person'; renderStep();},
+    setWhen(r){capturePlanDraft(); ob.when=r||'This week'; renderStep();},
     setReminder(r){ob.reminder=r; renderStep();},
     addPlan(){
+      capturePlanDraft();
       const when=ob.when||'This week'; const reminder=when;
       if(ob.planMode==='group'){
-        const selected=qa('input[name="obGroupPeople"]:checked').map(x=>x.value);
-        const groupName=cleanName(q('#obGroupTitle')?.value)||'Group';
-        let title=cleanName(q('#obPlanText')?.value)||`Plan something with ${groupName}`;
+        const selected=[...ob.groupPeopleIds];
+        const groupName=cleanName(ob.groupTitle)||'Group';
+        let title=cleanName(ob.planText)||`Plan something with ${groupName}`;
         ob.plans.push({id:uid('ob-group-plan'),type:'group',groupName,peopleIds:selected,title,when,reminder,source:'onboarding'});
       } else {
-        const pid=q('#obPlanPerson')?.value; const p=ob.people.find(x=>String(x.id)===String(pid)); if(!p){safe(()=>window.showToast&&showToast('Add a person first.'));return;}
-        let title=cleanName(q('#obPlanText')?.value)||`Call ${p.name.split(' ')[0]} this week`;
+        const pid=ob.planPersonId||q('#obPlanPerson')?.value; const p=ob.people.find(x=>String(x.id)===String(pid)); if(!p){safe(()=>window.showToast&&showToast('Add a person first.'));return;}
+        let title=cleanName(ob.planText)||`Call ${p.name.split(' ')[0]} this week`;
         ob.plans.push({id:uid('ob-plan'),type:'person',personId:p.id,personName:p.name,title,when,reminder,source:'onboarding'});
       }
-      ob.reminder='This week'; ob.when='This week'; ob.intentionOpen=false; ob.lastPlanSaved=true; ob.planMode='person'; renderStep();
+      ob.reminder='This week'; ob.when='This week'; ob.planText=''; ob.planPersonId=''; ob.groupTitle=''; ob.groupPeopleIds=[]; ob.intentionOpen=false; ob.lastPlanSaved=true; ob.planMode='person'; renderStep();
     },
     removePlan(id){ob.plans=ob.plans.filter(p=>p.id!==id); renderStep();},
     editReview(){ob.step=2; renderStep();},
@@ -4315,7 +4345,7 @@ saveMemory = function(){
     const p=c.p, cc=(typeof catColors==='function'?catColors(p):{solid:'#e0713e',soft:'#f0a167'}), added=existing.has(String(p.id));
     const first=(p.name||'Someone').split(' ')[0];
     const eventLabel=c.event?c.event.label:'No major event';
-    const timeLabel=c.event?(c.event.days<0?'just happened':c.event.days===0?'today':c.event.days===1?'tomorrow':'in '+c.event.days+' days'):`${c.days||0} days`;
+    const timeLabel=c.event?(c.event.days<0?'just happened':c.event.days===0?'today':c.event.days===1?'tomorrow':'in '+c.event.days+' days'):(Number.isFinite(c.days)?`${c.days} days`:'Not recorded yet');
     const closeness=(window.CATEGORIES&&CATEGORIES[p.cat])||'Personal';
     return `<div class="he-candidate v20 ${i<2?'priority':''} ${added?'he-added':''}" id="heCandidate-${esc(p.id)}" style="--person-accent:${esc(cc.solid)}">
       <div class="he-candidate-head">
@@ -4535,7 +4565,7 @@ saveMemory = function(){
     const cc=(typeof catColors==='function'?catColors(p):{solid:'#e0713e',soft:'#f0a167'});
     const first=(p.name||'Someone').split(' ')[0];
     const eventLabel=c.event?c.event.label:'Relationship rhythm';
-    const timeLabel=c.event?(c.event.days<0?'just happened':c.event.days===0?'today':c.event.days===1?'tomorrow':'in '+c.event.days+' days'):`${c.days||0} days since last touch`;
+    const timeLabel=c.event?(c.event.days<0?'just happened':c.event.days===0?'today':c.event.days===1?'tomorrow':'in '+c.event.days+' days'):(Number.isFinite(c.days)?`${c.days} days since last touch`:'No contact history yet');
     const closeness=(window.CATEGORIES&&CATEGORIES[p.cat])||'Personal';
     return `<div class="he-candidate v20 priority he-swipe-card" id="heSwipeCurrentCardV21" data-person-id="${esc(p.id)}" style="--person-accent:${esc(cc.solid)}">
       <div class="he-swipe-signal left">Not this week</div><div class="he-swipe-signal right">Plan</div>
@@ -5389,7 +5419,10 @@ saveMemory = function(){
     catch(e){return Object.assign({},defaultSettings);}
   }
   function saveSettings(settings){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(settings));}catch(e){}}
-  function setToggle(id,on){const el=document.getElementById(id); if(el) el.classList.toggle('on',!!on);}
+  function setToggle(id,on){
+    const el=document.getElementById(id);
+    if(el){ el.classList.toggle('on',!!on); el.setAttribute('aria-checked',on?'true':'false'); }
+  }
   function peopleList(){return window.PEOPLE || (typeof PEOPLE!=='undefined'?PEOPLE:[]);}
   function plansList(){return window.PLANS || (typeof PLANS!=='undefined'?PLANS:[]);}
   function commitmentsList(){return window.COMMITMENTS || (typeof COMMITMENTS!=='undefined'?COMMITMENTS:[]);}
@@ -5433,7 +5466,7 @@ saveMemory = function(){
       const p=personForId(item.personId);
       return {title:`A small moment for ${firstName(p&&p.name)} today?`, body:`You wanted to ${item.action||'reach out'}.`};
     }
-    if(item.type==='followup') return {title:`Ask ${firstName(item.personName)} about it.`, body:'You saved this for later.'};
+    if(item.type==='followup') return {title:`How did it go with ${firstName(item.personName)}?`, body:'Open Hearth whenever you feel ready to reflect.'};
     return {title:'Ready to tend the week?', body:'Choose who you want to show up for.'};
   }
 
@@ -5556,8 +5589,7 @@ saveMemory = function(){
     window.handleNotificationOpen(n);
   };
 
-  // Old auto-follow-up prompts are retired; reminders now open the normal Hearth prompt only.
-  try{ window.maybeFollowUp=function(){ return; }; maybeFollowUp=function(){ return; }; }catch(e){}
+  // Follow-up reminders land on Hearth, where the matching open intention is shown gently.
 
   document.addEventListener('DOMContentLoaded',()=>{window.renderGentleToggles(); window.scheduleGentleNotifications(); startDeliveryLoop();});
   window.renderGentleToggles();
@@ -5650,6 +5682,13 @@ saveMemory = function(){
     showSheet('talesMemoryBookSheet');
   };
 
+  window.openMemoryBookFromProfile=function(id){
+    if(id==null) return;
+    safe(()=>window.closeSheet&&window.closeSheet());
+    safe(()=>window.go&&window.go('tales'));
+    setTimeout(()=>window.openMemoryBook(id),80);
+  };
+
   window.openMemoryDetail=function(ref){
     ensureSheet();
     let item=null, p=null, m=null;
@@ -5707,10 +5746,10 @@ saveMemory = function(){
     }
     if(bookList){
       const ps=people().filter(p=>{ if(!q) return true; const hay=[p.name,p.meta,p.why,cats()[p.cat],...(p.details||[]),...mems(p).map(m=>m.text)].join(' ').toLowerCase(); return hay.includes(q); });
-      const bookCard=function(p){ const cc=catColor(p), pm=mems(p), l=pm[0]; const days=safe(()=>Math.floor(daysSinceContact(p)),0); const meta=`${pm.length} saved moment${pm.length===1?'':'s'} · ${days<=1?'recently tended':days+' days since last touch'}`; return `<div class="tales-book ${days<=3?'recent':''}" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-book-head"><div class="avatar sm" style="${avBg(p,cc)}">${avInner(p)}</div><div><div class="tales-book-name">${h(p.name)}</div><div class="tales-book-meta">${h(meta)}</div></div><span class="tales-pill">Tales</span></div><div class="tales-book-snippet">${l?'Latest: “'+h(short(l.text,92))+'”':'No memories yet. The first saved moment will begin this book.'}</div></div>`; };
+      const bookCard=function(p){ const cc=catColor(p), pm=mems(p), l=pm[0]; const rawDays=safe(()=>daysSinceContact(p),null); const days=Number.isFinite(rawDays)?Math.floor(rawDays):null; const contactLine=!Number.isFinite(days)?'no check-in history yet':days<=1?'recently tended':days+' days since last touch'; const meta=`${pm.length} saved moment${pm.length===1?'':'s'} · ${contactLine}`; return `<div class="tales-book ${Number.isFinite(days)&&days<=3?'recent':''}" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-book-head"><div class="avatar sm" style="${avBg(p,cc)}">${avInner(p)}</div><div><div class="tales-book-name">${h(p.name)}</div><div class="tales-book-meta">${h(meta)}</div></div><span class="tales-pill">Tales</span></div><div class="tales-book-snippet">${l?'Latest: “'+h(short(l.text,92))+'”':'No memories yet. The first saved moment will begin this book.'}</div></div>`; };
       if(!ps.length) bookList.innerHTML=q
         ? `<div class="tales-empty">No books match that search. Try a name, memory, or chapter.</div>`
-        : `<div class="tales-empty">Memory Books begin with the people you choose to keep close.<div style="margin-top:14px"><button class="btn primary" onclick="go('circle');setTimeout(()=>openAdd(),80)">Add a person</button></div></div>`;
+        : `<div class="tales-empty">Memory Books begin with the people you choose to keep close.<div style="margin-top:14px"><button class="btn primary" onclick="go('circle');setTimeout(()=>openAddOrSpark(),80)">Add someone</button></div></div>`;
       else { const order=[...Object.keys(cats()),'_other']; bookList.innerHTML=order.map(key=>{ const group=ps.filter(p=>key==='_other'?(!p.cat||!cats()[p.cat]):p.cat===key); if(!group.length) return ''; const label=key==='_other'?'Other people':cats()[key]; const cc=(window.CAT_COLORS&&window.CAT_COLORS[key])||(typeof CAT_COLORS!=='undefined'&&CAT_COLORS[key])||{solid:'var(--ember)',soft:'var(--ember-soft)',light:'var(--tint-8)'}; return `<div class="tales-book-section" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}"><div class="tales-book-section-head"><span class="tales-book-section-dot"></span><span class="tales-book-section-title">${h(label)}</span><span class="tales-book-section-count">${group.length}</span></div>${group.map(bookCard).join('')}</div>`; }).join(''); }
     }
     if(storyList){
@@ -5745,7 +5784,7 @@ saveMemory = function(){
     const kicker=sheet.querySelector('.history-kicker'); if(kicker){kicker.textContent='Profile context'; kicker.classList.add('profile-mode');}
     const title=sheet.querySelector('.history-title'); if(title){title.textContent='Recent threads'; title.classList.add('profile-mode-title');}
     const sub=sheet.querySelector('.history-sub'); if(sub){sub.textContent='A light preview for showing up. The full archive lives in Tales.';}
-    const add=sheet.querySelector('.mb-add'); if(add){add.textContent='Open full book'; add.onclick=function(e){e.preventDefault(); if(typeof openPersonId!=='undefined' && openPersonId!=null) window.openMemoryBook(openPersonId);};}
+    const add=sheet.querySelector('.mb-add'); if(add){add.textContent='Open full book'; add.onclick=function(e){e.preventDefault(); if(typeof openPersonId!=='undefined' && openPersonId!=null) window.openMemoryBookFromProfile(openPersonId);};}
     const insight=document.getElementById('memoryInsight');
     if(insight && typeof openPersonId!=='undefined' && openPersonId!=null){ const p=getPerson(openPersonId); if(p && !document.getElementById('profileContextNote')) insight.insertAdjacentHTML('beforebegin',`<div id="profileContextNote" class="profile-context-note">This is the My Folks profile: context for showing up. Memories themselves are owned by Tales.</div>`); }
   }
@@ -6000,7 +6039,7 @@ saveMemory = function(){
   }
 
   /* Existing bottom sheets: accessibility focus, keyboard dismissal, and focus restoration. */
-  const sheetOpeners=['openPerson','openAdd','openSpark','openChoose','openEvent','openGroup','openMemory','openAddDetail'];
+  const sheetOpeners=['openPerson','openAddOrSpark','openAdd','openSpark','openChoose','openEvent','openGroup','openGroupCreator','openMemory','openAddMemory','openAddDetail'];
   sheetOpeners.forEach(name=>{
     if(typeof window[name]!=='function') return;
     const original=window[name];
@@ -6202,8 +6241,8 @@ saveMemory = function(){
     const sub=document.getElementById('hearthAIStatus');
     const val=document.getElementById('hearthAIStatusVal');
     const on=window.hearthAI.configured();
-    if(sub) sub.textContent = on ? 'Connected. Hearth reflections are powered by AI.' : 'Connect Hearth to its AI so reflections feel truly heard.';
-    if(val) val.textContent = on ? 'On' : 'Set up';
+    if(sub) sub.textContent = on ? 'Connected. Hearth reflections are powered by your configured endpoint.' : 'Advanced prototype: connect your own secure endpoint for optional reflections.';
+    if(val) val.textContent = on ? 'On' : 'Configure';
   }
   window.hearthConfigureAI=function(){
     const cur=window.hearthAI.endpoint();
@@ -6457,13 +6496,20 @@ saveMemory = function(){
         });
         return;
       }
+      if(turningOn){
+        showToast('Calendar connection is available only in supported iOS builds.');
+        return false;
+      }
       return _calTogBase.apply(this,arguments);
     };
     window.heToggleCalendarContextV20=window.heToggleCalendarContextV22;
   }
 
   /* ═══════════ 4. REAL PERMISSION TOGGLES (You tab) ═══════════ */
-  function setTog(id,on){ const el=document.getElementById(id); if(el) el.classList.toggle('on',!!on); }
+  function setTog(id,on){
+    const el=document.getElementById(id);
+    if(el){ el.classList.toggle('on',!!on); el.setAttribute('aria-checked',on?'true':'false'); }
+  }
   window.hearthToggleCalendar=function(){
     const cur=(localStorage.getItem('hearth_calendar_context')||'off')==='on';
     if(cur){
@@ -6483,13 +6529,15 @@ saveMemory = function(){
       } else if(ok){
         showToast('Calendar context on.');
       } else {
-        showToast('Hearth needs calendar access \u2014 you can allow it in iOS Settings.');
+        showToast(window.hearthCalendar.available()
+          ? 'Hearth needs calendar access \u2014 you can allow it in iOS Settings.'
+          : 'Calendar connection is available only in supported iOS builds.');
       }
     };
     if(window.hearthCalendar.available()){
       window.hearthCalendar.requestAccess().then(granted=>finish(granted, granted));
     } else {
-      finish(true, false); // browser build: setting only, no device calendar here
+      finish(false, false);
     }
   };
   window.hearthToggleContacts=function(){
@@ -6504,7 +6552,9 @@ saveMemory = function(){
     const finish=(ok)=>{
       try{ localStorage.setItem('hearth_perm_contacts', ok?'on':'off'); }catch(e){}
       setTog('permToggleContacts', ok);
-      showToast(ok ? 'Contacts connected — pick people without retyping.' : 'Hearth needs contact access — you can allow it in iOS Settings.');
+      showToast(ok ? 'Contacts connected — pick people without retyping.' : (P && P.Contacts
+        ? 'Hearth needs contact access — you can allow it in iOS Settings.'
+        : 'A native contacts connection is not available here. You can still add people by hand.'));
     };
     if(P && P.Contacts && P.Contacts.requestPermissions){
       P.Contacts.requestPermissions().then(r=>{
@@ -6512,7 +6562,7 @@ saveMemory = function(){
         finish(s==='granted'||s==='limited');
       }).catch(()=>finish(false));
     } else {
-      finish(true); // browser build: the picker asks per-use
+      finish(false);
     }
   };
   function renderPermissionToggles(){

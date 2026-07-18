@@ -6119,3 +6119,34 @@ body[data-theme="day"] #screen-profile .appearance-row .theme-toggle{
 /* ── Native-feel scrolling: no whole-app rubber-banding, momentum inside lists ── */
 html, body{overscroll-behavior:none;}
 .scroll{-webkit-overflow-scrolling:touch;overscroll-behavior:contain;}
+
+/* Accessibility and semantic-control polish. Keep these late in the cascade. */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="switch"]:focus-visible{
+  outline:2px solid var(--ember-soft) !important;
+  outline-offset:3px !important;
+}
+.photo-pick{
+  padding:0;
+  color:inherit;
+  font:inherit;
+}
+#screen-profile .ptog{
+  padding:0;
+  appearance:none;
+  -webkit-appearance:none;
+}
+#screen-profile .prow-action{
+  width:auto;
+  border-left:0;
+  border-right:0;
+  border-top:0;
+  background:transparent;
+  text-align:left;
+  cursor:pointer;
+}
