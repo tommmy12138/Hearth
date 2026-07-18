@@ -1,4 +1,4 @@
-# Hearth — Codex Instructions
+# Hearth — Project Instructions
 
 ## Purpose
 
@@ -13,6 +13,13 @@ Hearth is not a productivity app that happens to involve relationships.
 Hearth is a relationship app that happens to help people plan.
 
 This file defines how to build Hearth well.
+
+## Instruction Ownership
+
+- `AGENTS.md` is the canonical shared repository policy for Hearth.
+- Put shared product, engineering, safety, workflow, and verification rules here.
+- Tool-specific entry files may import this policy and add only tool-specific routing; do not duplicate the shared rules.
+- If tool-specific guidance conflicts with this file, follow this file for shared Hearth policy and surface the conflict to the owner.
 
 ---
 
@@ -39,7 +46,12 @@ Treat the current prototype as a product-validation environment, not automatical
 
 ## Specialist Workflow
 
-For meaningful work, use the specialist agents in `.codex/agents/` or `.claude/agents/`. Small factual questions, tiny obvious edits, and single-command checks do not need delegation.
+For meaningful work, use the Hearth specialist definitions for the active tool:
+
+- **Codex:** use `.codex/agents/`.
+- **Claude Code:** use `.claude/agents/`.
+
+These directories provide equivalent implementations of the same Hearth roles. Do not invoke both versions of a role. While working in this repository, prefer a project-scoped Hearth specialist over a matching generic or global specialist. Use only the specialists justified by the task's risk and scope. Small factual questions, tiny obvious edits, and single-command checks do not need delegation.
 
 Invoke specialists by risk:
 
