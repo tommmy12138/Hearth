@@ -724,8 +724,10 @@ let hhAskActive=false;
 function askToKeep(html, onYes, onNo){
   const ask=document.getElementById('hhAsk');
   const line=document.getElementById('hhAskLine');
+  const hint=document.getElementById('hhAskHint');
   if(!ask||!line) return;
   hhAskActive=true;
+  if(hint) hint.style.display='';
   line.innerHTML=html;
   ask.classList.remove('toward-yes','toward-no','dragging');
   ask.classList.add('show');
@@ -771,6 +773,18 @@ function askToKeep(html, onYes, onNo){
     }
   };
   const onUp=()=>{ if(dx>THRESH) finish('yes'); else if(dx<-THRESH) finish('no'); else finish(null); dx=0; x0=null; };
+  const no=ask.querySelector('.ah-no');
+  const yes=ask.querySelector('.ah-yes');
+  [[no,'Let go','no'],[yes,'Keep','yes']].forEach(([control,label,choice])=>{
+    if(!control) return;
+    control.setAttribute('role','button');
+    control.setAttribute('tabindex','0');
+    control.setAttribute('aria-label',label);
+    control.onclick=e=>{e.stopPropagation();finish(choice);};
+    control.onkeydown=e=>{
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();finish(choice);}
+    };
+  });
   ask.onpointerdown=onDown;
   document.addEventListener('pointermove',onMove);
   document.addEventListener('pointerup',onUp);
@@ -1025,46 +1039,70 @@ function hhCloseAsk(){ const a=document.getElementById('hhAsk'); if(a) a.classLi
 function showConfirm(secs){
   document.getElementById('hhPrompt').style.opacity='0';
   document.getElementById('hhGreet').style.opacity='0';
-  hhFlow = { secs, kept:[], person:null, text:(window.__hhTranscript||'').trim(), ai:null };
+  hhFlow = { secs, kept:[], person:null, text:(window.__hhTranscript||'').trim(), ai:null, saved:false };
   hhFlowActive = true;
-  // If the story names someone from your Hearth, attach it to them automatically.
+  // If the story names someone from your Hearth, offer the right destination,
+  // but never write anything until the user explicitly chooses Keep.
   if(hhFlow.text && typeof detectMentioned==='function'){
     const lower=hhFlow.text.toLowerCase();
     const match=PEOPLE.find(p=>lower.includes(p.name.toLowerCase().split(' ')[0]));
-    if(match){
-      hhFlow.person=match;
-      if(typeof addMemory==='function') addMemory(match.id, {text:hhFlow.text, source:'voice', kind:'memory', tone:'good'});
-    }
+    if(match) hhFlow.person=match;
   }
-  STORIES.unshift({
-    id:'s'+Date.now(),
-    text: hhFlow.text || `(spoken story · ${Math.max(1,Math.round(secs))}s)`,
-    personId: hhFlow.person ? hhFlow.person.id : null,
-    personName: hhFlow.person ? hhFlow.person.name : null,
-    date:new Date().toISOString().slice(0,10),
-    ts:Date.now()
-  });
   window.__hhTranscript='';
-  saveExtras();
-  // The fire reflects on what you shared — genuinely, if intelligence is connected.
-  if(hhFlow.text && hhFlow.text.length>4 && window.hearthAI && window.hearthAI.configured()){
-    const flowRef=hhFlow;
-    window.hearthAI.reflect(hhFlow.text, hhFlow.person?hhFlow.person.name.split(' ')[0]:null).then(r=>{
-      if(!r || hhFlow!==flowRef || !hhFlowActive) return;
-      flowRef.ai=r;
-      const line=document.getElementById('hhAskLine');
-      if(!line) return;
-      const safe=(window.escapeHtml?escapeHtml(r):r).replace(/\n+/g,'<br>');
-      const cta=line.querySelector('.hh-say-cta');
-      const el=document.createElement('div');
-      el.className='hh-say-soft';
-      el.style.cssText='display:block;margin-top:8px;font-style:italic;';
-      el.innerHTML=safe;
-      if(cta) line.insertBefore(el, cta); else line.appendChild(el);
-    });
-  }
-  if(typeof renderHearth==='function') renderHearth();
-  setTimeout(()=>flowThanks(), 400);
+  const flowRef=hhFlow;
+  const fallback=`a spoken story from the last ${Math.max(1,Math.round(secs))} seconds`;
+  const preview=flowRef.text
+    ? (flowRef.text.length>160 ? `${flowRef.text.slice(0,157).trimEnd()}…` : flowRef.text)
+    : fallback;
+  const destination=flowRef.person
+    ? ` in <b>${escapeHtml(flowRef.person.name.split(' ')[0])}'s Memory Book</b>`
+    : ' as a memory from this week';
+  askToKeep(
+    `Would you like to keep “${escapeHtml(preview)}”${destination}?`,
+    ()=>{
+      if(flowRef.saved || hhFlow!==flowRef) return;
+      flowRef.saved=true;
+      if(flowRef.person){
+        addMemory(flowRef.person.id, {text:flowRef.text || preview, source:'voice', kind:'memory', tone:'good'});
+      } else {
+        STORIES.unshift({
+          id:'s'+Date.now(),
+          text:flowRef.text || preview,
+          personId:null,
+          personName:null,
+          date:new Date().toISOString().slice(0,10),
+          ts:Date.now()
+        });
+        saveExtras();
+      }
+      if(typeof renderHearth==='function') renderHearth();
+      flowThanks();
+      // Optional intelligence runs only after consent and never controls saving.
+      if(flowRef.text && flowRef.text.length>4 && window.hearthAI && window.hearthAI.configured()){
+        window.hearthAI.reflect(flowRef.text, flowRef.person?flowRef.person.name.split(' ')[0]:null).then(r=>{
+          if(!r || hhFlow!==flowRef || !hhFlowActive) return;
+          flowRef.ai=r;
+          const line=document.getElementById('hhAskLine');
+          if(!line) return;
+          const safe=(window.escapeHtml?escapeHtml(r):r).replace(/\n+/g,'<br>');
+          const cta=line.querySelector('.hh-say-cta');
+          const el=document.createElement('div');
+          el.className='hh-say-soft';
+          el.style.cssText='display:block;margin-top:8px;font-style:italic;';
+          el.innerHTML=safe;
+          if(cta) line.insertBefore(el, cta); else line.appendChild(el);
+        });
+      }
+    },
+    ()=>{
+      if(hhFlow!==flowRef) return;
+      hhFlowActive=false;
+      hhFlow=null;
+      document.getElementById('hhPrompt').style.opacity='';
+      document.getElementById('hhGreet').style.opacity='';
+      enterHearthHome();
+    }
+  );
 }
 
 // Step 3 — spoken closing thank-you, time-aware: rest at night, tend by day.
@@ -1075,7 +1113,13 @@ function flowThanks(){
       text:x.text, made:Date.now(), status:'open', outcome:null, asks:0 });
   });
   saveExtras();
-  const total=STORIES.filter(s=>s.date.startsWith(new Date().toISOString().slice(0,7))).length;
+  const month=new Date().toISOString().slice(0,7);
+  const storyCount=STORIES.filter(s=>s.date&&s.date.startsWith(month)).length;
+  const memoryCount=PEOPLE.reduce((count,p)=>count+(p.memories||[]).filter(m=>{
+    const ts=Number(m.ts);
+    return Number.isFinite(ts) && new Date(ts).toISOString().startsWith(month);
+  }).length,0);
+  const total=Math.max(1,storyCount+memoryCount);
   const hr=new Date().getHours();
   const isNight = (hr>=21 || hr<5);
   const who = hhFlow.person ? ` about <b>${escapeHtml(hhFlow.person.name.split(' ')[0])}</b>` : '';
@@ -3369,7 +3413,8 @@ saveMemory = function(){
       const open=activePlans().sort((a,b)=>bucketRank(a.when)-bucketRank(b.when));
       const sr=document.querySelector('#screen-home .section-row');
       if(!open.length){
-        c.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">You're all caught up.</div><div class="today-empty-sub">At your next Hearth Gathering, you'll look back on your week and gently choose who to reach for.</div></div>`;
+        const hasPeople=(window.PEOPLE||[]).length>0;
+        c.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?"You're all caught up.":'Your Hearth begins with one person.'}</div><div class="today-empty-sub">${hasPeople?"At your next Hearth Gathering, you'll look back on your week and gently choose who to reach for.":'Add someone who matters, then Hearth can help you carry one thoughtful intention into the week.'}</div><button class="btn primary" style="margin-top:18px" onclick="${hasPeople?"go('tales');setTimeout(()=>openHearthEvening('arrive'),80)":'openAddOrSpark()'}">${hasPeople?'Start Hearth Gathering':'Add someone'}</button></div>`;
         if(sr) sr.style.display='none';
       }else{
         if(sr) sr.style.display=open.length>1?'flex':'none';
@@ -3903,6 +3948,7 @@ saveMemory = function(){
 
 (function(){
   const ONBOARDED_KEY='hearth_has_onboarded';
+  const ONBOARDING_DRAFT_KEY='hearth_onboarding_draft_v1';
   const q=(s,r=document)=>r.querySelector(s);
   const qa=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const safe=(fn,fallback)=>{try{return fn()}catch(e){console.warn('[Hearth onboarding]',e);return fallback;}};
@@ -3936,7 +3982,14 @@ saveMemory = function(){
     const pc=q('#profCount'); if(pc) pc.textContent=(window.PEOPLE||[]).length;
   };
 
-  const ob={step:0, mode:'none', planMode:'person', day:0, time:'20:00', people:[], plans:[], reminder:'This week', when:'This week', planText:'', planPersonId:'', groupTitle:'', groupPeopleIds:[], intentionOpen:false, lastPlanSaved:false, msg:''};
+  const defaultOb={step:0, mode:'none', planMode:'person', day:0, time:'20:00', people:[], plans:[], reminder:'This week', when:'This week', planText:'', planPersonId:'', groupTitle:'', groupPeopleIds:[], intentionOpen:false, lastPlanSaved:false, msg:''};
+  const savedOb=safe(()=>JSON.parse(localStorage.getItem(ONBOARDING_DRAFT_KEY)||'null'),null);
+  const ob=Object.assign({},defaultOb,savedOb&&typeof savedOb==='object'?savedOb:{});
+  if(!Array.isArray(ob.people)) ob.people=[];
+  if(!Array.isArray(ob.plans)) ob.plans=[];
+  if(!Array.isArray(ob.groupPeopleIds)) ob.groupPeopleIds=[];
+  const persistDraft=()=>safe(()=>localStorage.setItem(ONBOARDING_DRAFT_KEY,JSON.stringify(ob)));
+  const clearDraft=()=>safe(()=>localStorage.removeItem(ONBOARDING_DRAFT_KEY));
   const cleanName=(x)=>String(x||'').trim().replace(/\s+/g,' ');
   const dupe=(name)=> ob.people.some(p=>p.name.toLowerCase()===cleanName(name).toLowerCase());
   function makePerson(name,cat='friends',detail='',extra={}){
@@ -4018,6 +4071,7 @@ saveMemory = function(){
   }
   function renderStep(){
     const card=q('#hearthOnboardingCard'); if(!card) return;
+    persistDraft();
     if(ob.step===0){
       card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">Hearth helps you show up for the ones you love.</h1><p class="ob-copy">Not everyone.<br>Just the few you would hate to drift from.</p><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.next()">Begin</button></div>`;
     } else if(ob.step===1){
@@ -4066,6 +4120,16 @@ saveMemory = function(){
     const group=q('#obGroupTitle'); if(group) ob.groupTitle=group.value;
     if(ob.planMode==='group') ob.groupPeopleIds=qa('input[name="obGroupPeople"]:checked').map(x=>String(x.value));
   }
+  function captureVisibleDraft(){
+    const name=q('#obPersonName'); if(name) ob.formName=name.value;
+    const detail=q('#obPersonDetail'); if(detail) ob.formDetail=detail.value;
+    const phone=q('#obPersonPhone'); if(phone) ob.formPhone=phone.value;
+    const email=q('#obPersonEmail'); if(email) ob.formEmail=email.value;
+    const day=q('#obDay'); if(day) ob.day=Number(day.value)||0;
+    const time=q('#obTime'); if(time) ob.time=time.value||'20:00';
+    capturePlanDraft();
+    persistDraft();
+  }
   function addPersonObject(p){
     const name=cleanName(p.name);
     if(!name) return false;
@@ -4085,6 +4149,7 @@ saveMemory = function(){
     });
     saveAll();
     safe(()=>localStorage.setItem(ONBOARDED_KEY,'true'));
+    clearDraft();
   }
   window.hearthOnboarding={
     next(){ob.step=Math.min(5,ob.step+1); renderStep();},
@@ -4161,6 +4226,13 @@ saveMemory = function(){
     reset(){if(confirm('Reset Hearth?\n\nThis clears your people, plans, memories, and onboarding state on this device.')){localStorage.clear(); location.reload();}},
   };
 
+  document.addEventListener('input',e=>{
+    if(e.target&&e.target.closest&&e.target.closest('#hearthOnboarding')) captureVisibleDraft();
+  });
+  document.addEventListener('change',e=>{
+    if(e.target&&e.target.closest&&e.target.closest('#hearthOnboarding')) captureVisibleDraft();
+  });
+
   /* Keep navigation from showing the app before onboarding is finished. */
   const previousGo=window.go;
   if(typeof previousGo==='function') window.go=function(screen){ if(!isOnboarded()){ show(ob.step||0); return; } return previousGo.apply(this,arguments); };
@@ -4209,7 +4281,8 @@ saveMemory = function(){
   };
   window.heChooseCareStyle=function(personId,style){
     const p=(window.PEOPLE||[]).find(x=>String(x.id)===String(personId)); if(!p) return;
-    const card=q(`#heCandidate-${personId}`); if(!card) return;
+    const card=q(`#heCandidate-${personId}`) || qa('#heSwipeCurrentCardV21').find(el=>String(el.dataset.personId)===String(personId));
+    if(!card) return;
     qa('.he-care-choice',card).forEach(btn=>btn.classList.toggle('primary-choice', btn.dataset.style===style));
     const composer=q(`#heCareComposer-${personId}`,card); if(!composer) return;
     composer.innerHTML = style==='group' ? groupComposerMarkup(p) : oneComposerMarkup(p);
@@ -4256,6 +4329,8 @@ saveMemory = function(){
     const people=qa(`#heCareComposer-${personId} .he-people-chips .selected`).map(b=>b.dataset.personId).filter(Boolean);
     if(!people.includes(String(personId))) people.unshift(String(personId));
     const groupName=(q(`#heGroupPersonName-${personId}`)?.value||`${p.name.split(' ')[0]}'s circle`).trim();
+    const duplicate=safe(()=>activePlans().find(pl=>pl.groupActivity && String(pl.centeredPersonId)===String(p.id) && String(pl.what||'').toLowerCase()===action.toLowerCase()),null);
+    if(duplicate){ if(typeof showToast==='function') showToast(`That group plan around <b>${esc(p.name.split(' ')[0])}</b> is already in Tending.`); return; }
     window.PLANS = window.PLANS || [];
     PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, centeredPersonId:p.id, groupKey:p.cat, groupName, personIds:people.map(x=>isNaN(Number(x))?x:Number(x)), what:action, when, reasonKind:'group_activity', reason:`Planned around ${p.name} during Hearth Gathering.`, planned:Date.now(), done:false, source:'hearth_evening', calendar:calendarOn(), calendarReady:true, careStyle:'gather_people'});
     if(typeof saveExtras==='function') saveExtras();
@@ -4274,6 +4349,9 @@ saveMemory = function(){
     const selected=qa('#heActivityFirstPeople .selected').map(b=>b.dataset.personId).filter(Boolean);
     const fallback=(window.PEOPLE||[]).filter(p=>p.cat===key).map(p=>p.id).slice(0,6);
     const people=(selected.length?selected:fallback).map(x=>isNaN(Number(x))?x:Number(x));
+    if(!people.length){ if(typeof showToast==='function') showToast('Choose at least one person before adding this group activity.'); return; }
+    const duplicate=safe(()=>activePlans().find(pl=>pl.groupActivity && String(pl.groupName||'').toLowerCase()===groupName.toLowerCase() && String(pl.what||'').toLowerCase()===action.toLowerCase()),null);
+    if(duplicate){ if(typeof showToast==='function') showToast(`<b>${esc(groupName)}</b> is already in Tending.`); return; }
     window.PLANS=window.PLANS||[];
     PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, groupKey:key, groupName, personIds:people, what:action, when, reasonKind:'group_activity', reason:'Planned during Hearth Gathering as a shared act of care.', planned:Date.now(), done:false, source:'hearth_evening', calendar:calendarOn(), calendarReady:true, careStyle:'gather_people'});
     if(typeof saveExtras==='function') saveExtras();
@@ -4427,7 +4505,30 @@ saveMemory = function(){
   const calendarOn=()=> localStorage.getItem('hearth_calendar_context')==='on';
   const planTimes=()=> (window.PLAN_BUCKETS||['Today','Tomorrow','This weekend','Next week','Pick a time']).slice(0,5);
   const groupIdeas=['Dinner','Game night','Group call','Study night','Walk','Custom'];
-  window.HE_SWIPE_SKIPPED = window.HE_SWIPE_SKIPPED || new Set();
+  const SWIPE_SKIP_KEY='hearth_swipe_skipped_v1';
+  function loadSkippedPeople(){
+    const now=Date.now();
+    const stored=safe(()=>JSON.parse(localStorage.getItem(SWIPE_SKIP_KEY)||'{}'),{}) || {};
+    const active=Object.keys(stored).filter(id=>Number(stored[id])>now);
+    const cleaned={}; active.forEach(id=>{cleaned[id]=Number(stored[id]);});
+    safe(()=>localStorage.setItem(SWIPE_SKIP_KEY,JSON.stringify(cleaned)));
+    return new Set(active);
+  }
+  window.HE_SWIPE_SKIPPED = loadSkippedPeople();
+  window.hearthRememberSwipeSkip=function(personId){
+    const id=String(personId);
+    window.HE_SWIPE_SKIPPED.add(id);
+    const stored=safe(()=>JSON.parse(localStorage.getItem(SWIPE_SKIP_KEY)||'{}'),{}) || {};
+    stored[id]=Date.now()+(7*86400000);
+    safe(()=>localStorage.setItem(SWIPE_SKIP_KEY,JSON.stringify(stored)));
+  };
+  window.hearthForgetSwipeSkip=function(personId){
+    const id=String(personId);
+    window.HE_SWIPE_SKIPPED.delete(id);
+    const stored=safe(()=>JSON.parse(localStorage.getItem(SWIPE_SKIP_KEY)||'{}'),{}) || {};
+    delete stored[id];
+    safe(()=>localStorage.setItem(SWIPE_SKIP_KEY,JSON.stringify(stored)));
+  };
   window.HE_SWIPE_INDEX = window.HE_SWIPE_INDEX || 0;
 
   function currentPlans(){ return safe(()=>activePlans(),[]) || []; }
@@ -4511,7 +4612,7 @@ saveMemory = function(){
     if(!c || !c.p) return;
     if(card) card.classList.add('swipe-left');
     setTimeout(()=>{
-      window.HE_SWIPE_SKIPPED.add(String(c.p.id));
+      window.hearthRememberSwipeSkip(c.p.id);
       window.HE_SWIPE_INDEX=Math.min(window.HE_SWIPE_INDEX, Math.max(0,visibleCandidates().length-1));
       renderHearthPlanner();
     },190);
@@ -4671,7 +4772,7 @@ saveMemory = function(){
   if(typeof _hePlanPerson==='function'){
     window.hePlanPersonV20=function(personId){
       _hePlanPerson(personId);
-      window.HE_SWIPE_SKIPPED.delete(String(personId));
+      window.hearthForgetSwipeSkip(personId);
       setTimeout(()=>{ if(window.HE_STAGE==='forward' && typeof renderHearthPlanner==='function') renderHearthPlanner(); },60);
     };
   }
@@ -4679,7 +4780,7 @@ saveMemory = function(){
   if(typeof _hePlanGather==='function'){
     window.hePlanGatherForPersonV20=function(personId){
       _hePlanGather(personId);
-      window.HE_SWIPE_SKIPPED.delete(String(personId));
+      window.hearthForgetSwipeSkip(personId);
       setTimeout(()=>{ if(window.HE_STAGE==='forward' && typeof renderHearthPlanner==='function') renderHearthPlanner(); },60);
     };
   }
@@ -4711,7 +4812,8 @@ saveMemory = function(){
     setTimeout(()=>{
       window.HE_SWIPE_SKIPPED = window.HE_SWIPE_SKIPPED || new Set();
       if(!(window.HE_SWIPE_SKIPPED instanceof Set)) window.HE_SWIPE_SKIPPED = new Set(Array.from(window.HE_SWIPE_SKIPPED||[]));
-      window.HE_SWIPE_SKIPPED.add(String(personId));
+      if(typeof window.hearthRememberSwipeSkip==='function') window.hearthRememberSwipeSkip(personId);
+      else window.HE_SWIPE_SKIPPED.add(String(personId));
       if(typeof window.HE_SWIPE_INDEX !== 'number') window.HE_SWIPE_INDEX=0;
       rerender();
     },170);
@@ -5002,6 +5104,8 @@ saveMemory = function(){
   function soft(pl){ return typeof softWhen==='function' ? softWhen(pl.when||'This week') : (pl.when||'this week'); }
   function planRow(pl){
     const group=!!pl.groupActivity, id=String(pl.id), cc=planAccent(pl);
+    const timingOptions=[...PLAN_BUCKETS];
+    if(pl.when&&!timingOptions.includes(pl.when)) timingOptions.splice(Math.min(4,timingOptions.length),0,pl.when);
     return `<div class="he-warmth-row ${group?'group-plan':''}" style="--person-accent:${esc(cc.solid)}">
       <div class="he-warmth-main">
         ${avatar(pl)}
@@ -5015,6 +5119,13 @@ saveMemory = function(){
         <button class="he-warmth-action" type="button" onclick="heMoveWarmthPlan(${js(id)})">Move</button>
         <button class="he-warmth-action" type="button" onclick="heLaterWarmthPlan(${js(id)})">Later</button>
         <button class="he-warmth-action" type="button" onclick="heRemoveWarmthPlan(${js(id)})">Remove</button>
+      </div>
+      <div class="he-care-composer" id="heWarmthEdit-${esc(id)}">
+        <div class="he-composer-grid">
+          <textarea class="he-composer-textarea" id="heWarmthAction-${esc(id)}">${esc(pl.what||'A small act of care')}</textarea>
+          <select class="he-composer-select" id="heWarmthWhen-${esc(id)}">${timingOptions.map(option=>`<option value="${esc(option)}" ${option===(pl.when||'This week')?'selected':''}>${esc(option)}</option>`).join('')}</select>
+          <div class="he-composer-actions"><button class="he-composer-action" type="button" onclick="heCancelWarmthPlan()">Cancel</button><button class="he-composer-action primary" type="button" onclick="heSaveWarmthPlan(${js(id)})">Save change</button></div>
+        </div>
       </div>
     </div>`;
   }
@@ -5046,8 +5157,22 @@ saveMemory = function(){
   function apply(){ if((window.HE_STAGE||'')==='forward') applyForwardSummary(); if((window.HE_STAGE||'')==='reward') renderFinish(); }
 
   window.heMoveWarmthPlan=function(planId){
-    if(typeof showToast==='function') showToast('You can adjust the timing or shape of that promise.');
-    if(typeof heSetHearthEveningStage==='function') heSetHearthEveningStage('forward');
+    const editor=document.getElementById('heWarmthEdit-'+String(planId));
+    if(!editor) return;
+    q('.he-care-composer.show')?.classList.remove('show');
+    editor.classList.add('show');
+    setTimeout(()=>editor.scrollIntoView({behavior:(window.hearthScrollBehavior?window.hearthScrollBehavior():'smooth'),block:'nearest'}),40);
+  };
+  window.heCancelWarmthPlan=function(){ renderFinish(); };
+  window.heSaveWarmthPlan=function(planId){
+    const pl=(window.PLANS||[]).find(p=>String(p.id)===String(planId)); if(!pl) return;
+    const action=document.getElementById('heWarmthAction-'+String(planId));
+    const when=document.getElementById('heWarmthWhen-'+String(planId));
+    if(action&&action.value.trim()) pl.what=action.value.trim();
+    if(when&&when.value) pl.when=when.value;
+    persist(); renderFinish();
+    if(typeof renderPeople==='function') renderPeople();
+    if(typeof showToast==='function') showToast('That promise has been updated.');
   };
   window.heLaterWarmthPlan=function(planId){
     const pl=(window.PLANS||[]).find(p=>String(p.id)===String(planId));
@@ -5723,7 +5848,7 @@ saveMemory = function(){
     safe(()=>window.closeSheet&&window.closeSheet());
     safe(()=>window.go&&window.go('insights'));
     setTimeout(function(){
-      if(typeof openFireside==='function') openFireside('memory', personId? (getPerson(personId)||{}).name : null);
+      if(typeof openFireside==='function') openFireside(personId?'person':'memory', personId? (getPerson(personId)||{}).name : null);
       const prompt=document.getElementById('fsPrompt'); if(prompt) prompt.textContent=personId?`Tell Hearth what you want to remember about ${firstName(getPerson(personId))}`:'Tell Hearth what you want to remember';
       const rest=document.getElementById('fsRest'); if(rest) rest.textContent='Capture happens here. The memory can land in Tales after you approve it.';
       const ta=document.getElementById('fsText'); if(ta){ta.placeholder=personId?`One sentence about ${firstName(getPerson(personId))}…`:'One sentence, a name, or a moment…'; ta.focus&&ta.focus();}
@@ -6276,7 +6401,8 @@ saveMemory = function(){
   /* ═══════════ 2. BACKUP & RESTORE ═══════════ */
   const HEARTH_KEYS=['fireside_people','fireside_stories','fireside_events','fireside_commitments','fireside_plans',
     'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
-    'hearth_calendar_context','hearth_swipe_taught','hearth_stage_seen'];
+    'hearth_calendar_context','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_stage_seen',
+    'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1'];
 
   function gatherBackup(){
     const out={_hearth_backup:1, exported:new Date().toISOString(), data:{}};
@@ -6312,8 +6438,19 @@ saveMemory = function(){
       try{
         const parsed=JSON.parse(reader.result);
         if(!parsed || parsed._hearth_backup!==1 || !parsed.data) throw new Error('bad');
+        const incoming=Object.keys(parsed.data).filter(k=>HEARTH_KEYS.includes(k));
+        if(incoming.some(k=>typeof parsed.data[k]!=='string')) throw new Error('bad');
         if(!confirm('Restore this Hearth backup?\n\nIt replaces everything currently on this device with the backup from '+(parsed.exported||'').slice(0,10)+'.')) return;
-        Object.keys(parsed.data).forEach(k=>{ if(HEARTH_KEYS.includes(k)) hearthSafeSet(k, parsed.data[k]); });
+        const previous={};
+        HEARTH_KEYS.forEach(k=>{previous[k]=localStorage.getItem(k);});
+        try{
+          HEARTH_KEYS.forEach(k=>localStorage.removeItem(k));
+          incoming.forEach(k=>{ if(hearthSafeSet(k,parsed.data[k])===false) throw new Error('write'); });
+        }catch(writeError){
+          HEARTH_KEYS.forEach(k=>localStorage.removeItem(k));
+          HEARTH_KEYS.forEach(k=>{if(previous[k]!==null)localStorage.setItem(k,previous[k]);});
+          throw writeError;
+        }
         showToast('Backup restored. Reloading your Hearth\u2026');
         setTimeout(()=>location.reload(), 900);
       }catch(e){ showToast('That file doesn\u2019t look like a Hearth backup.'); }
