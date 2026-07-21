@@ -34,7 +34,7 @@ The SwiftUI rebuild remains preserved as future-native engineering work. Its gen
 - Preserve the custom central Hearth arch/flame/ember spark; do not replace it with a generic icon.
 - Preserve the navigation composition: Tending, My Folks, central Hearth, Tales, You.
 - Preserve the firelit Hearth room and restrained ember motion, including Reduce Motion behavior.
-- Preserve the focused-person interaction: right means make a plan; left means Not this week; accessible buttons remain available.
+- Preserve the focused-person interaction: right means Show up, opening a choice between Reach out and Make time together; left means Not this week; accessible buttons remain available. See `docs/DECISIONS.md` (2026-07-20).
 - Preserve Tales' book and editorial hierarchy rather than converting it into equal-weight lists.
 - Preserve warm Light and Dark Mode, phone safe areas, persistent navigation, and mobile touch targets.
 - Preserve relationship-centered language and explicit user consent before saving memories or reflections.

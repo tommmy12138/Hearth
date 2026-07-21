@@ -177,6 +177,35 @@ body.recording .spark-svg .spark-flame{animation:none}
 .reach-do:active{transform:scale(.98)}
 .reach-own{background:transparent;border:1px solid var(--line);color:var(--muted)}
 .reach-own:hover{border-color:var(--ember);color:var(--ember-soft)}
+
+/* Show Up sheet: reuses .reach-overlay/.reach-prompt for the raised-sheet container. */
+.showup-prompt{max-height:calc(100svh - env(safe-area-inset-top) - 12px);max-height:calc(100dvh - env(safe-area-inset-top) - 12px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none;scroll-padding-bottom:calc(28px + env(safe-area-inset-bottom));}
+.showup-prompt::-webkit-scrollbar{display:none;width:0;height:0}
+.showup-title{margin-bottom:16px}
+.showup-eyebrow{font-family:"Inter",sans-serif;font-size:12px;letter-spacing:.4px;color:var(--muted);text-transform:uppercase;margin-bottom:10px}
+.showup-body{font-family:"EB Garamond","Georgia",serif;font-size:17px;line-height:1.5;color:var(--cream);margin-bottom:16px}
+.showup-actions{display:flex;flex-direction:column;gap:10px}
+.showup-option{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;min-height:44px;
+    font-family:"Inter",sans-serif;color:var(--cream);cursor:pointer;
+    background:var(--tint-5);border:1px solid var(--line);border-radius:14px;padding:14px 16px;transition:.14s;-webkit-tap-highlight-color:transparent}
+.showup-option b{font-size:15px;font-weight:700}
+.showup-option span{font-size:13px;color:var(--muted)}
+.showup-option:active{transform:scale(.98);background:var(--tint-8);border-color:var(--ember)}
+.showup-back{width:100%;min-height:44px;font-family:"Inter",sans-serif;font-size:14px;color:var(--muted);cursor:pointer;
+    background:transparent;border:1px solid var(--line);border-radius:14px;padding:13px;margin-top:4px;transition:.15s}
+.showup-back:hover{border-color:var(--ember-soft);color:var(--ember-soft)}
+.showup-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.showup-live{font-family:"Inter",sans-serif;font-size:13px;color:var(--muted);min-height:18px;margin-bottom:8px}
+.showup-error{font-family:"Inter",sans-serif;font-size:13px;line-height:1.4;color:var(--ember-soft);min-height:18px;margin-bottom:8px}
+.showup-slot{width:100%;min-height:44px;text-align:left;font-family:"Inter",sans-serif;font-size:14px;font-weight:600;color:var(--cream);cursor:pointer;
+    background:var(--tint-5);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;transition:.14s}
+.showup-slot:active,.showup-slot.selected{background:var(--tint-8);border-color:var(--ember);color:var(--ember-soft)}
+body[data-theme="day"] .showup-option,body[data-theme="day"] .showup-back,body[data-theme="day"] .showup-slot{border-color:rgba(48,38,31,.09)}
+body[data-theme="day"] .showup-option:active,body[data-theme="day"] .showup-slot:active,body[data-theme="day"] .showup-slot.selected{border-color:rgba(207,96,55,.35)}
+.t-plan-row.has-plan-actions{flex-wrap:wrap;overflow:visible}
+.t-row-actions{display:flex;flex-wrap:wrap;gap:7px;width:100%;padding-left:51px}
+.t-row-actions .btn{flex:1 1 auto;min-height:44px;padding:10px;font-size:12px;white-space:normal}
+@media (max-width:360px){.t-row-actions{padding-left:0}}
 .cat-header{display:flex;align-items:center;gap:9px;padding:24px 24px 10px;}
 .cat-header .cat-dot{width:9px;height:9px;border-radius:50%;background:var(--cat);box-shadow:0 0 10px var(--cat);flex-shrink:0}
 .cat-header .cat-name{font-family:"EB Garamond","Georgia",serif;font-size:21px;font-weight:600;letter-spacing:-.01em;color:var(--cat)}

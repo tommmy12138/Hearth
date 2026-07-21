@@ -198,6 +198,126 @@ Accepted
 
 ---
 
+## 2026-07-20 — Show Up replaces direct plan creation on swipe right
+
+### Context
+
+Swiping right previously created a one-on-one plan immediately. This framed the focused person as an obligation to schedule rather than an invitation to choose how to show up.
+
+### Decision
+
+Swipe right now opens a "Show up" choice between "Reach out" and "Make time together." Swipe left remains "Not this week." Calendar context enters only after "Make time together" is chosen.
+
+### Rationale
+
+Separating the choice to show up from the mechanics of scheduling keeps the moment emotionally honest and avoids treating every person as a calendar problem to solve.
+
+### Consequences
+
+The focused-person card documented in `docs/DEMO_BASELINE.md` is updated to describe "Show up" instead of "make a plan." Focused one-on-one planning now passes through an explicit choice step; the existing group-planning path remains separate.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-20 — Show Up plans use a seven-state model
+
+### Context
+
+Plans previously had only a boolean `done`, so there was no way to represent a proposed-but-unconfirmed plan, a lapsed unconfirmed plan, or a completed reflection.
+
+### Decision
+
+Plan state is one of: `reach_out_later`, `awaiting_response`, `confirmed`, `elapsed_unconfirmed`, `completed`, `reflected`, `released`. `completed` truthfully closes a plan after its follow-up is resolved without saving a memory; `reflected` is reserved for a successfully kept memory. The legacy `done` boolean is preserved for existing read sites and kept in sync with `state` (`done = state is completed, reflected, or released`). Legacy plans without a `state` are migrated once on load: `done:true` → `reflected`, `done:false` → `reach_out_later`.
+
+### Rationale
+
+The approved Show Up flow requires distinguishing an intention, a proposal awaiting the other person's response, a confirmed plan, and a plan whose time has passed without confirmation, without breaking existing code that reads `done`.
+
+### Consequences
+
+New Show Up plan creation and every Show Up transition set both `state` and `done` together. Older group, onboarding, and legacy plan creators retain their existing boolean behavior until a later bounded migration; load-time normalization keeps those records compatible. Elapsed-plan detection only runs for plans with a captured `whenTimestamp`; loose-string `when` values never auto-transition. Exact-time plans remain in Tending through their scheduled time and fade relative to that time rather than their creation date. Internal state names never appear in user-facing copy.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-20 — Reach Out requires an explicit external tap; Calendar never fabricates availability
+
+### Context
+
+The existing reach-out sheet marked a person as contacted the moment "Call" or "Text" was tapped, without ever opening a real call or message. The "Find a time" and "Add to Calendar" controls returned hardcoded canned times and a success toast regardless of any real calendar data.
+
+### Decision
+
+Reach Out must open a real `tel:`/`sms:` link via an explicit user tap before Hearth records anything; Hearth never auto-marks a person as contacted. When a person has no saved phone or email, Hearth explains this calmly and offers a manual fallback. Calendar timing suggestions only appear when a genuine calendar adapter is available and authorized. Hearth distinguishes Calendar context being off, an unavailable adapter, and a failed read, and always offers manual date/time entry. "Add to Calendar" uses honest "calendar-ready" language rather than implying a real calendar write, since outbound Calendar writes are out of scope for this change.
+
+### Rationale
+
+Hearth must never claim an action happened that did not, and must never fabricate availability data it does not actually have.
+
+### Consequences
+
+Outbound Calendar event creation is recorded as a separately gated future enhancement requiring owner approval. Existing misleading toasts for "Call," "Text," "Find a time," and "Add to Calendar" are replaced.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-20 — Reflection after a confirmed plan reuses Keep/Let go, once
+
+### Context
+
+Confirmed plans had no way to prompt a reflection afterward, and any new prompt risked duplicating or nagging.
+
+### Decision
+
+After a confirmed plan's captured time passes, Hearth may first ask whether the time together happened. Only after an explicit yes may it offer one optional reflection ("Anything from your time with [name] worth remembering?") using the existing Keep/Let go accessible control pattern, shown once inline in Hearth. It never repeats after being answered or dismissed, and never fabricates that the meeting happened or automatically saves a memory.
+
+### Rationale
+
+Reflection should feel like an invitation consistent with the existing memory flow, not a new mechanism the user has to learn, and must never become a nag.
+
+### Consequences
+
+"Remember this" routes through the existing memory save flow and changes the plan to `reflected` only after Keep succeeds. "Not now," "Not this time," closing, or Let go resolve the follow-up as `completed` without saving a memory. Elapsed detection and reflection eligibility are tracked on the plan itself to prevent duplicate prompts.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-20 — Soften the days-since-contact chip
+
+### Context
+
+The focused-person swipe card showed a bare "N days since last touch" chip on every card regardless of the card's headline reason, which functions as an implicit obligation clock and is inconsistent with "no check-in history yet" language already used elsewhere (and with the 2026-07-16 "Preserve unknown relationship history" decision).
+
+### Decision
+
+Replace the raw day-count chip with banded, warm phrasing: "No check-in history yet," "Recently tended," "A few days since you connected," "About a week since you connected," "A few weeks since you connected," "A little while since you connected."
+
+### Rationale
+
+The signal is useful context, but a raw counter next to a caring reason line reads as guilt rather than care.
+
+### Consequences
+
+No further chip text should reintroduce raw day counts in user-facing copy.
+
+### Status
+
+Accepted
+
+---
+
 ## New Decision Template
 
 ## YYYY-MM-DD — Decision title
