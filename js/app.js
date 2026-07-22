@@ -7254,14 +7254,6 @@ saveMemory = function(){
           const r=await P.requestFullCalendarAccess();
           return (r&&(r.result||r.status))==='granted';
         }
-        if(typeof P.requestPermission==='function'){
-          const r=await P.requestPermission({alias:'readCalendar'});
-          return (r&&(r.result||r.readCalendar||r.status))==='granted';
-        }
-        if(typeof P.requestAllPermissions==='function'){
-          const r=await P.requestAllPermissions();
-          return (r&&(r.readCalendar||r.result))==='granted';
-        }
       }catch(e){ console.warn('[Hearth calendar perms]',e); }
       return false;
     },
@@ -7269,7 +7261,7 @@ saveMemory = function(){
       const P=this.plugin(); if(!P || typeof P.listEventsInRange!=='function') return null;
       try{
         const now=Date.now();
-        const r=await P.listEventsInRange({startDate:now, endDate:now+7*86400000});
+        const r=await P.listEventsInRange({from:now, to:now+7*86400000});
         const evs=(r&&(r.result||r.events))||[];
         return evs.map(e=>({
           start:+e.startDate||+e.start||0,

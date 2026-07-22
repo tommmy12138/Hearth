@@ -28,6 +28,12 @@
 	<string>Hearth listens only while you choose to speak and lets you review your words before anything is saved.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Hearth turns the words you choose to share into a transcript you review before saving.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Hearth looks at your week to suggest good times to reach out — it never adds, changes, or shares anything on your calendar.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Hearth looks at your week to suggest good times to reach out — it never adds, changes, or shares anything on your calendar.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Hearth uses your Contacts only when you choose to pick someone, so you don't have to retype their name or number.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

@@ -394,6 +394,105 @@ Accepted
 
 ---
 
+## 2026-07-22 — Native Calendar reading and a native Contacts picker are built for MVP; EventKit writes remain deferred
+
+### Context
+
+An MVP-hardening audit found that `js/app.js` already contained fully-written,
+correctly-gated integration code for native Calendar reading and a native
+Contacts picker, but the underlying Capacitor plugin packages were never
+installed, so both silently no-op on device and the You screen presented them
+as available. The owner reviewed a defer-and-relabel recommendation and
+directed that, since the integration code already exists, it should be
+completed rather than hidden behind corrected copy.
+
+### Decision
+
+Install and wire `@ebarooni/capacitor-calendar` (registers as
+`CapacitorCalendar`) for read-only calendar-availability timing suggestions,
+and `@capacitor-community/contacts` (registers as `Contacts`) for a
+single-contact native picker, matching the scope the existing gated code was
+already written for. This supersedes the "separately gated future work"
+language in the 2026-07-22 "Plans can be exported as local Calendar files"
+decision only for calendar reads. EventKit event creation, modification,
+deletion, attendees, and invitations remain out of scope and separately
+gated, unchanged from that decision. Because Apple does not expose a
+read-only calendar grant on iOS, Hearth's iOS build must request EventKit
+Full Access to read calendar data at all — Hearth's own code will continue to
+never call `createEvent`, `modifyEvent`, `deleteEvent`, or `commit()`, and
+permission copy states this plainly. Contacts access remains a single
+explicit picker per add-person action; Hearth never bulk-reads or syncs the
+contact graph.
+
+### Rationale
+
+The read/picker code was already designed and reviewed under the 2026-07-20
+truthful-action-boundaries decision and was sitting inert only for a missing
+dependency; completing it removes a truthfulness gap on the You screen
+without expanding what Hearth actually does with the data. Native EventKit
+writes remain a materially larger, separate privacy and product surface —
+attendees, invitations, editing a calendar shared with other people — that
+was deliberately scoped out for reasons unrelated to the missing dependency,
+and reopening that needs its own explicit review.
+
+### Consequences
+
+`Info.plist` gains `NSCalendarsFullAccessUsageDescription`,
+`NSCalendarsUsageDescription`, and `NSContactsUsageDescription`. The You
+screen's Calendar and Contacts toggles become functionally real. Calendar
+copy must describe an honest OS-level Full Access grant even though Hearth
+only reads a coarse free/busy summary and never stores or displays event
+titles, attendees, or locations. Physical-device verification is required
+for both new permission prompts. Reminders access, bulk contact sync, and
+EventKit writes are explicitly not requested or implemented in this pass.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-22 — Notifications, Preferences, Filesystem/Share, and Haptics are installed for MVP
+
+### Context
+
+`js/app.js` already contained gated integration code for native local
+notifications, a Preferences-backed storage mirror, native backup export via
+Filesystem/Share, and Haptics feedback, but none of the underlying Capacitor
+plugin packages were installed. In particular, "Gentle reminders" shipped
+default-on in the You screen while silently never firing on iOS — a trust
+bug, since the toggle implied a working feature that could not run.
+
+### Decision
+
+Install `@capacitor/local-notifications`, `@capacitor/preferences`,
+`@capacitor/filesystem`, `@capacitor/share`, and `@capacitor/haptics`. No new
+application logic was written; these packages complete existing gated code
+paths. All five remain local, on-device OS integrations with no new data
+recipient. Preferences is a write-through mirror used only to recover from a
+WebView storage purge — `localStorage` remains the single source of truth,
+and Preferences never becomes a parallel or authoritative store.
+
+### Rationale
+
+This fixes a specific truthfulness gap: gentle reminders must actually
+notify the user when the app is closed, matching what the toggle already
+promises. The other four plugins were prerequisites already relied upon by
+existing backup, storage-resilience, and feedback code.
+
+### Consequences
+
+Backup export, storage-purge recovery, gentle reminders, and haptic feedback
+become functionally real on iOS rather than silent no-ops. Physical-device
+verification is required to confirm delivery, backup file sharing, and
+haptic timing.
+
+### Status
+
+Accepted
+
+---
+
 ## New Decision Template
 
 ## YYYY-MM-DD — Decision title
