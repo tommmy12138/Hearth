@@ -318,6 +318,30 @@ Accepted
 
 ---
 
+## 2026-07-20 — Memories use one canonical private record
+
+### Context
+
+Memories were embedded inside each person, while weekly stories used a separate collection. A group moment could therefore be copied into several books, detail links depended on array positions, and a source plan could close before its memory was safely stored.
+
+### Decision
+
+Use the verified, versioned `fireside_memories_v1` store as the canonical source for saved memories. One memory may privately reference zero, one, or several person IDs and retains a participant snapshot. Group association never means sharing. Fireside interpretation for this flow is deterministic and local-only; the user reviews the complete visible text and destination before Keep. Source plans, events, and commitments move to their reflected state only after canonical persistence succeeds.
+
+### Rationale
+
+One authoritative record prevents duplicate group memories, keeps detail links stable, makes retries idempotent, and preserves the user’s control over sensitive relationship context.
+
+### Consequences
+
+Legacy embedded memories and weekly stories reconcile into the canonical store before their old copies are retired, and remain untouched if verification fails. Malformed canonical data is preserved in a recovery backup while salvageable records are normalized. Canonical writes use Hearth's safe storage path and native mirror. Person Memory Books and every Tales view query canonical associations. Central Hearth and Fireside share the same complete-text review boundary. Group Memory ownership is private, uses explicit selection when several attendees are available, and never silently creates or shares people, dates, follow-ups, or memories. A suggested follow-up names its person and timing for a separate approval.
+
+### Status
+
+Accepted
+
+---
+
 ## New Decision Template
 
 ## YYYY-MM-DD — Decision title

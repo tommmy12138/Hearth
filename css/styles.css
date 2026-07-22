@@ -1425,6 +1425,24 @@ body[data-theme="day"] .tales-hero-wrap{margin-top:6px;}
   /* Hidden overlays should not capture taps or appear to assistive tech while closed. */
   .sheet:not(.show), .crop-sheet:not(.show), .fireside:not(.show), #overlay:not(.show), [aria-hidden="true"]{pointer-events:none!important;}
 
+  /* Canonical memory confirmation keeps the established card while supporting review and ownership. */
+  .fs-confirm-provenance,.fs-confirm-help,.fs-confirm-privacy{font-family:'Inter',sans-serif;font-size:12px;line-height:1.5;color:var(--muted);margin-top:8px}
+  .fs-confirm-provenance{color:var(--brass)}
+  .fs-confirm-destination{margin-top:14px;padding:11px 12px;border:1px solid var(--line);border-radius:14px;background:var(--tint-4);font-family:'Inter',sans-serif;font-size:13px;color:var(--cream)}.fs-confirm-destination span{display:block;margin-top:2px;font-size:11.5px;color:var(--muted)}
+  .fs-suggested-label{display:block;font-family:'Inter',sans-serif;font-size:11px;font-weight:800;letter-spacing:.04em;color:var(--cream);margin:13px 0 6px}
+  .fs-suggested-memory,.fs-suggestion-textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:16px;background:var(--tint-4);color:var(--cream);font-family:'Inter',sans-serif;font-size:14px;line-height:1.55;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .fs-suggestion-textarea{display:block;min-height:112px;max-height:34vh;resize:vertical;outline:none}
+  .fs-suggestion-textarea:focus{border-color:rgba(224,113,62,.58);box-shadow:0 0 0 3px rgba(224,113,62,.12)}
+  .fs-destination{border:0;padding:0;margin:15px 0 0;min-width:0}.fs-destination legend{font-family:'Inter',sans-serif;font-size:12px;font-weight:800;color:var(--cream);padding:0;margin-bottom:7px}
+  .fs-radio-option{display:grid;grid-template-columns:22px 1fr;gap:9px;align-items:start;min-height:44px;padding:9px 0;font-family:'Inter',sans-serif;color:var(--cream);font-size:13px;line-height:1.35}.fs-radio-option input{width:20px;height:20px;margin:0;accent-color:var(--ember)}.fs-radio-option small{display:block;color:var(--muted);font-size:11.5px;line-height:1.45;margin-top:2px}
+  .fs-attendees{padding:0 0 0 30px;border:0;border-left:1px solid var(--line);margin:2px 0 4px 10px}.fs-attendees legend{font-family:'Inter',sans-serif;font-size:11.5px;color:var(--muted);padding:0 0 5px}.fs-attendees[hidden]{display:none}
+  .fs-suggestion-select{width:100%;min-height:44px;box-sizing:border-box;border:1px solid var(--line);border-radius:14px;background:var(--night-2);color:var(--cream);font-family:'Inter',sans-serif;font-size:14px;padding:10px 12px}
+  .fs-confirm-actions button{min-height:44px}.fs-confirm-actions button:disabled{opacity:.48;cursor:not-allowed}
+  .fs-confirm-status{min-height:18px;font-family:'Inter',sans-serif;font-size:12px;line-height:1.45;color:var(--muted);margin-top:8px}
+  .fs-confirm-copy.low-confidence{color:var(--cream);margin-top:10px}
+  @media (max-width:420px){.fs-confirm-actions{grid-template-columns:1fr}.fs-confirm-card{max-height:min(66vh,560px);overflow:auto}.fs-suggestion-textarea{max-height:26vh}}
+  @media (prefers-reduced-motion:reduce){.fs-confirm-card,.fs-suggestion-textarea{scroll-behavior:auto}}
+
 /* ===== source: <style id="hearth-aesthetic-restraint-pass"> (originally line 1413) ===== */
 
 /* ─────────────────────────────────────────────────────────────
@@ -6178,4 +6196,33 @@ select:focus-visible,
   background:transparent;
   text-align:left;
   cursor:pointer;
+}
+
+/* Fireside review owns the full presentation once consent is requested. Keep
+   long memories and destination controls reachable above the iPhone safe area. */
+.fs-close{min-width:44px!important;min-height:44px!important;width:44px!important;height:44px!important}
+.fireside.confirming .fs-scene,
+.fireside.confirming .fs-input-wrap{display:none!important}
+.fireside.confirming .fs-reflect.show{
+  display:flex!important;
+  flex:1 1 auto!important;
+  align-items:flex-start!important;
+  justify-content:center!important;
+  width:100%!important;
+  max-height:none!important;
+  margin-top:8px!important;
+  padding:8px 0 max(18px,env(safe-area-inset-bottom))!important;
+  overflow-x:hidden!important;
+  overflow-y:auto!important;
+  opacity:1!important;
+  -webkit-overflow-scrolling:touch;
+  overscroll-behavior:contain;
+}
+.fireside.confirming .fs-confirm-card{
+  flex:0 0 auto!important;
+  max-height:none!important;
+  overflow:visible!important;
+}
+@media (max-width:480px){
+  .fireside.confirming .fs-confirm-actions{grid-template-columns:1fr!important}
 }

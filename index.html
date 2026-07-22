@@ -511,7 +511,7 @@
 </div>
 
 <!-- Full-screen "front of the hearth" -->
-<div class="fireside" id="fireside">
+<div class="fireside" id="fireside" role="dialog" aria-modal="true" aria-labelledby="fsPrompt" aria-hidden="true" tabindex="-1">
   <button class="fs-close" onclick="closeFireside()" aria-label="Close">↓</button>
 
   <div class="fs-scene">
@@ -545,7 +545,7 @@
   </div>
 
   <!-- reflection shown after saving -->
-  <div class="fs-reflect" id="fsReflect"></div>
+  <div class="fs-reflect" id="fsReflect" role="region"></div>
 </div>
 
 

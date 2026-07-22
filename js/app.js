@@ -79,14 +79,21 @@ function save(){
 }
 function resetState(){
   if(!confirm('Reset Hearth?\n\nThis clears your people, plans, memories, reminders, and first-run setup on this device.')) return;
-  [
-    'fireside_people','fireside_stories','fireside_commitments','fireside_events','fireside_plans',
-    'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_gentle_notification_queue_v1',
-    'hearth_calendar_context','hearth_swipe_taught','hearth_stage_seen'
-  ].forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});
-  PEOPLE=[]; STORIES=[]; COMMITMENTS=[]; EVENTS=[]; PLANS=[]; HEARTH_EVENING=null;
-  saveExtras&&saveExtras();
-  location.reload();
+  const keys=[
+    'fireside_people','fireside_stories','fireside_commitments','fireside_events','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup',
+    'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
+    'hearth_calendar_context','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_stage_seen',
+    'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1'
+  ];
+  const finish=()=>{
+    keys.forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});
+    PEOPLE=[]; STORIES=[]; COMMITMENTS=[]; EVENTS=[]; PLANS=[]; HEARTH_EVENING=null;
+    saveExtras&&saveExtras();
+    location.reload();
+  };
+  const nativeClear=window.hearthClearNativeMirrors?.(keys);
+  if(nativeClear&&typeof nativeClear.then==='function')nativeClear.then(finish).catch(()=>{if(typeof showToast==='function')showToast('Hearth couldn’t finish resetting this device. Nothing was restored or reloaded.');});
+  else finish();
 }
 
 loadState();
@@ -177,6 +184,9 @@ function activePlans(){
 }
 function planDisplayWhen(pl){
   return pl&&pl.whenLabel ? pl.whenLabel : softWhen(pl&&pl.when);
+}
+function participantSnapshotFor(ids){
+  return [...new Set((Array.isArray(ids)?ids:[]).map(String))].map(id=>(PEOPLE||[]).find(p=>String(p.id)===id)).filter(Boolean).map(p=>({id:String(p.id),name:p.name}));
 }
 function planSortValue(pl){
   if(pl&&typeof pl.whenTimestamp==='number') return pl.whenTimestamp;
@@ -496,7 +506,7 @@ function catHeader(label, color, count){
 // A folk card — keepsake style: head, one warm next step, memory count
 function circleItem(p){
   const cc = catColors(p);
-  const memCount = (p.memories||[]).length;
+  const memCount = personMemories(p).length;
   const first = p.name.split(' ')[0];
   const el=document.createElement('article');
   el.className='folk-card';
@@ -674,7 +684,8 @@ function enterHearthHome(){
 
   // ── Context-aware greeting: the fire says ONE thing, by priority ──
   const openIntention = (COMMITMENTS||[]).some(c=>c.status==='open');
-  const lastStory = (STORIES && STORIES.length) ? STORIES[0] : null;
+  const savedRecords=savedMemoryRecords();
+  const lastStory = savedRecords.length ? savedRecords[0] : null;
   const lastTs = lastStory ? (lastStory.ts || Date.parse(lastStory.date) || 0) : 0;
   const hoursSince = lastTs ? (Date.now()-lastTs)/3600000 : 999;
   const justShared = lastStory && hoursSince < HH_THANKS_HOURS;   // still fresh
@@ -877,7 +888,8 @@ function maybeFollowUp(){
 let hhActiveIntention=null;
 let pendingMemoryKind='memory';
 
-// One-tap answer → save + acknowledge. Good shows in book; hard is recorded but not shown.
+// One-tap answer records the follow-up outcome. A Memory is created only after
+// the user chooses Add a memory and approves the visible Fireside draft.
 function answerIntention(outcome){
   const c=hhActiveIntention; if(!c) return;
   c.status='closed'; c.outcome=outcome; c.completedAt=Date.now(); c.closed=c.completedAt; saveExtras();
@@ -885,11 +897,6 @@ function answerIntention(outcome){
   const first = c.personName ? c.personName.split(' ')[0] : 'them';
   if(p){
     tend(p); save();
-    if(outcome==='good'){
-      // a short good memory, shown in the book
-      addMemory(p.id, { text:`Reached out to ${first} — it went well.`, source:'text', kind:'reached_out', tone:'good' });
-    }
-    // 'hard' is recorded (you showed up) but creates no visible entry unless they add detail
   }
   for(let i=0;i<10;i++) setTimeout(spawnEmber, i*70);
   const card=document.getElementById('hhNoticed');
@@ -1087,72 +1094,27 @@ function hhCloseAsk(){ const a=document.getElementById('hhAsk'); if(a) a.classLi
 
 // Entry point after finishing a story.
 function showConfirm(secs){
-  document.getElementById('hhPrompt').style.opacity='0';
-  document.getElementById('hhGreet').style.opacity='0';
-  hhFlow = { secs, kept:[], person:null, text:(window.__hhTranscript||'').trim(), ai:null, saved:false };
-  hhFlowActive = true;
-  // If the story names someone from your Hearth, offer the right destination,
-  // but never write anything until the user explicitly chooses Keep.
-  if(hhFlow.text && typeof detectMentioned==='function'){
-    const lower=hhFlow.text.toLowerCase();
-    const match=PEOPLE.find(p=>lower.includes(p.name.toLowerCase().split(' ')[0]));
-    if(match) hhFlow.person=match;
-  }
+  const text=(window.__hhTranscript||'').trim();
   window.__hhTranscript='';
-  const flowRef=hhFlow;
-  const fallback=`a spoken story from the last ${Math.max(1,Math.round(secs))} seconds`;
-  const preview=flowRef.text
-    ? (flowRef.text.length>160 ? `${flowRef.text.slice(0,157).trimEnd()}…` : flowRef.text)
-    : fallback;
-  const destination=flowRef.person
-    ? ` in <b>${escapeHtml(flowRef.person.name.split(' ')[0])}'s Memory Book</b>`
-    : ' as a memory from this week';
-  askToKeep(
-    `Would you like to keep “${escapeHtml(preview)}”${destination}?`,
-    ()=>{
-      if(flowRef.saved || hhFlow!==flowRef) return;
-      flowRef.saved=true;
-      if(flowRef.person){
-        addMemory(flowRef.person.id, {text:flowRef.text || preview, source:'voice', kind:'memory', tone:'good'});
-      } else {
-        STORIES.unshift({
-          id:'s'+Date.now(),
-          text:flowRef.text || preview,
-          personId:null,
-          personName:null,
-          date:new Date().toISOString().slice(0,10),
-          ts:Date.now()
-        });
-        saveExtras();
-      }
-      if(typeof renderHearth==='function') renderHearth();
-      flowThanks();
-      // Optional intelligence runs only after consent and never controls saving.
-      if(flowRef.text && flowRef.text.length>4 && window.hearthAI && window.hearthAI.configured()){
-        window.hearthAI.reflect(flowRef.text, flowRef.person?flowRef.person.name.split(' ')[0]:null).then(r=>{
-          if(!r || hhFlow!==flowRef || !hhFlowActive) return;
-          flowRef.ai=r;
-          const line=document.getElementById('hhAskLine');
-          if(!line) return;
-          const safe=(window.escapeHtml?escapeHtml(r):r).replace(/\n+/g,'<br>');
-          const cta=line.querySelector('.hh-say-cta');
-          const el=document.createElement('div');
-          el.className='hh-say-soft';
-          el.style.cssText='display:block;margin-top:8px;font-style:italic;';
-          el.innerHTML=safe;
-          if(cta) line.insertBefore(el, cta); else line.appendChild(el);
-        });
-      }
-    },
-    ()=>{
-      if(hhFlow!==flowRef) return;
-      hhFlowActive=false;
-      hhFlow=null;
-      document.getElementById('hhPrompt').style.opacity='';
-      document.getElementById('hhGreet').style.opacity='';
-      enterHearthHome();
-    }
-  );
+  hhFlowActive=false;
+  hhFlow=null;
+  hhCloseAsk();
+  document.getElementById('hhPrompt').style.opacity='';
+  document.getElementById('hhGreet').style.opacity='';
+  if(!text){
+    if(typeof showToast==='function') showToast('Hearth didn’t catch any words — try again, or type instead.');
+    enterHearthHome();
+    return;
+  }
+  // Central Hearth and Fireside share one consent boundary. The complete text,
+  // inferred association, destination, and persistence result are reviewed here.
+  if(typeof window.openFireside==='function'&&typeof window.hearthReviewCapture==='function'){
+    window.openFireside('day',null);
+    window.hearthReviewCapture(text,'voice');
+    return;
+  }
+  if(typeof showToast==='function') showToast('Hearth couldn’t open the review. Nothing was saved.');
+  enterHearthHome();
 }
 
 // Step 3 — spoken closing thank-you, time-aware: rest at night, tend by day.
@@ -1164,12 +1126,12 @@ function flowThanks(){
   });
   saveExtras();
   const month=new Date().toISOString().slice(0,7);
-  const storyCount=STORIES.filter(s=>s.date&&s.date.startsWith(month)).length;
-  const memoryCount=PEOPLE.reduce((count,p)=>count+(p.memories||[]).filter(m=>{
+  const monthlyRecords=window.HearthMemories?.all?.() || STORIES;
+  const memoryCount=monthlyRecords.filter(m=>{
     const ts=Number(m.ts);
     return Number.isFinite(ts) && new Date(ts).toISOString().startsWith(month);
-  }).length,0);
-  const total=Math.max(1,storyCount+memoryCount);
+  }).length;
+  const total=Math.max(1,memoryCount);
   const hr=new Date().getHours();
   const isNight = (hr>=21 || hr<5);
   const who = hhFlow.person ? ` about <b>${escapeHtml(hhFlow.person.name.split(' ')[0])}</b>` : '';
@@ -1346,10 +1308,20 @@ function hearthPriorityCandidates(){
 function lastWeekReflectionItems(){
   const weekAgo=Date.now()-7*86400000;
   let items=[];
-  PEOPLE.forEach(p=>{
-    (p.memories||[]).forEach(m=>{ if((m.ts||0)>=weekAgo) items.push({kind:'memory', ts:m.ts, title:`${p.name.split(' ')[0]}'s book grew`, body:m.text||'A memory was saved.'}); });
-  });
-  (STORIES||[]).forEach(s=>{ const ts=s.ts || (s.date ? new Date(s.date+'T00:00:00').getTime() : Date.now()); if(ts>=weekAgo) items.push({kind:'story', ts, title:'Told to the Hearth', body:s.text||'A story was saved to the Hearth.'}); });
+  const canonical=window.HearthMemories?.all?.();
+  if(canonical){
+    canonical.forEach(m=>{
+      if((m.ts||0)<weekAgo) return;
+      const p=(m.personIds||[]).map(id=>PEOPLE.find(person=>String(person.id)===String(id))).find(Boolean);
+      const title=m.scope==='group' ? 'A Group Memory was kept' : p ? `${p.name.split(' ')[0]}'s book grew` : 'Told to the Hearth';
+      items.push({kind:'memory',ts:m.ts,title,body:m.text||'A memory was saved.'});
+    });
+  } else {
+    PEOPLE.forEach(p=>{
+      personMemories(p).forEach(m=>{ if((m.ts||0)>=weekAgo) items.push({kind:'memory', ts:m.ts, title:`${p.name.split(' ')[0]}'s book grew`, body:m.text||'A memory was saved.'}); });
+    });
+    (STORIES||[]).forEach(s=>{ const ts=s.ts || (s.date ? new Date(s.date+'T00:00:00').getTime() : Date.now()); if(ts>=weekAgo) items.push({kind:'story', ts, title:'Told to the Hearth', body:s.text||'A story was saved to the Hearth.'}); });
+  }
   (COMMITMENTS||[]).forEach(c=>{ const ts=c.closed||c.made||0; if(ts>=weekAgo && c.status==='closed') items.push({kind:'tended', ts, title:`Followed up with ${c.personName}`, body:c.outcome==='not'?'This stayed open without shame.':`You set out to ${c.text || 'reach out'} — and came back to tell the Hearth.`}); });
   (EVENTS||[]).forEach(ev=>{ const ts=ev.ts||0; if(ts>=weekAgo) items.push({kind:'event', ts, title:ev.name||'A planned moment', body:`${(ev.people||[]).map(id=>PEOPLE.find(p=>p.id===id)?.name.split(' ')[0]).filter(Boolean).join(', ') || 'People you care about'} were part of this chapter.`}); });
   items.sort((a,b)=>b.ts-a.ts);
@@ -1663,7 +1635,7 @@ function careFrameFor(m,p){
 function renderMemoryBook(p){
   const el = document.getElementById('memoryBook');
   if(!el) return;
-  const mems = (p.memories||[]).slice()
+  const mems = personMemories(p).slice()
     .filter(m=> m.tone!=='hard' || m.detailed)
     .sort((a,b)=>(b.ts||0)-(a.ts||0))
     .slice(0,2); // My Folks previews context; the complete archive lives in Tales.
@@ -2363,7 +2335,7 @@ function tendingHealth(){
   if(!PEOPLE.length) return 0.5;
   const tended = PEOPLE.filter(p=>{ const r=tendingReason(p); return !r || r.tier===3; }).length;
   let h = tended/PEOPLE.length; // 0..1: fraction with nothing urgent pending
-  const recentStory = STORIES.some(s=>(Date.now()-(s.ts||0)) < 3*86400000);
+  const recentStory = savedMemoryRecords().some(s=>(Date.now()-(s.ts||0)) < 3*86400000);
   if(recentStory) h = Math.min(1, h+0.15);
   return Math.max(0.12, h);
 }
@@ -2376,7 +2348,8 @@ const HEARTH_STAGES = [
 function hearthStage(){
   // consistency of showing up drives the stage — never who's "cold"
   const tended = PEOPLE.filter(p=>{ const r=tendingReason(p); return !r || r.tier===3; }).length;
-  const storiesThisMonth = STORIES.filter(s=>s.date.startsWith(new Date().toISOString().slice(0,7))).length;
+  const month=new Date().toISOString().slice(0,7);
+  const storiesThisMonth = savedMemoryRecords().filter(s=>Number.isFinite(Number(s.ts))&&new Date(Number(s.ts)).toISOString().startsWith(month)).length;
   let stage = 0;
   if(tended>=2 && storiesThisMonth>=3) stage = 1;
   if(tended>=4 && storiesThisMonth>=6) stage = 2;
@@ -2476,7 +2449,7 @@ function emitSpark(){
 // Text typed: saves the story.
 function fsReflection(text){
   const names = detectMentioned(text);
-  const storyCount = STORIES.length;
+  const storyCount = savedMemoryRecords().length;
   if(names.length){
     const n = names[0];
     return `${n} again — they keep showing up in your story. That says something.`;
@@ -2615,11 +2588,20 @@ function renderWeeklyReflection(){
 
   // The real reward: memories captured this week (the history of caring)
   let weekMemories = [];
-  PEOPLE.forEach(p=>{
-    (p.memories||[]).forEach(m=>{ if((m.ts||0)>=weekAgo) weekMemories.push({p, m}); });
-  });
+  const canonical=window.HearthMemories?.all?.();
+  if(canonical){
+    canonical.forEach(m=>{
+      if((m.ts||0)<weekAgo) return;
+      const p=(m.personIds||[]).map(id=>PEOPLE.find(person=>String(person.id)===String(id))).find(Boolean)||null;
+      weekMemories.push({p,m});
+    });
+  } else {
+    PEOPLE.forEach(p=>{
+      personMemories(p).forEach(m=>{ if((m.ts||0)>=weekAgo) weekMemories.push({p, m}); });
+    });
+  }
   weekMemories.sort((a,b)=>b.m.ts-a.m.ts);
-  const shownUpFor = [...new Set(weekMemories.filter(x=>x.m.kind==='reached_out').map(x=>x.p.name.split(' ')[0]))];
+  const shownUpFor = [...new Set(weekMemories.filter(x=>x.p&&x.m.kind==='reached_out').map(x=>x.p.name.split(' ')[0]))];
   const upcoming = PEOPLE.map(p=>({p, up:upcomingDateDays(p)}))
     .filter(x=>x.up && x.up.days<=14).sort((a,b)=>a.up.days-b.up.days);
 
@@ -2657,7 +2639,15 @@ function renderRememberFeature(){
   const el=document.getElementById('rememberFeature');
   if(!el) return;
   let all=[];
-  PEOPLE.forEach(p=>{ (p.memories||[]).forEach(m=>{ if(m.text && m.text!=='(spoken memory)' && isResurfaceable(m)) all.push({p,m}); }); });
+  const canonical=window.HearthMemories?.all?.();
+  if(canonical){
+    canonical.forEach(m=>{
+      const p=(m.personIds||[]).map(id=>PEOPLE.find(person=>String(person.id)===String(id))).find(Boolean);
+      if(p && m.text && m.text!=='(spoken memory)' && isResurfaceable(m)) all.push({p,m});
+    });
+  } else {
+    PEOPLE.forEach(p=>{ personMemories(p).forEach(m=>{ if(m.text && m.text!=='(spoken memory)' && isResurfaceable(m)) all.push({p,m}); }); });
+  }
   if(!all.length){
     el.innerHTML = `<div class="remember-empty">The memories you save will resurface here — little moments worth remembering, brought back when you least expect them.</div>`;
     return;
@@ -2696,7 +2686,14 @@ function weeklyLine(){
 
 
 function memoryVisible(m){ return !(m && m.tone==='hard' && !m.detailed); }
-function personMemories(p){ return ((p&&p.memories)||[]).filter(memoryVisible).sort((a,b)=>(b.ts||0)-(a.ts||0)); }
+function personMemories(p){
+  if(window.HearthMemories && p) return window.HearthMemories.forPerson(p.id).filter(memoryVisible);
+  return ((p&&p.memories)||[]).filter(memoryVisible).sort((a,b)=>(b.ts||0)-(a.ts||0));
+}
+function savedMemoryRecords(){
+  if(window.HearthMemories) return window.HearthMemories.all();
+  return (STORIES||[]).map(s=>({...s,ts:s.ts||(s.date?new Date(`${s.date}T00:00:00`).getTime():0)})).sort((a,b)=>(b.ts||0)-(a.ts||0));
+}
 function memoryDateLabel(ts){
   if(!ts) return 'Saved memory';
   const d=new Date(ts);
@@ -2707,6 +2704,10 @@ function shortText(s, n=112){
   return s.length>n ? s.slice(0,n-1)+'…' : s;
 }
 function collectMemoryItems(){
+  if(window.HearthMemories) return window.HearthMemories.all().map(m=>{
+    const p=(m.personIds||[]).length===1 ? PEOPLE.find(person=>String(person.id)===String(m.personIds[0])) : null;
+    return {kind:m.scope==='group'?'group-memory':(p?'person-memory':'hearth-story'),p,m,ts:m.ts||0,text:m.text||'A moment kept warm.'};
+  });
   let items=[];
   PEOPLE.forEach(p=>{
     personMemories(p).forEach(m=>items.push({kind:'person-memory', p, m, ts:m.ts||0, text:m.text||'You showed up.'}));
@@ -2878,6 +2879,7 @@ function renderHearth(){
   renderCheckins();
   renderWeeklyReflection();
   renderRememberFeature();
+  const memoryRecords=savedMemoryRecords();
   const cal=document.getElementById('hearthCalendar');
   if(cal){
     cal.innerHTML='';
@@ -2885,7 +2887,7 @@ function renderHearth(){
     const year=now.getFullYear(), month=now.getMonth();
     const days=new Date(year, month+1, 0).getDate();
     const todayStr=now.toISOString().slice(0,10);
-    const storyDates=new Set(STORIES.map(s=>s.date));
+    const storyDates=new Set(memoryRecords.filter(s=>s.ts).map(s=>new Date(s.ts).toISOString().slice(0,10)));
     for(let d=1; d<=days; d++){
       const ds=`${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
       const cell=document.createElement('div');
@@ -2897,7 +2899,7 @@ function renderHearth(){
   const stats=document.getElementById('hearthStats');
   if(stats){
     const thisMonth=new Date().toISOString().slice(0,7);
-    const storiesThisMonth=STORIES.filter(s=>s.date.startsWith(thisMonth)).length;
+    const storiesThisMonth=memoryRecords.filter(s=>s.ts&&new Date(s.ts).toISOString().startsWith(thisMonth)).length;
     const sparks=PEOPLE.filter(p=>p.intent==='spark').length;
     stats.innerHTML=`
       <div class="hstat"><div class="hstat-num">${storiesThisMonth}</div><div class="hstat-label">stories told</div></div>
@@ -2907,13 +2909,13 @@ function renderHearth(){
   const list=document.getElementById('storyList');
   if(list){
     list.innerHTML='';
-    if(!STORIES.length){
+    if(!memoryRecords.length){
       list.innerHTML='<div class="event-empty">No stories yet. Tell the Hearth about your day — it remembers what you say about your people.</div>';
     } else {
-      STORIES.slice(0,8).forEach(s=>{
+      memoryRecords.slice(0,8).forEach(s=>{
         const el=document.createElement('div');
         el.className='story-entry';
-        const d=new Date(s.date+'T00:00:00').toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+        const d=new Date(s.ts||Date.now()).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
         el.innerHTML=`<div class="story-entry-date">${d}</div><div class="story-entry-text">${s.text.replace(/</g,'&lt;')}</div>`;
         list.appendChild(el);
       });
@@ -2980,7 +2982,8 @@ function saveEvent(){
   const name=document.getElementById('eventName').value.trim();
   const when=document.getElementById('eventWhen').value;
   if(!name || !when || !eventSelected.size) return;
-  EVENTS.push({ name, when, people:[...eventSelected], ts:Date.now() });
+  const people=[...eventSelected];
+  EVENTS.push({ name, when, people, participantSnapshot:participantSnapshotFor(people), ts:Date.now() });
   saveExtras();
   closeSheet();
   renderEvents();
@@ -3014,6 +3017,194 @@ renderPeople();
 go('insights');
 (function(){
   // (center button no longer bobs on scroll — it stays fixed and prominent)
+})();
+
+/* ===== Canonical Memory persistence and local interpretation (July 22 demo hardening) ===== */
+(function(){
+  'use strict';
+  const STORAGE_KEY='fireside_memories_v1';
+  const SCHEMA_VERSION=1;
+  const esc=s=>String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
+  const people=()=>window.PEOPLE||(typeof PEOPLE!=='undefined'?PEOPLE:[])||[];
+  const byPersonId=id=>people().find(p=>String(p.id)===String(id));
+  const uniqueIds=ids=>[...new Set((Array.isArray(ids)?ids:[]).filter(id=>id!==null&&id!==undefined&&id!=='').map(String))];
+  const hash=value=>{
+    let h=2166136261;
+    for(const ch of String(value||'')){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}
+    return (h>>>0).toString(36);
+  };
+  const newMemoryId=()=>typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function'?`mem-${crypto.randomUUID()}`:`mem-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const memoryFingerprint=m=>[String(m.text||'').trim(),Number(m.ts||m.createdAt||0),m.date||'',m.source||'',m.photo||''].join('|');
+  const snapshotFor=ids=>uniqueIds(ids).map(id=>byPersonId(id)).filter(Boolean).map(p=>({id:String(p.id),name:p.name||'Someone'}));
+  function normalizeMemory(raw, fallback={}){
+    const personIds=uniqueIds(raw.personIds||raw.people||fallback.personIds||[]);
+    const validSnapshot=Array.isArray(raw.participantSnapshot)?raw.participantSnapshot.filter(p=>p&&typeof p==='object'&&p.id!==null&&p.id!==undefined):[];
+    const participantSnapshot=validSnapshot.length
+      ? validSnapshot.map(p=>({id:String(p.id),name:String(p.name||'Someone')}))
+      : snapshotFor(personIds);
+    const legacyDateTs=raw.date?new Date(`${raw.date}T00:00:00`).getTime():NaN;
+    const proposedTs=Number(raw.ts??raw.createdAt??fallback.ts??legacyDateTs);
+    const ts=Number.isFinite(proposedTs)&&proposedTs>0?proposedTs:Date.now();
+    const scope=raw.scope || (personIds.length>1?'group':personIds.length===1?'person':'weekly');
+    return {
+      id:String(raw.id||fallback.id||newMemoryId()),
+      schemaVersion:SCHEMA_VERSION,
+      ts,createdAt:Number(raw.createdAt||ts),text:String(raw.text||''),
+      photo:raw.photo||null,mediaType:raw.mediaType||'',source:raw.source||fallback.source||'text',
+      kind:raw.kind||'memory',tone:raw.tone||'good',detailed:raw.detailed!==false,
+      attachedTo:Array.isArray(raw.attachedTo)?[...raw.attachedTo]:[],personIds,participantSnapshot,
+      scope,private:true,shared:false,sourceContext:raw.sourceContext||fallback.sourceContext||null,
+      idempotencyKey:raw.idempotencyKey||fallback.idempotencyKey||null
+    };
+  }
+  function validStore(value){
+    return !!value&&value.version===SCHEMA_VERSION&&Array.isArray(value.memories)&&value.memories.every(m=>m&&typeof m.id==='string'&&typeof m.text==='string'&&Array.isArray(m.personIds));
+  }
+  function parseStored(){
+    try{const parsed=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null');return validStore(parsed)?parsed:null;}catch(e){return null;}
+  }
+  function verifiedWrite(candidate){
+    const previous=localStorage.getItem(STORAGE_KEY);
+    const serialized=JSON.stringify(candidate);
+    try{
+      if(window.hearthSafeSet(STORAGE_KEY,serialized)===false) throw new Error('Canonical memory write failed.');
+      const readback=localStorage.getItem(STORAGE_KEY);
+      const parsed=JSON.parse(readback||'null');
+      if(readback!==serialized||!validStore(parsed)) throw new Error('Canonical memory readback did not match.');
+      return parsed;
+    }catch(error){
+      try{if(previous===null)localStorage.removeItem(STORAGE_KEY);else window.hearthSafeSet(STORAGE_KEY,previous);}catch(restoreError){}
+      return null;
+    }
+  }
+  function buildMigration(seed=[]){
+    const records=[];
+    const byIdentity=new Map();
+    const merge=(raw,fallback)=>{
+      const normalized=normalizeMemory(raw,fallback);
+      const stableLegacyId=raw.id||fallback.id;
+      const identity=stableLegacyId?`id:${stableLegacyId}`:`legacy:${hash(memoryFingerprint(normalized))}`;
+      const existing=byIdentity.get(identity);
+      if(existing){
+        existing.personIds=uniqueIds([...existing.personIds,...normalized.personIds]);
+        existing.participantSnapshot=snapshotFor(existing.personIds);
+        existing.scope=existing.personIds.length>1?'group':existing.personIds.length===1?'person':'weekly';
+        return;
+      }
+      byIdentity.set(identity,normalized);records.push(normalized);
+    };
+    seed.forEach(m=>merge(m,{id:m&&m.id,source:m&&m.source||'canonical-recovery'}));
+    people().forEach(p=>((p&&p.memories)||[]).forEach(m=>merge(m,{id:m.id||('legacy-person-'+hash(String(p.id)+'|'+memoryFingerprint(m))),personIds:[p.id],source:'legacy-person-memory'})));
+    (window.STORIES||(typeof STORIES!=='undefined'?STORIES:[])||[]).forEach(s=>merge(s,{id:s.id||('legacy-story-'+hash(memoryFingerprint(s))),personIds:s.personId?[s.personId]:[],source:'legacy-hearth-story'}));
+    return {version:SCHEMA_VERSION,migratedAt:Date.now(),legacyMigrationVerified:true,memories:records};
+  }
+  const rawCanonical=localStorage.getItem(STORAGE_KEY);
+  let store=parseStored();
+  let reconciliationVerified=false;
+  if(store){
+    const reconciled=buildMigration(store.memories);
+    reconciled.migratedAt=store.migratedAt||reconciled.migratedAt;
+    const changed=JSON.stringify(reconciled.memories)!==JSON.stringify(store.memories);
+    if(changed){
+      const persisted=verifiedWrite(reconciled);
+      if(persisted){store=persisted;reconciliationVerified=true;}
+      else store=reconciled;
+    }else reconciliationVerified=true;
+  }else{
+    let salvage=[];
+    if(rawCanonical!==null){
+      try{const parsed=JSON.parse(rawCanonical);if(Array.isArray(parsed?.memories))salvage=parsed.memories.filter(m=>m&&typeof m==='object');}catch(error){}
+      if(localStorage.getItem('fireside_memories_v1_recovery_backup')===null) window.hearthSafeSet('fireside_memories_v1_recovery_backup',rawCanonical);
+    }
+    const recoveryCandidate=buildMigration(salvage);
+    const persisted=verifiedWrite(recoveryCandidate);
+    store=persisted||recoveryCandidate;
+    reconciliationVerified=!!persisted;
+  }
+  function clearVerifiedLegacyCopies(){
+    if(!store||!store.legacyMigrationVerified||!reconciliationVerified)return false;
+    const affected=people().filter(p=>Array.isArray(p.memories)&&p.memories.length);
+    const legacyStories=(window.STORIES||(typeof STORIES!=='undefined'?STORIES:[])||[]);
+    if(!affected.length&&!legacyStories.length)return true;
+    const originals=affected.map(p=>({p,memories:p.memories}));
+    const originalStories=legacyStories.slice();
+    const previousPeople=localStorage.getItem('fireside_people');
+    const previousStories=localStorage.getItem('fireside_stories');
+    affected.forEach(p=>{p.memories=[];});
+    legacyStories.splice(0,legacyStories.length);
+    try{
+      const serializedPeople=JSON.stringify(people());
+      if(window.hearthSafeSet('fireside_people',serializedPeople)===false||window.hearthSafeSet('fireside_stories','[]')===false)throw new Error('Legacy cleanup write failed.');
+      const saved=JSON.parse(localStorage.getItem('fireside_people')||'[]');
+      const cleared=affected.every(p=>{const persisted=saved.find(item=>String(item.id)===String(p.id));return persisted&&Array.isArray(persisted.memories)&&persisted.memories.length===0;});
+      if(!cleared||localStorage.getItem('fireside_people')!==serializedPeople||localStorage.getItem('fireside_stories')!=='[]')throw new Error('Legacy memory cleanup was not verified.');
+      return true;
+    }catch(error){
+      originals.forEach(item=>{item.p.memories=item.memories;});
+      legacyStories.push(...originalStories);
+      try{if(previousPeople===null)localStorage.removeItem('fireside_people');else window.hearthSafeSet('fireside_people',previousPeople);if(previousStories===null)localStorage.removeItem('fireside_stories');else window.hearthSafeSet('fireside_stories',previousStories);}catch(restoreError){}
+      return false;
+    }
+  }
+  clearVerifiedLegacyCopies();
+  function all(){return store?store.memories.slice().sort((a,b)=>(b.ts||0)-(a.ts||0)):[];}
+  function forPerson(personId){return all().filter(m=>(m.personIds||[]).some(id=>String(id)===String(personId)));}
+  function find(memoryId){return store&&store.memories.find(m=>String(m.id)===String(memoryId))||null;}
+  function createMemory(input={}){
+    if(!store)return null;
+    const normalized=normalizeMemory(input,{id:input.idempotencyKey?('mem-'+hash(input.idempotencyKey)):newMemoryId()});
+    const existing=store.memories.find(m=>(normalized.idempotencyKey&&m.idempotencyKey===normalized.idempotencyKey)||m.id===normalized.id);
+    if(existing)return existing;
+    const candidate={...store,memories:[normalized,...store.memories]};
+    const persisted=verifiedWrite(candidate);
+    if(!persisted)return null;
+    store=persisted;
+    return find(normalized.id);
+  }
+  function reload(){store=parseStored();return store;}
+  function migrate(){if(store)return store; if(localStorage.getItem(STORAGE_KEY)!==null)return null; store=verifiedWrite(buildMigration());return store;}
+  window.HearthMemories={storageKey:STORAGE_KEY,version:SCHEMA_VERSION,all,forPerson,find,create:createMemory,reload,migrate,isReady:()=>!!store};
+  window.createMemory=createMemory;
+  window.addMemory=function(personId,options={}){
+    return createMemory({...options,personIds:[personId],participantSnapshot:snapshotFor([personId]),scope:'person'});
+  };
+  window.personMemories=personMemories=function(p){return p?forPerson(p.id).filter(memoryVisible):[];};
+  window.collectMemoryItems=collectMemoryItems=function(){
+    return all().map(m=>{const p=m.personIds.length===1?byPersonId(m.personIds[0]):null;return {kind:m.scope==='group'?'group-memory':p?'person-memory':'hearth-story',p,m,ts:m.ts||0,text:m.text||'A moment kept warm.'};});
+  };
+  const normalizeWords=value=>String(value||'').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const containsPhrase=(text,phrase)=>(' '+normalizeWords(text)+' ').includes(' '+normalizeWords(phrase)+' ');
+  function interpretMemory(raw,context={}){
+    const original=String(raw||'');
+    const text=original.trim();
+    const known=people().map(p=>({id:String(p.id),name:String(p.name||''),first:String(p.name||'').trim().split(/\s+/)[0]||''}));
+    const explicit=uniqueIds(context.personIds||[]).filter(id=>known.some(p=>p.id===id));
+    let selectedPersonIds=explicit;
+    let basis=explicit.length?'explicit_scope':null;
+    if(!selectedPersonIds.length){
+      const full=known.filter(p=>p.name&&containsPhrase(text,p.name));
+      if(full.length===1){selectedPersonIds=[full[0].id];basis='exact_full_name';}
+      else if(!full.length){
+        const firstMatches=known.filter(p=>p.first&&containsPhrase(text,p.first));
+        if(firstMatches.length===1){selectedPersonIds=[firstMatches[0].id];basis='unique_first_name';}
+      }
+    }
+    const existingNames=new Set(known.flatMap(p=>[normalizeWords(p.name),normalizeWords(p.first)]).filter(Boolean));
+    const unknown=explicit.length?[]:(typeof detectNewNames==='function'?detectNewNames(text):[]).filter(name=>!existingNames.has(normalizeWords(name)));
+    const followupWhen=/\bnext week\b/i.test(text)?'Next week':/\bthis weekend\b/i.test(text)?'This weekend':/\btomorrow\b/i.test(text)?'Tomorrow':/\btonight\b/i.test(text)?'Tonight':'This week';
+    const followup=selectedPersonIds.length===1&&/\b(remind me|follow up|check in|need to|want to|should)\b/i.test(text)
+      ? {type:'followup',text:text.slice(0,180),personIds:selectedPersonIds,when:followupWhen}:null;
+    return {
+      schemaVersion:1,processor:'local_rules_v1',raw:original,originalText:original,suggestion:text,editableText:text,
+      lowConfidence:text.length<3||!/[\p{L}\p{N}]/u.test(text),selectedPersonIds,
+      personSuggestions:selectedPersonIds.map(personId=>({personId,basis})),warnings:[],
+      proposals:[...unknown.slice(0,1).map(name=>({type:'person',name})),...(followup?[followup]:[])]
+    };
+  }
+  window.hearthInterpretMemory=interpretMemory;
+  window.hearthInterpretation={schemaVersion:1,processor:'local_rules_v1',interpret:input=>interpretMemory(input&&input.transcript,{...(input||{}),personIds:input&&input.scopedPersonIds||input&&input.personIds||[]})};
+  if(typeof renderPeople==='function')renderPeople();
+  if(typeof renderTalesLibrary==='function')renderTalesLibrary();
 })();
 
 /* ── Device QA logic ── */
@@ -3063,7 +3254,7 @@ function renderCheckins(){
     el.className='checkin event';
     el.innerHTML=`<div class="checkin-q"><span class="wrapped-kicker" style="display:block;margin-bottom:6px">A moment to keep</span>You had <b>${escapeHtml(ev.name)}</b> with <b>${escapeHtml(who)}</b>. What should Hearth remember?</div>
       <div class="checkin-opts">
-        <button class="ci-btn good" onclick="eventReflect('${ev.ts}','good')">Save the warmth</button>
+        <button class="ci-btn good" onclick="eventReflect('${ev.ts}','good')">Remember something</button>
         <button class="ci-btn" onclick="eventReflect('${ev.ts}','skip')">Leave it be</button>
       </div>`;
     box.appendChild(el);
@@ -3765,7 +3956,7 @@ saveMemory = function(){
     const action=(q('#heGroupAction')?.value||`Plan something small with ${groupName}`).trim();
     const when=q('#heGroupWhen')?.value || 'This weekend';
     const people=PEOPLE.filter(p=>p.cat===key).map(p=>p.id);
-    PLANS.unshift({ id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, groupKey:key, groupName, personIds:people, what:action, when, reasonKind:'group_activity', reason:'Planned during Hearth Gathering as a shared act of care.', planned:Date.now(), done:false, source:'hearth_evening', calendar:true });
+    PLANS.unshift({ id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, groupKey:key, groupName, personIds:people, participantSnapshot:participantSnapshotFor(people), what:action, when, reasonKind:'group_activity', reason:'Planned during Hearth Gathering as a shared act of care.', planned:Date.now(), done:false, source:'hearth_evening', calendar:true });
     saveExtras();
     if(typeof renderPeople==='function') renderPeople();
     if(typeof renderTalesLibrary==='function') renderTalesLibrary();
@@ -3847,7 +4038,7 @@ saveMemory = function(){
     fsPending=null;
     const btn=q('#fsTell'), label=q('#fsTellLabel'), fs=q('#fireside'), ref=q('#fsReflect'), prompt=q('#fsPrompt');
     if(!window.hearthSpeech.supported()){
-      if(typeof showToast==='function') showToast('Voice isn\u2019t available in this browser \u2014 type your story below instead.');
+      const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Voice isn\u2019t available here — type your story below instead.';}
       const ta=q('#fsText'); if(ta) ta.focus();
       return;
     }
@@ -3863,7 +4054,8 @@ saveMemory = function(){
     window.hearthSpeech.start(function(text, err){
       if(err){
         window.fsStopRecordUI && window.fsStopRecordUI();
-        if(typeof showToast==='function') showToast(err==='not-allowed' ? 'Hearth needs microphone access \u2014 you can allow it in Settings, or type below.' : 'The microphone isn\u2019t available right now \u2014 type below instead.');
+        const message=err==='not-allowed' ? 'Hearth needs microphone access — you can allow it in Settings, or type below.' : 'The microphone isn’t available right now — type below instead.';
+        const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent=message;}
         const ta=q('#fsText'); if(ta) ta.focus();
         return;
       }
@@ -4202,7 +4394,10 @@ saveMemory = function(){
     const idMap=new Map(ob.people.map((p,i)=>[String(p.id),i+1]));
     window.STORIES=[]; window.EVENTS=[]; window.COMMITMENTS=[];
     window.PLANS=ob.plans.map(pl=>{
-      if(pl.type==='group') return {id:pl.id,type:'group',groupActivity:true,groupName:pl.groupName||'Group',peopleIds:(pl.peopleIds||[]).map(id=>idMap.get(String(id))).filter(Boolean),what:pl.title,when:pl.when||'This week',reasonKind:'onboarding_group',reason:'You chose this group act during your first Hearth setup.',planned:Date.now(),done:false,source:'onboarding',calendar:true,reminder:pl.reminder||'No reminder'};
+      if(pl.type==='group'){
+        const peopleIds=(pl.peopleIds||[]).map(id=>idMap.get(String(id))).filter(Boolean);
+        return {id:pl.id,type:'group',groupActivity:true,groupName:pl.groupName||'Group',peopleIds,participantSnapshot:participantSnapshotFor(peopleIds),what:pl.title,when:pl.when||'This week',reasonKind:'onboarding_group',reason:'You chose this group act during your first Hearth setup.',planned:Date.now(),done:false,source:'onboarding',calendar:true,reminder:pl.reminder||'No reminder'};
+      }
       const mapped=idMap.get(String(pl.personId));
       return {id:pl.id,personId:mapped||1,what:pl.title||pl.action,when:pl.when||pl.scheduledFor||'This week',reasonKind:'onboarding',reason:'You chose this during your first Hearth setup.',planned:Date.now(),done:false,source:'onboarding',calendar:true,reminder:pl.reminder||'No reminder'};
     });
@@ -4391,7 +4586,8 @@ saveMemory = function(){
     const duplicate=safe(()=>activePlans().find(pl=>pl.groupActivity && String(pl.centeredPersonId)===String(p.id) && String(pl.what||'').toLowerCase()===action.toLowerCase()),null);
     if(duplicate){ if(typeof showToast==='function') showToast(`That group plan around <b>${esc(p.name.split(' ')[0])}</b> is already in Tending.`); return; }
     window.PLANS = window.PLANS || [];
-    PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, centeredPersonId:p.id, groupKey:p.cat, groupName, personIds:people.map(x=>isNaN(Number(x))?x:Number(x)), what:action, when, reasonKind:'group_activity', reason:`Planned around ${p.name} during Hearth Gathering.`, planned:Date.now(), done:false, source:'hearth_evening', calendar:calendarOn(), calendarReady:true, careStyle:'gather_people'});
+    const personIds=people.map(x=>isNaN(Number(x))?x:Number(x));
+    PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, centeredPersonId:p.id, groupKey:p.cat, groupName, personIds, participantSnapshot:participantSnapshotFor(personIds), what:action, when, reasonKind:'group_activity', reason:`Planned around ${p.name} during Hearth Gathering.`, planned:Date.now(), done:false, source:'hearth_evening', calendar:calendarOn(), calendarReady:true, careStyle:'gather_people'});
     if(typeof saveExtras==='function') saveExtras();
     if(typeof renderPeople==='function') renderPeople();
     if(typeof renderTalesLibrary==='function') renderTalesLibrary();
@@ -4412,7 +4608,7 @@ saveMemory = function(){
     const duplicate=safe(()=>activePlans().find(pl=>pl.groupActivity && String(pl.groupName||'').toLowerCase()===groupName.toLowerCase() && String(pl.what||'').toLowerCase()===action.toLowerCase()),null);
     if(duplicate){ if(typeof showToast==='function') showToast(`<b>${esc(groupName)}</b> is already in Tending.`); return; }
     window.PLANS=window.PLANS||[];
-    PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, groupKey:key, groupName, personIds:people, what:action, when, reasonKind:'group_activity', reason:'Planned during Hearth Gathering as a shared act of care.', planned:Date.now(), done:false, source:'hearth_evening', calendar:calendarOn(), calendarReady:true, careStyle:'gather_people'});
+    PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, groupKey:key, groupName, personIds:people, participantSnapshot:participantSnapshotFor(people), what:action, when, reasonKind:'group_activity', reason:'Planned during Hearth Gathering as a shared act of care.', planned:Date.now(), done:false, source:'hearth_evening', calendar:calendarOn(), calendarReady:true, careStyle:'gather_people'});
     if(typeof saveExtras==='function') saveExtras();
     if(typeof renderPeople==='function') renderPeople();
     if(typeof renderTalesLibrary==='function') renderTalesLibrary();
@@ -5879,7 +6075,7 @@ saveMemory = function(){
       </div>
       <div class="tmb-section">
         <div class="tmb-section-title">Saved memories</div>
-        ${personMems.length?personMems.map((m,i)=>`<div class="tmb-entry" onclick="openMemoryDetail({personId:${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')},memoryIndex:${i}})"><div class="tmb-entry-top"><span class="tmb-dot"></span><span>${h(dateLabel(m.ts))}</span></div><div class="tmb-entry-body">${h(m.text||'You showed up.')}</div>${(m.attachedTo||[]).length?`<div class="tmb-entry-attach">Also in ${(m.attachedTo||[]).map(h).join(', ')}</div>`:''}</div>`).join(''):`<div class="tmb-empty">No saved memories yet. Tell Hearth what happened, and anything you choose to keep will live here.</div>`}
+        ${personMems.length?personMems.map(m=>`<div class="tmb-entry" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(m.id)).replace(/"/g,'&quot;')}})"><div class="tmb-entry-top"><span class="tmb-dot"></span><span>${h(dateLabel(m.ts))}${m.scope==='group'?' · Group Memory':''}</span></div><div class="tmb-entry-body">${h(m.text||'You showed up.')}</div>${m.scope==='group'?`<div class="tmb-entry-attach">Private in your Hearth. Not shared with attendees.</div>`:(m.attachedTo||[]).length?`<div class="tmb-entry-attach">Also in ${(m.attachedTo||[]).map(h).join(', ')}</div>`:''}</div>`).join(''):`<div class="tmb-empty">No saved memories yet. Tell Hearth what happened, and anything you choose to keep will live here.</div>`}
       </div>
       <div class="tmb-section">
         <div class="tmb-section-title">Little things remembered</div>
@@ -5899,16 +6095,18 @@ saveMemory = function(){
     ensureSheet();
     let item=null, p=null, m=null;
     if(typeof ref==='string') ref={id:ref};
-    if(ref && ref.personId!=null){ p=getPerson(ref.personId); m=mems(p)[Number(ref.memoryIndex)||0]; item={p,m,ts:m&&m.ts,text:m&&m.text}; }
+    if(ref && (ref.memoryId!=null||ref.id!=null)){m=window.HearthMemories?.find(ref.memoryId??ref.id);p=m&&m.personIds?.length===1?getPerson(m.personIds[0]):null;item={p,m,ts:m&&m.ts,text:m&&m.text};}
+    else if(ref && ref.personId!=null){ p=getPerson(ref.personId); m=mems(p)[Number(ref.memoryIndex)||0]; item={p,m,ts:m&&m.ts,text:m&&m.text}; }
     else if(ref && ref.storyIndex!=null){ const s=stories()[Number(ref.storyIndex)||0]; item={story:s,ts:s&&s.ts,text:s&&s.text}; }
     if(!item || (!item.m && !item.story)) return;
-    const peopleLine=item.p?`Saved in ${firstName(item.p)}'s Memory Book`:'Saved from Hearth';
+    const associatedNames=(item.m?.participantSnapshot||[]).map(snapshot=>snapshot.name).filter(Boolean);
+    const peopleLine=item.m?.scope==='group'?`Group Memory · ${associatedNames.join(', ')||'private association'}`:item.p?`Saved in ${firstName(item.p)}'s Memory Book`:'Saved from Hearth';
     const source=(item.m&&item.m.source)||'Hearth';
     const content=document.getElementById('memoryDetailContent');
     content.innerHTML=`<div class="sheet-name" style="margin-bottom:4px">Saved memory</div>
       <div class="sheet-meta ui">${h(dateLabel(item.ts))} · ${h(peopleLine)}</div>
       <div class="memory-detail-body">${h(item.text||'A moment kept warm.')}</div>
-      <div class="memory-detail-meta"><b>Connected function</b><br>This is a Tales memory. It can inform My Folks context and future follow-ups, but the archive lives here.</div>
+      <div class="memory-detail-meta"><b>${item.m?.scope==='group'?'Group Memory':'Connected memory'}</b><br>This association is private in your Hearth and is not shared with anyone connected to it.</div>
       <div class="tmb-actions"><button class="tmb-btn primary" onclick="${item.p?`openMemoryBook(${JSON.stringify(String(item.p.id)).replace(/"/g,'&quot;')})`:`go('tales')`}">Back to book</button>${item.p?`<button class="tmb-btn" onclick="openPerson(${JSON.stringify(String(item.p.id)).replace(/"/g,'&quot;')})">Open profile</button>`:''}</div>`;
     showSheet('memoryDetailSheet');
   };
@@ -5917,11 +6115,16 @@ saveMemory = function(){
     ensureSheet();
     const categoryLabel=(cats()[key]||key||'Shared chapter');
     const ps=people().filter(p=>p.cat===key);
-    const entries=[]; ps.forEach(p=>mems(p).forEach(m=>entries.push({p,m,ts:m.ts||0,text:m.text||''}))); entries.sort((a,b)=>(b.ts||0)-(a.ts||0));
+    const uniqueEntries=new Map();
+    ps.forEach(p=>mems(p).forEach(m=>{
+      const id=String(m.id||`${m.ts||0}:${m.text||''}`);
+      if(!uniqueEntries.has(id)) uniqueEntries.set(id,{p,m,ts:m.ts||0,text:m.text||''});
+    }));
+    const entries=[...uniqueEntries.values()].sort((a,b)=>(b.ts||0)-(a.ts||0));
     const content=document.getElementById('chapterShelfContent');
     content.innerHTML=`<div class="sheet-name" style="margin-bottom:4px">${h(categoryLabel)}</div>
       <div class="sheet-meta ui">A shared shelf. Individual memories still belong to each person’s Memory Book.</div>
-      <div class="tmb-section">${entries.length?entries.slice(0,12).map((it,i)=>`<div class="tmb-entry" onclick="openMemoryDetail({personId:${JSON.stringify(String(it.p.id)).replace(/"/g,'&quot;')},memoryIndex:${mems(it.p).indexOf(it.m)}})"><div class="tmb-entry-top"><span class="tmb-dot"></span><span>${h(firstName(it.p))} · ${h(dateLabel(it.ts))}</span></div><div class="tmb-entry-body">${h(short(it.text,150))}</div></div>`).join(''):`<div class="tmb-empty">This chapter is waiting for its first shared memory.</div>`}</div>`;
+      <div class="tmb-section">${entries.length?entries.slice(0,12).map(it=>`<div class="tmb-entry" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(it.m.id)).replace(/"/g,'&quot;')}})"><div class="tmb-entry-top"><span class="tmb-dot"></span><span>${h(firstName(it.p))} · ${h(dateLabel(it.ts))}</span></div><div class="tmb-entry-body">${h(short(it.text,150))}</div></div>`).join(''):`<div class="tmb-empty">This chapter is waiting for its first shared memory.</div>`}</div>`;
     showSheet('chapterShelfSheet');
   };
 
@@ -5960,21 +6163,15 @@ saveMemory = function(){
     }
     if(storyList){
       const filtered=allItems.filter(it=>{ if(!q) return true; const pt=it.p?`${it.p.name} ${it.p.meta} ${cats()[it.p.cat]||''}`:''; return `${pt} ${it.text}`.toLowerCase().includes(q); }).slice(0,12);
-      storyList.innerHTML=filtered.length?filtered.map((it,i)=>{
-        if(it.p){ const personId=String(it.p.id), idx=mems(it.p).indexOf(it.m); return `<div class="tales-memory" onclick="openMemoryDetail({personId:${JSON.stringify(personId).replace(/"/g,'&quot;')},memoryIndex:${idx}})"><div class="tm-top"><span class="tm-dot"></span><span>${h(firstName(it.p))} · ${h(dateLabel(it.ts))}</span></div><div class="tm-body">${h(short(it.text,150))}</div><div class="tm-attach">Saved in ${h(firstName(it.p))}'s Memory Book</div></div>`; }
-        const storyIndex=stories().findIndex(s=>s===it.story || s.text===it.text); return `<div class="tales-memory" onclick="openMemoryDetail({storyIndex:${Math.max(0,storyIndex)}})"><div class="tm-top"><span class="tm-dot"></span><span>Hearth story · ${h(dateLabel(it.ts))}</span></div><div class="tm-body">${h(short(it.text,150))}</div><div class="tm-attach">A story told to Hearth</div></div>`;
-      }).join(''):`<div class="tales-empty">Nothing has been kept here yet. Tell Hearth about a moment you do not want to lose.<div style="margin-top:14px"><button class="btn primary" onclick="openTalesAddMemory()">Tell Hearth</button></div></div>`;
+      storyList.innerHTML=filtered.length?filtered.map(it=>{const names=(it.m?.participantSnapshot||[]).map(p=>p.name?.split(' ')[0]).filter(Boolean);const location=it.m?.scope==='group'?'Group Memory · private in your Hearth':it.p?`Saved in ${firstName(it.p)}'s Memory Book`:'A private weekly memory';return `<div class="tales-memory" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(it.m.id)).replace(/"/g,'&quot;')}})"><div class="tm-top"><span class="tm-dot"></span><span>${h(names.join(', ')||'Hearth')} · ${h(dateLabel(it.ts))}</span></div><div class="tm-body">${h(short(it.text,150))}</div><div class="tm-attach">${h(location)}</div></div>`;}).join(''):`<div class="tales-empty">Nothing has been kept here yet. Tell Hearth about a moment you do not want to lose.<div style="margin-top:14px"><button class="btn primary" onclick="openTalesAddMemory()">Tell Hearth</button></div></div>`;
     }
     if(circleBooks){
-      const cards=Object.keys(cats()).map(key=>{ const ps=people().filter(p=>p.cat===key); const count=ps.reduce((n,p)=>n+mems(p).length,0); return {key,label:cats()[key],ps,count}; }).filter(x=>x.ps.length);
-      circleBooks.innerHTML=cards.length?cards.map(c=>`<div class="circle-book" onclick="openChapterShelf(${JSON.stringify(String(c.key)).replace(/"/g,'&quot;')})"><div class="circle-title"><span>${h(c.label)}</span><span class="tales-pill">${c.count} memories</span></div><div class="circle-sub">A shared shelf across this circle. Source memories remain inside each person’s Memory Book.</div><div class="circle-people">${c.ps.slice(0,5).map(p=>`<span class="mini-chip">${h(firstName(p))}</span>`).join('')}</div></div>`).join(''):`<div class="tales-empty">Groups will appear after you add people to circles.</div>`;
+      const groupMemories=(window.HearthMemories?.all()||[]).filter(memory=>memory.scope==='group');
+      circleBooks.innerHTML=groupMemories.length?groupMemories.map(memory=>{const names=(memory.participantSnapshot||[]).map(p=>p.name?.split(' ')[0]).filter(Boolean);return `<div class="circle-book" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(memory.id)).replace(/"/g,'&quot;')}})"><div class="circle-title"><span>Group Memory</span><span class="tales-pill">${h(dateLabel(memory.ts))}</span></div><div class="circle-sub">${h(short(memory.text,150))}</div><div class="circle-people">${names.map(name=>`<span class="mini-chip">${h(name)}</span>`).join('')}</div><div class="tm-attach">Private in your Hearth. Not shared with attendees.</div></div>`;}).join(''):`<div class="tales-empty">Group Memories you choose to keep will appear here once, privately.</div>`;
     }
     if(chapters){
-      const evs=events().slice(0,4);
-      let cards=[]; const family=people().filter(p=>p.cat==='family'); if(family.length) cards.push({title:'Family moments',sub:'Calls, photos, dinners, and stories that can live across more than one person’s book.',action:`openChapterShelf('family')`});
-      evs.forEach(ev=>{ const names=(ev.people||[]).map(id=>firstName(getPerson(id))).filter(Boolean); cards.push({title:ev.name||'Shared moment',sub:`${names.length?names.join(', '):'People you care about'} · ${ev.when||'planned'}`,action:null}); });
-      if(!cards.length) cards.push({title:'Your first shared moment',sub:'When one saved memory belongs to more than one person, Hearth can keep it here and inside each person’s book.',action:null});
-      chapters.innerHTML=cards.map(c=>`<div class="chapter-card" ${c.action?`onclick="${c.action}"`:''}><div class="chapter-title"><span>${h(c.title)}</span><span>→</span></div><div class="chapter-sub">${h(c.sub)}</div></div>`).join('');
+      const associated=(window.HearthMemories?.all()||[]).filter(memory=>(memory.personIds||[]).length>1);
+      chapters.innerHTML=associated.length?associated.map(memory=>`<div class="chapter-card" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(memory.id)).replace(/"/g,'&quot;')}})"><div class="chapter-title"><span>Group Memory</span><span>→</span></div><div class="chapter-sub">${h(short(memory.text,150))} · Private in your Hearth, not shared with attendees.</div></div>`).join(''):`<div class="tales-empty">Shared associations stay private. Nothing is shared with attendees.</div>`;
     }
     if(typeof syncTalesTabs==='function') syncTalesTabs();
   }
@@ -6447,7 +6644,7 @@ saveMemory = function(){
     const sub=document.getElementById('hearthAIStatus');
     const val=document.getElementById('hearthAIStatusVal');
     const on=window.hearthAI.configured();
-    if(sub) sub.textContent = on ? 'Connected. Hearth reflections are powered by your configured endpoint.' : 'Advanced prototype: connect your own secure endpoint for optional reflections.';
+    if(sub) sub.textContent = on ? 'Connected for optional prototype features. Fireside memory review stays on this device.' : 'Optional prototype connection. Fireside memory review stays on this device.';
     if(val) val.textContent = on ? 'On' : 'Configure';
   }
   window.hearthConfigureAI=function(){
@@ -6480,10 +6677,33 @@ saveMemory = function(){
   }
 
   /* ═══════════ 2. BACKUP & RESTORE ═══════════ */
-  const HEARTH_KEYS=['fireside_people','fireside_stories','fireside_events','fireside_commitments','fireside_plans',
+  const HEARTH_KEYS=['fireside_people','fireside_stories','fireside_events','fireside_commitments','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup',
     'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
     'hearth_calendar_context','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_stage_seen',
     'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1'];
+
+  async function clearNativeMirrors(keys){
+    const P=cap();
+    if(!P||!P.Preferences||typeof P.Preferences.remove!=='function')return;
+    await Promise.all((keys||[]).map(key=>P.Preferences.remove({key:'mirror_'+key})));
+  }
+  async function writeNativeSnapshot(snapshot){
+    const P=cap();
+    if(!P||!P.Preferences||typeof P.Preferences.set!=='function')return;
+    const entries=Object.entries(snapshot||{}).filter(([,value])=>value!==null);
+    await Promise.all(entries.map(([key,value])=>P.Preferences.set({key:'mirror_'+key,value})));
+  }
+  async function replaceStoredSnapshot(snapshot){
+    await clearNativeMirrors(HEARTH_KEYS);
+    HEARTH_KEYS.forEach(key=>localStorage.removeItem(key));
+    Object.entries(snapshot||{}).forEach(([key,value])=>{
+      if(value===null)return;
+      localStorage.setItem(key,value);
+      if(localStorage.getItem(key)!==value)throw new Error('Snapshot write could not be verified.');
+    });
+    await writeNativeSnapshot(snapshot);
+  }
+  window.hearthClearNativeMirrors=clearNativeMirrors;
 
   function gatherBackup(){
     const out={_hearth_backup:1, exported:new Date().toISOString(), data:{}};
@@ -6515,21 +6735,24 @@ saveMemory = function(){
     const file=ev&&ev.target&&ev.target.files&&ev.target.files[0];
     if(!file) return;
     const reader=new FileReader();
-    reader.onload=()=>{
+    reader.onload=async()=>{
       try{
         const parsed=JSON.parse(reader.result);
-        if(!parsed || parsed._hearth_backup!==1 || !parsed.data) throw new Error('bad');
+        if(!parsed || parsed._hearth_backup!==1 || !parsed.data || typeof parsed.data!=='object' || Array.isArray(parsed.data)) throw new Error('bad');
         const incoming=Object.keys(parsed.data).filter(k=>HEARTH_KEYS.includes(k));
-        if(incoming.some(k=>typeof parsed.data[k]!=='string')) throw new Error('bad');
+        if(!incoming.length || !Object.prototype.hasOwnProperty.call(parsed.data,'fireside_people') || incoming.some(k=>typeof parsed.data[k]!=='string')) throw new Error('bad');
+        let importedPeople;
+        try{importedPeople=JSON.parse(parsed.data.fireside_people);}catch(parseError){throw new Error('bad');}
+        if(!Array.isArray(importedPeople)) throw new Error('bad');
         if(!confirm('Restore this Hearth backup?\n\nIt replaces everything currently on this device with the backup from '+(parsed.exported||'').slice(0,10)+'.')) return;
         const previous={};
         HEARTH_KEYS.forEach(k=>{previous[k]=localStorage.getItem(k);});
+        const replacement={};
+        HEARTH_KEYS.forEach(k=>{replacement[k]=Object.prototype.hasOwnProperty.call(parsed.data,k)?parsed.data[k]:null;});
         try{
-          HEARTH_KEYS.forEach(k=>localStorage.removeItem(k));
-          incoming.forEach(k=>{ if(hearthSafeSet(k,parsed.data[k])===false) throw new Error('write'); });
+          await replaceStoredSnapshot(replacement);
         }catch(writeError){
-          HEARTH_KEYS.forEach(k=>localStorage.removeItem(k));
-          HEARTH_KEYS.forEach(k=>{if(previous[k]!==null)localStorage.setItem(k,previous[k]);});
+          await replaceStoredSnapshot(previous);
           throw writeError;
         }
         showToast('Backup restored. Reloading your Hearth\u2026');
@@ -6555,16 +6778,23 @@ saveMemory = function(){
       return ok;
     };
   }
+  function mirrorCurrentLocalState(){
+    const P=cap();if(!P||!P.Preferences)return;
+    HEARTH_KEYS.forEach(key=>{const value=localStorage.getItem(key);if(value!==null)P.Preferences.set({key:'mirror_'+key,value}).catch(()=>{});});
+  }
   function restoreFromMirrorIfNeeded(){
     const P=cap(); if(!P || !P.Preferences) return;
     let hasLocal=false;
     try{ hasLocal=!!localStorage.getItem('fireside_people') || !!localStorage.getItem('hearth_has_onboarded'); }catch(e){}
-    if(hasLocal) return;
+    // Backfill only after local user state proves this is not a WebView purge.
+    // Otherwise an empty boot repository could overwrite the only good mirror
+    // before Preferences is read.
+    if(hasLocal){mirrorCurrentLocalState();return;}
     if(sessionStorage.getItem('hearth_mirror_restored')) return;
     Promise.all(HEARTH_KEYS.map(k=>P.Preferences.get({key:'mirror_'+k}).then(r=>({k,v:r.value})).catch(()=>({k,v:null}))))
       .then(pairs=>{
         const found=pairs.filter(p=>p.v!==null);
-        if(!found.length) return;
+        if(!found.length){mirrorCurrentLocalState();return;}
         found.forEach(p=>{ try{localStorage.setItem(p.k,p.v);}catch(e){} });
         sessionStorage.setItem('hearth_mirror_restored','1');
         location.reload();
@@ -7444,4 +7674,396 @@ saveMemory = function(){
       if(!hhFollowedUp) maybeReflectOnPlan();
     };
   }
+})();
+
+/* Canonical Fireside review and memory-first source completion. */
+(function(){
+  'use strict';
+  const q=(selector,root=document)=>root.querySelector(selector);
+  const esc=s=>String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
+  const people=()=>window.PEOPLE||[];
+  const person=id=>people().find(p=>String(p.id)===String(id));
+  const unique=ids=>[...new Set((Array.isArray(ids)?ids:[]).filter(id=>id!==null&&id!==undefined&&id!=='').map(String))];
+  const namesFor=ids=>unique(ids).map(id=>person(id)?.name).filter(Boolean);
+  const snapshotFor=ids=>unique(ids).map(id=>person(id)).filter(Boolean).map(p=>({id:String(p.id),name:p.name}));
+  let pending=null;
+  let nextOpenContext=null;
+  let activeContext=null;
+  let proposalQueue=[];
+  let activeProposal=null;
+  let returnFocus=null;
+  let suppressFocusRestore=false;
+  let backgroundState=[];
+
+  function contextFor(mode,personName){
+    if((mode==='person'||mode==='followup')&&personName){
+      const exact=people().filter(p=>String(p.name).toLocaleLowerCase()===String(personName).toLocaleLowerCase());
+      if(exact.length===1){
+        const p=exact[0];
+        return {personIds:[String(p.id)],participantSnapshot:snapshotFor([p.id]),sourceType:null,sourceId:null,sourceName:p.name,idempotencyKey:null};
+      }
+    }
+    return {personIds:[],participantSnapshot:[],sourceType:null,sourceId:null,sourceName:null,idempotencyKey:null};
+  }
+  function sourceRecord(context){
+    if(!context?.sourceType||context.sourceId==null)return null;
+    if(context.sourceType==='plan')return (window.PLANS||[]).find(x=>String(x.id)===String(context.sourceId));
+    if(context.sourceType==='event')return (window.EVENTS||[]).find(x=>String(x.id??x.ts)===String(context.sourceId));
+    if(context.sourceType==='commitment')return (window.COMMITMENTS||[]).find(x=>String(x.id)===String(context.sourceId));
+    return null;
+  }
+  function sourceCollection(context){
+    if(context?.sourceType==='plan')return {items:window.PLANS||[],key:'fireside_plans'};
+    if(context?.sourceType==='event')return {items:window.EVENTS||[],key:'fireside_events'};
+    if(context?.sourceType==='commitment')return {items:window.COMMITMENTS||[],key:'fireside_commitments'};
+    return null;
+  }
+  function verifiedSourceMutation(context,mutate){
+    const source=sourceRecord(context),collection=sourceCollection(context);
+    if(!source||!collection)return true;
+    const before=JSON.stringify(source);
+    mutate(source);
+    const serialized=JSON.stringify(collection.items);
+    try{
+      if(window.hearthSafeSet(collection.key,serialized)===false||localStorage.getItem(collection.key)!==serialized)throw new Error('Source write failed.');
+      return true;
+    }catch(error){
+      const restored=JSON.parse(before);Object.keys(source).forEach(key=>delete source[key]);Object.assign(source,restored);
+      return false;
+    }
+  }
+  function finishSource(context,memory){
+    const now=Date.now();
+    return verifiedSourceMutation(context,source=>{
+      if(context.sourceType==='plan'){
+        source.reflectionMemoryKeptAt=now;source.reflectionPromptDisposition='remembered';source.reflectionPrompted=true;source.memoryId=memory.id;
+        if(typeof setPlanState==='function')setPlanState(source,'reflected');else{source.state='reflected';source.done=true;}
+      }else if(context.sourceType==='event'){
+        source.reflected=true;source.reflectedAt=now;source.reflectionDisposition='remembered';source.memoryId=memory.id;
+      }else if(context.sourceType==='commitment'){
+        source.status='closed';source.closed=now;source.completedAt=now;source.outcome='remembered';source.memoryId=memory.id;
+      }
+    });
+  }
+  function dismissSource(context,disposition='let_go'){
+    const now=Date.now();
+    return verifiedSourceMutation(context,source=>{
+      if(context.sourceType==='plan'){
+        source.reflectionPromptDisposition=disposition;source.reflectionPrompted=true;
+        if(typeof setPlanState==='function')setPlanState(source,'completed');else{source.state='completed';source.done=true;}
+      }else if(context.sourceType==='event'){
+        source.reflected=true;source.reflectedAt=now;source.reflectionDisposition=disposition;
+      }else if(context.sourceType==='commitment'){
+        source.status='closed';source.closed=now;source.completedAt=now;source.outcome=disposition;
+      }
+    });
+  }
+  function focusHeading(){requestAnimationFrame(()=>q('#fsConfirmHeading')?.focus());}
+  function setBackgroundInert(open){
+    const fire=q('#fireside');if(!fire?.parentElement)return;
+    if(open){
+      backgroundState=[...fire.parentElement.children].filter(el=>el!==fire&&el.tagName!=='SCRIPT').map(el=>({el,inert:!!el.inert,aria:el.getAttribute('aria-hidden')}));
+      backgroundState.forEach(item=>{item.el.inert=true;item.el.setAttribute('aria-hidden','true');});
+      fire.setAttribute('aria-hidden','false');
+    }else{
+      backgroundState.forEach(item=>{item.el.inert=item.inert;if(item.aria===null)item.el.removeAttribute('aria-hidden');else item.el.setAttribute('aria-hidden',item.aria);});
+      backgroundState=[];fire.setAttribute('aria-hidden','true');
+    }
+  }
+  function trapFiresideFocus(event){
+    const fire=q('#fireside');if(event.key!=='Tab'||!fire?.classList.contains('show'))return;
+    const focusable=[...fire.querySelectorAll('button,input,textarea,select,[tabindex]')].filter(el=>!el.disabled&&el.getAttribute('tabindex')!=='-1'&&!el.closest('[hidden]')&&getComputedStyle(el).display!=='none');
+    if(!focusable.length){event.preventDefault();fire.focus();return;}
+    const first=focusable[0],last=focusable[focusable.length-1];
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+  }
+  document.addEventListener('keydown',trapFiresideFocus);
+  function ownershipMarkup(context){
+    const ids=unique(context.personIds);
+    if(ids.length===1&&context.associationSuggested){
+      const name=person(ids[0])?.name||'this person';
+      return `<fieldset class="fs-destination" id="fsDestination"><legend>Where should this memory live?</legend>
+        <label class="fs-radio-option"><input type="radio" name="fsDestination" value="person" onchange="fsDestinationChanged()"><span><b>${esc(name)}’s Memory Book</b><small>Hearth noticed the name in what you shared. You decide whether it belongs here.</small></span></label>
+        <label class="fs-radio-option"><input type="radio" name="fsDestination" value="weekly" onchange="fsDestinationChanged()"><span><b>This week’s memories</b><small>Keep it without attaching it to a person.</small></span></label>
+      </fieldset>`;
+    }
+    if(ids.length===1)return `<div class="fs-confirm-destination"><b>For ${esc(person(ids[0])?.name||'this person')}’s Memory Book</b><span>Private in your Hearth.</span></div>`;
+    if(!ids.length)return `<div class="fs-confirm-destination"><b>For this week’s memories</b><span>Private in your Hearth.</span></div>`;
+    const names=namesFor(ids).map(name=>name.split(' ')[0]);
+    return `<fieldset class="fs-destination" id="fsDestination"><legend>Where should this memory live?</legend>
+      <label class="fs-radio-option"><input type="radio" name="fsDestination" value="group" onchange="fsDestinationChanged()"><span><b>Group Memory</b><small>Connected to ${esc(names.join(', '))}. Private in your Hearth and not shared with attendees.</small></span></label>
+      <label class="fs-radio-option"><input type="radio" name="fsDestination" value="person" aria-controls="fsAttendees" aria-expanded="false" onchange="fsDestinationChanged()"><span><b>One person’s Memory Book</b><small>Choose whose book this belongs in.</small></span></label>
+      <fieldset class="fs-attendees" id="fsAttendees" hidden><legend>Choose one person</legend>${ids.map(id=>`<label class="fs-radio-option"><input type="radio" name="fsAttendee" value="${esc(id)}" onchange="fsDestinationChanged()"><span>${esc(person(id)?.name||'Attendee')}</span></label>`).join('')}</fieldset>
+    </fieldset>`;
+  }
+  function keepReady(){
+    if(!pending)return false;
+    const ids=unique(pending.context.personIds);
+    if(ids.length===1&&pending.context.associationSuggested)return !!q('input[name="fsDestination"]:checked');
+    if(ids.length<2)return true;
+    const destination=q('input[name="fsDestination"]:checked')?.value;
+    if(destination==='group')return true;
+    if(destination==='person')return !!q('input[name="fsAttendee"]:checked');
+    return false;
+  }
+  function renderConfirm(){
+    const ref=q('#fsReflect');if(!ref||!pending)return;
+    const low=`Hearth couldn’t shape a suggestion. Your words are still here — edit them or keep them as they are.`;
+    const needsChoice=unique(pending.context.personIds).length>1||!!pending.context.associationSuggested;
+    ref.innerHTML=`<div class="fs-confirm-card" role="group" aria-labelledby="fsConfirmHeading">
+      <div class="fs-confirm-kicker">Hearth heard you</div>
+      <div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Keep this memory?</div>
+      <div class="fs-suggested-label" id="fsSuggestedLabel">Suggested memory</div>
+      <div class="fs-suggested-memory" id="fsSuggestedMemory" role="group" aria-labelledby="fsSuggestedLabel">${esc(pending.suggestion)}</div>
+      <div class="fs-confirm-provenance">Based only on what you just shared.</div>
+      ${pending.interpretation.lowConfidence?`<div class="fs-confirm-copy low-confidence">${esc(low)}</div>`:''}
+      ${ownershipMarkup(pending.context)}
+      <div class="fs-confirm-privacy">${needsChoice?'Choose a private destination before keeping this memory.':'Keep saves this visible memory privately in your Hearth. Nothing is shared with anyone.'}</div>
+      <div class="fs-confirm-actions"><button class="fs-keep" id="fsKeepButton" onclick="fsKeepPending()" ${needsChoice?'disabled aria-disabled="true" aria-describedby="fsKeepHelp"':''}>Keep</button><button class="fs-letgo" onclick="fsEditPending()">Edit</button><button class="fs-letgo" onclick="fsLetGoPending()">Let go</button></div>
+      <div class="fs-confirm-help" id="fsKeepHelp">${needsChoice?'Choose where this memory should live before keeping it.':''}</div>
+      <div class="fs-confirm-status" id="fsConfirmStatus" aria-live="polite"></div>
+    </div>`;
+    ref.classList.add('show');focusHeading();
+  }
+  function showConfirm(raw,source){
+    let context=activeContext||contextFor(fsMode,fsPersonName);
+    const interpretation=window.hearthInterpretMemory(raw,context);
+    if(!unique(context.personIds).length&&interpretation.selectedPersonIds.length===1){
+      context={...context,personIds:interpretation.selectedPersonIds,participantSnapshot:snapshotFor(interpretation.selectedPersonIds),associationSuggested:true};
+    }
+    pending={raw:String(raw||''),suggestion:interpretation.suggestion,source:source||'text',context,interpretation};
+    window.__hearthLastPending=pending;
+    const fire=q('#fireside');if(fire){fire.classList.remove('recording','speaking','processing');fire.classList.add('confirming');}
+    const prompt=q('#fsPrompt');if(prompt)prompt.style.opacity='';
+    const rest=q('#fsRest');if(rest)rest.textContent='';
+    const tell=q('#fsTell');if(tell)tell.classList.remove('recording');
+    const label=q('#fsTellLabel');if(label)label.textContent='Tell the Hearth';
+    renderConfirm();
+  }
+  function destination(){
+    const ids=unique(pending.context.personIds);
+    if(ids.length===1&&pending.context.associationSuggested){
+      const choice=q('input[name="fsDestination"]:checked')?.value;
+      if(choice==='person')return {scope:'person',personIds:ids,participantSnapshot:snapshotFor(ids)};
+      if(choice==='weekly')return {scope:'weekly',personIds:[],participantSnapshot:[]};
+      return null;
+    }
+    if(ids.length===1)return {scope:'person',personIds:ids,participantSnapshot:snapshotFor(ids)};
+    if(!ids.length)return {scope:'weekly',personIds:[],participantSnapshot:[]};
+    const choice=q('input[name="fsDestination"]:checked')?.value;
+    if(choice==='group')return {scope:'group',personIds:ids,participantSnapshot:pending.context.participantSnapshot?.length?pending.context.participantSnapshot:snapshotFor(ids)};
+    const attendee=q('input[name="fsAttendee"]:checked')?.value;
+    return attendee?{scope:'person',personIds:[attendee],participantSnapshot:snapshotFor([attendee])}:null;
+  }
+  function savedCard(memory){
+    const ref=q('#fsReflect');if(!ref)return;
+    const label=memory.scope==='group'?'Group Memory':memory.personIds.length===1?`${person(memory.personIds[0])?.name?.split(' ')[0]||'Their'}'s Memory Book`:'this week';
+    const privacy=memory.scope==='group'?'Its attendee associations stay private in your Hearth and are not shared.':'It stays private in your Hearth.';
+    const nextLabel=proposalQueue.length?'Review suggestion':'Done';
+    ref.innerHTML=`<div class="fs-confirm-card saved" role="group" aria-labelledby="fsConfirmHeading"><div class="fs-confirm-kicker">Kept privately</div><div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Memory saved.</div><div class="fs-confirm-copy">Saved to ${esc(label)}. ${esc(privacy)}</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="fsNextAfterSave()">${nextLabel}</button><button class="fs-letgo" onclick="fsStartNewReflection()">New reflection</button></div><div class="fs-confirm-status" aria-live="polite">The memory was saved.</div></div>`;
+    ref.classList.add('show');focusHeading();
+  }
+  function renderProposal(){
+    activeProposal=proposalQueue.shift()||null;
+    if(!activeProposal){window.closeFireside();return;}
+    const ref=q('#fsReflect');if(!ref)return;
+    if(activeProposal.type==='person'){
+      ref.innerHTML=`<div class="fs-confirm-card" role="group" aria-labelledby="fsConfirmHeading"><div class="fs-confirm-kicker">One separate suggestion</div><div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Add someone to My Folks?</div><div class="fs-confirm-copy">Hearth noticed a possible name. This is only a suggestion.</div><label class="fs-suggested-label" for="fsProposalInput">Name</label><input class="fs-suggestion-textarea" id="fsProposalInput" value="${esc(activeProposal.name)}"><div class="fs-confirm-actions"><button class="fs-keep" onclick="fsAcceptProposal()">Add</button><button class="fs-letgo" onclick="fsEditProposal()">Edit</button><button class="fs-letgo" onclick="fsDismissProposal()">Not now</button></div></div>`;
+    }else{
+      const recipient=person(unique(activeProposal.personIds||[])[0])?.name||'this person';
+      const whens=['Today','Tonight','Tomorrow','This week','This weekend','Next week','Someday'];
+      ref.innerHTML=`<div class="fs-confirm-card" role="group" aria-labelledby="fsConfirmHeading"><div class="fs-confirm-kicker">One separate suggestion</div><div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Keep a Tending follow-up?</div><div class="fs-confirm-copy">For ${esc(recipient)}. Nothing will be added unless you choose to keep it.</div><label class="fs-suggested-label" for="fsProposalInput">Suggested follow-up</label><textarea class="fs-suggestion-textarea" id="fsProposalInput">${esc(activeProposal.text)}</textarea><label class="fs-suggested-label" for="fsProposalWhen">When</label><select class="fs-suggestion-select" id="fsProposalWhen">${whens.map(when=>`<option ${when===(activeProposal.when||'This week')?'selected':''}>${when}</option>`).join('')}</select><div class="fs-confirm-actions"><button class="fs-keep" onclick="fsAcceptProposal()">Keep in Tending</button><button class="fs-letgo" onclick="fsEditProposal()">Edit</button><button class="fs-letgo" onclick="fsDismissProposal()">Not now</button></div></div>`;
+    }
+    focusHeading();
+  }
+
+  window.fsDestinationChanged=function(){
+    const destination=q('input[name="fsDestination"]:checked')?.value;
+    const attendees=q('#fsAttendees');if(attendees)attendees.hidden=destination!=='person';
+    const personChoice=q('input[name="fsDestination"][value="person"]');if(personChoice)personChoice.setAttribute('aria-expanded',destination==='person'?'true':'false');
+    const button=q('#fsKeepButton'),help=q('#fsKeepHelp');const ready=keepReady();
+    if(button){button.disabled=!ready;button.setAttribute('aria-disabled',ready?'false':'true');if(ready)button.removeAttribute('aria-describedby');else button.setAttribute('aria-describedby','fsKeepHelp');}
+    if(help)help.textContent=ready?'Keep will save the visible text to the selected private destination.':'Choose where this memory should live before keeping it.';
+  };
+  window.fsEditPending=function(){
+    if(!pending||pending.persistedMemory)return;
+    const visible=q('#fsSuggestedMemory')?.textContent??pending.suggestion;pending.suggestion=visible;
+    const card=q('#fsReflect .fs-confirm-card');if(!card)return;
+    const current=q('#fsSuggestedMemory');if(current){const ta=document.createElement('textarea');ta.id='fsSuggestedMemory';ta.className='fs-suggestion-textarea';ta.setAttribute('aria-labelledby','fsSuggestedLabel');ta.value=visible;current.replaceWith(ta);}
+    q('.fs-confirm-actions',card).innerHTML=`<button class="fs-keep" id="fsKeepButton" onclick="fsKeepPending()" ${keepReady()?'':'disabled aria-disabled="true" aria-describedby="fsKeepHelp"'}>Keep</button><button class="fs-letgo" onclick="fsLetGoPending()">Let go</button>`;
+    requestAnimationFrame(()=>q('#fsSuggestedMemory')?.focus());
+  };
+  function finishPendingSave(memory,target){
+    const inferredWeekly=pending.context.associationSuggested&&target.scope==='weekly';
+    proposalQueue=[...(pending.interpretation.proposals||[])].filter(proposal=>!(inferredWeekly&&proposal.type==='followup'));
+    activeContext=null;
+    pending=null;window.__hearthLastPending=null;
+    const input=q('#fsText');if(input)input.value='';
+    if(typeof renderPeople==='function')renderPeople();if(typeof renderTalesLibrary==='function')renderTalesLibrary();if(typeof renderHearth==='function')renderHearth();
+    savedCard(memory);return memory;
+  }
+  window.fsKeepPending=function(){
+    if(!pending)return null;
+    if(pending.persistedMemory){
+      const memory=pending.persistedMemory,target=pending.persistedTarget;
+      if(!finishSource(pending.context,memory)){
+        const status=q('#fsConfirmStatus');if(status)status.textContent='The memory is safe. Hearth still couldn’t finish the original reflection.';
+        return null;
+      }
+      return finishPendingSave(memory,target);
+    }
+    const target=destination();if(!target){window.fsDestinationChanged();return null;}
+    const editor=q('#fsSuggestedMemory');const visible=editor&&'value' in editor?editor.value:editor?.textContent;
+    pending.suggestion=String(visible??pending.suggestion).trim();
+    if(!pending.suggestion){
+      const status=q('#fsConfirmStatus');if(status)status.textContent='Nothing was saved. Add a few words before keeping this memory.';
+      editor?.focus();return null;
+    }
+    const sourceKey=pending.context.idempotencyKey||null;
+    const memory=window.createMemory({text:pending.suggestion,source:pending.source,kind:'memory',tone:'good',detailed:true,...target,sourceContext:pending.context.sourceType?{type:pending.context.sourceType,id:String(pending.context.sourceId),name:pending.context.sourceName||null}:null,idempotencyKey:sourceKey});
+    if(!memory){
+      const status=q('#fsConfirmStatus');if(status)status.textContent='Nothing was saved. Your words are still here — try Keep again.';
+      const help=q('#fsKeepHelp');if(help)help.textContent='Hearth couldn’t save this memory. Nothing was saved.';
+      return null;
+    }
+    if(!finishSource(pending.context,memory)){
+      pending.persistedMemory=memory;pending.persistedTarget=target;
+      const status=q('#fsConfirmStatus');if(status)status.textContent='The memory was saved, but the original reflection is still open. Try Keep again to finish it.';
+      const actions=q('#fsReflect .fs-confirm-actions');if(actions)actions.innerHTML=`<button class="fs-keep" onclick="fsKeepPending()">Try finishing</button><button class="fs-letgo" onclick="fsClosePartialMemory()">Done for now</button>`;
+      const help=q('#fsKeepHelp');if(help)help.textContent='Your saved memory will not be changed. Try finishing only retries the original reflection.';
+      return null;
+    }
+    return finishPendingSave(memory,target);
+  };
+  window.fsLetGoPending=function(){
+    if(pending?.persistedMemory){window.fsClosePartialMemory();return;}
+    if(pending)dismissSource(pending.context,'let_go');
+    activeContext=null;pending=null;proposalQueue=[];activeProposal=null;window.__hearthLastPending=null;
+    const input=q('#fsText');if(input)input.value='';
+    const ref=q('#fsReflect');if(ref){ref.innerHTML=`<div class="fs-confirm-card" role="group" aria-labelledby="fsConfirmHeading"><div class="fs-confirm-kicker">Let go</div><div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Nothing was saved.</div><div class="fs-confirm-copy">Your words were cleared from this reflection.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeFireside()">Close</button><button class="fs-letgo" onclick="fsStartRecord()">Tell Hearth again</button></div><div class="fs-confirm-status" aria-live="polite">Nothing was saved.</div></div>`;ref.classList.add('show');}
+    focusHeading();
+  };
+  window.fsClosePartialMemory=function(){window.closeFireside();};
+  window.fsStartNewReflection=function(){const origin=returnFocus;suppressFocusRestore=true;window.closeFireside();suppressFocusRestore=false;window.openFireside('day',null);returnFocus=origin;};
+  window.fsNextAfterSave=function(){if(proposalQueue.length)renderProposal();else window.closeFireside();};
+  window.fsEditProposal=function(){q('#fsProposalInput')?.focus();};
+  window.fsDismissProposal=function(){renderProposal();};
+  window.fsAcceptProposal=function(){
+    if(!activeProposal)return;
+    const value=(q('#fsProposalInput')?.value||'').trim();if(!value){q('#fsProposalInput')?.focus();return;}
+    if(activeProposal.type==='person'){
+      if(!people().some(p=>String(p.name).toLocaleLowerCase()===value.toLocaleLowerCase())){
+        const newPerson={id:nextId++,name:value,cat:null,meta:'New connection',intent:'spark',why:'You chose to keep them close.',warmth:1,details:[],dates:[],photo:null,createdAt:new Date().toISOString()};
+        PEOPLE.unshift(newPerson);if(typeof save==='function')save();
+      }
+    }else{
+      const ids=unique(activeProposal.personIds||[]);const p=ids.length===1?person(ids[0]):null;
+      if(p){
+        const when=q('#fsProposalWhen')?.value||activeProposal.when||'Someday';
+        const plan={id:'local-followup-'+Date.now(),personId:p.id,what:value,when,planned:Date.now(),source:'local_interpretation',planKind:'voice_follow_up',reasonKind:'voice_follow_up',reason:'Kept after reviewing a local Hearth suggestion.',careStyle:'one_on_one'};
+        PLANS.unshift(plan);
+        if(typeof setPlanState==='function')setPlanState(plan,'reach_out_later');else{plan.state='reach_out_later';plan.done=false;}
+        if(typeof saveExtras==='function')saveExtras();
+        if(typeof renderPeople==='function')renderPeople();
+      }
+    }
+    renderProposal();
+  };
+
+  const baseOpen=window.openFireside;
+  window.openFireside=function(mode,personName){
+    const current=document.activeElement,fire=q('#fireside');
+    if(current&&current!==document.body&&!fire?.contains(current))returnFocus=current;
+    const context=nextOpenContext||contextFor(mode||'day',personName||null);
+    nextOpenContext=null;activeContext=context;
+    const result=typeof baseOpen==='function'?baseOpen.apply(this,arguments):undefined;
+    pending=null;proposalQueue=[];activeProposal=null;
+    const ref=q('#fsReflect');if(ref){ref.classList.remove('show');ref.innerHTML='';}
+    setBackgroundInert(true);
+    return result;
+  };
+  window.openFiresideForSource=function(context){nextOpenContext={...context,personIds:unique(context.personIds||[]),participantSnapshot:context.participantSnapshot||snapshotFor(context.personIds||[])};return window.openFireside('followup',context.sourceName||context.groupName||null);};
+  window.closeFireside=function(){
+    if(fsTimer)clearInterval(fsTimer);if(fsSparkTimer)clearInterval(fsSparkTimer);fsRecording=false;
+    try{window.hearthSpeech?.stop();}catch(e){}
+    if(activeContext?.sourceType&&!pending?.persistedMemory)dismissSource(activeContext,'dismissed');
+    const fire=q('#fireside');if(fire)fire.classList.remove('show','recording','speaking','processing','confirming','has-reflection');
+    activeContext=null;nextOpenContext=null;pending=null;proposalQueue=[];activeProposal=null;window.__hearthLastPending=null;
+    setBackgroundInert(false);
+    const origin=returnFocus;returnFocus=null;
+    if(!suppressFocusRestore&&origin&&document.contains(origin))requestAnimationFrame(()=>origin.focus());
+    window.syncHiddenStates?.();
+  };
+  window.hearthReviewCapture=function(text,source){showConfirm(String(text||''),source||'text');};
+  window.fsPrimary=function(){
+    if(pending)return;
+    const text=(q('#fsText')?.value||'').trim();
+    if(fsRecording){window.fsStopRecord();return;}
+    if(text){showConfirm(text,'text');return;}
+    window.fsStartRecord();
+  };
+  window.fsStopRecord=function(){
+    if(fsTimer)clearInterval(fsTimer);if(fsSparkTimer)clearInterval(fsSparkTimer);fsRecording=false;
+    const spoken=window.hearthSpeech?.stop?.()||'';const typed=(q('#fsText')?.value||'').trim();const captured=typed||spoken;
+    const tell=q('#fsTell');if(tell)tell.classList.remove('recording');const label=q('#fsTellLabel');if(label)label.textContent='Tell the Hearth';
+    const fire=q('#fireside');if(fire){fire.classList.remove('recording','speaking');fire.classList.add('processing');}
+    if(!captured){if(fire)fire.classList.remove('processing');const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Hearth didn’t catch any words — try again, or type below.';}q('#fsText')?.focus();return;}
+    showConfirm(captured,'voice');
+  };
+
+  function groupContext(type,source){
+    let ids=unique(source.personIds||source.peopleIds||source.people||[]);
+    if(!ids.length&&source.groupKey)ids=people().filter(p=>p.cat===source.groupKey).map(p=>String(p.id));
+    const sourceId=String(source.id??source.ts);const existingSnapshot=Array.isArray(source.participantSnapshot)?source.participantSnapshot:[];
+    return {sourceType:type,sourceId,sourceName:source.groupName||source.name||source.personName||'your time together',groupName:source.groupName||source.name||source.personName||'your time together',groupKey:source.groupKey||null,personIds:ids,participantSnapshot:existingSnapshot.length?existingSnapshot:snapshotFor(ids),idempotencyKey:`memory:${type}:${sourceId}`};
+  }
+  window.rememberGroupPlan=function(planId){const plan=(PLANS||[]).find(x=>String(x.id)===String(planId));if(!plan)return;plan.reflectionPromptDisposition='remembering';savePlans();window.openFiresideForSource(groupContext('plan',plan));};
+  window.leaveGroupPlan=function(planId){const plan=(PLANS||[]).find(x=>String(x.id)===String(planId));if(!plan)return;dismissSource(groupContext('plan',plan),'left_be');if(typeof renderPeople==='function')renderPeople();};
+  window.rememberEvent=function(eventId){const event=(EVENTS||[]).find(x=>String(x.id??x.ts)===String(eventId));if(event)window.openFiresideForSource(groupContext('event',event));};
+  window.leaveEvent=function(eventId){const event=(EVENTS||[]).find(x=>String(x.id??x.ts)===String(eventId));if(!event)return;dismissSource(groupContext('event',event),'left_be');if(typeof renderHearth==='function')renderHearth();};
+  window.rememberGroupCommitment=function(id){const commitment=(COMMITMENTS||[]).find(x=>String(x.id)===String(id));if(commitment)window.openFiresideForSource(groupContext('commitment',commitment));};
+  window.leaveGroupCommitment=function(id){const commitment=(COMMITMENTS||[]).find(x=>String(x.id)===String(id));if(!commitment)return;dismissSource(groupContext('commitment',commitment),'left_be');if(typeof renderHearth==='function')renderHearth();};
+  window.reflectOnPlanRemember=function(planId){
+    const plan=(PLANS||[]).find(x=>String(x.id)===String(planId));if(!plan)return;
+    const p=person(plan.personId);if(!p)return;
+    plan.reflectionPromptDisposition='remembering';savePlans();
+    if(typeof closeFollowUp==='function')closeFollowUp();
+    window.openFiresideForSource({sourceType:'plan',sourceId:String(plan.id),sourceName:p.name,personIds:[String(p.id)],participantSnapshot:snapshotFor([p.id]),idempotencyKey:`memory:plan:${plan.id}`});
+  };
+
+  const baseComplete=window.completePlan;
+  window.completePlan=function(planId){
+    const plan=(PLANS||[]).find(x=>String(x.id)===String(planId));
+    if(!plan||!plan.groupActivity)return typeof baseComplete==='function'?baseComplete.apply(this,arguments):undefined;
+    if(!plan.reflectionMeetingHappenedAt){
+      const ids=unique(plan.personIds||plan.peopleIds||plan.people||[]);
+      const participants=ids.length?ids.map(id=>person(id)).filter(Boolean):(plan.groupKey?people().filter(p=>p.cat===plan.groupKey):[]);
+      if(!Array.isArray(plan.participantSnapshot)||!plan.participantSnapshot.length)plan.participantSnapshot=participants.map(p=>({id:String(p.id),name:p.name}));
+      if(!ids.length&&participants.length)plan.personIds=participants.map(p=>p.id);
+      participants.forEach(p=>{if(typeof tend==='function')tend(p);});
+      if(participants.length&&typeof save==='function')save();
+    }
+    plan.reflectionPromptDisposition='feedback_pending';plan.reflectionMeetingHappenedAt=Date.now();savePlans();
+    if(typeof renderPeople==='function')renderPeople();
+  };
+  function groupFeedbackMarkup(plan){const name=plan.groupName||CATEGORIES[plan.groupKey]||'your time together';return `<div class="checkin-q">Anything from <b>${esc(name)}</b> worth remembering?</div><div class="checkin-opts"><button class="ci-btn good" onclick="event.stopPropagation();rememberGroupPlan('${esc(plan.id)}')">Remember something</button><button class="ci-btn" onclick="event.stopPropagation();leaveGroupPlan('${esc(plan.id)}')">Leave it be</button></div>`;}
+  function enhanceGroupFeedback(){
+    const open=(typeof activePlans==='function'?activePlans():[]).sort((a,b)=>planSortValue(a)-planSortValue(b));
+    const hero=q('#people .t-nudge-card');if(hero&&open[0]?.groupActivity&&['feedback_pending','remembering'].includes(open[0].reflectionPromptDisposition)){const actions=q('.t-actions',hero);if(actions){actions.classList.add('checkin');actions.innerHTML=groupFeedbackMarkup(open[0]);}}
+    [...document.querySelectorAll('#peopleRest .t-plan-row')].forEach((row,index)=>{const plan=open[index+1];if(plan?.groupActivity&&['feedback_pending','remembering'].includes(plan.reflectionPromptDisposition)){row.onclick=null;row.insertAdjacentHTML('beforeend',`<div class="t-row-actions checkin">${groupFeedbackMarkup(plan)}</div>`);}});
+  }
+  const baseRenderPeople=window.renderPeople;
+  window.renderPeople=function(){const result=baseRenderPeople?.apply(this,arguments);enhanceGroupFeedback();return result;};
+  const baseRenderCheckins=window.renderCheckins;
+  window.renderCheckins=function(){
+    if(typeof baseRenderCheckins==='function')baseRenderCheckins();
+    const box=q('#hearthCheckins');if(!box)return;
+    [...box.querySelectorAll('.checkin.event')].forEach(node=>node.remove());
+    const openGroup=(COMMITMENTS||[]).find(c=>c.status==='open'&&c.groupActivity);
+    if(openGroup){const el=document.createElement('div');el.className='checkin';const label=openGroup.personName||'your time together';el.innerHTML=`<div class="checkin-q">Anything from <b>${esc(label)}</b> worth remembering?</div><div class="checkin-opts"><button class="ci-btn good" onclick="rememberGroupCommitment('${esc(openGroup.id)}')">Remember something</button><button class="ci-btn" onclick="leaveGroupCommitment('${esc(openGroup.id)}')">Leave it be</button></div>`;box.prepend(el);}
+    const today=new Date().toISOString().slice(0,10);const event=(EVENTS||[]).find(ev=>ev.when<today&&!ev.reflected);
+    if(event){const el=document.createElement('div');el.className='checkin event';el.innerHTML=`<div class="checkin-q">Anything from <b>${esc(event.name||'your time together')}</b> worth remembering?</div><div class="checkin-opts"><button class="ci-btn good" onclick="rememberEvent('${esc(event.id??event.ts)}')">Remember something</button><button class="ci-btn" onclick="leaveEvent('${esc(event.id??event.ts)}')">Leave it be</button></div>`;box.appendChild(el);}
+  };
+  if(typeof renderPeople==='function')renderPeople();
 })();
