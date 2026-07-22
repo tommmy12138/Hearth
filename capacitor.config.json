@@ -1,0 +1,12 @@
+{
+  "appId": "com.hearth.relationships",
+  "appName": "Hearth",
+  "webDir": "www",
+  "server": {
+    "iosScheme": "hearth"
+  },
+  "ios": {
+    "contentInset": "always",
+    "preferredContentMode": "mobile"
+  }
+}

@@ -1331,6 +1331,13 @@ body.recording #hhQuote, .home-hearth[data-state="listening"] #hhQuote{opacity:0
 .he-plan-tag.calendar-ready{color:var(--gold);border-color:rgba(210,167,97,.20);background:rgba(210,167,97,.055);}
 .he-plan-export-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;}
 .he-plan-export-copy{font-family:"Inter",sans-serif;font-size:11.6px;color:var(--faint);line-height:1.35;}
+.he-plan-export-row{align-items:stretch;flex-direction:column;}
+.he-calendar-export-action{
+  width:100%;min-height:44px;border:1px solid rgba(224,113,62,.34);background:rgba(224,113,62,.10);color:var(--ember-soft);
+  border-radius:999px;padding:11px 14px;font-family:"Inter",sans-serif;font-size:12.5px;font-weight:850;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+}
+.he-calendar-export-action:active{transform:scale(.99);}
 body[data-theme="day"] #talesEvening[data-stage="forward"] .wrapped-forward, body[data-theme="day"] .he-candidate.v20, body[data-theme="day"] .he-group-card.v20{border-color:rgba(48,38,31,.09) !important;
   background:linear-gradient(180deg,rgba(255,255,255,.70),rgba(255,250,242,.56)) !important;
   box-shadow:0 12px 30px rgba(69,42,20,.07) !important;}
@@ -5360,6 +5367,7 @@ body.he-ritual-open #talesEvening[data-stage="arrive"] .he-stage-btn{
   -webkit-tap-highlight-color:transparent;
 }
 .he-warmth-action:hover,.he-warmth-action:active{border-color:rgba(224,113,62,.36);color:var(--ember);background:rgba(224,113,62,.08);}
+.he-warmth-calendar-action{margin-top:1px;}
 .he-warmth-empty{
   border:1px dashed var(--line);
   border-radius:22px;
@@ -5406,6 +5414,46 @@ body[data-theme="day"] .he-warmth-finish{background:radial-gradient(circle at 88
   .he-warmth-footer{flex-direction:column;}
   .he-warmth-primary,.he-warmth-secondary{width:100%;}
 }
+
+/* Calendar-file review: a local, explicit handoff rather than a calendar/invitation claim. */
+.he-calendar-export{position:fixed;inset:0;z-index:260;display:none;align-items:center;justify-content:center;padding:max(18px,env(safe-area-inset-top)) 16px max(18px,env(safe-area-inset-bottom));font-family:'Inter',sans-serif;}
+.he-calendar-export.show{display:flex;}
+.he-calendar-export-backdrop{position:absolute;inset:0;width:100%;height:100%;border:0;background:rgba(8,6,5,.76);backdrop-filter:blur(10px);cursor:default;}
+.he-calendar-export-card{position:relative;width:min(100%,430px);max-height:min(760px,calc(100dvh - 36px));overflow-y:auto;overscroll-behavior:contain;padding:22px 18px 18px;border:1px solid rgba(255,243,227,.13);border-radius:30px;background:radial-gradient(circle at 88% 2%,rgba(224,113,62,.15),transparent 28%),linear-gradient(180deg,var(--night-2),#17110d);box-shadow:0 26px 80px rgba(0,0,0,.48);color:var(--cream);}
+.he-calendar-export-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;}
+.he-calendar-export-kicker{font-size:10.5px;line-height:1.2;letter-spacing:.14em;text-transform:uppercase;font-weight:900;color:var(--brass);margin-bottom:5px;}
+.he-calendar-export-head h2{margin:0;font-family:'EB Garamond','Georgia',serif;font-size:31px;line-height:1.04;letter-spacing:-.02em;color:var(--cream);}
+.he-calendar-export-close{width:44px;height:44px;flex:0 0 44px;border:1px solid var(--line);border-radius:50%;background:var(--tint-4);color:var(--muted);font-size:25px;line-height:1;cursor:pointer;}
+.he-calendar-export-intro{margin:12px 0 16px;color:var(--muted);font-size:13px;line-height:1.55;}
+.he-calendar-export-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;}
+.he-calendar-export-field{display:flex;min-width:0;flex-direction:column;gap:6px;color:var(--muted);font-size:11px;font-weight:800;letter-spacing:.02em;}
+.he-calendar-export-field.wide{grid-column:1/-1;}
+.he-calendar-export-field span small,.he-calendar-export-people legend small{color:var(--faint);font-weight:600;}
+.he-calendar-export-field input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:15px;padding:10px 11px;background:var(--tint-3);color:var(--cream);font:500 14px/1.2 'Inter',sans-serif;outline:none;color-scheme:dark;}
+.he-calendar-export-field input:focus{border-color:rgba(224,113,62,.55);box-shadow:0 0 0 3px rgba(224,113,62,.12);}
+.he-calendar-export-field input[aria-invalid="true"]{border-color:#d77a62;}
+.he-calendar-export-field>small{margin-top:-3px;color:var(--faint);font-size:10px;font-weight:600;}
+.he-calendar-export-timezone{margin:11px 1px 14px;color:var(--faint);font-size:11px;line-height:1.4;}
+.he-calendar-export-people{margin:0 0 13px;padding:13px;border:1px solid var(--line);border-radius:18px;background:var(--tint-3);}
+.he-calendar-export-people legend{padding:0 4px;color:var(--cream);font-size:12px;font-weight:800;}
+#heCalendarPeopleList{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:2px;}
+.he-calendar-export-person{display:flex;align-items:center;gap:8px;min-height:44px;padding:7px 9px;border:1px solid var(--line);border-radius:14px;color:var(--muted);font-size:12px;line-height:1.3;cursor:pointer;}
+.he-calendar-export-person input{width:18px;height:18px;accent-color:var(--ember);}
+.he-calendar-export-people p{margin:9px 1px 0;color:var(--faint);font-size:10.8px;line-height:1.45;}
+.he-calendar-export-empty{color:var(--faint);font-size:12px;line-height:1.4;grid-column:1/-1;}
+.he-calendar-export-error{min-height:0;color:#f0aa92;font-size:12px;line-height:1.45;margin:0 1px;}
+.he-calendar-export-error:not(:empty){margin-bottom:9px;}
+.he-calendar-export-status{min-height:0;color:var(--brass);font-size:12px;line-height:1.45;margin:0 1px;}
+.he-calendar-export-status:not(:empty){margin-bottom:9px;}
+.he-calendar-export-submit,.he-calendar-export-cancel{width:100%;min-height:46px;border-radius:999px;padding:11px 15px;font-family:'Inter',sans-serif;font-size:13px;font-weight:900;cursor:pointer;}
+.he-calendar-export-submit{border:1px solid rgba(224,113,62,.40);background:linear-gradient(180deg,#f48a55,#db6234);color:#1b100b;}
+.he-calendar-export-submit:disabled{opacity:.58;cursor:wait;}
+.he-calendar-export-cancel{margin-top:8px;border:1px solid transparent;background:transparent;color:var(--muted);}
+body[data-theme="day"] .he-calendar-export-backdrop{background:rgba(52,39,29,.48);}
+body[data-theme="day"] .he-calendar-export-card{border-color:rgba(48,38,31,.12);background:radial-gradient(circle at 88% 2%,rgba(217,101,53,.12),transparent 28%),#fffaf2;box-shadow:0 24px 70px rgba(69,42,20,.22);}
+body[data-theme="day"] .he-calendar-export-field input{color-scheme:light;}
+@media (max-width:480px){.he-calendar-export{align-items:flex-end;padding:0;}.he-calendar-export-card{width:100%;max-height:calc(100dvh - max(10px,env(safe-area-inset-top)));border-radius:30px 30px 0 0;padding-bottom:max(18px,env(safe-area-inset-bottom));}.he-calendar-export-grid{grid-template-columns:1fr;}.he-calendar-export-field.wide{grid-column:auto;}#heCalendarPeopleList{grid-template-columns:1fr;}}
+@media (prefers-reduced-motion:no-preference){.he-calendar-export.show .he-calendar-export-card{animation:heCalendarReviewIn .24s cubic-bezier(.22,1,.36,1) both;}@keyframes heCalendarReviewIn{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}}
 
 /* ===== source: <style id="hearth-change-24-gathering-rename-refine"> (originally line 10998) ===== */
 
@@ -6226,3 +6274,37 @@ select:focus-visible,
 @media (max-width:480px){
   .fireside.confirming .fs-confirm-actions{grid-template-columns:1fr!important}
 }
+
+/* Quick Capture extends the existing Hearth presentation without changing its resting state. */
+.quick-capture-controls{
+  display:none;
+  position:absolute;
+  left:18px;
+  right:18px;
+  bottom:calc(76px + env(safe-area-inset-bottom));
+  z-index:12;
+  grid-template-columns:1fr 1fr;
+  gap:10px;
+}
+body.recording .quick-capture-controls{display:grid;}
+.quick-capture-controls button{
+  min-height:44px;
+  border:1px solid rgba(255,243,227,.20);
+  border-radius:999px;
+  background:rgba(23,18,15,.72);
+  color:var(--cream);
+  padding:10px 14px;
+  font:800 12.5px/1.2 'Inter',sans-serif;
+  backdrop-filter:blur(12px);
+}
+.quick-capture-controls button:last-child{color:var(--muted);}
+.quick-capture-sheet{z-index:410;}
+.quick-capture-sheet .sheet-meta{margin-top:8px;font-size:13.5px;line-height:1.55;}
+.quick-capture-steps{margin:18px 0 14px;padding-left:23px;color:var(--muted);font-size:13px;line-height:1.55;}
+.quick-capture-steps li+li{margin-top:7px;}
+.quick-capture-privacy{margin:0 0 14px;padding:13px 14px;border:1px solid var(--line);border-radius:18px;background:var(--tint-3);color:var(--muted);font-size:12.5px;line-height:1.5;}
+.quick-capture-status{min-height:20px;margin:0 2px 10px;color:var(--brass);font-size:12px;line-height:1.4;}
+.quick-capture-live-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
+.quick-capture-secondary{width:100%;min-height:44px;margin-top:8px;}
+body[data-theme="day"] .quick-capture-controls button{background:rgba(255,250,242,.88);border-color:rgba(48,38,31,.14);}
+@media (prefers-reduced-motion:reduce){.quick-capture-sheet{transition:none!important;}}

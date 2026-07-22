@@ -342,6 +342,58 @@ Accepted
 
 ---
 
+## 2026-07-22 — Plans can be exported as local Calendar files
+
+### Context
+
+Hearth could hold an exact plan in Tending, but its Calendar action only described a future capability. The earlier truthful-action decision deferred every outbound Calendar write to avoid claiming that the browser prototype had scheduled an event.
+
+### Decision
+
+After an explicit review, Hearth may prepare a standards-based `.ics` file containing only the event title, exact start and end, optional location, and the names the user explicitly chooses for the private description. Hearth does not add attendees, organizers, alarms, or invitations; it does not contact anyone; and it describes the result as a prepared or exported Calendar file, never as an event Hearth added or scheduled. Loose time buckets remain drafts and ask the user to choose an exact time. The reviewed event and successful handoff audit live only as nested fields on the existing plan.
+
+This decision supersedes the outbound-export deferral in the 2026-07-20 truthful action-boundaries decision. It does not supersede that decision's requirement for honest states or genuine adapter data.
+
+### Rationale
+
+A local file is a genuine, dependency-free handoff that works offline and without Calendar permission while preserving the user's final choice of calendar and save action. Explicit review keeps relationship details private and prevents Hearth from overstating what happened.
+
+### Consequences
+
+Browser export is available without Calendar context. Native EventKit availability reads and writes, inbound attendee discovery, invitations, and contact suggestions from Calendar remain separately gated future work. Re-export uses a stable non-personal UID and changes sequence only when the reviewed event changes.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-22 — Quick Capture uses a trusted foreground App Intent
+
+### Context
+
+The owner wants the iPhone Action Button to make telling Hearth habitual without allowing a hardware shortcut, URL, or AI process to save intimate relationship context automatically.
+
+### Decision
+
+Wrap the approved HTML/CSS/JavaScript experience in Capacitor and expose one `Tell Hearth` App Intent through App Shortcuts. A trusted invocation opens the existing Hearth page and may start native speech recognition only after the app is visible and voice permission has been explained and granted. A second trusted invocation while recording stops for review. External URLs may open Hearth but never auto-start the microphone. Locked/background recording, Camera Control, and Live Activities are out of scope.
+
+Native speech uses `AVAudioEngine` and `SFSpeechRecognizer`, retains no raw audio, and carries the transcript into the existing Fireside Keep/Let go review. The current release uses one synchronous, typed local interpreter path for editable proposals; no remote AI provider runs. A proposed new person opens the existing rich new-connection sheet with editable group, details, and dates; it never creates a sparse Person directly.
+
+### Rationale
+
+This keeps capture fast while preserving Hearth's existing consent boundary, privacy promise, and exact emotional center. The native intent is trustworthy because it is explicit, foreground-only, idempotent, and recoverable across cold and warm launches.
+
+### Consequences
+
+Users assign `Tell Hearth` themselves in Action Button or Shortcuts settings; Hearth does not claim to know whether that assignment is installed. First release requires physical-device verification for Action Button launch, permissions, interruptions, and speech recognition. Remote AI interpretation remains separately gated and is not represented as configured by the current local interpreter.
+
+### Status
+
+Accepted
+
+---
+
 ## New Decision Template
 
 ## YYYY-MM-DD — Decision title

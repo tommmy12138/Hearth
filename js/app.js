@@ -21,6 +21,36 @@ let CAT_COLORS = {
   special:     {solid:"#d6608f", soft:"#e589ad", light:"#f6cdda"}, // warm rose
   _default:    {solid:"#e0b252", soft:"#edc878", light:"#f7e6b8"}, // spark gold (uncategorized)
 };
+const HEARTH_MAX_IMAGE_DATA_URL=8*1024*1024;
+const HEARTH_MAX_VIDEO_DATA_URL=24*1024*1024;
+function hearthSafeMediaURL(value,{allowVideo=false}={}){
+  const source=typeof value==='string'?value.trim():'';
+  if(!source)return '';
+  const image=/^data:image\/(?:png|jpe?g|gif|webp|heic|heif);base64,[a-z0-9+/=\r\n]+$/i;
+  const video=/^data:video\/(?:mp4|webm|quicktime);base64,[a-z0-9+/=\r\n]+$/i;
+  if(image.test(source)&&source.length<=HEARTH_MAX_IMAGE_DATA_URL)return source;
+  if(allowVideo&&video.test(source)&&source.length<=HEARTH_MAX_VIDEO_DATA_URL)return source;
+  return '';
+}
+function hearthNormalizePerson(raw,index=0){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+  const name=String(raw.name??'').trim();
+  if(!name)return null;
+  const numericId=Number(raw.id);
+  const p={...raw,id:Number.isSafeInteger(numericId)&&numericId>=0?numericId:Date.now()+index,name};
+  ['meta','why','cat','intent','phone','email'].forEach(key=>{if(p[key]!=null)p[key]=String(p[key]);});
+  p.details=Array.isArray(raw.details)?raw.details.map(value=>String(value??'')):[];
+  p.dates=Array.isArray(raw.dates)?raw.dates.filter(value=>value&&typeof value==='object'&&!Array.isArray(value)).map(value=>({...value,occ:String(value.occ??value.occasion??''),when:String(value.when??'')})):[];
+  p.photo=hearthSafeMediaURL(raw.photo)||null;
+  if(!Object.prototype.hasOwnProperty.call(INTENTS,p.intent))p.intent='maintain';
+  if(Array.isArray(raw.memories))p.memories=raw.memories.filter(value=>value&&typeof value==='object').map(value=>({...value,text:String(value.text??''),photo:hearthSafeMediaURL(value.photo,{allowVideo:true})||null}));
+  return p;
+}
+function hearthNormalizePeople(value){
+  if(!Array.isArray(value))return null;
+  const normalized=value.map(hearthNormalizePerson);
+  return normalized.every(Boolean)?normalized:null;
+}
 function catColors(p){ return (p && p.cat && CAT_COLORS[p.cat]) ? CAT_COLORS[p.cat] : CAT_COLORS._default; }
 // Stable hash from a name -> 0..1, used to vary the avatar within its category palette
 function nameHash(n){
@@ -30,14 +60,15 @@ function nameHash(n){
 }
 // Returns inline style + inner HTML for a person's avatar (photo if present, else colored initials)
 function avatarBG(p, cc){
-  if(p && p.photo) return `background-image:url('${p.photo}');background-size:cover;background-position:center;`;
+  const safePhoto=hearthSafeMediaURL(p&&p.photo);
+  if(safePhoto) return `background-image:url('${safePhoto}');background-size:cover;background-position:center;`;
   const t = nameHash(p && p.name);
   const angle = Math.round(105 + t*70);                 // 105deg..175deg — light direction varies per person
   const mid = t < .5 ? cc.soft : cc.light;              // some lean lighter, some deeper
   const stop = Math.round(58 + t*22);                   // where the two tones meet
   return `background:linear-gradient(${angle}deg, ${cc.solid} 0%, ${mid} ${stop}%, ${cc.soft} 100%);`;
 }
-function avatarInner(p){ return (p && p.photo) ? '' : initials(p.name); }
+function avatarInner(p){ return hearthSafeMediaURL(p&&p.photo) ? '' : escapeHtml(initials(String(p?.name||''))); }
 
 // Idea libraries by intent. {lead, rest} — lead is the warm hook, rest is the "why it matters".
 const IDEAS = {
@@ -66,9 +97,8 @@ function loadState(){
   try{
     const raw = localStorage.getItem('fireside_people');
     if(raw){
-      PEOPLE = JSON.parse(raw);
-      nextId = PEOPLE.reduce((m,p)=>Math.max(m,p.id),0) + 1;
-      return;
+      const normalized=hearthNormalizePeople(JSON.parse(raw));
+      if(normalized){PEOPLE=normalized;nextId=PEOPLE.reduce((m,p)=>Math.max(m,Number(p.id)||0),0)+1;return;}
     }
   }catch(e){}
   PEOPLE = JSON.parse(JSON.stringify(DEFAULT_PEOPLE));
@@ -408,13 +438,13 @@ function renderPeople(){
         hero.innerHTML=`
           <div class="t-next-row">
             <span class="t-next-label">Up next</span>
-            <span class="t-when">you hoped ${planDisplayWhen(next)}</span>
+            <span class="t-when">you hoped ${escapeHtml(planDisplayWhen(next))}</span>
           </div>
           <div class="t-person-head" onclick="openPerson(${p.id})">
             <div class="avatar" style="${avatarBG(p,cc)}">${avatarInner(p)}</div>
-            <div><div class="t-name">${p.name}</div><div class="t-meta">${p.meta||''}</div></div>
+            <div><div class="t-name">${escapeHtml(p.name)}</div><div class="t-meta">${escapeHtml(p.meta||'')}</div></div>
           </div>
-          <div class="t-reason">${next.what}</div>
+          <div class="t-reason">${escapeHtml(next.what)}</div>
           <div class="t-actions">
             <button class="btn primary" onclick="event.stopPropagation();completePlan('${next.id}')">I reached out</button>
             <button class="btn secondary" onclick="event.stopPropagation();openPerson(${p.id})">Their story</button>
@@ -432,10 +462,10 @@ function renderPeople(){
           row.innerHTML=`
             <div class="avatar sm" style="${avatarBG(p,cc)}">${avatarInner(p)}</div>
             <div class="t-row-main">
-              <div class="t-row-name">${p.name}</div>
-              <div class="t-row-note">${pl.what}</div>
+              <div class="t-row-name">${escapeHtml(p.name)}</div>
+              <div class="t-row-note">${escapeHtml(pl.what)}</div>
             </div>
-            <span class="t-when sm">${planDisplayWhen(pl)}</span>`;
+            <span class="t-when sm">${escapeHtml(planDisplayWhen(pl))}</span>`;
           restC.appendChild(row);
         });
       }
@@ -499,7 +529,7 @@ function catHeader(label, color, count){
   const header=document.createElement('div');
   header.className='cat-header ui';
   header.style.setProperty('--cat', color);
-  header.innerHTML=`<span class="cat-dot"></span><span class="cat-name">${label}</span><span class="cat-count">${count}</span>`;
+  header.innerHTML=`<span class="cat-dot"></span><span class="cat-name">${escapeHtml(label)}</span><span class="cat-count">${Number(count)||0}</span>`;
   return header;
 }
 
@@ -525,11 +555,11 @@ function circleItem(p){
     <div class="folk-head">
       <div class="avatar" style="width:46px;height:46px;border-radius:16px;font-size:16px;${avatarBG(p,cc)}">${avatarInner(p)}</div>
       <div style="flex:1;min-width:0">
-        <div class="folk-name">${p.name}</div>
-        <div class="folk-meta">${p.meta||''}</div>
-        <div class="folk-recency">${recency}${dateHint}${memHint}</div>
+        <div class="folk-name">${escapeHtml(p.name)}</div>
+        <div class="folk-meta">${escapeHtml(p.meta||'')}</div>
+        <div class="folk-recency">${escapeHtml(recency+dateHint+memHint)}</div>
       </div>
-      <button class="folk-reach" onclick="event.stopPropagation();openReachPrompt(${p.id})" aria-label="Reach out to ${first}">
+      <button class="folk-reach" onclick="event.stopPropagation();openReachPrompt(${p.id})" aria-label="Reach out to ${escapeHtml(first)}">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 h13"/><path d="M12 6 l6 6 -6 6"/></svg>
       </button>
     </div>`;
@@ -979,7 +1009,7 @@ function intentionLetGo(id){
   closeFollowUp();
 }
 
-let hearthListening=false, hhTimer=null, hhSeconds=0, hhSparkTimer=null, hhLineTimer=null;
+let hearthListening=false, hearthStopInProgress=false, hhTimer=null, hhSeconds=0, hhSparkTimer=null, hhLineTimer=null;
 
 // Lines the fire offers while you're telling your story — a calm blend of
 // presence and gentle curiosity. Universal, so they're honest over any story.
@@ -1008,7 +1038,7 @@ function hhStopLines(){
 }
 
 // The center hearth tap: go home if elsewhere; begin/finish telling if already home.
-function hearthTap(){
+async function hearthTap(){
   // At the closing moment: by day the tap tends (→ Today); at night it rests.
   if(hhAwaitingRest){ restNow(); return; }
   if(hhAwaitingTend){ tendNow(); return; }
@@ -1031,6 +1061,7 @@ function hearthTap(){
       if(typeof openFireside==='function'){ openFireside('day'); return; }
     }
     hearthListening=true;
+    hearthStopInProgress=false;
     window.__hhTranscript='';
     document.body.classList.add('recording');
     hh.setAttribute('data-state','listening');
@@ -1041,15 +1072,34 @@ function hearthTap(){
     t.textContent='the hearth is listening';
     hhTimer=setInterval(()=>{ hhSeconds++; }, 1000);   // tracked quietly, not shown
     hhStartLines();
+    window.HearthCapture?.announceStatus?.('Recording started. Hearth is listening.');
     if(window.hearthSpeech && window.hearthSpeech.supported()){
       window.hearthSpeech.start(function(text, err){
         if(err){
+          const preserved=String(text||window.__hhTranscript||'').trim();
+          if(preserved) window.__hhTranscript=preserved;
+          if(hearthStopInProgress) return;
           hearthListening=false;
           document.body.classList.remove('recording');
           clearInterval(hhTimer); hhStopLines();
           hh.setAttribute('data-state','warm');
           setEmberMode('idle');
           document.getElementById('hhTimer').textContent='';
+          if((err==='interrupted'||err==='ended'||err==='limit')&&preserved){
+            window.HearthCapture?.announceStatus?.(err==='limit'?'Recording stopped after two minutes. Your draft was preserved for review.':'Recording interrupted. Your draft was preserved for review.');
+            hhLastSecs=hhSeconds;
+            setTimeout(()=>showConfirm(hhSeconds),120);
+            return;
+          }
+          if(err==='limit'){
+            window.HearthCapture?.announceStatus?.('Recording stopped after two minutes, but Hearth didn’t catch any words. Try again or type instead.');
+            if(typeof openFireside==='function')openFireside('day');
+            return;
+          }
+          if(String(err).startsWith('permission-')){
+            window.HearthCapture?.showPermissionSheet({state:err==='permission-denied'||err==='permission-restricted'?'denied':'intro',startWhenReady:true});
+            return;
+          }
           showToast(err==='not-allowed' ? 'Hearth needs microphone access \u2014 you can allow it in iOS Settings.' : 'The microphone isn\u2019t available right now.');
           return;
         }
@@ -1059,9 +1109,15 @@ function hearthTap(){
   } else {
     // finish telling → warm settle + confirmation
     hearthListening=false;
+    hearthStopInProgress=true;
     document.body.classList.remove('recording');
     clearInterval(hhTimer); hhStopLines();
-    if(window.hearthSpeech){ const finalText=window.hearthSpeech.stop(); if(finalText) window.__hhTranscript=finalText; }
+    window.HearthCapture?.announceStatus?.('Recording stopped. Preparing your transcript for review.');
+    if(window.hearthSpeech){
+      const finalText=await Promise.resolve(window.hearthSpeech.stop());
+      if(finalText) window.__hhTranscript=finalText;
+    }
+    hearthStopInProgress=false;
     hh.setAttribute('data-state','warm');
     setEmberMode('idle');
     const secs=hhSeconds;
@@ -1072,9 +1128,31 @@ function hearthTap(){
     document.getElementById('hhPrompt').textContent='Thank you for telling me that.';
     document.getElementById('hhRest').textContent='';
     hhLastSecs=secs;
+    window.HearthCapture?.announceStatus?.('Recording stopped. Your transcript is ready to review.');
     setTimeout(()=>{ if(!hearthListening) showConfirm(secs); }, 700);
   }
 }
+
+window.hearthIsCaptureListening=function(){ return hearthListening; };
+window.hearthReviewCaptureNow=function(){
+  if(hearthListening) return window.hearthTap();
+};
+window.hearthCancelCapture=function(){
+  if(!hearthListening) return;
+  hearthListening=false;
+  document.body.classList.remove('recording');
+  clearInterval(hhTimer); hhStopLines();
+  if(window.hearthSpeech?.cancel) window.hearthSpeech.cancel();
+  else window.hearthSpeech?.stop?.();
+  window.__hhTranscript='';
+  const hh=document.getElementById('homeHearth'); if(hh) hh.setAttribute('data-state','warm');
+  setEmberMode('idle');
+  const timer=document.getElementById('hhTimer'); if(timer) timer.textContent='';
+  const prompt=document.getElementById('hhPrompt'); if(prompt) prompt.textContent='Anyone on your heart?';
+  const rest=document.getElementById('hhRest'); if(rest) rest.textContent='Tap the hearth to talk';
+  window.HearthCapture?.announceStatus?.('Recording cancelled. Nothing was saved.');
+  showToast('Recording cancelled. Nothing was saved.');
+};
 
 // ══ Post-story flow: pre-AI capture without pretending to understand ══
 // Until the AI layer is connected, Hearth saves the moment as a simple story
@@ -1641,7 +1719,7 @@ function renderMemoryBook(p){
     .slice(0,2); // My Folks previews context; the complete archive lives in Tales.
   renderBookCover(p, mems);
   const insight=document.getElementById('memoryInsight');
-  if(insight) insight.innerHTML = `<b>Hearth noticed</b><br>${bookInsight(p, mems)}`;
+  if(insight) insight.innerHTML = `<b>Hearth noticed</b><br>${escapeHtml(bookInsight(p, mems))}`;
   const first = p.name.split(' ')[0];
   if(!mems.length){
     el.innerHTML = `<div class="mb-empty"><b>This book is waiting for its first page.</b>The next time you show up for ${escapeHtml(first)}, Hearth can save a sentence, a photo, or a voice note here — not as a score, but as a keepsake.</div>`;
@@ -1655,13 +1733,14 @@ function renderMemoryBook(p){
     const chapter= year===nowYear ? 'This year' : String(year);
     const chapterHtml = chapter!==currentChapter ? (currentChapter=chapter, `<div class="mb-chapter">${chapter}</div>`) : '';
     const tag = m.kind==='reached_out' ? `<span class="mb-entry-tag">Showed up</span>` : (m.kind==='event'?`<span class="mb-entry-tag">Shared moment</span>`:'');
-    const photo = m.photo ? `<div class="mb-entry-photo">${(m.mediaType||'').startsWith('video') || String(m.photo).startsWith('data:video') ? `<video src="${m.photo}" controls playsinline style="width:100%;display:block"></video>` : `<img src="${m.photo}" alt="">`}</div>` : '';
+    const media=hearthSafeMediaURL(m.photo,{allowVideo:true});
+    const photo = media ? `<div class="mb-entry-photo">${String(media).startsWith('data:video') ? `<video src="${media}" controls playsinline style="width:100%;display:block"></video>` : `<img src="${media}" alt="">`}</div>` : '';
     const voiceClass = m.source==='voice' ? ' voice' : '';
     const tender = m.tone==='hard' ? ' tender' : '';
     const chapters=sharedChaptersFor(p,m);
     const chips = chapters.length ? `<div class="mb-attached">${chapters.map(c=>`<span class="mb-chip shared">Also in ${escapeHtml(c)}</span>`).join('')}</div>` : '';
     return `${chapterHtml}<div class="mb-entry${voiceClass}${tender}">
-      <div class="mb-entry-head"><div class="mb-entry-date">${formatBookDate(m.ts, year!==nowYear)}</div>${tag}</div>
+      <div class="mb-entry-head"><div class="mb-entry-date">${escapeHtml(formatBookDate(m.ts, year!==nowYear))}</div>${tag}</div>
       <div class="mb-entry-body">${escapeHtml(m.text||'You showed up.')}</div>
       <div class="mb-care-line"><b>What this records</b><br>${escapeHtml(careFrameFor(m,p))}</div>
       ${photo}${chips}
@@ -1676,7 +1755,7 @@ function addMemory(personId, {text, photo, mediaType='', source='text', kind='me
   if(!p.memories) p.memories = [];
   const autoAttach = attachedTo || (p.cat==='family' && /family|dinner|photo|birthday|thanksgiving|christmas/i.test(text||'') ? ['Family chapter'] : []);
   const now=Date.now();
-  const memory={ id:'m'+now+'_'+Math.random().toString(36).slice(2,7), ts:now, text:text||'', photo:photo||null, mediaType:mediaType||'', source, kind, tone, detailed, attachedTo:autoAttach };
+  const memory={ id:'m'+now+'_'+Math.random().toString(36).slice(2,7), ts:now, text:String(text||''), photo:hearthSafeMediaURL(photo,{allowVideo:true})||null, mediaType:mediaType||'', source, kind, tone, detailed, attachedTo:autoAttach };
   p.memories.unshift(memory);
   save();
   return memory;
@@ -1719,7 +1798,8 @@ function attachMemoryPhoto(e){
   }
   hearthCompressPhoto(file, 1024, 0.8, dataUrl=>{
     if(!dataUrl){ showToast('That photo couldn\u2019t be read \u2014 try a different one.'); return; }
-    memoryPhotoData=dataUrl;
+    memoryPhotoData=hearthSafeMediaURL(dataUrl);
+    if(!memoryPhotoData){showToast('That photo couldn’t be read — try a different one.');return;}
     memoryMediaType='image/jpeg';
     const prev=document.getElementById('memoryPhotoPreview');
     prev.style.display='block';
@@ -1755,13 +1835,14 @@ function openPerson(id){
   const cc = catColors(p);
   document.getElementById('sheetName').textContent = p.name;
   document.getElementById('sheetName').style.color = cc.solid;
-  document.getElementById('sheetMeta').innerHTML = `${p.meta} &nbsp;·&nbsp; <span style="color:${intent.color}">${intent.name}</span>`;
+  document.getElementById('sheetMeta').innerHTML = `${escapeHtml(p.meta||'')} &nbsp;·&nbsp; <span style="color:${intent.color}">${escapeHtml(intent.name)}</span>`;
   const sa = document.getElementById('sheetAvatar');
-  if(p.photo){
-    sa.style.backgroundImage = `url('${p.photo}')`;
+  const safePersonPhoto=hearthSafeMediaURL(p.photo);
+  if(safePersonPhoto){
+    sa.style.backgroundImage = `url('${safePersonPhoto}')`;
     sa.style.backgroundSize = 'cover';
     sa.style.backgroundPosition = 'center';
-    sa.style.background = `url('${p.photo}') center/cover`;
+    sa.style.background = `url('${safePersonPhoto}') center/cover`;
     document.getElementById('sheetInit').textContent = '';
   } else {
     sa.style.background = `linear-gradient(135deg, ${cc.solid}, ${cc.soft})`;
@@ -1773,7 +1854,7 @@ function openPerson(id){
 
   // Goal / why — always visible
   const goalEl = document.getElementById('sheetGoal');
-  goalEl.innerHTML = `<span class="sg-label">Your goal with ${p.name}</span>${p.why}`;
+  goalEl.innerHTML = `<span class="sg-label">Your goal with ${escapeHtml(p.name)}</span>${escapeHtml(p.why||'')}`;
 
   // Memory book — the history of caring
   const mbNameEl = document.getElementById('mbName');
@@ -1785,18 +1866,18 @@ function openPerson(id){
   detEl.innerHTML='';
   const hasAny = (p.details&&p.details.length) || (p.dates&&p.dates.length);
   if(!hasAny){
-    detEl.innerHTML = `<div class="detail-empty">Nothing here yet. Add a detail or a special date and Hearth's ideas for ${p.name} get warmer and more specific.</div>`;
+    detEl.innerHTML = `<div class="detail-empty">Nothing here yet. Add a detail or a special date and Hearth's ideas for ${escapeHtml(p.name)} get warmer and more specific.</div>`;
   } else {
     (p.dates||[]).forEach(dt=>{
       const row=document.createElement('div');
       row.className='detail-row date';
-      row.innerHTML=`<span class="dr-ico"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3 q2 2 0 4 q-2 -1.5 0 -4Z" fill="#e8a23a"/><rect x="5" y="11" width="14" height="8" rx="2" fill="none" stroke="#e0a52e" stroke-width="1.6"/><path d="M5 14.5 h14" stroke="#e0a52e" stroke-width="1.6"/><path d="M12 7 v4" stroke="#e0a52e" stroke-width="1.6"/></svg></span><span>${dt.occ}</span><span class="dr-when">${formatDate(dt.when)}</span>`;
+      row.innerHTML=`<span class="dr-ico"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3 q2 2 0 4 q-2 -1.5 0 -4Z" fill="#e8a23a"/><rect x="5" y="11" width="14" height="8" rx="2" fill="none" stroke="#e0a52e" stroke-width="1.6"/><path d="M5 14.5 h14" stroke="#e0a52e" stroke-width="1.6"/><path d="M12 7 v4" stroke="#e0a52e" stroke-width="1.6"/></svg></span><span>${escapeHtml(dt.occ)}</span><span class="dr-when">${escapeHtml(formatDate(dt.when))}</span>`;
       detEl.appendChild(row);
     });
     (p.details||[]).forEach(tx=>{
       const row=document.createElement('div');
       row.className='detail-row';
-      row.innerHTML=`<span class="dr-ico">•</span><span>${tx}</span>`;
+      row.innerHTML=`<span class="dr-ico">•</span><span>${escapeHtml(tx)}</span>`;
       detEl.appendChild(row);
     });
   }
@@ -1806,7 +1887,7 @@ function openPerson(id){
   banner.innerHTML='';
   const up = upcomingDate(p);
   if(up){
-    banner.innerHTML = `<div class="date-banner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3 q2 2 0 4 q-2 -1.5 0 -4Z" fill="#e8a23a"/><rect x="5" y="11" width="14" height="8" rx="2" fill="none" stroke="#e0a52e" stroke-width="1.6"/><path d="M5 14.5 h14" stroke="#e0a52e" stroke-width="1.6"/><path d="M12 7 v4" stroke="#e0a52e" stroke-width="1.6"/></svg><span><b>${up.occ}</b> is ${up.label}. A thoughtful note or call would land beautifully — want to plan it?</span></div>`;
+    banner.innerHTML = `<div class="date-banner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3 q2 2 0 4 q-2 -1.5 0 -4Z" fill="#e8a23a"/><rect x="5" y="11" width="14" height="8" rx="2" fill="none" stroke="#e0a52e" stroke-width="1.6"/><path d="M5 14.5 h14" stroke="#e0a52e" stroke-width="1.6"/><path d="M12 7 v4" stroke="#e0a52e" stroke-width="1.6"/></svg><span><b>${escapeHtml(up.occ)}</b> is ${escapeHtml(up.label)}. A thoughtful note or call would land beautifully — want to plan it?</span></div>`;
   }
 
   document.getElementById('overlay').classList.add('show');
@@ -1834,6 +1915,8 @@ function upcomingDate(p){
 }
 
 function closeSheet(){
+  const quickCapture=document.getElementById('quickCaptureSheet');
+  if(quickCapture?.classList.contains('show')&&window.HearthCapture){ window.HearthCapture.closeSetup(); return; }
   document.getElementById('overlay').classList.remove('show');
   document.getElementById('sheet').classList.remove('show');
   document.getElementById('addSheet').classList.remove('show');
@@ -1853,14 +1936,15 @@ function applyPickedContactToForm(contact){
   const phone = Array.isArray(contact?.tel) ? contact.tel[0] : (contact?.tel || '');
   const email = Array.isArray(contact?.email) ? contact.email[0] : (contact?.email || '');
   if(contact && contact._photo){
-    if(contactTarget==='spark'){
-      sparkFormPhoto=contact._photo;
+    const safeContactPhoto=hearthSafeMediaURL(contact._photo);
+    if(safeContactPhoto&&contactTarget==='spark'){
+      sparkFormPhoto=safeContactPhoto;
       const el=document.getElementById('sparkPhotoPick');
-      if(el){ el.style.backgroundImage=`url('${contact._photo}')`; el.classList.add('has-photo'); }
-    } else {
-      addFormPhoto=contact._photo;
+      if(el){ el.style.backgroundImage=`url('${safeContactPhoto}')`; el.classList.add('has-photo'); }
+    } else if(safeContactPhoto) {
+      addFormPhoto=safeContactPhoto;
       const el=document.getElementById('addPhotoPick');
-      if(el){ el.style.backgroundImage=`url('${contact._photo}')`; el.classList.add('has-photo'); }
+      if(el){ el.style.backgroundImage=`url('${safeContactPhoto}')`; el.classList.add('has-photo'); }
     }
   }
   if(contactTarget==='spark'){
@@ -1954,7 +2038,7 @@ function openAddDetail(mode){
 function resetDetailVoiceLabel(){
   document.getElementById('detailVoiceLabel').textContent='Tell the Hearth';
 }
-function toggleDetailVoice(){
+async function toggleDetailVoice(){
   const btn=document.getElementById('detailVoiceBtn');
   const label=document.getElementById('detailVoiceLabel');
   const inp=document.getElementById('detailInput');
@@ -1984,7 +2068,7 @@ function toggleDetailVoice(){
     btn.classList.remove('recording');
     clearInterval(detailTimer);
     resetDetailVoiceLabel();
-    const spoken=window.hearthSpeech.stop();
+    const spoken=await Promise.resolve(window.hearthSpeech.stop());
     if(inp && !inp.value.trim() && spoken) inp.value=spoken;
     checkDetail();
     if(inp && inp.value.trim()) showToast('Got it \u2014 review and save when ready.');
@@ -2045,7 +2129,18 @@ function remindLater(name){
 let toastTimer;
 function showToast(html){
   const t = document.getElementById('toast');
-  t.innerHTML = html;
+  const template=document.createElement('template');template.innerHTML=String(html??'');
+  const safe=document.createDocumentFragment();
+  const append=(node,parent)=>{
+    if(node.nodeType===Node.TEXT_NODE){parent.appendChild(document.createTextNode(node.textContent||''));return;}
+    const tag=node.nodeType===Node.ELEMENT_NODE?node.tagName.toLowerCase():'';
+    if(tag==='b'||tag==='br'){
+      const clean=document.createElement(tag);if(tag!=='br')[...node.childNodes].forEach(child=>append(child,clean));parent.appendChild(clean);return;
+    }
+    if(node.nodeType===Node.ELEMENT_NODE)parent.appendChild(document.createTextNode(node.outerHTML));
+  };
+  [...template.content.childNodes].forEach(node=>append(node,safe));
+  t.replaceChildren(safe);
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(()=>t.classList.remove('show'), 3600);
@@ -2227,7 +2322,7 @@ function renderSparkNotes(){
   const nl=document.getElementById('sparkNotesList');
   nl.innerHTML = sparkNotes.map((n,i)=>`<div class="spark-note"><span>${n.replace(/</g,'&lt;')}</span><span class="sn-x" onclick="sparkNotes.splice(${i},1);renderSparkNotes();checkSpark()">×</span></div>`).join('');
   const dl=document.getElementById('sparkDatesList');
-  dl.innerHTML = sparkDates.map((d,i)=>`<div class="spark-note"><span>${d.occ} · ${formatDate(d.when)}</span><span class="sn-x" onclick="sparkDates.splice(${i},1);renderSparkNotes()">×</span></div>`).join('');
+  dl.innerHTML = sparkDates.map((d,i)=>`<div class="spark-note"><span>${escapeHtml(d.occ)} · ${escapeHtml(formatDate(d.when))}</span><span class="sn-x" onclick="sparkDates.splice(${i},1);renderSparkNotes()">×</span></div>`).join('');
 }
 function checkSpark(){
   document.getElementById('sparkBtn').disabled = !document.getElementById('sparkName').value.trim();
@@ -2547,7 +2642,7 @@ function renderCheckins(){
     const who = names.length ? names.join(', ') : 'your people';
     const el=document.createElement('div');
     el.className='checkin event';
-    el.innerHTML=`<div class="checkin-q">You had <b>${ev.name}</b> with <b>${who}</b>. How was it?</div>
+    el.innerHTML=`<div class="checkin-q">You had <b>${escapeHtml(ev.name)}</b> with <b>${escapeHtml(who)}</b>. How was it?</div>
       <div class="checkin-opts">
         <button class="ci-btn good" onclick="eventReflect('${ev.ts}','good')">It was lovely</button>
         <button class="ci-btn" onclick="eventReflect('${ev.ts}','skip')">Skip</button>
@@ -2950,7 +3045,7 @@ function openEventPlanner(){
       const cc=catColors(p);
       const chip=document.createElement('div');
       chip.className='event-person';
-      chip.innerHTML=`<span class="ev-avatar" style="width:20px;height:20px;font-size:9px;${avatarBG(p,cc)}">${avatarInner(p)}</span>${p.name}`;
+      chip.innerHTML=`<span class="ev-avatar" style="width:20px;height:20px;font-size:9px;${avatarBG(p,cc)}">${avatarInner(p)}</span>${escapeHtml(p.name)}`;
       chip.onclick=()=>{
         if(eventSelected.has(p.id)){ eventSelected.delete(p.id); chip.classList.remove('sel'); }
         else { eventSelected.add(p.id); chip.classList.add('sel'); }
@@ -3007,7 +3102,7 @@ function renderEvents(){
       const cc=catColors(p);
       return `<span class="ev-avatar" style="${avatarBG(p,cc)}">${avatarInner(p)}</span>`;
     }).join('');
-    el.innerHTML=`<div class="ev-name">${ev.name}</div><div class="ev-when">${d}</div><div class="ev-who">${avatars}</div>`;
+    el.innerHTML=`<div class="ev-name">${escapeHtml(ev.name)}</div><div class="ev-when">${escapeHtml(d)}</div><div class="ev-who">${avatars}</div>`;
     list.appendChild(el);
   });
 }
@@ -3017,6 +3112,268 @@ renderPeople();
 go('insights');
 (function(){
   // (center button no longer bobs on scroll — it stays fixed and prominent)
+})();
+
+/* ── Genuine local Calendar-file review and export ── */
+(function(){
+  const q=(selector,root=document)=>root.querySelector(selector);
+  const qa=(selector,root=document)=>Array.from(root.querySelectorAll(selector));
+  const modal=q('#heCalendarExport');
+  if(!modal)return;
+  let activePlanId=null;
+  let returnFocus=null;
+  let backgroundState=[];
+  let exporting=false;
+  let lastHandoffAt=0;
+
+  function planFor(id){return (window.PLANS||PLANS||[]).find(plan=>String(plan.id)===String(id));}
+  function stableHash(value){
+    let hash=2166136261;
+    for(const char of String(value)){hash^=char.codePointAt(0);hash=Math.imul(hash,16777619);}
+    return (hash>>>0).toString(36);
+  }
+  function localParts(date){
+    const pad=value=>String(value).padStart(2,'0');
+    return {date:`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`,time:`${pad(date.getHours())}:${pad(date.getMinutes())}`};
+  }
+  function durationFor(plan){
+    const source=String(plan?.duration||'');
+    if(/a little longer/i.test(source))return 90;
+    const amount=Number.parseFloat(source)||60;
+    return /hour/i.test(source)?Math.round(amount*60):Math.round(amount);
+  }
+  function peopleFor(plan){
+    const snapshots=[];
+    const add=(id,name)=>{
+      const key=String(id??'');if(!key||snapshots.some(item=>item.id===key))return;
+      const live=(window.PEOPLE||PEOPLE||[]).find(person=>String(person.id)===key);
+      const label=String(name||live?.name||'').trim();if(label)snapshots.push({id:key,name:label});
+    };
+    (Array.isArray(plan.participantSnapshot)?plan.participantSnapshot:[]).forEach(item=>add(item.id,item.name));
+    const ids=[...(plan.personIds||plan.peopleIds||plan.people||[])];
+    if(plan.personId!=null)ids.unshift(plan.personId);
+    if(plan.centeredPersonId!=null)ids.unshift(plan.centeredPersonId);
+    ids.forEach(id=>add(id,''));
+    return snapshots;
+  }
+  function defaultTitle(plan){
+    if(plan.groupActivity)return String(plan.groupName||plan.what||'Time together').trim();
+    return String(plan.activity||plan.what||'Time together').trim();
+  }
+  function planSignature(plan){
+    const people=peopleFor(plan).map(person=>({id:String(person.id),name:String(person.name)}));
+    return `ps1-${stableHash(JSON.stringify({
+      title:defaultTitle(plan),when:String(plan?.when||''),whenTimestamp:Number.isFinite(plan?.whenTimestamp)?plan.whenTimestamp:null,
+      duration:String(plan?.duration||''),location:String(plan?.location||''),people
+    }))}`;
+  }
+  function eventCore(event){
+    return {v:1,title:event.title,location:event.location,startAt:event.startAt,durationMinutes:event.durationMinutes,timeZone:event.timeZone,personIds:event.personIds,participantSnapshot:event.participantSnapshot,planSignature:event.planSignature};
+  }
+  function fingerprint(event){return `ce1-${stableHash(JSON.stringify(eventCore(event)))}`;}
+  function validReviewedEvent(plan){
+    const event=plan&&plan.calendarEvent;
+    return !!(event&&event.v===1&&event.planSignature===planSignature(plan)&&event.fingerprint&&event.fingerprint===fingerprint(event)&&Number.isFinite(Date.parse(event.startAt))&&Number(event.durationMinutes)>0);
+  }
+  function validAuditShape(plan,audit){
+    return !!(audit&&audit.v===1&&audit.uid===stableUID(plan)&&/^ce1-[0-9a-z]+$/.test(audit.lastFingerprint||'')&&Number.isSafeInteger(audit.sequence)&&audit.sequence>=0&&Number.isSafeInteger(audit.count)&&audit.count>=1&&typeof audit.fileExportedAt==='string'&&Number.isFinite(Date.parse(audit.fileExportedAt))&&new Date(audit.fileExportedAt).toISOString()===audit.fileExportedAt);
+  }
+  function validExportAudit(plan){
+    return validReviewedEvent(plan)&&validAuditShape(plan,plan.calendarExport)&&plan.calendarExport.lastFingerprint===plan.calendarEvent.fingerprint;
+  }
+  function exportMeta(plan){
+    const reviewed=validReviewedEvent(plan);
+    const exact=reviewed||typeof plan?.whenTimestamp==='number';
+    if(validExportAudit(plan))return {state:'exported',tag:'Calendar file exported',cta:'Export again',copy:'Preparing another file may create a duplicate in some calendar apps.'};
+    if(reviewed)return {state:'ready',tag:'Ready to export',cta:'Review calendar event',copy:'Review the exact details before preparing the file.'};
+    if(exact)return {state:'draft',tag:'Exact time',cta:'Review calendar event',copy:'Review the exact details before preparing the file.'};
+    return {state:'draft',tag:'Choose a time',cta:'Choose a time',copy:'Pick an exact time before preparing a calendar file.'};
+  }
+  window.hearthCalendarExportMeta=exportMeta;
+
+  function offsetLabel(date){
+    const minutes=-date.getTimezoneOffset();
+    const sign=minutes>=0?'+':'-';
+    const pad=value=>String(Math.abs(value)).padStart(2,'0');
+    return `UTC${sign}${pad(Math.trunc(minutes/60))}:${pad(minutes%60)}`;
+  }
+  function timeZone(){return Intl.DateTimeFormat().resolvedOptions().timeZone||'Local time';}
+  function updateTimeZone(){
+    const date=q('#heCalendarDate')?.value,time=q('#heCalendarTime')?.value;
+    const parsed=date&&time?parseLocal(date,time):null;
+    q('#heCalendarTimezone').textContent=`Time zone: ${timeZone()} (${offsetLabel(parsed?.date||new Date())})`;
+  }
+  function parseLocal(dateValue,timeValue){
+    const dateMatch=/^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue||'');
+    const timeMatch=/^(\d{2}):(\d{2})$/.exec(timeValue||'');
+    if(!dateMatch||!timeMatch)return {date:null,valid:false};
+    const parts={year:+dateMatch[1],month:+dateMatch[2],day:+dateMatch[3],hour:+timeMatch[1],minute:+timeMatch[2]};
+    const date=new Date(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,0,0);
+    const valid=Number.isFinite(date.getTime())&&date.getFullYear()===parts.year&&date.getMonth()===parts.month-1&&date.getDate()===parts.day&&date.getHours()===parts.hour&&date.getMinutes()===parts.minute;
+    return {date,valid};
+  }
+  function setInvalid(id,invalid){const field=q(id);if(field)field.setAttribute('aria-invalid',invalid?'true':'false');}
+  function validate(){
+    const title=q('#heCalendarTitle').value.trim();
+    const dateValue=q('#heCalendarDate').value,timeValue=q('#heCalendarTime').value;
+    const duration=Number(q('#heCalendarDuration').value);
+    const parsed=parseLocal(dateValue,timeValue);
+    let error='';let focus='#heCalendarTitle';
+    if(!title)error='Add an event title before preparing the file.';
+    else if(!dateValue){error='Choose a date before preparing the file.';focus='#heCalendarDate';}
+    else if(!timeValue){error='Choose a time before preparing the file.';focus='#heCalendarTime';}
+    else if(!parsed.valid){error='That local time does not exist. Choose another time.';focus='#heCalendarTime';}
+    else if(!Number.isFinite(duration)||duration<15||duration>720){error='Choose a duration from 15 minutes to 12 hours.';focus='#heCalendarDuration';}
+    else if(parsed.date.getTime()<=Date.now()){error='Choose a time in the future. The plan is still safe in Tending.';focus='#heCalendarDate';}
+    else if(parsed.date.getTime()+duration*60000<=parsed.date.getTime()){error='The event must end after it starts.';focus='#heCalendarDuration';}
+    setInvalid('#heCalendarTitle',!title);
+    setInvalid('#heCalendarDate',!dateValue||(parsed.date&&!parsed.valid)||(parsed.date&&parsed.valid&&parsed.date.getTime()<=Date.now()));
+    setInvalid('#heCalendarTime',!timeValue||(parsed.date&&!parsed.valid));
+    setInvalid('#heCalendarDuration',!Number.isFinite(duration)||duration<15||duration>720);
+    q('#heCalendarExportError').textContent=error;
+    if(error)return {error,focus};
+    const selected=qa('#heCalendarPeopleList input:checked').map(input=>({id:String(input.value),name:String(input.dataset.personName||'')}));
+    const plan=planFor(activePlanId);
+    const event={v:1,title,location:q('#heCalendarLocation').value.trim(),startAt:parsed.date.toISOString(),durationMinutes:duration,timeZone:timeZone(),personIds:selected.map(item=>item.id),participantSnapshot:selected,planSignature:planSignature(plan),confirmedAt:new Date().toISOString()};
+    event.fingerprint=fingerprint(event);
+    return {event};
+  }
+  function clone(value){return value===undefined?undefined:JSON.parse(JSON.stringify(value));}
+  function storedField(plan,field){
+    const stored=JSON.parse(localStorage.getItem('fireside_plans')||'[]').find(item=>String(item.id)===String(plan.id));
+    if(!stored)return {found:false,exists:false,value:undefined};
+    return {found:true,exists:Object.prototype.hasOwnProperty.call(stored,field),value:stored[field]};
+  }
+  function sameField(actual,expected,expectedExists=true){
+    return actual.found&&actual.exists===expectedExists&&(!expectedExists||JSON.stringify(actual.value)===JSON.stringify(expected));
+  }
+  function persistReadback(plan,field,expected){
+    try{if(typeof savePlans==='function')savePlans();else localStorage.setItem('fireside_plans',JSON.stringify(PLANS));}catch(error){return false;}
+    try{return sameField(storedField(plan,field),expected,true);}catch(error){return false;}
+  }
+  function rollbackField(plan,field,previous){
+    if(previous.exists)plan[field]=clone(previous.value);else delete plan[field];
+    try{if(typeof savePlans==='function')savePlans();else localStorage.setItem('fireside_plans',JSON.stringify(PLANS));}catch(error){return false;}
+    try{return sameField(storedField(plan,field),previous.value,previous.exists);}catch(error){return false;}
+  }
+  function icsEscape(value){
+    return String(value??'').replace(/\r\n|\r|\n/g,'\n').replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g,'').replace(/\\/g,'\\\\').replace(/\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,');
+  }
+  function foldLine(line){
+    const encoder=new TextEncoder();const lines=[];let current='';let limit=75;
+    for(const character of String(line)){
+      if(encoder.encode(current+character).length>limit){lines.push(current);current=' '+character;limit=75;}
+      else current+=character;
+    }
+    lines.push(current);return lines.join('\r\n');
+  }
+  function utcStamp(value){
+    const date=value instanceof Date?value:new Date(value);
+    const pad=number=>String(number).padStart(2,'0');
+    return `${date.getUTCFullYear()}${pad(date.getUTCMonth()+1)}${pad(date.getUTCDate())}T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
+  }
+  function stableUID(plan){return `hearth-${stableHash(`plan:${String(plan.id)}`)}@calendar.local`;}
+  function buildICS(plan,event,audit){
+    const end=new Date(Date.parse(event.startAt)+event.durationMinutes*60000);
+    const names=(event.participantSnapshot||[]).map(item=>item.name).filter(Boolean);
+    const description=names.length?`Created from a Hearth plan. With: ${names.join(', ')}.`:'Created from a Hearth plan.';
+    const sequence=Number.isSafeInteger(audit?.sequence)&&audit.sequence>=0?audit.sequence:0;
+    const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Hearth//Calendar Export//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH','BEGIN:VEVENT',`UID:${stableUID(plan)}`,`SEQUENCE:${sequence}`,`DTSTAMP:${utcStamp(new Date())}`,`DTSTART:${utcStamp(event.startAt)}`,`DTEND:${utcStamp(end)}`,`SUMMARY:${icsEscape(event.title)}`,`DESCRIPTION:${icsEscape(description)}`];
+    if(event.location)lines.push(`LOCATION:${icsEscape(event.location)}`);
+    lines.push(`STATUS:${plan.state==='confirmed'?'CONFIRMED':'TENTATIVE'}`,'END:VEVENT','END:VCALENDAR');
+    return lines.map(foldLine).join('\r\n')+'\r\n';
+  }
+  function handoff(ics){
+    const blob=new Blob([ics],{type:'text/calendar;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    try{
+      const link=document.createElement('a');link.href=url;link.download='hearth-calendar-event.ics';link.rel='noopener';document.body.appendChild(link);link.click();link.remove();
+    }finally{setTimeout(()=>URL.revokeObjectURL(url),500);}
+  }
+  function setBackground(open){
+    if(open){
+      backgroundState=Array.from(document.body.children).filter(node=>node!==modal&&node.tagName!=='SCRIPT').map(node=>({node,inert:!!node.inert,aria:node.getAttribute('aria-hidden')}));
+      backgroundState.forEach(item=>{item.node.inert=true;item.node.setAttribute('aria-hidden','true');});
+    }else{
+      backgroundState.forEach(item=>{item.node.inert=item.inert;if(item.aria===null)item.node.removeAttribute('aria-hidden');else item.node.setAttribute('aria-hidden',item.aria);});backgroundState=[];
+    }
+  }
+  function focusables(){return qa('button,input,select,textarea,[tabindex]:not([tabindex="-1"])',modal).filter(node=>!node.disabled&&node.getAttribute('tabindex')!=='-1'&&node.offsetParent!==null);}
+  function onKeydown(event){
+    if(!modal.classList.contains('show'))return;
+    if(event.key==='Escape'){event.preventDefault();close();return;}
+    if(event.key!=='Tab')return;
+    const items=focusables();if(!items.length){event.preventDefault();modal.focus();return;}
+    const first=items[0],last=items[items.length-1];
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+  }
+  function close(){
+    if(exporting)return;
+    modal.classList.remove('show');modal.setAttribute('aria-hidden','true');modal.inert=true;setBackground(false);document.removeEventListener('keydown',onKeydown,true);
+    const target=returnFocus;returnFocus=null;activePlanId=null;if(target&&document.contains(target))requestAnimationFrame(()=>target.focus());
+  }
+  function renderPeople(plan){
+    const selected=new Set(validReviewedEvent(plan)?plan.calendarEvent.personIds.map(String):[]);
+    const people=peopleFor(plan);const list=q('#heCalendarPeopleList');
+    list.innerHTML=people.length?people.map(person=>`<label class="he-calendar-export-person"><input type="checkbox" value="${String(person.id).replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" data-person-name="${String(person.name).replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" ${selected.has(person.id)?'checked':''}><span>${String(person.name).replace(/&/g,'&amp;').replace(/</g,'&lt;')}</span></label>`).join(''):'<span class="he-calendar-export-empty">No saved people are attached to this plan.</span>';
+  }
+  window.hearthOpenCalendarExport=function(planId){
+    const plan=planFor(planId);if(!plan)return;
+    activePlanId=String(planId);returnFocus=document.activeElement;exporting=false;
+    const reviewed=validReviewedEvent(plan)?plan.calendarEvent:null;
+    const exact=reviewed?new Date(reviewed.startAt):(typeof plan.whenTimestamp==='number'?new Date(plan.whenTimestamp):null);
+    const parts=exact&&Number.isFinite(exact.getTime())?localParts(exact):{date:'',time:''};
+    q('#heCalendarTitle').value=reviewed?.title||defaultTitle(plan);
+    q('#heCalendarDate').value=parts.date;q('#heCalendarTime').value=parts.time;
+    q('#heCalendarDuration').value=reviewed?.durationMinutes||durationFor(plan);
+    q('#heCalendarLocation').value=reviewed?.location||'';
+    renderPeople(plan);updateTimeZone();
+    qa('input',modal).forEach(input=>input.removeAttribute('aria-invalid'));
+    const meta=exportMeta(plan),repeat=meta.state==='exported';
+    q('#heCalendarExportIntro').textContent=repeat?'This plan already has an exported Calendar file. Review it carefully—preparing another file may create a duplicate in some calendar apps. Nothing is sent, and no one is contacted.':'Review what will be included. Hearth prepares a calendar file on this device—nothing is sent, and no one is contacted.';
+    q('#heCalendarExportError').textContent='';q('#heCalendarExportStatus').textContent='';
+    q('#heCalendarExportSubmit').disabled=false;q('#heCalendarExportSubmit').textContent=repeat?'Prepare another copy':'Prepare calendar file';
+    modal.classList.add('show');modal.removeAttribute('aria-hidden');modal.inert=false;setBackground(true);document.addEventListener('keydown',onKeydown,true);
+    requestAnimationFrame(()=>q('#heCalendarExportTitle').focus({preventScroll:true}));
+  };
+  window.heExportPlanV20=window.hearthOpenCalendarExport;
+  qa('[data-calendar-close]',modal).forEach(button=>button.addEventListener('click',close));
+  ['#heCalendarDate','#heCalendarTime'].forEach(selector=>q(selector).addEventListener('input',updateTimeZone));
+  q('#heCalendarExportForm').addEventListener('submit',event=>{
+    event.preventDefault();if(exporting||Date.now()-lastHandoffAt<500)return;
+    const plan=planFor(activePlanId);if(!plan){q('#heCalendarExportError').textContent='Hearth could not find this plan. Nothing was exported.';return;}
+    const result=validate();if(result.error){q(result.focus)?.focus();return;}
+    const previousEvent={exists:Object.prototype.hasOwnProperty.call(plan,'calendarEvent'),value:clone(plan.calendarEvent)};
+    plan.calendarEvent=result.event;
+    if(!persistReadback(plan,'calendarEvent',result.event)){
+      const rolledBack=rollbackField(plan,'calendarEvent',previousEvent);
+      q('#heCalendarExportError').textContent=rolledBack?'Hearth could not save this review. Nothing was exported, and the plan remains in Tending.':'Hearth could not save this review or safely restore the earlier Calendar details. Nothing was exported; review the plan again before trying later.';return;
+    }
+    const previousAudit={exists:Object.prototype.hasOwnProperty.call(plan,'calendarExport'),value:clone(plan.calendarExport)};
+    const trustedPrevious=validAuditShape(plan,previousAudit.value)?previousAudit.value:null;
+    const changed=!!(trustedPrevious&&trustedPrevious.lastFingerprint!==result.event.fingerprint);
+    const nextSequence=trustedPrevious?(changed?(Number.isSafeInteger(trustedPrevious.sequence+1)?trustedPrevious.sequence+1:0):trustedPrevious.sequence):0;
+    const nextCount=trustedPrevious&&Number.isSafeInteger(trustedPrevious.count+1)?trustedPrevious.count+1:1;
+    const repeatExport=validExportAudit(plan);
+    const audit={v:1,uid:stableUID(plan),lastFingerprint:result.event.fingerprint,sequence:nextSequence,fileExportedAt:new Date().toISOString(),count:nextCount};
+    const ics=buildICS(plan,result.event,audit);
+    exporting=true;const submit=q('#heCalendarExportSubmit');submit.disabled=true;submit.textContent='Preparing…';q('#heCalendarExportError').textContent='';q('#heCalendarExportStatus').textContent='';
+    try{handoff(ics);}catch(error){exporting=false;submit.disabled=false;submit.textContent='Try preparing again';q('#heCalendarExportError').textContent='Hearth could not prepare the calendar file. Nothing was exported, and the plan remains in Tending.';return;}
+    plan.calendarExport=audit;
+    const remembered=persistReadback(plan,'calendarExport',audit);
+    const rolledBack=remembered?true:rollbackField(plan,'calendarExport',previousAudit);
+    lastHandoffAt=Date.now();exporting=false;submit.disabled=true;submit.textContent='Prepare another copy';
+    q('#heCalendarExportStatus').textContent=remembered?(repeatExport?'Another Calendar file was prepared. Some calendar apps may create a duplicate. Nothing was sent.':'Calendar file prepared. Open it to choose which calendar saves it. Nothing was sent.'):(rolledBack?'Calendar file prepared, but Hearth could not remember that export. The reviewed event is still safe in Tending, and no export was recorded.':'Calendar file prepared, but Hearth could not remember it or safely restore the earlier export history. The reviewed event remains in Tending.');
+    if(typeof showToast==='function')showToast(remembered?'Calendar file prepared. Nothing was sent.':'Calendar file prepared, but Hearth could not remember that export.');
+    if(typeof renderHearthPlanShelf==='function')renderHearthPlanShelf(q('#hearthThisWeekPlan'));
+    const exportedPlanId=activePlanId;
+    setTimeout(()=>{if(modal.classList.contains('show')&&activePlanId===exportedPlanId)submit.disabled=false;},500);
+  });
+  window.hearthCalendarFile={buildICS,foldLine,fingerprint,exportMeta,stableUID,validExportAudit,icsEscape,planSignature,durationFor};
+  // The legacy placeholder is declared later in this concatenated prototype.
+  // Re-assert the reviewed export handler after the full script has run.
+  setTimeout(()=>{window.heExportPlanV20=window.hearthOpenCalendarExport;},0);
 })();
 
 /* ===== Canonical Memory persistence and local interpretation (July 22 demo hardening) ===== */
@@ -3191,6 +3548,15 @@ go('insights');
     }
     const existingNames=new Set(known.flatMap(p=>[normalizeWords(p.name),normalizeWords(p.first)]).filter(Boolean));
     const unknown=explicit.length?[]:(typeof detectNewNames==='function'?detectNewNames(text):[]).filter(name=>!existingNames.has(normalizeWords(name)));
+    const detailMatch=text.match(/\b(?:loves?|likes?|enjoys?)\s+([^.!?]+)/iu);
+    const groupKey=/\b(?:family|sister|brother|mother|father|cousin|aunt|uncle)\b/i.test(text)?'family'
+      :/\b(?:friend|friends)\b/i.test(text)?'friends'
+      :/\b(?:mentor|teacher|coach)\b/i.test(text)?'mentors'
+      :/\b(?:work|coworker|colleague|professional)\b/i.test(text)?'professional':null;
+    const months={january:1,february:2,march:3,april:4,may:5,june:6,july:7,august:8,september:9,october:10,november:11,december:12};
+    const birthdayMatch=text.match(/\bbirthday(?:\s+is|\s+on)?\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})\b/i);
+    const birthdayDate=birthdayMatch?`${new Date().getFullYear()}-${String(months[birthdayMatch[1].toLowerCase()]).padStart(2,'0')}-${String(Number(birthdayMatch[2])).padStart(2,'0')}`:null;
+    const personProposals=unknown.slice(0,1).map(name=>({type:'person',name,groupKey,details:detailMatch?[detailMatch[1].trim().slice(0,180)]:[],dates:birthdayDate?[{occ:'Birthday',when:birthdayDate}]:[]}));
     const followupWhen=/\bnext week\b/i.test(text)?'Next week':/\bthis weekend\b/i.test(text)?'This weekend':/\btomorrow\b/i.test(text)?'Tomorrow':/\btonight\b/i.test(text)?'Tonight':'This week';
     const followup=selectedPersonIds.length===1&&/\b(remind me|follow up|check in|need to|want to|should)\b/i.test(text)
       ? {type:'followup',text:text.slice(0,180),personIds:selectedPersonIds,when:followupWhen}:null;
@@ -3198,7 +3564,7 @@ go('insights');
       schemaVersion:1,processor:'local_rules_v1',raw:original,originalText:original,suggestion:text,editableText:text,
       lowConfidence:text.length<3||!/[\p{L}\p{N}]/u.test(text),selectedPersonIds,
       personSuggestions:selectedPersonIds.map(personId=>({personId,basis})),warnings:[],
-      proposals:[...unknown.slice(0,1).map(name=>({type:'person',name})),...(followup?[followup]:[])]
+      proposals:[...personProposals,...(followup?[followup]:[])]
     };
   }
   window.hearthInterpretMemory=interpretMemory;
@@ -3229,7 +3595,7 @@ openFireside = function(mode, personName){
   if(rest && (!mode || mode==='day')) rest.textContent = 'Come close to Hearth. Say one honest thing; Hearth will help you keep what matters.';
 };
 // More intentional check-in language for open loops.
-function renderCheckins(){
+renderCheckins = function(){
   const box=document.getElementById('hearthCheckins');
   if(!box) return;
   box.innerHTML='';
@@ -3259,7 +3625,7 @@ function renderCheckins(){
       </div>`;
     box.appendChild(el);
   });
-}
+};
 // Color-code all category pills, built-in and custom.
 const _renderCatPillsBase = renderCatPills;
 renderCatPills = function(container, mode){
@@ -4054,6 +4420,21 @@ saveMemory = function(){
     window.hearthSpeech.start(function(text, err){
       if(err){
         window.fsStopRecordUI && window.fsStopRecordUI();
+        if((err==='interrupted'||err==='ended'||err==='limit')&&String(text||'').trim()){
+          const captured=String(text).trim();
+          const ta=q('#fsText'); if(ta) ta.value=captured;
+          window.hearthReviewCapture?.(captured,'voice');
+          return;
+        }
+        if(err==='limit'){
+          const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Recording stopped after two minutes, but Hearth didn’t catch any words. Try again or type below.';}
+          q('#fsText')?.focus();return;
+        }
+        if(String(err).startsWith('permission-')){
+          window.closeFireside?.();
+          window.HearthCapture?.showPermissionSheet({state:err==='permission-denied'||err==='permission-restricted'?'denied':'intro',startWhenReady:true});
+          return;
+        }
         const message=err==='not-allowed' ? 'Hearth needs microphone access — you can allow it in Settings, or type below.' : 'The microphone isn’t available right now — type below instead.';
         const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent=message;}
         const ta=q('#fsText'); if(ta) ta.focus();
@@ -4070,10 +4451,10 @@ saveMemory = function(){
     const btn=q('#fsTell'); if(btn) btn.classList.remove('recording');
     if(typeof fsResetTell==='function') fsResetTell();
   };
-  window.fsStopRecord = function(){
+  window.fsStopRecord = async function(){
     if(fsTimer) clearInterval(fsTimer); if(fsSparkTimer) clearInterval(fsSparkTimer);
     fsRecording=false;
-    const spoken=window.hearthSpeech.stop();
+    const spoken=await Promise.resolve(window.hearthSpeech.stop());
     const fs=q('#fireside'); if(fs){ fs.classList.remove('recording','speaking'); fs.classList.add('processing'); }
     const label=q('#fsTellLabel'); if(label) label.textContent='Holding that for a moment...';
     const typed=(q('#fsText')?.value||'').trim();
@@ -4477,7 +4858,7 @@ saveMemory = function(){
     removePlan(id){ob.plans=ob.plans.filter(p=>p.id!==id); renderStep();},
     editReview(){ob.step=2; renderStep();},
     finish(){commit(); hide(); refreshAll(); safe(()=>window.go&&window.go('home'));},
-    reset(){if(confirm('Reset Hearth?\n\nThis clears your people, plans, memories, and onboarding state on this device.')){localStorage.clear(); location.reload();}},
+    reset(){resetState();},
   };
 
   document.addEventListener('input',e=>{
@@ -4498,7 +4879,7 @@ saveMemory = function(){
 
 /* ===== source: <script unnamed block, originally at line 4761> (originally line 4761) ===== */
 
-/* ── Change 20: Plan Next Week people-first planning with group activity + calendar-ready UI ── */
+/* ── Change 20: Plan Next Week people-first planning with group activity ── */
 (function(){
   const q=(sel,root=document)=>root.querySelector(sel);
   const qa=(sel,root=document)=>Array.from(root.querySelectorAll(sel));
@@ -4558,7 +4939,7 @@ saveMemory = function(){
     if(typeof showToast==='function') showToast(calendarOn()?'Hearth found a gentle window this weekend.':'Turn on calendar context for smarter timing.');
   };
   window.heExportPlanV20=function(planId){
-    if(typeof showToast==='function') showToast("This plan is calendar-ready. Adding it to your calendar isn't available in this browser demo yet.");
+    if(typeof window.hearthOpenCalendarExport==='function') window.hearthOpenCalendarExport(planId);
   };
   window.hePlanPersonV20=function(personId){
     const p=(window.PEOPLE||[]).find(x=>String(x.id)===String(personId)); if(!p) return;
@@ -4568,7 +4949,7 @@ saveMemory = function(){
     const existing=safe(()=>activePlans().find(pl=>String(pl.personId)===String(personId) && !pl.groupActivity), null);
     if(existing){ if(typeof showToast==='function') showToast(`<b>${esc(p.name)}</b> is already in Tending for this week.`); return; }
     window.PLANS = window.PLANS || [];
-    PLANS.unshift({id:'he-'+Date.now()+'-'+Math.random().toString(16).slice(2), personId:p.id, what:action, when, reasonKind:c.event?'event':'hearth_evening', reason:c.reason||'Chosen during Hearth Gathering.', planned:Date.now(), done:false, source:'hearth_evening', calendar:calendarOn(), calendarReady:true, careStyle:'one_on_one'});
+    PLANS.unshift({id:'he-'+Date.now()+'-'+Math.random().toString(16).slice(2), personId:p.id, what:action, when, reasonKind:c.event?'event':'hearth_evening', reason:c.reason||'Chosen during Hearth Gathering.', planned:Date.now(), done:false, source:'hearth_evening', careStyle:'one_on_one'});
     if(typeof saveExtras==='function') saveExtras();
     if(typeof renderPeople==='function') renderPeople();
     if(typeof renderTalesLibrary==='function') renderTalesLibrary();
@@ -4587,7 +4968,7 @@ saveMemory = function(){
     if(duplicate){ if(typeof showToast==='function') showToast(`That group plan around <b>${esc(p.name.split(' ')[0])}</b> is already in Tending.`); return; }
     window.PLANS = window.PLANS || [];
     const personIds=people.map(x=>isNaN(Number(x))?x:Number(x));
-    PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, centeredPersonId:p.id, groupKey:p.cat, groupName, personIds, participantSnapshot:participantSnapshotFor(personIds), what:action, when, reasonKind:'group_activity', reason:`Planned around ${p.name} during Hearth Gathering.`, planned:Date.now(), done:false, source:'hearth_evening', calendar:calendarOn(), calendarReady:true, careStyle:'gather_people'});
+    PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, centeredPersonId:p.id, groupKey:p.cat, groupName, personIds, participantSnapshot:participantSnapshotFor(personIds), what:action, when, reasonKind:'group_activity', reason:`Planned around ${p.name} during Hearth Gathering.`, planned:Date.now(), done:false, source:'hearth_evening', careStyle:'gather_people'});
     if(typeof saveExtras==='function') saveExtras();
     if(typeof renderPeople==='function') renderPeople();
     if(typeof renderTalesLibrary==='function') renderTalesLibrary();
@@ -4608,7 +4989,7 @@ saveMemory = function(){
     const duplicate=safe(()=>activePlans().find(pl=>pl.groupActivity && String(pl.groupName||'').toLowerCase()===groupName.toLowerCase() && String(pl.what||'').toLowerCase()===action.toLowerCase()),null);
     if(duplicate){ if(typeof showToast==='function') showToast(`<b>${esc(groupName)}</b> is already in Tending.`); return; }
     window.PLANS=window.PLANS||[];
-    PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, groupKey:key, groupName, personIds:people, participantSnapshot:participantSnapshotFor(people), what:action, when, reasonKind:'group_activity', reason:'Planned during Hearth Gathering as a shared act of care.', planned:Date.now(), done:false, source:'hearth_evening', calendar:calendarOn(), calendarReady:true, careStyle:'gather_people'});
+    PLANS.unshift({id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, groupKey:key, groupName, personIds:people, participantSnapshot:participantSnapshotFor(people), what:action, when, reasonKind:'group_activity', reason:'Planned during Hearth Gathering as a shared act of care.', planned:Date.now(), done:false, source:'hearth_evening', careStyle:'gather_people'});
     if(typeof saveExtras==='function') saveExtras();
     if(typeof renderPeople==='function') renderPeople();
     if(typeof renderTalesLibrary==='function') renderTalesLibrary();
@@ -4741,7 +5122,8 @@ saveMemory = function(){
       const title=group ? (pl.groupName || (window.CATEGORIES&&CATEGORIES[pl.groupKey]) || 'Group activity') : (person?.name || 'Someone');
       const cc= group ? ((window.CAT_COLORS&&CAT_COLORS[pl.groupKey]) || (window.CAT_COLORS&&CAT_COLORS._default) || {solid:'#e0713e',soft:'#f0a167'}) : (person && typeof catColors==='function' ? catColors(person) : {solid:'#e0713e',soft:'#f0a167'});
       const av= group ? `<div class="avatar sm group-avatar" style="background:linear-gradient(135deg,${esc(cc.solid)},${esc(cc.soft)});color:#fff">${esc(title.split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase())}</div>` : (person?`<div class="avatar sm" style="${typeof avatarBG==='function'?avatarBG(person,cc):`background:${cc.solid}`}">${typeof avatarInner==='function'?avatarInner(person):esc((person.name||'?')[0])}</div>`:'');
-      return `<div class="he-plan-row v20 ${group?'group-plan':''}" style="--person-accent:${esc(cc.solid)}"><div class="he-plan-main">${av}<div><div class="he-plan-name">${esc(title)} · ${esc(planDisplayWhen(pl))}</div><div class="he-plan-note">${esc(pl.what)}</div><div class="he-plan-meta-row"><span class="he-plan-tag">${group?'Gather people':'One-on-one'}</span><span class="he-plan-tag calendar-ready">Calendar-ready</span></div></div></div><div class="he-plan-export-row"><div class="he-plan-export-copy">Keep it in Tending, or export it once the time feels right.</div><button class="he-export-btn" type="button" onclick="heExportPlanV20('${esc(pl.id)}')">Add to Calendar</button></div></div>`;
+      const calendarMeta=window.hearthCalendarExportMeta?window.hearthCalendarExportMeta(pl):{tag:'Choose a time',cta:'Choose a time',copy:'Pick an exact time before preparing a calendar file.'};
+      return `<div class="he-plan-row v20 ${group?'group-plan':''}" style="--person-accent:${esc(cc.solid)}"><div class="he-plan-main">${av}<div><div class="he-plan-name">${esc(title)} · ${esc(planDisplayWhen(pl))}</div><div class="he-plan-note">${esc(pl.what)}</div><div class="he-plan-meta-row"><span class="he-plan-tag">${group?'Gather people':'One-on-one'}</span><span class="he-plan-tag calendar-ready">${esc(calendarMeta.tag)}</span></div></div></div><div class="he-plan-export-row"><div class="he-plan-export-copy">${esc(calendarMeta.copy)}</div><button class="he-export-btn he-calendar-export-action" type="button" onclick="heExportPlanV20('${esc(pl.id)}')">${esc(calendarMeta.cta)}</button></div></div>`;
     }).join('')}</div><div class="he-stage-row"><div class="he-stage-note">These promises are now in Tending. Calendar export is available plan by plan.</div><button class="he-stage-btn" onclick="finishHearthEvening()">Finish Hearth Gathering</button></div>`;
   };
 
@@ -5359,6 +5741,7 @@ saveMemory = function(){
   function soft(pl){ return typeof planDisplayWhen==='function' ? planDisplayWhen(pl) : (typeof softWhen==='function' ? softWhen(pl.when||'This week') : (pl.when||'this week')); }
   function planRow(pl){
     const group=!!pl.groupActivity, id=String(pl.id), cc=planAccent(pl);
+    const calendarMeta=window.hearthCalendarExportMeta?window.hearthCalendarExportMeta(pl):{tag:'Choose a time',cta:'Choose a time'};
     const timingOptions=[...PLAN_BUCKETS];
     if(pl.when&&!timingOptions.includes(pl.when)) timingOptions.splice(Math.min(4,timingOptions.length),0,pl.when);
     return `<div class="he-warmth-row ${group?'group-plan':''}" style="--person-accent:${esc(cc.solid)}">
@@ -5367,7 +5750,7 @@ saveMemory = function(){
         <div class="he-warmth-info">
           <div class="he-warmth-name">${esc(planTitle(pl))} · ${esc(soft(pl))}</div>
           <div class="he-warmth-note">${esc(pl.what || 'A small act of care')}</div>
-          <div class="he-warmth-tags"><span class="he-warmth-tag">${group?'Gather people':'One-on-one'}</span><span class="he-warmth-tag">Calendar-ready</span></div>
+          <div class="he-warmth-tags"><span class="he-warmth-tag">${group?'Gather people':'One-on-one'}</span><span class="he-warmth-tag">${esc(calendarMeta.tag)}</span></div>
         </div>
       </div>
       <div class="he-warmth-actions">
@@ -5375,6 +5758,7 @@ saveMemory = function(){
         <button class="he-warmth-action" type="button" onclick="heLaterWarmthPlan(${js(id)})">Later</button>
         <button class="he-warmth-action" type="button" onclick="heRemoveWarmthPlan(${js(id)})">Remove</button>
       </div>
+      <button class="he-calendar-export-action he-warmth-calendar-action" type="button" onclick="heExportPlanV20(${js(id)})">${esc(calendarMeta.cta)}</button>
       <div class="he-care-composer" id="heWarmthEdit-${esc(id)}">
         <div class="he-composer-grid">
           <textarea class="he-composer-textarea" id="heWarmthAction-${esc(id)}">${esc(pl.what||'A small act of care')}</textarea>
@@ -6664,8 +7048,10 @@ saveMemory = function(){
     window.fsKeepPending=function(){
       const pending=window.__hearthLastPending || null;
       const text=pending&&pending.text; const who=pending&&pending.personName;
+      const quickCaptureLocalOnly=!!window.__hearthQuickCaptureLocalOnly;
+      window.__hearthQuickCaptureLocalOnly=false;
       const result=_keepBase.apply(this,arguments);
-      if(text && text.length>4 && window.hearthAI.configured()){
+      if(!quickCaptureLocalOnly && text && text.length>4 && window.hearthAI.configured()){
         window.hearthAI.reflect(text, who).then(r=>{
           if(!r) return;
           const card=document.querySelector('#fsReflect .fs-confirm-card.saved .fs-confirm-copy');
@@ -6684,8 +7070,11 @@ saveMemory = function(){
 
   async function clearNativeMirrors(keys){
     const P=cap();
-    if(!P||!P.Preferences||typeof P.Preferences.remove!=='function')return;
-    await Promise.all((keys||[]).map(key=>P.Preferences.remove({key:'mirror_'+key})));
+    const removals=P?.Preferences&&typeof P.Preferences.remove==='function'
+      ? (keys||[]).map(key=>P.Preferences.remove({key:'mirror_'+key}))
+      : [];
+    if(P?.HearthQuickCapture&&typeof P.HearthQuickCapture.clearPending==='function')removals.push(P.HearthQuickCapture.clearPending());
+    await Promise.all(removals);
   }
   async function writeNativeSnapshot(snapshot){
     const P=cap();
@@ -6743,12 +7132,14 @@ saveMemory = function(){
         if(!incoming.length || !Object.prototype.hasOwnProperty.call(parsed.data,'fireside_people') || incoming.some(k=>typeof parsed.data[k]!=='string')) throw new Error('bad');
         let importedPeople;
         try{importedPeople=JSON.parse(parsed.data.fireside_people);}catch(parseError){throw new Error('bad');}
-        if(!Array.isArray(importedPeople)) throw new Error('bad');
+        importedPeople=hearthNormalizePeople(importedPeople);
+        if(!importedPeople) throw new Error('bad');
         if(!confirm('Restore this Hearth backup?\n\nIt replaces everything currently on this device with the backup from '+(parsed.exported||'').slice(0,10)+'.')) return;
         const previous={};
         HEARTH_KEYS.forEach(k=>{previous[k]=localStorage.getItem(k);});
         const replacement={};
         HEARTH_KEYS.forEach(k=>{replacement[k]=Object.prototype.hasOwnProperty.call(parsed.data,k)?parsed.data[k]:null;});
+        replacement.fireside_people=JSON.stringify(importedPeople);
         try{
           await replaceStoredSnapshot(replacement);
         }catch(writeError){
@@ -7860,7 +8251,7 @@ saveMemory = function(){
     const ref=q('#fsReflect');if(!ref)return;
     const label=memory.scope==='group'?'Group Memory':memory.personIds.length===1?`${person(memory.personIds[0])?.name?.split(' ')[0]||'Their'}'s Memory Book`:'this week';
     const privacy=memory.scope==='group'?'Its attendee associations stay private in your Hearth and are not shared.':'It stays private in your Hearth.';
-    const nextLabel=proposalQueue.length?'Review suggestion':'Done';
+    const nextLabel=proposalQueue.length?'Review details':'Done';
     ref.innerHTML=`<div class="fs-confirm-card saved" role="group" aria-labelledby="fsConfirmHeading"><div class="fs-confirm-kicker">Kept privately</div><div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Memory saved.</div><div class="fs-confirm-copy">Saved to ${esc(label)}. ${esc(privacy)}</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="fsNextAfterSave()">${nextLabel}</button><button class="fs-letgo" onclick="fsStartNewReflection()">New reflection</button></div><div class="fs-confirm-status" aria-live="polite">The memory was saved.</div></div>`;
     ref.classList.add('show');focusHeading();
   }
@@ -7869,7 +8260,7 @@ saveMemory = function(){
     if(!activeProposal){window.closeFireside();return;}
     const ref=q('#fsReflect');if(!ref)return;
     if(activeProposal.type==='person'){
-      ref.innerHTML=`<div class="fs-confirm-card" role="group" aria-labelledby="fsConfirmHeading"><div class="fs-confirm-kicker">One separate suggestion</div><div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Add someone to My Folks?</div><div class="fs-confirm-copy">Hearth noticed a possible name. This is only a suggestion.</div><label class="fs-suggested-label" for="fsProposalInput">Name</label><input class="fs-suggestion-textarea" id="fsProposalInput" value="${esc(activeProposal.name)}"><div class="fs-confirm-actions"><button class="fs-keep" onclick="fsAcceptProposal()">Add</button><button class="fs-letgo" onclick="fsEditProposal()">Edit</button><button class="fs-letgo" onclick="fsDismissProposal()">Not now</button></div></div>`;
+      ref.innerHTML=`<div class="fs-confirm-card" role="group" aria-labelledby="fsConfirmHeading"><div class="fs-confirm-kicker">One separate suggestion</div><div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Add someone to My Folks?</div><div class="fs-confirm-copy">Hearth noticed a possible name. This is only a suggestion.</div><label class="fs-suggested-label" for="fsProposalInput">Name</label><input class="fs-suggestion-textarea" id="fsProposalInput" value="${esc(activeProposal.name)}"><div class="fs-confirm-actions"><button class="fs-keep" onclick="fsAcceptProposal()">Continue</button><button class="fs-letgo" onclick="fsEditProposal()">Edit</button><button class="fs-letgo" onclick="fsDismissProposal()">Not now</button></div></div>`;
     }else{
       const recipient=person(unique(activeProposal.personIds||[])[0])?.name||'this person';
       const whens=['Today','Tonight','Tomorrow','This week','This weekend','Next week','Someday'];
@@ -7954,8 +8345,10 @@ saveMemory = function(){
     const value=(q('#fsProposalInput')?.value||'').trim();if(!value){q('#fsProposalInput')?.focus();return;}
     if(activeProposal.type==='person'){
       if(!people().some(p=>String(p.name).toLocaleLowerCase()===value.toLocaleLowerCase())){
-        const newPerson={id:nextId++,name:value,cat:null,meta:'New connection',intent:'spark',why:'You chose to keep them close.',warmth:1,details:[],dates:[],photo:null,createdAt:new Date().toISOString()};
-        PEOPLE.unshift(newPerson);if(typeof save==='function')save();
+        const draft={...activeProposal,name:value};
+        activeProposal=null;proposalQueue=[];
+        window.HearthCapture?.openPersonDraft(draft);
+        return;
       }
     }else{
       const ids=unique(activeProposal.personIds||[]);const p=ids.length===1?person(ids[0]):null;
@@ -7986,7 +8379,7 @@ saveMemory = function(){
   window.openFiresideForSource=function(context){nextOpenContext={...context,personIds:unique(context.personIds||[]),participantSnapshot:context.participantSnapshot||snapshotFor(context.personIds||[])};return window.openFireside('followup',context.sourceName||context.groupName||null);};
   window.closeFireside=function(){
     if(fsTimer)clearInterval(fsTimer);if(fsSparkTimer)clearInterval(fsSparkTimer);fsRecording=false;
-    try{window.hearthSpeech?.stop();}catch(e){}
+    try{if(window.hearthSpeech?.cancel)window.hearthSpeech.cancel();else window.hearthSpeech?.stop?.();}catch(e){}
     if(activeContext?.sourceType&&!pending?.persistedMemory)dismissSource(activeContext,'dismissed');
     const fire=q('#fireside');if(fire)fire.classList.remove('show','recording','speaking','processing','confirming','has-reflection');
     activeContext=null;nextOpenContext=null;pending=null;proposalQueue=[];activeProposal=null;window.__hearthLastPending=null;
@@ -7999,15 +8392,15 @@ saveMemory = function(){
   window.fsPrimary=function(){
     if(pending)return;
     const text=(q('#fsText')?.value||'').trim();
-    if(fsRecording){window.fsStopRecord();return;}
+    if(fsRecording)return window.fsStopRecord();
     if(text){showConfirm(text,'text');return;}
     window.fsStartRecord();
   };
-  window.fsStopRecord=function(){
+  window.fsStopRecord=async function(){
     if(fsTimer)clearInterval(fsTimer);if(fsSparkTimer)clearInterval(fsSparkTimer);fsRecording=false;
-    const spoken=window.hearthSpeech?.stop?.()||'';const typed=(q('#fsText')?.value||'').trim();const captured=typed||spoken;
     const tell=q('#fsTell');if(tell)tell.classList.remove('recording');const label=q('#fsTellLabel');if(label)label.textContent='Tell the Hearth';
     const fire=q('#fireside');if(fire){fire.classList.remove('recording','speaking');fire.classList.add('processing');}
+    const spoken=await Promise.resolve(window.hearthSpeech?.stop?.()||'');const typed=(q('#fsText')?.value||'').trim();const captured=typed||spoken;
     if(!captured){if(fire)fire.classList.remove('processing');const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Hearth didn’t catch any words — try again, or type below.';}q('#fsText')?.focus();return;}
     showConfirm(captured,'voice');
   };

@@ -581,6 +581,180 @@ const skippedAfterReload = await evaluate(`(async () => {
 })()`);
 check('Not this week persists through reload', Boolean(skippedPerson.id && skippedPerson.stored[skippedPerson.id]) && skippedAfterReload !== skippedPerson.id, {skippedPerson, skippedAfterReload});
 
+const calendarPresentation = await evaluate(`(async () => {
+  const future=Date.now()+5*86400000;
+  const loose={id:'smoke-calendar-loose',personId:1,personIds:[1,2],participantSnapshot:[{id:'1',name:'Maya Chen'},{id:'2',name:'Alex Rivera'}],what:'Share an unhurried meal',when:'This week',planned:Date.now(),done:false,state:'reach_out_later',calendarReady:true};
+  const exact={id:'smoke-calendar-exact',personId:1,personIds:[1,2],participantSnapshot:[{id:'1',name:'Maya Chen'},{id:'2',name:'Alex Rivera'}],what:'Coffee and a long conversation',when:'This week',whenTimestamp:future,duration:'45 minutes',planned:Date.now(),done:false,state:'reach_out_later',calendarReady:true};
+  PLANS=PLANS.filter(plan=>![loose.id,exact.id].includes(plan.id));PLANS.unshift(exact,loose);savePlans();
+  const shelf=document.createElement('div');shelf.id='smokeCalendarShelf';document.body.appendChild(shelf);renderHearthPlanShelf(shelf);
+  const rows=[...shelf.querySelectorAll('.he-plan-row')];
+  const looseRow=rows.find(row=>/Share an unhurried meal/.test(row.textContent));
+  const exactRow=rows.find(row=>/Coffee and a long conversation/.test(row.textContent));
+  openHearthEvening('reward');await new Promise(resolve=>setTimeout(resolve,140));
+  const warmthButton=[...document.querySelectorAll('.he-warmth-calendar-action')].find(button=>button.getAttribute('onclick')?.includes(exact.id))||document.querySelector('.he-warmth-calendar-action');
+  const shelfButton=exactRow?.querySelector('.he-calendar-export-action');
+  const origin=document.createElement('button');origin.textContent='Calendar origin';document.body.appendChild(origin);origin.focus();
+  hearthOpenCalendarExport(exact.id);await new Promise(resolve=>requestAnimationFrame(resolve));
+  const modal=document.querySelector('#heCalendarExport');
+  const review={
+    title:document.querySelector('#heCalendarTitle').value,
+    date:document.querySelector('#heCalendarDate').value,
+    time:document.querySelector('#heCalendarTime').value,
+    duration:document.querySelector('#heCalendarDuration').value,
+    checked:document.querySelectorAll('#heCalendarPeopleList input:checked').length,
+    people:document.querySelectorAll('#heCalendarPeopleList input').length,
+    nothingSent:/nothing is sent/i.test(document.querySelector('#heCalendarExportIntro').textContent),
+    backgroundInert:document.querySelector('.phone')?.inert===true,
+    aria:modal.getAttribute('aria-hidden'),
+    overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
+    shelfHeight:shelfButton?.getBoundingClientRect().height||0,
+    warmthHeight:warmthButton?.getBoundingClientRect().height||0,
+    warmthMinHeight:parseFloat(warmthButton?getComputedStyle(warmthButton).minHeight:'0')||0,
+  };
+  const focusables=[...modal.querySelectorAll('button,input,select,textarea,[tabindex]')].filter(el=>!el.disabled&&el.getAttribute('tabindex')!=='-1'&&el.offsetParent!==null);
+  focusables.at(-1)?.focus();modal.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
+  review.focusContained=modal.contains(document.activeElement);
+  document.querySelector('.he-calendar-export-close').click();await new Promise(resolve=>requestAnimationFrame(resolve));
+  review.focusRestored=document.activeElement===origin;review.backgroundRestored=document.querySelector('.phone')?.inert===false;
+  shelf.remove();origin.remove();
+  return {
+    looseText:looseRow?.textContent||'',exactText:exactRow?.textContent||'',
+    looseMeta:hearthCalendarExportMeta(loose),exactMeta:hearthCalendarExportMeta(exact),review
+  };
+})()`);
+check('Loose plans ask for an exact time while exact plans offer Calendar review', /Choose a time/.test(calendarPresentation.looseText) && !/Calendar-ready/.test(calendarPresentation.looseText) && /Review calendar event/.test(calendarPresentation.exactText) && calendarPresentation.looseMeta.state==='draft' && calendarPresentation.exactMeta.state==='draft', calendarPresentation);
+check('Calendar review prefills exact details and leaves every participant unselected', calendarPresentation.review.title==='Coffee and a long conversation' && calendarPresentation.review.date && calendarPresentation.review.time && calendarPresentation.review.duration==='45' && calendarPresentation.review.people===2 && calendarPresentation.review.checked===0 && calendarPresentation.review.nothingSent, calendarPresentation.review);
+check('Calendar review contains focus, restores focus, inerts the app, and keeps export actions touch-sized', calendarPresentation.review.backgroundInert && calendarPresentation.review.backgroundRestored && calendarPresentation.review.aria===null && calendarPresentation.review.focusContained && calendarPresentation.review.focusRestored && calendarPresentation.review.shelfHeight>=44 && calendarPresentation.review.warmthMinHeight>=44 && calendarPresentation.review.overflow===0, calendarPresentation.review);
+
+const calendarValidation = await evaluate(`(() => {
+  const plan=PLANS.find(item=>item.id==='smoke-calendar-exact');
+  hearthOpenCalendarExport(plan.id);
+  const before=JSON.stringify({state:plan.state,done:plan.done,stateLog:plan.stateLog||null,calendarEvent:plan.calendarEvent||null,calendarExport:plan.calendarExport||null});
+  document.querySelector('#heCalendarTitle').value='';
+  document.querySelector('#heCalendarExportForm').requestSubmit();
+  const required={error:document.querySelector('#heCalendarExportError').textContent,event:plan.calendarEvent||null};
+  document.querySelector('#heCalendarTitle').value='Past conversation';
+  const past=new Date(Date.now()-86400000);const pad=n=>String(n).padStart(2,'0');
+  document.querySelector('#heCalendarDate').value=past.getFullYear()+'-'+pad(past.getMonth()+1)+'-'+pad(past.getDate());
+  document.querySelector('#heCalendarTime').value='10:00';
+  document.querySelector('#heCalendarExportForm').requestSubmit();
+  const pastResult={error:document.querySelector('#heCalendarExportError').textContent,event:plan.calendarEvent||null};
+  document.querySelector('.he-calendar-export-close').click();
+  return {required,past:pastResult,before,after:JSON.stringify({state:plan.state,done:plan.done,stateLog:plan.stateLog||null,calendarEvent:plan.calendarEvent||null,calendarExport:plan.calendarExport||null})};
+})()`);
+check('Required and past-time validation keeps the plan unchanged in Tending', /title/.test(calendarValidation.required.error) && calendarValidation.required.event===null && /future/.test(calendarValidation.past.error) && calendarValidation.past.event===null && calendarValidation.before===calendarValidation.after, calendarValidation);
+
+const calendarExport = await evaluate(`(async () => {
+  const plan=PLANS.find(item=>item.id==='smoke-calendar-exact');
+  localStorage.setItem('hearth_calendar_context','off');
+  const originalState=JSON.stringify({state:plan.state,done:plan.done,stateLog:plan.stateLog||null});
+  const originalCreate=URL.createObjectURL,originalRevoke=URL.revokeObjectURL,originalClick=HTMLAnchorElement.prototype.click;
+  let captured=null;
+  URL.createObjectURL=blob=>{captured=blob;return 'blob:hearth-smoke';};URL.revokeObjectURL=()=>{};HTMLAnchorElement.prototype.click=function(){};
+  const fillAndSubmit=async (title)=>{
+    hearthOpenCalendarExport(plan.id);
+    document.querySelector('#heCalendarTitle').value=title;
+    document.querySelector('#heCalendarLocation').value='Café; north, room \\\\A';
+    [...document.querySelectorAll('#heCalendarPeopleList input')].forEach(input=>{input.checked=true;});
+    document.querySelector('#heCalendarExportForm').requestSubmit();
+    await new Promise(resolve=>setTimeout(resolve,550));
+    return captured.text();
+  };
+  const longTitle='Coffee, stories; and a very long gentle conversation with emoji ☕ and enough words to require safe UTF-8 line folding';
+  const firstICS=await fillAndSubmit(longTitle);const first=JSON.parse(JSON.stringify(plan.calendarExport));const firstEvent=JSON.parse(JSON.stringify(plan.calendarEvent));
+  const repeatICS=await fillAndSubmit(longTitle);const repeat=JSON.parse(JSON.stringify(plan.calendarExport));
+  const changedICS=await fillAndSubmit(longTitle+' changed');const changed=JSON.parse(JSON.stringify(plan.calendarExport));
+  const failedPlan={id:'smoke-calendar-failure',personId:1,what:'A walk',when:'Tomorrow',whenTimestamp:Date.now()+6*86400000,planned:Date.now(),done:false,state:'confirmed'};PLANS.unshift(failedPlan);savePlans();
+  hearthOpenCalendarExport(failedPlan.id);URL.createObjectURL=()=>{throw new Error('delivery failure');};document.querySelector('#heCalendarExportForm').requestSubmit();
+  const failure={error:document.querySelector('#heCalendarExportError').textContent,event:Boolean(failedPlan.calendarEvent),export:failedPlan.calendarExport||null,state:failedPlan.state,done:failedPlan.done};
+  document.querySelector('.he-calendar-export-close').click();
+  URL.createObjectURL=originalCreate;URL.revokeObjectURL=originalRevoke;HTMLAnchorElement.prototype.click=originalClick;
+  const lines=firstICS.split('\\r\\n').filter(Boolean);const encoder=new TextEncoder();
+  const confirmedICS=hearthCalendarFile.buildICS(failedPlan,failedPlan.calendarEvent,{uid:hearthCalendarFile.stableUID(failedPlan),sequence:0});
+  return {
+    firstICS,repeatICS,changedICS,first,repeat,changed,firstEvent,failure,confirmedICS,
+    lineBytes:Math.max(...lines.map(line=>encoder.encode(line).length)),
+    crlf:firstICS.endsWith('\\r\\n')&&!/(^|[^\\r])\\n/.test(firstICS),
+    stateUnchanged:originalState===JSON.stringify({state:plan.state,done:plan.done,stateLog:plan.stateLog||null}),
+    meta:hearthCalendarExportMeta(plan),
+  };
+})()`);
+check('Calendar export creates a standards-based publish file without invitations', calendarExport.firstICS.includes('METHOD:PUBLISH\r\n') && calendarExport.firstICS.includes('BEGIN:VEVENT\r\n') && calendarExport.firstICS.includes('STATUS:TENTATIVE\r\n') && !/ATTENDEE|ORGANIZER|VALARM/.test(calendarExport.firstICS) && calendarExport.firstICS.includes('DESCRIPTION:Created from a Hearth plan. With: Maya Chen\\, Alex Rivera.') && calendarExport.firstICS.includes('LOCATION:Café\\; north\\, room \\\\A') && calendarExport.crlf && calendarExport.lineBytes<=75, {ics:calendarExport.firstICS,lineBytes:calendarExport.lineBytes,crlf:calendarExport.crlf});
+check('Calendar export uses UTC start/end and stores only the reviewed nested snapshot and audit', /DTSTART:\d{8}T\d{6}Z/.test(calendarExport.firstICS) && /DTEND:\d{8}T\d{6}Z/.test(calendarExport.firstICS) && calendarExport.firstEvent.v===1 && calendarExport.firstEvent.fingerprint && calendarExport.first.uid && calendarExport.first.count===1 && calendarExport.stateUnchanged, calendarExport);
+check('Same-event re-export reuses UID and sequence; a changed event increments sequence once', calendarExport.repeat.uid===calendarExport.first.uid && calendarExport.repeat.sequence===calendarExport.first.sequence && calendarExport.repeat.count===2 && calendarExport.changed.uid===calendarExport.first.uid && calendarExport.changed.sequence===calendarExport.first.sequence+1 && calendarExport.changed.count===3 && calendarExport.meta.state==='exported', {first:calendarExport.first,repeat:calendarExport.repeat,changed:calendarExport.changed,meta:calendarExport.meta});
+check('Confirmed plans export CONFIRMED while failed delivery records no export audit', calendarExport.confirmedICS.includes('STATUS:CONFIRMED\r\n') && /could not prepare/.test(calendarExport.failure.error) && calendarExport.failure.event && calendarExport.failure.export===null && calendarExport.failure.state==='confirmed' && calendarExport.failure.done===false, {failure:calendarExport.failure,confirmedICS:calendarExport.confirmedICS});
+
+const calendarAuditHardening = await evaluate(`(async () => {
+  const plan=PLANS.find(item=>item.id==='smoke-calendar-exact');
+  const control=String.fromCharCode(1);
+  const injectedEvent={
+    ...plan.calendarEvent,
+    title:'Safe title\\r\\nATTENDEE:mailto:bad@example.com'+control,
+    location:'Room\\rORGANIZER:mailto:bad@example.com'+control,
+    participantSnapshot:[{id:'1',name:'Maya\\nBEGIN:VALARM'+control}],
+    personIds:['1']
+  };
+  injectedEvent.fingerprint=hearthCalendarFile.fingerprint(injectedEvent);
+  const poisonedAudit={v:1,uid:'evil\\r\\nATTENDEE:mailto:bad@example.com',lastFingerprint:injectedEvent.fingerprint,sequence:9,count:4,fileExportedAt:new Date().toISOString()};
+  const injectedICS=hearthCalendarFile.buildICS({...plan,id:'bad\\r\\nORGANIZER:evil'},injectedEvent,poisonedAudit);
+  plan.calendarExport={v:1,uid:'evil\\r\\nATTENDEE:mailto:bad@example.com',lastFingerprint:plan.calendarEvent.fingerprint,sequence:99,count:99,fileExportedAt:new Date().toISOString()};
+  const malformed={valid:hearthCalendarFile.validExportAudit(plan),meta:hearthCalendarExportMeta(plan)};
+  const originalCreate=URL.createObjectURL,originalRevoke=URL.revokeObjectURL,originalClick=HTMLAnchorElement.prototype.click;
+  let captured=null,createdAt=0,revokedAt=0;
+  URL.createObjectURL=blob=>{captured=blob;createdAt=Date.now();return 'blob:calendar-hardening';};
+  URL.revokeObjectURL=()=>{revokedAt=Date.now();};HTMLAnchorElement.prototype.click=function(){};
+  hearthOpenCalendarExport(plan.id);document.querySelector('#heCalendarExportForm').requestSubmit();await new Promise(resolve=>setTimeout(resolve,560));
+  const resetAudit=JSON.parse(JSON.stringify(plan.calendarExport));const resetICS=await captured.text();
+  hearthOpenCalendarExport(plan.id);const repeatIntro=document.querySelector('#heCalendarExportIntro').textContent;document.querySelector('#heCalendarExportForm').requestSubmit();await new Promise(resolve=>setTimeout(resolve,560));
+  const repeatStatus=document.querySelector('#heCalendarExportStatus').textContent;const repeatAudit=JSON.parse(JSON.stringify(plan.calendarExport));
+  document.querySelector('.he-calendar-export-close').click();URL.createObjectURL=originalCreate;URL.revokeObjectURL=originalRevoke;HTMLAnchorElement.prototype.click=originalClick;
+  return {injectedICS,malformed,resetAudit,resetICS,repeatIntro,repeatStatus,repeatAudit,revokeDelay:revokedAt-createdAt,stable:hearthCalendarFile.stableUID(plan)};
+})()`);
+check('Tampered audit UID and control characters cannot inject Calendar properties', !/\r\n(?:ATTENDEE|ORGANIZER|BEGIN:VALARM|VALARM):/i.test(calendarAuditHardening.injectedICS) && !/[\u0000-\u0009\u000B-\u000C\u000E-\u001F\u007F]/.test(calendarAuditHardening.injectedICS.replace(/\r\n/g,'')) && calendarAuditHardening.injectedICS.includes('SUMMARY:Safe title\\nATTENDEE:mailto:bad@example.com') && calendarAuditHardening.injectedICS.includes('LOCATION:Room\\nORGANIZER:mailto:bad@example.com') && calendarAuditHardening.injectedICS.includes('UID:hearth-'), calendarAuditHardening.injectedICS);
+check('Malformed audit cannot claim exported state or poison UID and sequence', !calendarAuditHardening.malformed.valid && calendarAuditHardening.malformed.meta.state==='ready' && calendarAuditHardening.resetAudit.uid===calendarAuditHardening.stable && calendarAuditHardening.resetAudit.sequence===0 && calendarAuditHardening.resetAudit.count===1 && calendarAuditHardening.resetICS.includes('UID:'+calendarAuditHardening.stable+'\r\n'), calendarAuditHardening);
+check('Repeat export warns about duplicates and delays URL revocation', /duplicate/i.test(calendarAuditHardening.repeatIntro) && /duplicate/i.test(calendarAuditHardening.repeatStatus) && calendarAuditHardening.repeatAudit.sequence===0 && calendarAuditHardening.repeatAudit.count===2 && calendarAuditHardening.revokeDelay>=400, calendarAuditHardening);
+
+const calendarPersistenceRollback = await evaluate(`(async () => {
+  const originalSet=Storage.prototype.setItem,originalCreate=URL.createObjectURL,originalRevoke=URL.revokeObjectURL,originalClick=HTMLAnchorElement.prototype.click;
+  let handoffs=0;
+  URL.createObjectURL=()=>{handoffs+=1;return 'blob:rollback-smoke';};URL.revokeObjectURL=()=>{};HTMLAnchorElement.prototype.click=function(){};
+  const eventPlan={id:'smoke-calendar-event-rollback',personId:1,what:'Event rollback',when:'Next week',whenTimestamp:Date.now()+7*86400000,planned:Date.now(),done:false,state:'reach_out_later'};
+  PLANS.unshift(eventPlan);savePlans();hearthOpenCalendarExport(eventPlan.id);
+  let failEventWrite=true;
+  Storage.prototype.setItem=function(key,value){if(key==='fireside_plans'&&failEventWrite){failEventWrite=false;throw new Error('event persistence failure');}return originalSet.call(this,key,value);};
+  document.querySelector('#heCalendarExportForm').requestSubmit();
+  Storage.prototype.setItem=originalSet;
+  const eventStored=JSON.parse(localStorage.getItem('fireside_plans')||'[]').find(item=>item.id===eventPlan.id);
+  const eventFailure={error:document.querySelector('#heCalendarExportError').textContent,handoffs,memoryEvent:Object.prototype.hasOwnProperty.call(eventPlan,'calendarEvent'),storedEvent:Object.prototype.hasOwnProperty.call(eventStored||{},'calendarEvent'),state:eventPlan.state};
+  document.querySelector('.he-calendar-export-close').click();
+
+  const auditPlan={id:'smoke-calendar-audit-rollback',personId:1,what:'Audit rollback',when:'Next week',whenTimestamp:Date.now()+8*86400000,planned:Date.now(),done:false,state:'reach_out_later'};
+  PLANS.unshift(auditPlan);savePlans();hearthOpenCalendarExport(auditPlan.id);
+  let planWrites=0;
+  Storage.prototype.setItem=function(key,value){if(key==='fireside_plans'){planWrites+=1;if(planWrites===2)throw new Error('audit persistence failure');}return originalSet.call(this,key,value);};
+  document.querySelector('#heCalendarExportForm').requestSubmit();await new Promise(resolve=>setTimeout(resolve,550));
+  Storage.prototype.setItem=originalSet;
+  const auditStored=JSON.parse(localStorage.getItem('fireside_plans')||'[]').find(item=>item.id===auditPlan.id);
+  const auditFailure={status:document.querySelector('#heCalendarExportStatus').textContent,handoffs,memoryEvent:Boolean(auditPlan.calendarEvent),storedEvent:Boolean(auditStored?.calendarEvent),memoryAudit:Object.prototype.hasOwnProperty.call(auditPlan,'calendarExport'),storedAudit:Object.prototype.hasOwnProperty.call(auditStored||{},'calendarExport'),state:auditPlan.state};
+  document.querySelector('.he-calendar-export-close').click();
+  URL.createObjectURL=originalCreate;URL.revokeObjectURL=originalRevoke;HTMLAnchorElement.prototype.click=originalClick;
+  return {eventFailure,auditFailure};
+})()`);
+check('Calendar-event persistence failure rolls back before handoff and preserves relationship state', /could not save this review/i.test(calendarPersistenceRollback.eventFailure.error) && calendarPersistenceRollback.eventFailure.handoffs===0 && !calendarPersistenceRollback.eventFailure.memoryEvent && !calendarPersistenceRollback.eventFailure.storedEvent && calendarPersistenceRollback.eventFailure.state==='reach_out_later', calendarPersistenceRollback.eventFailure);
+check('Audit persistence failure removes false audit while keeping the reviewed event', /file prepared.*could not remember/i.test(calendarPersistenceRollback.auditFailure.status) && calendarPersistenceRollback.auditFailure.handoffs===1 && calendarPersistenceRollback.auditFailure.memoryEvent && calendarPersistenceRollback.auditFailure.storedEvent && !calendarPersistenceRollback.auditFailure.memoryAudit && !calendarPersistenceRollback.auditFailure.storedAudit && calendarPersistenceRollback.auditFailure.state==='reach_out_later', calendarPersistenceRollback.auditFailure);
+
+const calendarDSTGap = await evaluate(`(async () => {
+  const now=new Date();let gap=null;
+  outer:for(let year=now.getFullYear();year<=now.getFullYear()+5;year+=1){for(let month=0;month<12;month+=1){for(let day=1;day<=31;day+=1){const noon=new Date(year,month,day,12,0,0,0);if(noon.getFullYear()!==year||noon.getMonth()!==month||noon.getDate()!==day)continue;for(let hour=0;hour<24;hour+=1){const candidate=new Date(year,month,day,hour,30,0,0);if((candidate.getHours()!==hour||candidate.getMinutes()!==30)&&noon>Date.now()){gap={year,month,day,hour};break outer;}}}}}
+  if(!gap)return {supported:false,skipped:true,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone};
+  const pad=value=>String(value).padStart(2,'0');const plan={id:'smoke-calendar-dst-gap',personId:1,what:'DST gap',when:'Next week',whenTimestamp:Date.now()+9*86400000,planned:Date.now(),done:false,state:'reach_out_later'};PLANS.unshift(plan);savePlans();
+  let handoffs=0;const originalCreate=URL.createObjectURL;URL.createObjectURL=()=>{handoffs+=1;return 'blob:dst-gap';};
+  hearthOpenCalendarExport(plan.id);document.querySelector('#heCalendarDate').value=gap.year+'-'+pad(gap.month+1)+'-'+pad(gap.day);document.querySelector('#heCalendarTime').value=pad(gap.hour)+':30';document.querySelector('#heCalendarExportForm').requestSubmit();
+  const result={supported:true,error:document.querySelector('#heCalendarExportError').textContent,handoffs,event:Boolean(plan.calendarEvent),timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,gap};
+  document.querySelector('.he-calendar-export-close').click();URL.createObjectURL=originalCreate;return result;
+})()`);
+check('DST-gap validation rejects a nonexistent local time when the timezone has one', !calendarDSTGap.supported || (/does not exist/i.test(calendarDSTGap.error) && calendarDSTGap.handoffs===0 && !calendarDSTGap.event), calendarDSTGap);
+
 const metrics = await evaluate(`(() => ({
   viewport: innerWidth,
   overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,

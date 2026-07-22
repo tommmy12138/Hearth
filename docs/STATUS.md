@@ -41,3 +41,12 @@
 | `audits/legacy-reference-audit.md` | Superseded for the demo where it conflicts with `DEMO_BASELINE.md` |
 
 No imported Proposed, Draft, or future-native document overrides the current demo baseline without explicit owner approval recorded in `docs/DECISIONS.md`.
+
+## Native V1 wrapper status
+
+- Capacitor `8.4.2` now wraps the approved browser experience without a framework conversion.
+- `Tell Hearth` is available to iOS through App Intents/App Shortcuts, with an idempotent pending-invocation bridge for cold and warm launches.
+- Native speech capture uses foreground-only microphone and speech recognition, no raw-audio persistence, truthful permission copy, and the existing Fireside review boundary.
+- Quick Capture and native speech contract tests run locally; the iPhone Simulator build compiles successfully.
+- Action Button assignment, Siri/Shortcuts discovery, real microphone permissions, interruptions, and physical-device behavior remain unverified until the signed app is installed on an iPhone.
+- Secure remote AI interpretation remains unconfigured; the current production path is explicitly local, typed, and synchronous.
