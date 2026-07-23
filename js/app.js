@@ -710,7 +710,6 @@ function enterHearthHome(){
   document.body.classList.remove('recording');
   clearInterval(hhLineTimer);
   document.getElementById('hhTimer').textContent='';
-  if(typeof window.hhHideTyping==='function') window.hhHideTyping();
   const nc=document.getElementById('hhNoticed'); if(nc) nc.classList.remove('show');
   const ln=document.getElementById('hhListen'); if(ln) ln.classList.remove('show');
   document.getElementById('hhGreet').style.opacity='';
@@ -1041,42 +1040,6 @@ function hhStopLines(){
   const el=document.getElementById('hhListen'); if(el) el.classList.remove('show');
 }
 
-// Inline typing right on the Hearth tab — no separate page. Used whenever voice
-// isn't available or chosen; the actual review/Keep step still shares Fireside's
-// one consent boundary (opened only once the user submits something to review).
-function hhShowTyping(){
-  const wrap=document.getElementById('hhTypeWrap'); if(!wrap) return;
-  wrap.style.display='block';
-  const rest=document.getElementById('hhRest'); if(rest) rest.style.display='none';
-  const ta=document.getElementById('hhTypeText');
-  if(ta) ta.focus();
-}
-function hhHideTyping(){
-  const wrap=document.getElementById('hhTypeWrap'); if(wrap) wrap.style.display='none';
-  const rest=document.getElementById('hhRest'); if(rest) rest.style.display='';
-  const ta=document.getElementById('hhTypeText'); if(ta) ta.value='';
-  hhCheckType();
-}
-function hhCheckType(){
-  const btn=document.getElementById('hhTypeSubmit');
-  const val=(document.getElementById('hhTypeText')?.value||'').trim();
-  if(btn) btn.disabled=!val;
-}
-function hhSubmitType(){
-  const ta=document.getElementById('hhTypeText');
-  const text=(ta?.value||'').trim();
-  if(!text) return;
-  hhHideTyping();
-  if(typeof window.openFireside==='function' && typeof window.hearthReviewCapture==='function'){
-    window.openFireside('day', null);
-    window.hearthReviewCapture(text, 'text');
-  }
-}
-window.hhShowTyping=hhShowTyping;
-window.hhHideTyping=hhHideTyping;
-window.hhCheckType=hhCheckType;
-window.hhSubmitType=hhSubmitType;
-
 // The center hearth tap: go home if elsewhere; begin/finish telling if already home.
 async function hearthTap(){
   // At the closing moment: by day the tap tends (→ Today); at night it rests.
@@ -1097,8 +1060,8 @@ async function hearthTap(){
   if(!hearthListening){
     // begin telling — with real ears now
     if(!window.hearthSpeech || !window.hearthSpeech.supported()){
-      // no speech on this platform: type right here on the Hearth tab instead
-      hhShowTyping(); return;
+      if(typeof showToast==='function') showToast('Voice isn’t available right now — try again in a moment.');
+      return;
     }
     hearthListening=true;
     hearthStopInProgress=false;
@@ -1132,8 +1095,7 @@ async function hearthTap(){
             return;
           }
           if(err==='limit'){
-            window.HearthCapture?.announceStatus?.('Recording stopped after two minutes, but Hearth didn’t catch any words. Try again or type instead.');
-            hhShowTyping();
+            window.HearthCapture?.announceStatus?.('Recording stopped after two minutes, but Hearth didn’t catch any words. Tap the hearth to try again.');
             return;
           }
           if(String(err).startsWith('permission-')){
@@ -6635,8 +6597,7 @@ saveMemory = function(){
     safe(()=>window.closeSheet&&window.closeSheet());
     safe(()=>window.go&&window.go('insights'));
     if(!personId){
-      // No specific person — this is general capture, same as the Hearth tab's own typing fallback.
-      setTimeout(function(){ if(typeof window.hhShowTyping==='function') window.hhShowTyping(); },160);
+      // No specific person — just land on the Hearth tab; tap the hearth to record.
       return;
     }
     setTimeout(function(){

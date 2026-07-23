@@ -51,7 +51,6 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
     hearthCancelCapture() { calls.push('cancel'); },
     openFireside() { calls.push('openFireside'); },
     closeFireside() { calls.push('closeFireside'); },
-    hhShowTyping() { calls.push('hhShowTyping'); },
     openSpark() { calls.push('openSpark'); },
     addEventListener(name, handler) { globalListeners.set(name, handler); }
   };
@@ -162,14 +161,14 @@ test('cold-launch invocation waits until Hearth is foreground-visible', async ()
   assert.deepEqual(setup.quickPlugin.acknowledged, ['cold-token']);
 });
 
-test('unavailable voice skips the explanation sheet entirely and types on the Hearth tab', async () => {
+test('unavailable voice skips the explanation sheet and just lands on the Hearth tab', async () => {
   const { coordinator, elements, flush, quickPlugin, calls } = fixture({ permission: 'unavailable' });
   const invocation = { source: 'appIntent', token: 'unavailable-token', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   await coordinator.processInvocation(invocation);
   flush();
   assert.equal(elements.get('quickCaptureSheet').classList.contains('show'), false);
-  assert.equal(calls.includes('hhShowTyping'), true);
+  assert.equal(calls.includes('go:insights'), true);
 });
 
 test('a forged page token cannot autostart when the bridge reports no matching pending invocation', async () => {

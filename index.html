@@ -98,11 +98,6 @@
 
       <!-- resting hint -->
       <div class="hh-rest" id="hhRest">Tap the hearth to talk</div>
-      <!-- inline typing, right here on Hearth — no separate page. Shown when voice isn't available or chosen. -->
-      <div class="hh-type-wrap" id="hhTypeWrap" style="display:none">
-        <textarea id="hhTypeText" class="hh-type-text" rows="2" placeholder="Or type a line, if you'd rather…" oninput="hhCheckType()"></textarea>
-        <button type="button" class="hh-type-submit" id="hhTypeSubmit" onclick="hhSubmitType()" disabled>Tell the Hearth</button>
-      </div>
       <div class="quick-capture-controls ui" aria-label="Voice capture controls">
         <button type="button" onclick="HearthCapture.review()">Stop and review</button>
         <button type="button" onclick="HearthCapture.cancel()">Cancel recording</button>

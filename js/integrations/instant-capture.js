@@ -187,10 +187,10 @@ function createCaptureCoordinator({
     }
     if (permission.status !== 'denied' && permission.status !== 'notDetermined') {
       // Voice genuinely isn't available here — there's no permission to ask for,
-      // so skip the explanation sheet and type right on the Hearth tab instead.
+      // so skip the explanation sheet. We've already navigated to Hearth above;
+      // nothing further to do here.
       globalObject.__hearthQuickCaptureLocalOnly = false;
-      schedule(() => { globalObject.hhShowTyping?.(); }, 120);
-      return { status: 'typing' };
+      return { status: 'unavailable' };
     }
     showPermissionSheet({
       state: permission.status === 'denied' ? 'denied' : 'intro',
@@ -235,7 +235,6 @@ function createCaptureCoordinator({
     globalObject.__hearthQuickCaptureLocalOnly = false;
     closeSetup();
     navigateToHearth();
-    schedule(() => { globalObject.hhShowTyping?.(); }, 120);
   }
 
   async function openSettings() {
