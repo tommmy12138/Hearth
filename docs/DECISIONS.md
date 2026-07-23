@@ -194,7 +194,7 @@ The user should not need Hearth's internal vocabulary to complete a common actio
 
 ### Status
 
-Accepted
+Superseded by the 2026-07-23 entry "One shared add-person form, no entry-point choice" — the existing-in-life/new-connection question is removed.
 
 ---
 
@@ -486,6 +486,58 @@ Backup export, storage-purge recovery, gentle reminders, and haptic feedback
 become functionally real on iOS rather than silent no-ops. Physical-device
 verification is required to confirm delivery, backup file sharing, and
 haptic timing.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-23 — One shared add-person form, no entry-point choice
+
+### Context
+
+Onboarding's "Tell the Hearth" step and My Folks' "Add someone" flow had drifted into two separate, undocumented implementations. They diverged in a way that broke trust: the main app's form had no phone-number field at all, so a phone picked from Contacts was silently discarded before saving, even though onboarding's version already handled it correctly. The existing-in-life/new-connection choice (2026-07-16) also no longer matched real behavior — the underlying `intent` distinction it fed had already stopped functioning app-wide before this change.
+
+### Decision
+
+Replace both implementations with one shared capture form, used identically by onboarding and My Folks. Tapping "Add someone" goes directly to the form — no "someone in my life" vs. "new connection" choice first. Field order: choose from contacts (optional) → photo (optional) → name → category (colorized pills, always overridable, never blocking) → phone (optional) → one voice-or-text "what Hearth should remember" field.
+
+### Rationale
+
+One implementation cannot silently diverge from itself. A single, honest, low-friction form also doubles as the moment onboarding teaches the voice/text capture pattern used everywhere else in Hearth.
+
+### Alternatives considered
+
+Keeping the entry-point choice but fixing only the phone-field bug in place — rejected because it would have preserved two parallel implementations that could drift again, and the underlying `intent` split the choice existed to support was already dead.
+
+### Consequences
+
+The multi-note/special-dates fields from the old "new connection" path are gone from first capture; a detail or date can still be added afterward from the person's edit sheet. "Spark" and "intent" no longer appear anywhere in the add flow, including internally — the concept was already inert.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-23 — Calendar connect is also offered during onboarding
+
+### Context
+
+Calendar connection (2026-07-16) is optional and previously offered only from You settings, discovered later if at all. The point where it's most useful — choosing a weekly Hearth Gathering time — happens during onboarding, before the user has any reason to visit settings.
+
+### Decision
+
+Add an optional, clearly skippable "Connect calendar" button to onboarding's Hearth Gathering day/time step, reusing the existing calendar permission pathway (`hearthToggleCalendar`) rather than a second one. Copy states plainly that iOS will request full calendar access even though Hearth only reads free/busy timing, and never blocks the primary "Set my Hearth Gathering" action.
+
+### Rationale
+
+Asking for a permission only when its benefit is immediately visible, and only as an optional secondary action, keeps the ask honest without adding onboarding friction.
+
+### Consequences
+
+Calendar connection now has two discovery points (onboarding and You settings) instead of one. Both call the same underlying toggle, so there is only one permission implementation to keep honest.
 
 ### Status
 

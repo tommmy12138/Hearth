@@ -212,6 +212,17 @@ function activePlans(){
     return age < PLAN_FADE_DAYS;   // older ones simply drift out of Tending
   });
 }
+// The Tending list specifically: activePlans() minus plans for an archived person.
+// Group plans (no single personId owner) always pass through untouched. Every
+// Tending-rendering call site must use this (not activePlans() directly) so an
+// archived person's plan disappears from every one of them in lockstep.
+function tendingOpenPlans(){
+  return activePlans().filter(pl=>{
+    if(pl.groupActivity) return true;
+    const person=PEOPLE.find(p=>String(p.id)===String(pl.personId));
+    return !(person && person.archived);
+  });
+}
 function planDisplayWhen(pl){
   return pl&&pl.whenLabel ? pl.whenLabel : softWhen(pl&&pl.when);
 }
@@ -401,7 +412,6 @@ function tendingReason(p){
   return { tier: reconnect?4:3, score, kind: reconnect?'reconnect':'closeness', reason };
 }
 
-let selectedIntent = null;
 let openPersonId = null;
 
 function initials(n){return n.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join("").toUpperCase();}
@@ -413,7 +423,11 @@ function renderPeople(){
     c.innerHTML = '';
     if(restC) restC.innerHTML='';
     // The people you planned for at Hearth Gathering — held gently (never a list to clear).
-    const open = activePlans().sort((a,b)=> planSortValue(a)-planSortValue(b));
+    // Archived people quietly leave Tending; group plans with no single owner pass through untouched.
+    const open = activePlans().filter(pl=>{
+      const person = PEOPLE.find(x=>x.id===pl.personId);
+      return !(person && person.archived);
+    }).sort((a,b)=> planSortValue(a)-planSortValue(b));
 
     const sr=document.querySelector('#screen-home .section-row');
     if(!open.length){
@@ -421,7 +435,7 @@ function renderPeople(){
       c.innerHTML = `<div class="today-empty ui">
         <div class="today-empty-title">${hasPeople ? "Nothing is asking for your attention right now." : "Your Hearth begins with one person."}</div>
         <div class="today-empty-sub">${hasPeople ? "When you're ready, Hearth Gathering can help you choose one small way to show up this week." : "Add someone who matters, then Hearth can help you carry one thoughtful intention into the week."}</div>
-        <button class="btn primary" style="margin-top:18px" onclick="${hasPeople ? "go('tales');setTimeout(()=>openHearthEvening('arrive'),80)" : "openAddOrSpark()"}">${hasPeople ? "Start Hearth Gathering" : "Add someone"}</button>
+        <button class="btn primary" style="margin-top:18px" onclick="${hasPeople ? "go('tales');setTimeout(()=>openHearthEvening('arrive'),80)" : "openAddPerson()"}">${hasPeople ? "Start Hearth Gathering" : "Add someone"}</button>
       </div>`;
       if(sr) sr.style.display='none';
     } else {
@@ -475,9 +489,10 @@ function renderPeople(){
   }
   renderCircle();
   renderHearth();
-  const pc=document.getElementById('profCount'); if(pc) pc.textContent=PEOPLE.length;
+  const activeCount = PEOPLE.filter(p=>!p.archived).length;
+  const pc=document.getElementById('profCount'); if(pc) pc.textContent=activeCount;
   const ht=document.getElementById('hearthText');
-  if(ht){ ht.innerHTML=`You're keeping <b>${PEOPLE.length} people</b> close. That's the quiet work of a real friend.`; }
+  if(ht){ ht.innerHTML=`You're keeping <b>${activeCount} people</b> close. That's the quiet work of a real friend.`; }
 }
 // Soften the time so it reads as an intention, not a deadline.
 function softWhen(b){
@@ -502,29 +517,60 @@ function completePlan(planId){
 
 /* My Folks screen */
 function renderCircle(){
-  const cc0=document.getElementById('circleCount'); if(cc0) cc0.textContent = PEOPLE.length + (PEOPLE.length===1?' person':' people');
+  const activePeople = PEOPLE.filter(p=>!p.archived);
+  const cc0=document.getElementById('circleCount'); if(cc0) cc0.textContent = activePeople.length + (activePeople.length===1?' person':' people');
   const c = document.getElementById('circleList');
   c.innerHTML='';
 
   // group by category, in defined order; skip empty groups
   Object.keys(CATEGORIES).forEach(catKey=>{
-    const group = PEOPLE.filter(p=>p.cat===catKey);
+    const group = activePeople.filter(p=>p.cat===catKey);
     if(!group.length) return;
     c.appendChild(catHeader(CATEGORIES[catKey], (CAT_COLORS[catKey]||CAT_COLORS._default).solid, group.length));
     group.forEach(p=> c.appendChild(circleItem(p)) );
   });
-  const uncat = PEOPLE.filter(p=>!p.cat || !CATEGORIES[p.cat]);
+  const uncat = activePeople.filter(p=>!p.cat || !CATEGORIES[p.cat]);
   if(uncat.length){
     c.appendChild(catHeader('New connections', CAT_COLORS._default.solid, uncat.length));
     uncat.forEach(p=> c.appendChild(circleItem(p)) );
   }
-  if(!PEOPLE.length){
+  if(!activePeople.length){
     c.innerHTML = `<div class="today-empty ui" style="padding-top:32px">
       <div class="today-empty-title">Who belongs close to your Hearth?</div>
       <div class="today-empty-sub">Add one person you want to remember well and show up for intentionally.</div>
-      <button class="btn primary" style="margin-top:18px" onclick="openAddOrSpark()">Add someone</button>
+      <button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>
     </div>`;
   }
+  // A small, collapsed shelf for people kept at a distance — never deleted outright,
+  // always one tap from coming back.
+  const archived = PEOPLE.filter(p=>p.archived);
+  if(archived.length){
+    c.appendChild(catHeader('Archived', CAT_COLORS._default.solid, archived.length));
+    archived.forEach(p=> c.appendChild(archivedItem(p)) );
+  }
+}
+// A restore-only row for someone kept at a distance — same folk-card shape as circleItem,
+// but the reach button becomes a Restore text-button and the row does not open their profile.
+function archivedItem(p){
+  const el=document.createElement('article');
+  el.className='folk-card';
+  el.innerHTML=`
+    <div class="folk-head">
+      <div style="flex:1;min-width:0">
+        <div class="folk-name">${escapeHtml(p.name)}</div>
+        <div class="folk-meta">${escapeHtml(p.meta||'')}</div>
+      </div>
+      <button type="button" class="mb-add" onclick="event.stopPropagation();restorePerson(${p.id})">Restore</button>
+    </div>`;
+  return el;
+}
+// Bring someone back from a distance — they simply return to My Folks, Tending, and Hearth Gathering.
+function restorePerson(id){
+  const p = PEOPLE.find(x=>x.id===id); if(!p) return;
+  p.archived=false; p.archivedAt=null;
+  save();
+  renderCircle();
+  showToast(`<b>${p.name.split(' ')[0]}</b> is close again.`);
 }
 // A colored, standout category heading
 function catHeader(label, color, count){
@@ -1363,7 +1409,7 @@ function connectionRecencyPhrase(days){
   return 'A little while since you connected';
 }
 function hearthPriorityCandidates(){
-  return PEOPLE.map(p=>{
+  return PEOPLE.filter(p=>!p.archived).map(p=>{
     const ev=personEventSignal(p);
     const rawDays=daysSinceContact(p);
     const days=Number.isFinite(rawDays)?Math.round(rawDays):null;
@@ -1551,25 +1597,20 @@ function handlePhoto(e){
   e.target.value='';
 }
 
-// Form photo picking (Add / Spark)
-let formPhotoTarget=null, addFormPhoto=null, sparkFormPhoto=null;
-function pickFormPhoto(which){
-  formPhotoTarget=which;
+// Form photo picking — the shared add-person capture form's photo circle.
+// personFormPhoto/personFormOnChange are declared with the rest of that form's
+// module state, further down (see renderPersonCaptureForm).
+function pickFormPhoto(){
   document.getElementById('formPhotoInput').click();
 }
 function handleFormPhoto(e){
   const file=e.target.files && e.target.files[0];
-  if(!file || !formPhotoTarget) return;
+  if(!file) return;
   downscalePhoto(file, dataUrl=>{
-    if(formPhotoTarget==='add'){
-      addFormPhoto=dataUrl;
-      const el=document.getElementById('addPhotoPick');
-      el.style.backgroundImage=`url('${dataUrl}')`; el.classList.add('has-photo');
-    } else {
-      sparkFormPhoto=dataUrl;
-      const el=document.getElementById('sparkPhotoPick');
-      el.style.backgroundImage=`url('${dataUrl}')`; el.classList.add('has-photo');
-    }
+    personFormPhoto=dataUrl;
+    const el=document.getElementById('personFormPhotoPick');
+    if(el){ el.style.backgroundImage=`url('${dataUrl}')`; el.classList.add('has-photo'); }
+    if(typeof personFormOnChange==='function') personFormOnChange();
   });
   e.target.value='';
 }
@@ -1680,6 +1721,7 @@ function renderBookCover(p, mems){
         <div class="cover-meta">${escapeHtml(p.meta||'Someone important')} · <span style="color:${intent.color}">${escapeHtml(intent.name)}</span></div>
       </div>
       <div class="cover-state ${state.cls}">${state.label}</div>
+      <button class="mb-add" onclick="openEditPerson(openPersonId)" aria-label="Edit ${escapeHtml(p.name)}">Edit</button>
     </div>
 
     <div class="cover-subtitle"><b>A living history of caring.</b> This is where Hearth keeps what matters about ${escapeHtml(first)} — not as a score, but as context for showing up with more thought.</div>
@@ -1902,6 +1944,182 @@ function openPerson(id){
   document.getElementById('sheet').classList.add('show');
 }
 
+/* ── Edit a person's profile: name, category, and details/dates in place ── */
+let editPersonId = null;
+let selectedEditCat = null;
+function openEditPerson(id){
+  const p = PEOPLE.find(x=>x.id===id); if(!p) return;
+  editPersonId = id;
+  selectedEditCat = p.cat || null;
+  document.getElementById('editName').value = p.name;
+  const removeName=document.getElementById('editRemoveName'); if(removeName) removeName.textContent = p.name.split(' ')[0];
+  renderCatPills(document.getElementById('editCatGrid'), 'edit');
+  renderEditPersonDetails(p);
+  checkEditSave();
+  document.getElementById('overlay').classList.add('show');
+  document.getElementById('editPersonSheet').classList.add('show');
+}
+function checkEditSave(){
+  const ok = document.getElementById('editName').value.trim();
+  document.getElementById('editSaveBtn').disabled = !ok;
+}
+function saveEditPerson(){
+  const p = PEOPLE.find(x=>x.id===editPersonId); if(!p) return;
+  const name = document.getElementById('editName').value.trim();
+  if(!name) return;
+  p.name = name;
+  p.cat = selectedEditCat;
+  p.meta = CATEGORIES[selectedEditCat] || 'Someone who matters';
+  save();
+  closeSheet();
+  openPerson(editPersonId);
+  showToast(`Saved. Hearth will remember <b>${p.name.split(' ')[0]}</b> this way from now on.`);
+}
+// Lists every detail/date so far, letting the person tap a row to edit it in place
+// or tap the trailing × to remove it outright. Reuses the person-book-cover's
+// detail-row styling.
+function renderEditPersonDetails(p){
+  const el = document.getElementById('editPersonDetails'); if(!el) return;
+  el.innerHTML='';
+  const hasAny = (p.details&&p.details.length) || (p.dates&&p.dates.length);
+  if(!hasAny){
+    el.innerHTML = `<div class="detail-empty">Nothing here yet. Add a detail or a special date below.</div>`;
+    return;
+  }
+  (p.dates||[]).forEach((dt,i)=>{
+    const row=document.createElement('div');
+    row.className='detail-row date';
+    row.setAttribute('role','button'); row.tabIndex=0;
+    row.setAttribute('aria-label',`Edit ${dt.occ||'special date'}`);
+    row.innerHTML=`<span class="dr-ico"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3 q2 2 0 4 q-2 -1.5 0 -4Z" fill="#e8a23a"/><rect x="5" y="11" width="14" height="8" rx="2" fill="none" stroke="#e0a52e" stroke-width="1.6"/><path d="M5 14.5 h14" stroke="#e0a52e" stroke-width="1.6"/><path d="M12 7 v4" stroke="#e0a52e" stroke-width="1.6"/></svg></span><span class="dr-body">${escapeHtml(dt.occ)}</span><span class="dr-when">${escapeHtml(formatDate(dt.when))}</span><span class="cat-del" title="Remove">×</span>`;
+    row.onclick=(e)=>{ if(e.target.closest('.cat-del')) return; openAddDetail('date', i); };
+    row.querySelector('.cat-del').onclick=(e)=>{ e.stopPropagation(); removeDetailAt('date', i); };
+    el.appendChild(row);
+  });
+  (p.details||[]).forEach((tx,i)=>{
+    const row=document.createElement('div');
+    row.className='detail-row';
+    row.setAttribute('role','button'); row.tabIndex=0;
+    row.setAttribute('aria-label','Edit detail');
+    row.innerHTML=`<span class="dr-ico">•</span><span class="dr-body">${escapeHtml(tx)}</span><span class="cat-del" title="Remove">×</span>`;
+    row.onclick=(e)=>{ if(e.target.closest('.cat-del')) return; openAddDetail('note', i); };
+    row.querySelector('.cat-del').onclick=(e)=>{ e.stopPropagation(); removeDetailAt('note', i); };
+    el.appendChild(row);
+  });
+}
+
+/* ── Full cascade delete: removes a person from every list that references them ── */
+function deletePersonCascade(id){
+  PLANS = (PLANS||[]).filter(pl=>{
+    if(pl.groupActivity) return String(pl.centeredPersonId)!==String(id);
+    return String(pl.personId)!==String(id);
+  });
+  PLANS.forEach(pl=>{
+    if(!pl.groupActivity) return;
+    if(Array.isArray(pl.personIds)) pl.personIds=pl.personIds.filter(pid=>String(pid)!==String(id));
+    if(Array.isArray(pl.participantSnapshot)) pl.participantSnapshot=pl.participantSnapshot.filter(ps=>String(ps.id)!==String(id));
+  });
+  PLANS = PLANS.filter(pl=> !pl.groupActivity || (Array.isArray(pl.personIds) && pl.personIds.length>0));
+
+  COMMITMENTS = (COMMITMENTS||[]).filter(c=>String(c.personId)!==String(id));
+
+  (EVENTS||[]).forEach(ev=>{
+    if(Array.isArray(ev.people)) ev.people=ev.people.filter(pid=>String(pid)!==String(id));
+    if(Array.isArray(ev.participantSnapshot)) ev.participantSnapshot=ev.participantSnapshot.filter(ps=>String(ps.id)!==String(id));
+  });
+  EVENTS = (EVENTS||[]).filter(ev=> !Array.isArray(ev.people) || ev.people.length>0);
+
+  if(window.HearthMemories && typeof window.HearthMemories.removeParticipant==='function'){
+    window.HearthMemories.removeParticipant(id);
+  }
+
+  PEOPLE = PEOPLE.filter(p=>String(p.id)!==String(id));
+
+  save();
+  savePlans();
+  saveExtras();
+}
+
+/* ── Remove-person confirm sheet: three real choices, the same focus-trap rigor as Show Up ── */
+let removePersonId = null;
+let removePersonReturnFocus = null;
+let removePersonHiddenEls = [];
+function removePersonToggleInert(hide){
+  if(hide){
+    removePersonHiddenEls = Array.from(document.querySelectorAll('.screen, nav.navbar'));
+    removePersonHiddenEls.forEach(el=>{
+      el.dataset.removePersonPrevAriaHidden = el.getAttribute('aria-hidden')||'';
+      el.dataset.removePersonPrevInert = el.inert?'true':'false';
+      el.setAttribute('aria-hidden','true');
+      el.inert = true;
+    });
+  } else {
+    removePersonHiddenEls.forEach(el=>{
+      const prev = el.dataset.removePersonPrevAriaHidden;
+      if(prev) el.setAttribute('aria-hidden', prev); else el.removeAttribute('aria-hidden');
+      el.inert = el.dataset.removePersonPrevInert==='true';
+      delete el.dataset.removePersonPrevAriaHidden;
+      delete el.dataset.removePersonPrevInert;
+    });
+    removePersonHiddenEls = [];
+  }
+}
+function removePersonKeydown(e){
+  if(e.key==='Escape'){ e.preventDefault(); closeRemovePersonSheet(); return; }
+  if(e.key!=='Tab') return;
+  const sheet=document.getElementById('removePersonSheet'); if(!sheet) return;
+  const focusables=Array.from(sheet.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')).filter(el=>!el.disabled && el.offsetParent!==null);
+  if(!focusables.length) return;
+  const first=focusables[0], last=focusables[focusables.length-1];
+  const title=document.getElementById('removePersonTitle');
+  if(e.shiftKey && (document.activeElement===first || document.activeElement===title)){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
+}
+function openRemovePersonSheet(id){
+  const p = PEOPLE.find(x=>x.id===id); if(!p) return;
+  removePersonId = id;
+  removePersonReturnFocus = document.activeElement;
+  const nameEl=document.getElementById('removePersonName'); if(nameEl) nameEl.textContent = p.name;
+  const overlay=document.getElementById('removePersonOverlay'), sheet=document.getElementById('removePersonSheet');
+  if(overlay) overlay.classList.add('show');
+  if(sheet){ sheet.classList.add('show'); sheet.removeAttribute('aria-hidden'); sheet.inert=false; }
+  removePersonToggleInert(true);
+  document.addEventListener('keydown', removePersonKeydown, true);
+  setTimeout(()=>{ const t=document.getElementById('removePersonTitle'); if(t) t.focus(); }, 40);
+}
+function closeRemovePersonSheet(){
+  const overlay=document.getElementById('removePersonOverlay'), sheet=document.getElementById('removePersonSheet');
+  if(overlay) overlay.classList.remove('show');
+  if(sheet){ sheet.classList.remove('show'); sheet.setAttribute('aria-hidden','true'); sheet.inert=true; }
+  document.removeEventListener('keydown', removePersonKeydown, true);
+  removePersonToggleInert(false);
+  const returnTarget = removePersonReturnFocus && document.contains(removePersonReturnFocus) ? removePersonReturnFocus : null;
+  if(returnTarget && typeof returnTarget.focus==='function') returnTarget.focus();
+  removePersonReturnFocus = null;
+}
+function confirmArchivePerson(){
+  const p = PEOPLE.find(x=>x.id===removePersonId);
+  if(!p){ closeRemovePersonSheet(); return; }
+  p.archived = true; p.archivedAt = Date.now();
+  save();
+  closeRemovePersonSheet();
+  closeSheet();
+  go('circle');
+  renderCircle();
+  showToast(`<b>${p.name.split(' ')[0]}</b> is at a distance now. Everything you saved together stays safe in Tales, and you can bring them back anytime.`);
+}
+function confirmDeletePersonCascade(){
+  const p = PEOPLE.find(x=>x.id===removePersonId);
+  if(!p){ closeRemovePersonSheet(); return; }
+  const first = p.name.split(' ')[0];
+  deletePersonCascade(removePersonId);
+  closeRemovePersonSheet();
+  closeSheet();
+  go('circle');
+  renderCircle();
+  showToast(`<b>${first}</b> and everything connected to them has been removed from Hearth.`);
+}
+
 function formatDate(iso){
   try{const d=new Date(iso+'T00:00:00');return d.toLocaleDateString(undefined,{month:'short',day:'numeric'});}catch(e){return iso;}
 }
@@ -1927,46 +2145,15 @@ function closeSheet(){
   if(quickCapture?.classList.contains('show')&&window.HearthCapture){ window.HearthCapture.closeSetup(); return; }
   document.getElementById('overlay').classList.remove('show');
   document.getElementById('sheet').classList.remove('show');
-  document.getElementById('addSheet').classList.remove('show');
-  document.getElementById('sparkSheet').classList.remove('show');
+  const aps=document.getElementById('addPersonSheet'); if(aps) aps.classList.remove('show');
   document.getElementById('detailSheet').classList.remove('show');
-  const cs=document.getElementById('chooseSheet'); if(cs) cs.classList.remove('show');
   const es=document.getElementById('eventSheet'); if(es) es.classList.remove('show');
   const ds=document.getElementById('detectSheet'); if(ds) ds.classList.remove('show');
   const gs=document.getElementById('groupSheet'); if(gs) gs.classList.remove('show');
   const ms=document.getElementById('memorySheet'); if(ms) ms.classList.remove('show');
+  const eps=document.getElementById('editPersonSheet'); if(eps) eps.classList.remove('show');
 }
 
-/* Contact picker adapter — native-ready; no bundled contacts. */
-let contactTarget='add';
-function applyPickedContactToForm(contact){
-  const name = Array.isArray(contact?.name) ? contact.name[0] : (contact?.name || '');
-  const phone = Array.isArray(contact?.tel) ? contact.tel[0] : (contact?.tel || '');
-  const email = Array.isArray(contact?.email) ? contact.email[0] : (contact?.email || '');
-  if(contact && contact._photo){
-    const safeContactPhoto=hearthSafeMediaURL(contact._photo);
-    if(safeContactPhoto&&contactTarget==='spark'){
-      sparkFormPhoto=safeContactPhoto;
-      const el=document.getElementById('sparkPhotoPick');
-      if(el){ el.style.backgroundImage=`url('${safeContactPhoto}')`; el.classList.add('has-photo'); }
-    } else if(safeContactPhoto) {
-      addFormPhoto=safeContactPhoto;
-      const el=document.getElementById('addPhotoPick');
-      if(el){ el.style.backgroundImage=`url('${safeContactPhoto}')`; el.classList.add('has-photo'); }
-    }
-  }
-  if(contactTarget==='spark'){
-    const nameEl=document.getElementById('sparkName'); if(nameEl) nameEl.value=name;
-    const phoneEl=document.getElementById('sparkPhone'); if(phoneEl && phone) phoneEl.value=phone;
-    const emailEl=document.getElementById('sparkEmail'); if(emailEl && email) emailEl.value=email;
-    if(typeof checkSpark==='function') checkSpark();
-  } else {
-    const nameEl=document.getElementById('newName'); if(nameEl) nameEl.value=name;
-    const phoneEl=document.getElementById('newPhone'); if(phoneEl && phone) phoneEl.value=phone;
-    const emailEl=document.getElementById('newEmail'); if(emailEl && email) emailEl.value=email;
-    if(typeof checkSave==='function') checkSave();
-  }
-}
 /* Native contact picking: Capacitor Contacts plugin first (real iOS picker),
    then the Web Contact Picker API, else null so callers fall back to manual. */
 async function hearthNativePickContact(){
@@ -2001,17 +2188,9 @@ async function hearthNativePickContact(){
   return null;
 }
 
-async function openContactPicker(target){
-  contactTarget = target || 'add';
-  const picked=await hearthNativePickContact();
-  if(picked){ applyPickedContactToForm(picked); return; }
-  showToast('Add them by hand below \u2014 just a name is enough to start.');
-  const field=document.getElementById(contactTarget==='spark'?'sparkName':'newName');
-  if(field) setTimeout(()=>field.focus(),60);
-}
-
 /* Add detail / special date */
 let detailMode='note';
+let detailEditIndex=null;
 let detailRecording=false, detailTimer=null, detailSeconds=0;
 const DETAIL_PROMPTS = [
   name => `What's your favorite memory with ${name}?`,
@@ -2020,21 +2199,36 @@ const DETAIL_PROMPTS = [
   name => `What makes ${name} feel like themselves?`,
   name => `What's something you'd hate to forget about ${name}?`,
 ];
-function openAddDetail(mode){
+// mode: 'note' or 'date'. editIndex: when set, prefills and saves in place instead of adding a new entry.
+function openAddDetail(mode, editIndex=null){
   detailMode=mode;
+  detailEditIndex = (editIndex===undefined) ? null : editIndex;
+  const editing = detailEditIndex!=null;
+  const isDate = mode==='date';
+  const p=PEOPLE.find(x=>x.id===openPersonId);
   document.getElementById('detailInput').value='';
   document.getElementById('dateOcc').value='';
   document.getElementById('dateWhen').value='';
-  const isDate = mode==='date';
-  document.getElementById('detailTitle').textContent = isDate?'Add a special date':'Add a detail';
+  if(editing && p){
+    if(isDate){
+      const dt=(p.dates||[])[detailEditIndex];
+      if(dt){ document.getElementById('dateOcc').value=dt.occ||''; document.getElementById('dateWhen').value=dt.when||''; }
+    } else {
+      const tx=(p.details||[])[detailEditIndex];
+      if(tx!=null) document.getElementById('detailInput').value=tx;
+    }
+  }
+  document.getElementById('detailTitle').textContent = editing
+    ? (isDate?'Edit a special date':'Edit a detail')
+    : (isDate?'Add a special date':'Add a detail');
   document.getElementById('detailField').style.display = isDate?'none':'block';
   document.getElementById('dateField').style.display = isDate?'block':'none';
-  document.getElementById('detailSave').disabled=true;
-  // warm, person-specific prompt
+  const removeBtn=document.getElementById('detailRemove');
+  if(removeBtn) removeBtn.style.display = editing ? '' : 'none';
+  // warm, person-specific prompt — only for a brand-new detail
   if(!isDate){
-    const p=PEOPLE.find(x=>x.id===openPersonId);
     const nm = p ? p.name.split(' ')[0] : 'them';
-    document.getElementById('detailPrompt').textContent = DETAIL_PROMPTS[Math.floor(Math.random()*DETAIL_PROMPTS.length)](nm);
+    document.getElementById('detailPrompt').textContent = editing ? '' : DETAIL_PROMPTS[Math.floor(Math.random()*DETAIL_PROMPTS.length)](nm);
   }
   // reset voice state
   detailRecording=false; detailSeconds=0;
@@ -2042,6 +2236,7 @@ function openAddDetail(mode){
   const vb=document.getElementById('detailVoiceBtn'); if(vb) vb.classList.remove('recording');
   resetDetailVoiceLabel();
   document.getElementById('detailSheet').classList.add('show');
+  checkDetail();
 }
 function resetDetailVoiceLabel(){
   document.getElementById('detailVoiceLabel').textContent='Tell the Hearth';
@@ -2095,18 +2290,37 @@ function saveDetail(){
   const p = PEOPLE.find(x=>x.id===openPersonId); if(!p) return;
   if(detailMode==='date'){
     p.dates=p.dates||[];
-    p.dates.push({occ:document.getElementById('dateOcc').value.trim(), when:document.getElementById('dateWhen').value});
+    const v={occ:document.getElementById('dateOcc').value.trim(), when:document.getElementById('dateWhen').value};
+    if(detailEditIndex!=null) p.dates[detailEditIndex]=v; else p.dates.push(v);
   } else {
     p.details=p.details||[];
     const v = document.getElementById('detailInput').value.trim();
     if(!v){ showToast('Nothing to save yet \u2014 speak or type a line first.'); return; }
-    p.details.push(v);
+    if(detailEditIndex!=null) p.details[detailEditIndex]=v; else p.details.push(v);
   }
+  if(detailTimer) clearInterval(detailTimer); detailRecording=false;
+  document.getElementById('detailSheet').classList.remove('show');
+  detailEditIndex=null;
+  save();
+  openPerson(openPersonId);
+  const eps=document.getElementById('editPersonSheet');
+  if(eps && eps.classList.contains('show')) renderEditPersonDetails(p);
+  showToast(`Saved. The hearth knows <b>${p.name}</b> a little better now.`);
+}
+// Removes a single detail or special date by index \u2014 used both from the edit sheet's
+// trailing \u00d7 and from the detail sheet's own Remove button while editing an entry.
+function removeDetailAt(mode, index){
+  const p = PEOPLE.find(x=>x.id===openPersonId); if(!p) return;
+  if(mode==='date') (p.dates||[]).splice(index,1);
+  else (p.details||[]).splice(index,1);
+  detailEditIndex=null;
   if(detailTimer) clearInterval(detailTimer); detailRecording=false;
   document.getElementById('detailSheet').classList.remove('show');
   save();
   openPerson(openPersonId);
-  showToast(`Saved. The hearth knows <b>${p.name}</b> a little better now.`);
+  const eps=document.getElementById('editPersonSheet');
+  if(eps && eps.classList.contains('show')) renderEditPersonDetails(p);
+  showToast('Removed.');
 }
 
 function doAction(name){
@@ -2154,43 +2368,23 @@ function showToast(html){
   toastTimer = setTimeout(()=>t.classList.remove('show'), 3600);
 }
 
-/* Add flow — existing relationships */
-let selectedCat = null;
-function openAdd(){
-  selectedIntent='maintain'; // default
-  selectedCat=null;
-  document.getElementById('newName').value='';
-  // intentions
-  const g = document.getElementById('intentGrid');
-  g.innerHTML='';
-  ['maintain','deepen'].forEach(key=>{
-    const v = INTENTS[key];
-    const b=document.createElement('button');
-    b.type='button';
-    b.className='intent'+(key==='maintain'?' sel':''); b.dataset.k=key;
-    b.innerHTML=`<div class="it-name">${v.name}</div><div class="it-desc">${v.desc}</div>`;
-    b.onclick=()=>{selectedIntent=key; document.querySelectorAll('.intent').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); checkSave();};
-    g.appendChild(b);
-  });
-  // categories
-  const cg = document.getElementById('catGrid');
-  renderCatPills(cg, 'add');
-  document.getElementById('saveBtn').disabled=true;
-  addFormPhoto=null;
-  const ap=document.getElementById('addPhotoPick'); ap.style.backgroundImage=''; ap.classList.remove('has-photo');
-  document.getElementById('overlay').classList.add('show');
-  document.getElementById('addSheet').classList.add('show');
-}
-function checkSave(){
-  const ok = document.getElementById('newName').value.trim() && selectedIntent && selectedCat;
-  document.getElementById('saveBtn').disabled = !ok;
+// Infer a starting category from a name/detail's words — a light, non-blocking
+// default the category pills open with; the person always stays free to change it.
+// Promoted from onboarding so the shared add-person form and onboarding both use it.
+function hearthInferCat(name='', detail=''){
+  const text=((name||'')+' '+(detail||'')).toLowerCase();
+  if(/mom|mother|dad|father|grandma|grandpa|sister|brother|cousin|aunt|uncle|family/.test(text)) return 'family';
+  if(/mentor|professor|teacher|coach|bishop|leader/.test(text)) return 'mentors';
+  if(/client|coworker|boss|manager|partner|investor|professional/.test(text)) return 'professional';
+  if(/date|girlfriend|boyfriend|crush|wife|husband|fianc/.test(text)) return 'special';
+  return 'friends';
 }
 
-// Shared category-pill renderer for both the add-person and spark sheets.
-// mode: 'add' (single-select, drives checkSave) or 'spark' (toggle-select).
+// Shared category-pill renderer for the add-person capture form and the edit-person sheet.
+// mode: 'edit' (drives checkEditSave) or 'personForm' (drives the shared form's onChange).
 function renderCatPills(container, mode){
   container.innerHTML='';
-  const selectedKey = mode==='add' ? selectedCat : selectedSparkCat;
+  const selectedKey = mode==='edit' ? selectedEditCat : selectedPersonCat;
   Object.entries(CATEGORIES).forEach(([key,label])=>{
     const b=document.createElement('button');
     b.type='button';
@@ -2203,10 +2397,11 @@ function renderCatPills(container, mode){
         e.stopPropagation();
         if(confirm(`Remove the "${label}" category? People in it become uncategorized.`)){
           deleteCustomCategory(key);
-          if(selectedCat===key) selectedCat=null;
-          if(selectedSparkCat===key) selectedSparkCat=null;
+          if(selectedPersonCat===key) selectedPersonCat=null;
+          if(selectedEditCat===key) selectedEditCat=null;
           renderCatPills(container, mode);
-          if(mode==='add') checkSave();
+          if(mode==='edit') checkEditSave();
+          if(mode==='personForm' && typeof personFormOnChange==='function') personFormOnChange();
           if(typeof renderPeople==='function') renderPeople();
         }
       };
@@ -2214,13 +2409,15 @@ function renderCatPills(container, mode){
       b.textContent=label;
     }
     b.onclick=()=>{
-      if(mode==='add'){
-        selectedCat=key;
+      if(mode==='edit'){
+        selectedEditCat=key;
       } else {
-        selectedSparkCat = (selectedSparkCat===key) ? null : key;
+        selectedPersonCat=key;
+        personFormCatTouched=true;
       }
       renderCatPills(container, mode);
-      if(mode==='add') checkSave();
+      if(mode==='edit') checkEditSave();
+      if(mode==='personForm' && typeof personFormOnChange==='function') personFormOnChange();
     };
     container.appendChild(b);
   });
@@ -2265,127 +2462,227 @@ function openCatCreator(container, mode){
   saveEl.onclick=()=>{
     const key=addCustomCategory(nameEl.value, chosen);
     if(key){
-      if(mode==='add') selectedCat=key; else selectedSparkCat=key;
+      if(mode==='edit') selectedEditCat=key; else { selectedPersonCat=key; personFormCatTouched=true; }
     }
     box.remove();
     renderCatPills(container, mode);
-    if(mode==='add') checkSave();
+    if(mode==='edit') checkEditSave();
+    if(mode==='personForm' && typeof personFormOnChange==='function') personFormOnChange();
   };
   setTimeout(()=>nameEl.focus(), 50);
 }
 
-/* Spark flow — a brand-new connection */
-let selectedSparkCat = null;
-let sparkNotes = [], sparkDates = [];
-const SPARK_HINTS = ["Their birthday?","Favorite drink?","A treat they love?","What they're into?","Where you met?","Something they said?"];
-function openSpark(){
-  document.getElementById('sparkName').value='';
-  document.getElementById('sparkNote').value='';
-  document.getElementById('sparkDateOcc').value='';
-  document.getElementById('sparkDateWhen').value='';
-  selectedSparkCat=null;
-  sparkNotes=[]; sparkDates=[];
-  const sdb=document.getElementById('specialDaysBar'); if(sdb) sdb.classList.remove('open');
-  const sdf=document.getElementById('sparkDateForm'); if(sdf) sdf.classList.remove('open');
-  document.getElementById('sparkDateOcc').value=''; document.getElementById('sparkDateWhen').value='';
-  renderSparkNotes();
-  // hint chips
-  const hr=document.getElementById('sparkHints');
-  hr.innerHTML='';
-  SPARK_HINTS.forEach(h=>{
-    const c=document.createElement('button'); c.type='button'; c.className='hint-chip'; c.textContent=h;
-    c.onclick=()=>{ const inp=document.getElementById('sparkNote'); inp.focus(); inp.setAttribute('placeholder', h+' …'); };
-    hr.appendChild(c);
-  });
-  const cg=document.getElementById('sparkCatGrid');
-  renderCatPills(cg, 'spark');
-  document.getElementById('sparkBtn').disabled=true;
-  sparkFormPhoto=null;
-  const sp=document.getElementById('sparkPhotoPick'); sp.style.backgroundImage=''; sp.classList.remove('has-photo');
-  document.getElementById('overlay').classList.add('show');
-  document.getElementById('sparkSheet').classList.add('show');
+/* ── Shared add-person capture form ──
+   One form, reused by My Folks' "Add someone" and onboarding's "Add someone" step.
+   Owns: contact picking, name, category pills, phone, and a voice/text "what Hearth
+   should remember" field. Does NOT own a submit button or header copy — each caller
+   keeps its own footer, exactly like the old openAdd()/openSpark() each rendered
+   category pills into a sub-container while owning their own save button.
+   Single-instance module state is safe here (only one form is ever visible at a time),
+   consistent with how selectedEditCat already works for the edit-person sheet. */
+let selectedPersonCat = null;
+let personFormCatTouched = false;
+let personFormPhoto = null;
+let personFormEmail = '';
+let personFormOnChange = null; // the mounted form's onChange, for callers outside its closure (photo picking)
+let personFormVoiceRecording=false, personFormVoiceTimer=null, personFormVoiceSeconds=0;
+
+// Wraps window.hearthSpeech exactly as toggleDetailVoice() does, generalized to operate
+// on the button/label/textarea passed in rather than fixed element ids.
+function wirePersonFormVoice(btn, label, textarea){
+  btn.onclick = async ()=>{
+    if(!personFormVoiceRecording && (!window.hearthSpeech || !window.hearthSpeech.supported())){
+      showToast('Voice isn’t available in this browser — type it instead.');
+      if(textarea) textarea.focus();
+      return;
+    }
+    personFormVoiceRecording=!personFormVoiceRecording;
+    if(personFormVoiceRecording){
+      btn.classList.add('recording');
+      personFormVoiceSeconds=0; label.textContent='Listening… 0:00';
+      personFormVoiceTimer=setInterval(()=>{ personFormVoiceSeconds++; const m=Math.floor(personFormVoiceSeconds/60), s=String(personFormVoiceSeconds%60).padStart(2,'0'); label.textContent=`Listening… ${m}:${s}`; },1000);
+      window.hearthSpeech.start(function(text, err){
+        if(err){
+          personFormVoiceRecording=false;
+          btn.classList.remove('recording');
+          clearInterval(personFormVoiceTimer);
+          label.textContent='Tell the Hearth';
+          showToast(err==='not-allowed' ? 'Hearth needs microphone access — you can allow it in Settings, or type instead.' : 'The microphone isn’t available right now — type instead.');
+          if(textarea) textarea.focus();
+          return;
+        }
+        if(textarea){ textarea.value=text; textarea.dispatchEvent(new Event('input',{bubbles:true})); }
+      });
+    } else {
+      btn.classList.remove('recording');
+      clearInterval(personFormVoiceTimer);
+      label.textContent='Tell the Hearth';
+      const spoken=await Promise.resolve(window.hearthSpeech.stop());
+      if(textarea && !textarea.value.trim() && spoken){ textarea.value=spoken; textarea.dispatchEvent(new Event('input',{bubbles:true})); }
+      if(textarea && textarea.value.trim()) showToast('Got it — review and save when ready.');
+    }
+  };
 }
-function addSparkNote(){
-  const inp=document.getElementById('sparkNote');
-  const v=inp.value.trim(); if(!v) return;
-  sparkNotes.push(v); inp.value=''; inp.setAttribute('placeholder','A detail — favorite drink, what they\'re into…');
-  renderSparkNotes(); checkSpark();
-}
-function toggleSparkDate(){
-  document.getElementById('specialDaysBar').classList.toggle('open');
-  document.getElementById('sparkDateForm').classList.toggle('open');
-}
-function addSparkDate(){
-  const occ=document.getElementById('sparkDateOcc').value.trim();
-  const when=document.getElementById('sparkDateWhen').value;
-  if(!occ || !when) { showToast('Add both the occasion and the date.'); return; }
-  sparkDates.push({occ, when});
-  document.getElementById('sparkDateOcc').value=''; document.getElementById('sparkDateWhen').value='';
-  // collapse the form back to the bar
-  document.getElementById('specialDaysBar').classList.remove('open');
-  document.getElementById('sparkDateForm').classList.remove('open');
-  renderSparkNotes();
-}
-function renderSparkNotes(){
-  const nl=document.getElementById('sparkNotesList');
-  nl.innerHTML = sparkNotes.map((n,i)=>`<div class="spark-note"><span>${n.replace(/</g,'&lt;')}</span><span class="sn-x" onclick="sparkNotes.splice(${i},1);renderSparkNotes();checkSpark()">×</span></div>`).join('');
-  const dl=document.getElementById('sparkDatesList');
-  dl.innerHTML = sparkDates.map((d,i)=>`<div class="spark-note"><span>${escapeHtml(d.occ)} · ${escapeHtml(formatDate(d.when))}</span><span class="sn-x" onclick="sparkDates.splice(${i},1);renderSparkNotes()">×</span></div>`).join('');
-}
-function checkSpark(){
-  document.getElementById('sparkBtn').disabled = !document.getElementById('sparkName').value.trim();
-}
-function saveSpark(){
-  const name=document.getElementById('sparkName').value.trim();
-  // fold any unsubmitted text in the note box into the notes
-  const pending=document.getElementById('sparkNote').value.trim();
-  if(pending) sparkNotes.push(pending);
-  const cat = selectedSparkCat;
-  const meta = cat ? `${CATEGORIES[cat]} · new connection` : "New connection";
-  const firstNote = sparkNotes[0];
-  PEOPLE.unshift({id:nextId++, name, cat:cat, meta:meta, intent:"spark",
-    why: firstNote ? `You wanted to remember: “${firstNote}.” Reach out while the moment's still warm.`
-              : "A new connection worth keeping. Reach out soon, before it slips away.", warmth:1,
-    details: [...sparkNotes], dates: [...sparkDates], photo: sparkFormPhoto||null,
-    createdAt:new Date().toISOString()});
-  save();
-  closeSheet();
-  renderPeople();
-  showToast(`Added. <b>${name}</b> won't slip through the cracks now.`);
-}
-// Speak instead: carry to Hearth page, in "about this person" mode
-function sparkSpeak(){
-  const name=document.getElementById('sparkName').value.trim();
-  // A name is optional now — the Hearth can hear the story first and pull names from it.
-  if(name){
-    const cat=selectedSparkCat;
-    const pending=document.getElementById('sparkNote').value.trim(); if(pending) sparkNotes.push(pending);
-    const newId=nextId++;
-    PEOPLE.unshift({id:newId, name, cat:cat, meta: cat?`${CATEGORIES[cat]} · new connection`:'New connection', intent:'spark',
-      why:"A new connection worth keeping. Reach out soon, before it slips away.", warmth:1,
-      details:[...sparkNotes], dates:[...sparkDates], photo: sparkFormPhoto||null,
-      createdAt:new Date().toISOString()});
-    save(); renderPeople();
+
+// Renders the shared capture form into `container`. `ids` lets a caller override any
+// field's element id (only needed where something outside this function depends on a
+// specific id — onboarding's draft-resume test reads the name field by id, so onboarding
+// passes {name:'obPersonName'}). Returns a small controller: {getValues(), focusName()}.
+function renderPersonCaptureForm(container, opts={}){
+  if(!container){
+    return { getValues:()=>({name:'',cat:null,phone:'',email:'',detail:'',photo:null}), focusName(){} };
   }
-  closeSheet();
-  go('insights');
-  // land on the Hearth, then the fire starts listening
-  setTimeout(()=>{ if(typeof hearthTap==='function' && !hearthListening && !hhFlowActive) hearthTap(); }, 500);
+  const { initial={}, onChange, ids={} } = opts;
+  const nameId=ids.name||'personFormName';
+  const catId=ids.cat||'personFormCatGrid';
+  const phoneId=ids.phone||'personFormPhone';
+  const detailId=ids.detail||'personFormDetail';
+  const voiceBtnId=ids.voiceBtn||'personFormVoiceBtn';
+  const voiceLabelId=ids.voiceLabel||'personFormVoiceLabel';
+
+  selectedPersonCat = initial.cat || hearthInferCat(initial.name||'', initial.detail||'') || 'friends';
+  personFormCatTouched = !!initial.cat;
+  personFormPhoto = initial.photo || null;
+  personFormEmail = initial.email || '';
+
+  const photoStyle = personFormPhoto ? ` style="background-image:url('${personFormPhoto}')"` : '';
+  container.innerHTML = `
+    <button type="button" class="contacts-btn ui" id="personFormContactsBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:17px;height:17px;flex-shrink:0"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19 a6.5 6.5 0 0 1 13 0"/></svg> Choose from contacts
+    </button>
+    <div class="or-divider ui"><span>or add by hand</span></div>
+    <div class="field ui" style="display:flex;flex-direction:column;align-items:center">
+      <button type="button" class="photo-pick${personFormPhoto?' has-photo':''}" id="personFormPhotoPick" aria-label="Add a photo"${photoStyle}>
+        <span class="pp-plus">+</span>
+      </button>
+      <div style="font-family:'Inter',sans-serif;font-size:11px;color:var(--faint);margin-top:6px">Add a photo (optional)</div>
+    </div>
+    <div class="field ui">
+      <label>Their name</label>
+      <input id="${nameId}" placeholder="e.g. Alex" value="${escapeHtml(initial.name||'')}">
+    </div>
+    <div class="field ui">
+      <label>Who are they to you?</label>
+      <div class="cat-pills" id="${catId}"></div>
+    </div>
+    <div class="field ui">
+      <label>Phone <span style="text-transform:none;letter-spacing:0;color:var(--faint)">(optional)</span></label>
+      <input id="${phoneId}" type="tel" placeholder="Phone number" value="${escapeHtml(initial.phone||'')}">
+    </div>
+    <div class="field ui">
+      <label>What Hearth should remember <span style="text-transform:none;letter-spacing:0;color:var(--faint)">(optional)</span></label>
+      <button class="detail-voice" type="button" id="${voiceBtnId}">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11 a6 6 0 0 0 12 0"/><path d="M12 17 v3"/></svg>
+        <span id="${voiceLabelId}">Tell the Hearth</span>
+      </button>
+      <textarea class="ob-textarea" id="${detailId}" placeholder="What should Hearth remember about them?">${escapeHtml(initial.detail||'')}</textarea>
+    </div>`;
+
+  const nameEl=document.getElementById(nameId);
+  const phoneEl=document.getElementById(phoneId);
+  const detailEl=document.getElementById(detailId);
+  const catEl=document.getElementById(catId);
+  const contactsBtn=document.getElementById('personFormContactsBtn');
+  const voiceBtn=document.getElementById(voiceBtnId);
+  const voiceLabel=document.getElementById(voiceLabelId);
+
+  function getValues(){
+    return {
+      name: nameEl ? nameEl.value.trim() : '',
+      cat: selectedPersonCat,
+      phone: phoneEl ? phoneEl.value.trim() : '',
+      email: personFormEmail || '',
+      detail: detailEl ? detailEl.value.trim() : '',
+      photo: personFormPhoto || null
+    };
+  }
+  function fireChange(){ if(typeof onChange==='function') onChange(getValues()); }
+  personFormOnChange = fireChange;
+
+  function suggestCatIfNeeded(){
+    if(personFormCatTouched) return;
+    const suggested = hearthInferCat(nameEl?nameEl.value:'', detailEl?detailEl.value:'') || 'friends';
+    if(suggested!==selectedPersonCat){ selectedPersonCat=suggested; renderCatPills(catEl, 'personForm'); }
+  }
+
+  if(nameEl) nameEl.addEventListener('input', ()=>{ suggestCatIfNeeded(); fireChange(); });
+  if(phoneEl) phoneEl.addEventListener('input', fireChange);
+  if(detailEl) detailEl.addEventListener('input', ()=>{ suggestCatIfNeeded(); fireChange(); });
+  if(catEl) renderCatPills(catEl, 'personForm');
+  if(voiceBtn && voiceLabel) wirePersonFormVoice(voiceBtn, voiceLabel, detailEl);
+
+  const photoEl=document.getElementById('personFormPhotoPick');
+  if(photoEl) photoEl.onclick=()=>pickFormPhoto();
+
+  if(contactsBtn){
+    contactsBtn.onclick = async ()=>{
+      const picked = await hearthNativePickContact();
+      if(!picked){
+        showToast('Add them by hand below — just a name is enough to start.');
+        if(nameEl) setTimeout(()=>nameEl.focus(), 60);
+        return;
+      }
+      const name = Array.isArray(picked.name) ? picked.name[0] : (picked.name||'');
+      const phone = Array.isArray(picked.tel) ? picked.tel[0] : (picked.tel||'');
+      const email = Array.isArray(picked.email) ? picked.email[0] : (picked.email||'');
+      if(nameEl && name) nameEl.value=name;
+      if(phoneEl && phone) phoneEl.value=phone;
+      if(email) personFormEmail=email;
+      if(picked._photo){
+        const safePhoto=hearthSafeMediaURL(picked._photo);
+        if(safePhoto && photoEl){
+          personFormPhoto=safePhoto;
+          photoEl.style.backgroundImage=`url('${safePhoto}')`;
+          photoEl.classList.add('has-photo');
+        }
+      }
+      suggestCatIfNeeded();
+      fireChange();
+    };
+  }
+
+  return {
+    getValues,
+    focusName(){ if(nameEl) nameEl.focus(); }
+  };
 }
-function savePerson(){
-  const name=document.getElementById('newName').value.trim();
-  const catLabel = CATEGORIES[selectedCat] || "Someone who matters";
-  PEOPLE.unshift({id:nextId++, name, cat:selectedCat, meta:catLabel, intent:selectedIntent,
-    why:"You just added them to your circle — Hearth will help you find warm ways to stay close.", warmth:1,
-    details:[], dates:[], photo: addFormPhoto||null, createdAt:new Date().toISOString()});
+
+let addPersonFormController = null;
+function openAddPerson(){
+  document.getElementById('overlay').classList.add('show');
+  document.getElementById('addPersonSheet').classList.add('show');
+  addPersonFormController = renderPersonCaptureForm(document.getElementById('addPersonFormMount'), {
+    onChange: syncAddPersonSaveBtn
+  });
+  syncAddPersonSaveBtn();
+  setTimeout(()=>addPersonFormController && addPersonFormController.focusName(), 60);
+}
+function syncAddPersonSaveBtn(){
+  const btn=document.getElementById('addPersonSaveBtn');
+  if(!btn || !addPersonFormController) return;
+  btn.disabled = !addPersonFormController.getValues().name;
+}
+function saveAddPerson(){
+  if(!addPersonFormController) return;
+  const {name, cat, phone, email, detail, photo} = addPersonFormController.getValues();
+  if(!name) return;
+  PEOPLE.unshift({
+    id: nextId++, name, cat, meta: CATEGORIES[cat] || "Someone who matters",
+    intent: 'spark', why: "You just added them to your circle — Hearth will help you find warm ways to stay close.", warmth: 1,
+    details: detail ? [detail] : [], dates: [],
+    phone: phone || '', email: email || '',
+    photo: photo || null, createdAt: new Date().toISOString()
+  });
   save();
   closeSheet();
   renderPeople();
   showToast(`<b>${name}</b> is part of your circle now. That's one more person worth keeping close.`);
 }
 
-/* Time-of-day: greeting word + day/night theme */
-let themePref = (function(){ try{ return localStorage.getItem('fireside_theme')||'auto'; }catch(e){ return 'auto'; } })();
+/* Time-of-day: greeting word + day/night theme.
+   First launch defaults to night (Hearth's primary look); 'auto' remains
+   available as an explicit choice from You settings for anyone who wants it. */
+let themePref = (function(){ try{ return localStorage.getItem('fireside_theme')||'night'; }catch(e){ return 'night'; } })();
 function applyTimeOfDay(){
   const h = new Date().getHours();
   let word, autoTheme;
@@ -2411,12 +2708,6 @@ function syncThemeToggle(activeTheme){
 }
 applyTimeOfDay();
 setInterval(applyTimeOfDay, 60000);
-
-/* ── Add-or-Spark chooser ── */
-function openAddOrSpark(){
-  document.getElementById('overlay').classList.add('show');
-  document.getElementById('chooseSheet').classList.add('show');
-}
 
 /* ── Hearth: story recording (UI shell; voice→AI is stubbed) ── */
 let storyRecording=false, storyTimer=null, storySeconds=0;
@@ -3528,7 +3819,30 @@ go('insights');
   }
   function reload(){store=parseStored();return store;}
   function migrate(){if(store)return store; if(localStorage.getItem(STORAGE_KEY)!==null)return null; store=verifiedWrite(buildMigration());return store;}
-  window.HearthMemories={storageKey:STORAGE_KEY,version:SCHEMA_VERSION,all,forPerson,find,create:createMemory,reload,migrate,isReady:()=>!!store};
+  // Removing a person (full delete, not archive) must also remove them from every memory
+  // that references them — dropping single-person memories entirely and re-scoping group
+  // memories that fall to one remaining person, so Tales never keeps stale references.
+  function removeParticipant(personId){
+    if(!store)return false;
+    const key=String(personId);
+    let changed=false;
+    const kept=[];
+    store.memories.forEach(m=>{
+      if(!(m.personIds||[]).some(id=>String(id)===key)){ kept.push(m); return; }
+      changed=true;
+      if(m.personIds.length<=1) return; // the only participant is gone — drop the memory
+      const personIds=m.personIds.filter(id=>String(id)!==key);
+      const participantSnapshot=(m.participantSnapshot||[]).filter(p=>String(p.id)!==key);
+      const scope=personIds.length>1?'group':'person';
+      kept.push({...m,personIds,participantSnapshot,scope});
+    });
+    if(!changed)return true;
+    const persisted=verifiedWrite({...store,memories:kept});
+    if(!persisted)return false;
+    store=persisted;
+    return true;
+  }
+  window.HearthMemories={storageKey:STORAGE_KEY,version:SCHEMA_VERSION,all,forPerson,find,create:createMemory,reload,migrate,removeParticipant,isReady:()=>!!store};
   window.createMemory=createMemory;
   window.addMemory=function(personId,options={}){
     return createMemory({...options,personIds:[personId],participantSnapshot:snapshotFor([personId]),scope:'person'});
@@ -3678,10 +3992,11 @@ openGroupCreator = function(){
 };
 // Improved Add Detail titles.
 const _openAddDetailBase = openAddDetail;
-openAddDetail = function(mode){
-  _openAddDetailBase(mode);
+openAddDetail = function(mode, editIndex){
+  _openAddDetailBase(mode, editIndex);
+  const editing = editIndex!==undefined && editIndex!==null;
   const title=document.getElementById('detailTitle');
-  if(title) title.textContent = mode==='date' ? 'Add a special date' : 'Add a detail Hearth should remember';
+  if(title && !editing) title.textContent = mode==='date' ? 'Add a special date' : 'Add a detail Hearth should remember';
 };
 // Photo cropper: applies to profile photos and Add/Spark photo upload.
 let cropState = null;
@@ -3743,18 +4058,12 @@ handlePhoto = function(e){
 };
 handleFormPhoto = function(e){
   const file=e.target.files && e.target.files[0];
-  if(!file || !formPhotoTarget) return;
-  const target=formPhotoTarget;
+  if(!file) return;
   startPhotoCrop(file, dataUrl=>{
-    if(target==='add'){
-      addFormPhoto=dataUrl;
-      const el=document.getElementById('addPhotoPick');
-      el.style.backgroundImage=`url('${dataUrl}')`; el.classList.add('has-photo');
-    } else {
-      sparkFormPhoto=dataUrl;
-      const el=document.getElementById('sparkPhotoPick');
-      el.style.backgroundImage=`url('${dataUrl}')`; el.classList.add('has-photo');
-    }
+    personFormPhoto=dataUrl;
+    const el=document.getElementById('personFormPhotoPick');
+    if(el){ el.style.backgroundImage=`url('${dataUrl}')`; el.classList.add('has-photo'); }
+    if(typeof personFormOnChange==='function') personFormOnChange();
   });
   e.target.value='';
 };
@@ -3997,16 +4306,6 @@ saveMemory = function(){
       return `Send ${first} a small, warm check-in`;
     };
   }
-  if(typeof openAdd === 'function'){
-    const _openAddFinal = openAdd;
-    window.openAdd = function(){
-      _openAddFinal();
-      window.selectedIntent='spark';
-      const grid=document.getElementById('intentGrid');
-      if(grid){ grid.innerHTML=''; const field=grid.closest('.field'); if(field) field.style.display='none'; }
-      if(typeof checkSave === 'function') checkSave();
-    };
-  }
   if(typeof openPerson === 'function'){
     const _openPersonFinal = openPerson;
     window.openPerson = function(id){
@@ -4040,11 +4339,11 @@ saveMemory = function(){
     const restC=document.getElementById('peopleRest');
     if(c){
       c.innerHTML=''; if(restC) restC.innerHTML='';
-      const open=activePlans().sort((a,b)=>planSortValue(a)-planSortValue(b));
+      const open=tendingOpenPlans().sort((a,b)=>planSortValue(a)-planSortValue(b));
       const sr=document.querySelector('#screen-home .section-row');
       if(!open.length){
         const hasPeople=(window.PEOPLE||[]).length>0;
-        c.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?"You're all caught up.":'Your Hearth begins with one person.'}</div><div class="today-empty-sub">${hasPeople?"At your next Hearth Gathering, you'll look back on your week and gently choose who to reach for.":'Add someone who matters, then Hearth can help you carry one thoughtful intention into the week.'}</div><button class="btn primary" style="margin-top:18px" onclick="${hasPeople?"go('tales');setTimeout(()=>openHearthEvening('arrive'),80)":'openAddOrSpark()'}">${hasPeople?'Start Hearth Gathering':'Add someone'}</button></div>`;
+        c.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?"You're all caught up.":'Your Hearth begins with one person.'}</div><div class="today-empty-sub">${hasPeople?"At your next Hearth Gathering, you'll look back on your week and gently choose who to reach for.":'Add someone who matters, then Hearth can help you carry one thoughtful intention into the week.'}</div><button class="btn primary" style="margin-top:18px" onclick="${hasPeople?"go('tales');setTimeout(()=>openHearthEvening('arrive'),80)":'openAddPerson()'}">${hasPeople?'Start Hearth Gathering':'Add someone'}</button></div>`;
         if(sr) sr.style.display='none';
       }else{
         if(sr) sr.style.display=open.length>1?'flex':'none';
@@ -4115,7 +4414,6 @@ saveMemory = function(){
   // Run a cleanup after dynamic sheets render.
   window.addEventListener('DOMContentLoaded',()=>setTimeout(()=>{
     scrubTellIcons();
-    const grid=document.getElementById('intentGrid'); if(grid){ grid.innerHTML=''; const field=grid.closest('.field'); if(field) field.style.display='none'; }
   },80));
 })();
 
@@ -4604,16 +4902,7 @@ saveMemory = function(){
   const uid=(p='id')=> p+'-'+Date.now()+'-'+Math.random().toString(16).slice(2);
   const days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   const catLabel=(key)=> (window.CATEGORIES&&window.CATEGORIES[key]) || ({family:'Family',friends:'Friends',mentors:'Mentors',professional:'Professional connections',special:'Special someone'}[key]) || 'Someone important';
-  let obVoiceRecording=false, obVoiceSeconds=0, obVoiceTimer=null;
-  const inferCat=(name='',detail='')=>{
-    const text=((name||'')+' '+(detail||'')).toLowerCase();
-    if(/mom|mother|dad|father|grandma|grandpa|sister|brother|cousin|aunt|uncle|family/.test(text)) return 'family';
-    if(/mentor|professor|teacher|coach|bishop|leader/.test(text)) return 'mentors';
-    if(/client|coworker|boss|manager|partner|investor|professional/.test(text)) return 'professional';
-    if(/date|girlfriend|boyfriend|crush|wife|husband|fianc/.test(text)) return 'special';
-    return 'friends';
-  };
-  const contactsAvailable=()=>!!((window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.Contacts) || (navigator.contacts && navigator.contacts.select));
+  let obPersonFormController=null; // the shared capture form's controller, while the person-add form is open
   const isOnboarded=()=>safe(()=>localStorage.getItem(ONBOARDED_KEY)==='true',false);
   const saveAll=()=>{
     safe(()=>localStorage.setItem('fireside_people', JSON.stringify(window.PEOPLE||[])));
@@ -4631,12 +4920,13 @@ saveMemory = function(){
     const pc=q('#profCount'); if(pc) pc.textContent=(window.PEOPLE||[]).length;
   };
 
-  const defaultOb={step:0, mode:'none', planMode:'person', day:0, time:'20:00', people:[], plans:[], reminder:'This week', when:'This week', planText:'', planPersonId:'', groupTitle:'', groupPeopleIds:[], intentionOpen:false, lastPlanSaved:false, msg:''};
+  const defaultOb={step:0, formOpen:false, planMode:'person', day:0, time:'20:00', people:[], plans:[], reminder:'This week', when:'This week', planText:'', planPersonId:'', groupTitle:'', groupPeopleIds:[], draftPerson:{}, intentionOpen:false, lastPlanSaved:false, msg:''};
   const savedOb=safe(()=>JSON.parse(localStorage.getItem(ONBOARDING_DRAFT_KEY)||'null'),null);
   const ob=Object.assign({},defaultOb,savedOb&&typeof savedOb==='object'?savedOb:{});
   if(!Array.isArray(ob.people)) ob.people=[];
   if(!Array.isArray(ob.plans)) ob.plans=[];
   if(!Array.isArray(ob.groupPeopleIds)) ob.groupPeopleIds=[];
+  if(!ob.draftPerson || typeof ob.draftPerson!=='object' || Array.isArray(ob.draftPerson)) ob.draftPerson={};
   const persistDraft=()=>safe(()=>localStorage.setItem(ONBOARDING_DRAFT_KEY,JSON.stringify(ob)));
   const clearDraft=()=>safe(()=>localStorage.removeItem(ONBOARDING_DRAFT_KEY));
   const cleanName=(x)=>String(x||'').trim().replace(/\s+/g,' ');
@@ -4676,10 +4966,6 @@ saveMemory = function(){
     if(!ob.plans.length) return `<p class="ob-footnote">This is optional. Hearth can learn as you go.</p>`;
     return ob.plans.map(pl=>`<div class="ob-plan-chip"><div class="ob-plan-main"><div class="ob-plan-name">${esc(pl.title||pl.action)}</div><div class="ob-plan-meta">${esc(pl.when||pl.scheduledFor||'This week')}</div></div><button class="ob-remove" onclick="hearthOnboarding.removePlan('${esc(pl.id)}')" aria-label="Remove plan">×</button></div>`).join('');
   }
-  function catOptions(sel='friends'){
-    const cats=window.CATEGORIES||{family:'Family',friends:'Friends',mentors:'Mentors',professional:'Professional connections',special:'Special someone'};
-    return Object.keys(cats).map(k=>`<option value="${esc(k)}" ${k===sel?'selected':''}>${esc(catLabel(k))}</option>`).join('');
-  }
   function peopleOptions(){return ob.people.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(ob.planPersonId)?'selected':''}>${esc(p.name)}</option>`).join('');}
   function timingButtons(){return ['Today','This week','Later'].map(r=>`<button type="button" class="${(ob.when||'This week')===r?'on':''}" onclick="hearthOnboarding.setWhen('${r}')">${r}</button>`).join('');}
   function guidance(){
@@ -4687,40 +4973,15 @@ saveMemory = function(){
     if(ob.plans.length<1) return 'This is optional. Hearth can learn as you go.';
     return 'Your first act of care will appear in Tending.';
   }
-  function renderManualForm(){
-    return renderTellForm('manual');
-  }
-  function renderTellForm(source='tell'){
-    const contacts = source==='contacts' || ob.mode==='contacts' || ob.mode==='contactPicked';
-    const contactPicked = ob.mode==='contactPicked';
-    const helper = contactPicked
-      ? 'Contact added. Add one small thing Hearth should remember before you keep them.'
-      : contacts
-        ? 'Hearth only imports the one person you choose.'
-        : 'Start light: a name, one thing worth remembering, and an optional phone number.';
-    const contactImportButton = contacts && !contactPicked
-      ? `<button class="ob-btn primary" type="button" onclick="hearthOnboarding.pickContact()">Choose a contact</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.showTell()">Add manually instead</button>`
-      : '';
-    return `<div class="ob-form-top"><button class="ob-back-btn" type="button" onclick="hearthOnboarding.peopleChoice()">← Back</button><button class="ob-skip-inline" type="button" onclick="hearthOnboarding.skipPeople()">I’ll add people later</button></div><div class="ob-divider"></div><div class="ob-fieldset">
-      <div class="ob-note"><b>${contacts?'Choose from contacts':'Tell Hearth about someone important.'}</b><br>${helper}</div>
-      ${contactImportButton}
-      ${contacts && !contactsAvailable() && !contactPicked ? `<div class="ob-note ob-contact-note"><b>Contacts aren’t available here yet.</b><br>Add this person manually for now.</div>`:''}
-      <input class="ob-input" id="obPersonName" placeholder="Name" value="${esc(ob.formName||'')}">
-      <select class="ob-select" id="obPersonCat">${catOptions(ob.formCat||inferCat(ob.formName,ob.formDetail))}</select>
-      <button class="detail-voice" id="obDetailVoiceBtn" type="button" onclick="hearthOnboarding.toggleVoice()">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11 a6 6 0 0 0 12 0"/><path d="M12 17 v3"/></svg>
-        <span id="obDetailVoiceLabel">Tell the Hearth</span>
-      </button>
-      <textarea class="ob-textarea" id="obPersonDetail" placeholder="What should Hearth remember about them?">${esc(ob.formDetail||'')}</textarea>
-      <input class="ob-input" id="obPersonPhone" type="tel" placeholder="Phone number (optional)" value="${esc(ob.formPhone||'')}">
-      <input type="hidden" id="obPersonEmail" value="${esc(ob.formEmail||'')}">
+  // The person-add form screen: back/skip footer around the shared capture form
+  // (renderPersonCaptureForm), mounted right after this markup is attached.
+  function renderPersonFormScreen(){
+    return `<div class="ob-person-form-screen"><div class="ob-form-top"><button class="ob-back-btn" type="button" onclick="hearthOnboarding.closeForm()">← Back</button><button class="ob-skip-inline" type="button" onclick="hearthOnboarding.skipPeople()">I’ll add people later</button></div><div class="ob-fieldset">
+      <div id="obPersonFormMount"></div>
       <div id="obPersonWarning" class="ob-warning"></div>
-      <button class="ob-btn" onclick="hearthOnboarding.addPerson()">Keep this person</button>
+      <button class="ob-btn primary" onclick="hearthOnboarding.addPerson()">Keep this person</button>
       <button class="ob-btn quiet ob-form-skip" type="button" onclick="hearthOnboarding.skipPeople()">I’ll add people later</button>
-    </div>`;
-  }
-  function renderContactsNote(){
-    return renderTellForm('contacts');
+    </div></div>`;
   }
   function renderStep(){
     const card=q('#hearthOnboardingCard'); if(!card) return;
@@ -4728,13 +4989,20 @@ saveMemory = function(){
     if(ob.step===0){
       card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">Hearth helps you show up for the ones you love.</h1><p class="ob-copy">Not everyone.<br>Just the few you would hate to drift from.</p><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.next()">Begin</button></div>`;
     } else if(ob.step===1){
-      card.innerHTML=`${progress()}<div class="ob-kicker">Your weekly rhythm</div><h1 class="ob-title">Choose your Hearth Gathering.</h1><p class="ob-copy">Hearth Gathering is a quiet five-minute moment for the relationships you want to keep close.<br><br>You’ll look back, choose who matters this week, and turn that into small acts of care.</p><p class="ob-copy"><b>When would you actually do that?</b></p><div class="ob-fieldset"><div class="ob-row"><select class="ob-select" id="obDay">${days.map((d,i)=>`<option value="${i}" ${i===ob.day?'selected':''}>${d}</option>`).join('')}</select><input class="ob-input" id="obTime" type="time" value="${esc(ob.time)}"></div></div><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.saveEvening()">Set my Hearth Gathering</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div>`;
+      card.innerHTML=`${progress()}<div class="ob-kicker">Your weekly rhythm</div><h1 class="ob-title">Choose your Hearth Gathering.</h1><p class="ob-copy">Hearth Gathering is a quiet five-minute moment for the relationships you want to keep close.<br><br>You’ll look back, choose who matters this week, and turn that into small acts of care.</p><p class="ob-copy"><b>When would you actually do that?</b></p><div class="ob-fieldset"><div class="ob-row"><select class="ob-select" id="obDay">${days.map((d,i)=>`<option value="${i}" ${i===ob.day?'selected':''}>${d}</option>`).join('')}</select><input class="ob-input" id="obTime" type="time" value="${esc(ob.time)}"></div></div><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.saveEvening()">Set my Hearth Gathering</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div><div class="ob-actions"><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.connectCalendar()">${(localStorage.getItem('hearth_calendar_context')||'off')==='on' ? 'Calendar connected' : 'Connect calendar (optional)'}</button></div><p class="ob-footnote">Optional — Hearth can look at your free evenings to suggest good times for your Gathering. iOS will ask for full calendar access, but Hearth only reads timing here — it never adds, edits, or shares anything.</p>`;
     } else if(ob.step===2){
-      const modeHtml = ob.mode==='tell' ? renderTellForm('tell') : (ob.mode==='contacts' || ob.mode==='contactPicked') ? renderContactsNote() : '';
-      if(ob.mode==='tell' || ob.mode==='contacts' || ob.mode==='contactPicked'){
-        card.innerHTML=`${progress()}<div class="ob-person-form-screen">${modeHtml}</div>`;
+      if(ob.formOpen){
+        card.innerHTML=`${progress()}${renderPersonFormScreen()}`;
+        const mount=q('#obPersonFormMount');
+        if(mount){
+          obPersonFormController = renderPersonCaptureForm(mount, {
+            initial: ob.draftPerson,
+            onChange(values){ ob.draftPerson=values; persistDraft(); },
+            ids:{name:'obPersonName'}
+          });
+        }
       } else {
-        card.innerHTML=`${progress()}<div class="ob-kicker">Your people</div><h1 class="ob-title">Who do you want to stay close to?</h1><p class="ob-copy">Start with one person you don’t want to lose touch with. You can add more later.</p><div class="ob-choice-grid compact"><button class="ob-choice" onclick="hearthOnboarding.showTell()"><div class="ob-choice-title">Tell the Hearth</div><div class="ob-choice-sub">Add a name and one thing worth remembering.</div></button><button class="ob-choice" onclick="hearthOnboarding.contactsSoon()"><div class="ob-choice-title">Choose from contacts</div><div class="ob-choice-sub">Use the native picker when available. You choose exactly who comes in.</div></button></div><div class="ob-people-list">${personChips()}</div>${guidance()?`<p class="ob-footnote">${esc(guidance())}</p>`:''}<div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.next()">Continue</button><button class="ob-btn quiet" onclick="hearthOnboarding.skipPeople()">I’ll add people later</button></div>`;
+        card.innerHTML=`${progress()}<div class="ob-kicker">Your people</div><h1 class="ob-title">Who do you want to stay close to?</h1><p class="ob-copy">Start with one person you don’t want to lose touch with. You can add more later.</p><div class="ob-people-list">${personChips()}</div>${guidance()?`<p class="ob-footnote">${esc(guidance())}</p>`:''}<div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.showTell()">Add someone</button>${ob.people.length?'<button class="ob-btn quiet" onclick="hearthOnboarding.next()">Continue</button>':'<button class="ob-btn quiet" onclick="hearthOnboarding.skipPeople()">I’ll add people later</button>'}</div>`;
       }
     } else if(ob.step===3){
       const hasPeople=ob.people.length>0;
@@ -4752,7 +5020,7 @@ saveMemory = function(){
       card.innerHTML=`${progress()}<div class="ob-kicker">Review</div><h1 class="ob-title">Your Hearth this week</h1><div class="ob-review"><div class="ob-review-card"><div class="ob-review-label">Hearth Gathering</div><div class="ob-review-body">${days[Number(ob.day)||0]} at ${esc(ob.time||'20:00')}</div></div><div class="ob-review-card"><div class="ob-review-label">People</div><div class="ob-review-body">${people}</div></div><div class="ob-review-card"><div class="ob-review-label">Plans</div><div class="ob-review-body">${plans}</div></div></div><div class="ob-actions"><button class="ob-btn quiet" onclick="hearthOnboarding.editReview()">Edit</button><button class="ob-btn primary" onclick="hearthOnboarding.next()">Looks good</button></div>`;
     } else {
       const first=ob.plans[0];
-      card.innerHTML=`${progress()}<div class="ob-kicker">Ready</div><h1 class="ob-title">This week has care built in.</h1>${first?`<p class="ob-copy">Your first act of care appears in Tending:<br><b>${esc(first.title||first.action)}</b></p>`:''}<div class="ob-review-card"><div class="ob-review-label">Next</div><div class="ob-review-body">1. Your first act of care appears in Tending.<br>2. After you do it, open Hearth and tell it how it went.<br>3. You decide what to keep.</div></div><p class="ob-copy">After it happens, open Hearth and tell it how it went.</p><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.finish()">Enter Hearth</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div>`;
+      card.innerHTML=`${progress()}<div class="ob-kicker">Ready</div><h1 class="ob-title">This week has care built in.</h1>${first?`<p class="ob-copy">Your first act of care appears in Tending:<br><b>${esc(first.title||first.action)}</b></p>`:''}<div class="ob-next-steps"><div class="ob-next-label">What happens next</div><ol class="ob-next-list"><li><span class="ob-next-num">1</span>Your first act of care appears in Tending.</li><li><span class="ob-next-num">2</span>After you do it, open Hearth and tell it how it went.</li><li><span class="ob-next-num">3</span>You decide what to keep.</li></ol></div><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.finish()">Enter Hearth</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div>`;
     }
   }
   function show(step){
@@ -4773,12 +5041,9 @@ saveMemory = function(){
     const group=q('#obGroupTitle'); if(group) ob.groupTitle=group.value;
     if(ob.planMode==='group') ob.groupPeopleIds=qa('input[name="obGroupPeople"]:checked').map(x=>String(x.value));
   }
+  // The person-form fields persist their own draft via renderPersonCaptureForm's
+  // onChange (see ob.draftPerson above) — this only needs day/time and the plan draft.
   function captureVisibleDraft(){
-    const name=q('#obPersonName'); if(name) ob.formName=name.value;
-    const detail=q('#obPersonDetail'); if(detail) ob.formDetail=detail.value;
-    const phone=q('#obPersonPhone'); if(phone) ob.formPhone=phone.value;
-    const email=q('#obPersonEmail'); if(email) ob.formEmail=email.value;
-    const cat=q('#obPersonCat'); if(cat) ob.formCat=cat.value;
     const day=q('#obDay'); if(day) ob.day=Number(day.value)||0;
     const time=q('#obTime'); if(time) ob.time=time.value||'20:00';
     capturePlanDraft();
@@ -4813,84 +5078,51 @@ saveMemory = function(){
     back(){ob.step=Math.max(0,ob.step-1); renderStep();},
     show:show,
     saveEvening(){ob.day=Number(q('#obDay')?.value||0); ob.time=q('#obTime')?.value||'20:00'; window.HEARTH_EVENING={day:ob.day,time:ob.time}; saveAll(); this.next();},
-    peopleMode(mode){
+    // Opens the shared capture form, with the same fade transition the old
+    // per-mode switch used. Called by the roster screen's "Add someone" button
+    // (and directly, e.g. by tests exercising draft-resume).
+    showTell(){
       const card=q('#hearthOnboardingCard');
       const scroll=q('#hearthOnboarding .onboarding-scroll');
       const apply=()=>{
-        ob.mode=mode; renderStep();
+        ob.formOpen=true; renderStep();
         if(scroll) scroll.scrollTo({top:0,behavior:(window.hearthScrollBehavior?window.hearthScrollBehavior():'smooth')});
         const next=q('#hearthOnboardingCard');
         if(next){
           next.classList.add('ob-fade-in');
           setTimeout(()=>next.classList.remove('ob-fade-in'),340);
         }
-        if(mode==='tell' || mode==='contacts') setTimeout(()=>q('#obPersonName')?.focus(),120);
+        setTimeout(()=>obPersonFormController && obPersonFormController.focusName(),120);
       };
       if(card){
         card.classList.add('ob-fade-out');
         setTimeout(()=>{ card.classList.remove('ob-fade-out'); apply(); },180);
       } else apply();
     },
-    showManual(){this.peopleMode('tell');},
-    showTell(){this.peopleMode('tell');},
-    contactsSoon(){this.peopleMode('contacts');},
-    async pickContact(){
-      const c = typeof hearthNativePickContact==='function' ? await hearthNativePickContact() : null;
-      if(c){
-        ob.formName=(c.name&&c.name[0])||'';
-        ob.formPhone=(c.tel&&c.tel[0])||'';
-        ob.formEmail=(c.email&&c.email[0])||'';
-        if(c._photo) ob.personPhoto=c._photo;
-        ob.formDetail=ob.formDetail||'';
-        ob.formCat=inferCat(ob.formName,ob.formDetail);
-        ob.mode='contactPicked';
-        renderStep();
-        setTimeout(()=>q('#obPersonDetail')?.focus(),80);
-        return;
-      }
-      ob.mode='tell';
+    // Back out of the form to the roster, without discarding what was typed —
+    // reopening the form later restores it from ob.draftPerson.
+    closeForm(){ob.formOpen=false; renderStep();},
+    addPerson(){
+      if(!obPersonFormController) return;
+      const {name, cat, phone, email, detail, photo} = obPersonFormController.getValues();
+      const cleaned=cleanName(name);
+      const warn=q('#obPersonWarning');
+      if(!cleaned){ if(warn) warn.textContent='Add a name first.'; return; }
+      if(dupe(cleaned)){ if(warn) warn.textContent=`${cleaned} is already in your Hearth.`; return; }
+      addPersonObject(makePerson(cleaned, cat||'friends', detail, {phone, email, importantDates:'', photo}));
+      ob.formOpen=false;
+      ob.draftPerson={};
       renderStep();
-      safe(()=>window.showToast&&showToast('Add them by hand for now \u2014 just a name is enough.'));
-      setTimeout(()=>q('#obPersonName')?.focus(),80);
     },
-    peopleChoice(){this.peopleMode('none');},
-    addPerson(){const name=cleanName(q('#obPersonName')?.value); const warn=q('#obPersonWarning'); if(!name){if(warn)warn.textContent='Add a name first.';return;} if(dupe(name)){if(warn)warn.textContent=`${name} is already in your Hearth.`;return;} const detail=cleanName(q('#obPersonDetail')?.value); const phone=cleanName(q('#obPersonPhone')?.value); const email=cleanName(q('#obPersonEmail')?.value); const cat=q('#obPersonCat')?.value||inferCat(name,detail); addPersonObject(makePerson(name,cat,detail,{phone,email,importantDates:'',photo:null})); ob.mode='none'; ob.formName=''; ob.formPhone=''; ob.formEmail=''; ob.formCat='friends'; ob.formDetail=''; ob.formDates=''; ob.personPhoto=null; renderStep();},
     removePerson(id){ob.people=ob.people.filter(p=>String(p.id)!==String(id)); ob.plans=ob.plans.filter(pl=>String(pl.personId)!==String(id) && !(pl.peopleIds||[]).includes(id)); renderStep();},
-    async toggleVoice(){
-      const btn=q('#obDetailVoiceBtn'); const label=q('#obDetailVoiceLabel'); const inp=q('#obPersonDetail');
-      if(!obVoiceRecording && (!window.hearthSpeech || !window.hearthSpeech.supported())){
-        safe(()=>window.showToast&&showToast('Voice isn’t available here — type it instead.'));
-        if(inp) inp.focus();
-        return;
-      }
-      obVoiceRecording=!obVoiceRecording;
-      if(obVoiceRecording){
-        if(btn) btn.classList.add('recording');
-        obVoiceSeconds=0; if(label) label.textContent='Listening… 0:00';
-        obVoiceTimer=setInterval(()=>{ obVoiceSeconds++; const m=Math.floor(obVoiceSeconds/60), s=String(obVoiceSeconds%60).padStart(2,'0'); if(label) label.textContent=`Listening… ${m}:${s}`; },1000);
-        window.hearthSpeech.start(function(text, err){
-          if(err){
-            obVoiceRecording=false;
-            if(btn) btn.classList.remove('recording');
-            clearInterval(obVoiceTimer);
-            if(label) label.textContent='Tell the Hearth';
-            safe(()=>window.showToast&&showToast(err==='not-allowed' ? 'Hearth needs microphone access — you can allow it in Settings, or type instead.' : 'The microphone isn’t available right now — type instead.'));
-            if(inp) inp.focus();
-            return;
-          }
-          if(inp){ inp.value=text; ob.formDetail=text; }
-        });
-      } else {
-        if(btn) btn.classList.remove('recording');
-        clearInterval(obVoiceTimer);
-        if(label) label.textContent='Tell the Hearth';
-        const spoken=await Promise.resolve(window.hearthSpeech.stop());
-        if(inp && !inp.value.trim() && spoken){ inp.value=spoken; ob.formDetail=spoken; }
-        persistDraft();
-      }
+    skipPeople(){ob.step=3; ob.intentionOpen=false; ob.lastPlanSaved=false; ob.formOpen=false; renderStep();},
+    // Reuses the real EventKit permission pathway (window.hearthToggleCalendar) — no
+    // separate onboarding-only calendar flow. The toggle's own on/off bookkeeping
+    // resolves asynchronously, so this re-renders slightly after it, not immediately.
+    connectCalendar(){
+      if(typeof window.hearthToggleCalendar==='function') window.hearthToggleCalendar();
+      setTimeout(()=>renderStep(),400);
     },
-    skipPeople(){ob.step=3; ob.intentionOpen=false; ob.lastPlanSaved=false; ob.mode=''; renderStep();},
-    photoPicked(ev){const file=ev&&ev.target&&ev.target.files&&ev.target.files[0]; if(!file) return; if(typeof hearthCompressPhoto==='function'){ hearthCompressPhoto(file, 512, 0.82, d=>{ if(d){ ob.personPhoto=d; renderStep(); } }); } else { const reader=new FileReader(); reader.onload=()=>{ob.personPhoto=reader.result; renderStep();}; reader.readAsDataURL(file); }},
     startIntention(){ob.intentionOpen=true; ob.lastPlanSaved=false; ob.planText=''; ob.planPersonId=ob.people[0]?.id||''; ob.groupTitle=''; ob.groupPeopleIds=ob.people.map(p=>String(p.id)); if(!ob.when) ob.when='This week'; renderStep();},
     setPlanMode(mode){capturePlanDraft(); ob.planMode=mode==='group'?'group':'person'; renderStep();},
     setWhen(r){capturePlanDraft(); ob.when=r||'This week'; renderStep();},
@@ -4911,7 +5143,7 @@ saveMemory = function(){
       ob.reminder='This week'; ob.when='This week'; ob.planText=''; ob.planPersonId=''; ob.groupTitle=''; ob.groupPeopleIds=[]; ob.intentionOpen=false; ob.lastPlanSaved=true; ob.planMode='person'; renderStep();
     },
     removePlan(id){ob.plans=ob.plans.filter(p=>p.id!==id); renderStep();},
-    editReview(){ob.step=2; renderStep();},
+    editReview(){ob.step=2; ob.formOpen=false; renderStep();},
     finish(){commit(); hide(); refreshAll(); safe(()=>window.go&&window.go('home'));},
     reset(){resetState();},
   };
@@ -4950,7 +5182,7 @@ saveMemory = function(){
     return keys.length ? keys.map(k=>`<option value="${esc(k)}">${esc(cats[k])}</option>`).join('') : '<option value="friends">Friends</option>';
   }
   function peopleForCategory(cat, centeredId){
-    const people=(window.PEOPLE||[]).filter(p=>!cat || p.cat===cat).slice(0,7);
+    const people=(window.PEOPLE||[]).filter(p=>!p.archived && (!cat || p.cat===cat)).slice(0,7);
     const centered=(window.PEOPLE||[]).find(p=>String(p.id)===String(centeredId));
     let list=people;
     if(centered && !list.find(p=>String(p.id)===String(centered.id))) list=[centered,...people].slice(0,7);
@@ -5249,7 +5481,7 @@ saveMemory = function(){
   }
   function peopleForCategory(cat, centeredId){
     const all=window.PEOPLE||[];
-    let list=all.filter(p=>!cat || p.cat===cat).slice(0,8);
+    let list=all.filter(p=>!p.archived && (!cat || p.cat===cat)).slice(0,8);
     const centered=all.find(p=>String(p.id)===String(centeredId));
     if(centered && !list.find(p=>String(p.id)===String(centered.id))) list=[centered,...list].slice(0,8);
     return list;
@@ -6336,7 +6568,7 @@ saveMemory = function(){
     const q=[];
     if(settings.promise){
       (typeof activePlans==='function'?activePlans():plansList().filter(pl=>!pl.done)).forEach(pl=>{
-        const p=personForId(pl.personId); if(!p) return;
+        const p=personForId(pl.personId); if(!p || p.archived) return;
         if(pl.planKind==='proposal_draft' || pl.state==='awaiting_response' || pl.state==='elapsed_unconfirmed') return;
         if(pl.state==='confirmed'){
           if(typeof pl.whenTimestamp!=='number' || pl.whenTimestamp<=Date.now()) return;
@@ -6350,6 +6582,7 @@ saveMemory = function(){
     }
     if(settings.followup){
       commitmentsList().filter(c=>c.status==='open').forEach(c=>{
+        const p=personForId(c.personId); if(!p || p.archived) return;
         const nb=notificationTitleBody({type:'followup',personName:c.personName});
         q.push({id:'followup_'+c.id,type:'followup',relatedId:c.id,personId:c.personId,scheduledFor:followupDueTime(c),title:nb.title,body:nb.body,status:'scheduled'});
       });
@@ -6399,6 +6632,14 @@ saveMemory = function(){
     }).catch(()=> 'denied');
   };
 
+  function alreadyVisibleOnTending(item){
+    // The Tending hero card already shows this exact plan — a toast repeating it is noise, not news.
+    if(item.type!=='promise' && item.type!=='confirmed_plan') return false;
+    const onTending=document.getElementById('screen-home')?.style.display!=='none';
+    if(!onTending || typeof tendingOpenPlans!=='function') return false;
+    const hero=tendingOpenPlans().sort((a,b)=>planSortValue(a)-planSortValue(b))[0];
+    return Boolean(hero) && String(hero.id)===String(item.relatedId);
+  }
   function deliverOne(item){
     // Foreground: a toast keeps the moment gentle. Background/hidden: system notification if allowed.
     const hidden=document.visibilityState==='hidden';
@@ -6409,6 +6650,7 @@ saveMemory = function(){
         return true;
       }catch(e){ /* iOS Safari lacks the Notification constructor — fall through to toast */ }
     }
+    if(!hidden && alreadyVisibleOnTending(item)) return true; // counts as delivered — no need to repeat it
     if(!hidden && typeof showToast==='function'){ showToast('<b>'+item.title+'</b><br>'+(item.body||'')); return true; }
     return false; // hidden + no permission: leave it queued; it will surface on return
   }
@@ -6627,7 +6869,7 @@ saveMemory = function(){
       const bookCard=function(p){ const cc=catColor(p), pm=mems(p), l=pm[0]; const rawDays=safe(()=>daysSinceContact(p),null); const days=Number.isFinite(rawDays)?Math.floor(rawDays):null; const contactLine=!Number.isFinite(days)?'no check-in history yet':days<=1?'recently tended':days+' days since last touch'; const meta=`${pm.length} saved moment${pm.length===1?'':'s'} · ${contactLine}`; return `<div class="tales-book ${Number.isFinite(days)&&days<=3?'recent':''}" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-book-head"><div class="avatar sm" style="${avBg(p,cc)}">${avInner(p)}</div><div><div class="tales-book-name">${h(p.name)}</div><div class="tales-book-meta">${h(meta)}</div></div><span class="tales-pill">Tales</span></div><div class="tales-book-snippet">${l?'Latest: “'+h(short(l.text,92))+'”':'No memories yet. The first saved moment will begin this book.'}</div></div>`; };
       if(!ps.length) bookList.innerHTML=q
         ? `<div class="tales-empty">No books match that search. Try a name, memory, or chapter.</div>`
-        : `<div class="tales-empty">Memory Books begin with the people you choose to keep close.<div style="margin-top:14px"><button class="btn primary" onclick="go('circle');setTimeout(()=>openAddOrSpark(),80)">Add someone</button></div></div>`;
+        : `<div class="tales-empty">Memory Books begin with the people you choose to keep close.<div style="margin-top:14px"><button class="btn primary" onclick="go('circle');setTimeout(()=>openAddPerson(),80)">Add someone</button></div></div>`;
       else { const order=[...Object.keys(cats()),'_other']; bookList.innerHTML=order.map(key=>{ const group=ps.filter(p=>key==='_other'?(!p.cat||!cats()[p.cat]):p.cat===key); if(!group.length) return ''; const label=key==='_other'?'Other people':cats()[key]; const cc=(window.CAT_COLORS&&window.CAT_COLORS[key])||(typeof CAT_COLORS!=='undefined'&&CAT_COLORS[key])||{solid:'var(--ember)',soft:'var(--ember-soft)',light:'var(--tint-8)'}; return `<div class="tales-book-section" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}"><div class="tales-book-section-head"><span class="tales-book-section-dot"></span><span class="tales-book-section-title">${h(label)}</span><span class="tales-book-section-count">${group.length}</span></div>${group.map(bookCard).join('')}</div>`; }).join(''); }
     }
     if(storyList){
@@ -6799,8 +7041,7 @@ saveMemory = function(){
   wrap('intentionDone', ctx=>events.emit(HearthEvent.FOLLOWUP_COMPLETED,{commitmentId:ctx.args[0]}));
   wrap('intentionLetGo', ctx=>events.emit(HearthEvent.FOLLOWUP_RELEASED,{commitmentId:ctx.args[0]}));
   wrap('saveStory', ()=>events.emit(HearthEvent.STORY_SAVED));
-  wrap('savePerson', ctx=>events.emit(HearthEvent.PERSON_ADDED,{source:'manual',previousCount:ctx.before.people}));
-  wrap('sparkSpeak', ctx=>events.emit(HearthEvent.PERSON_ADDED,{source:'hearth',previousCount:ctx.before.people}));
+  wrap('saveAddPerson', ctx=>events.emit(HearthEvent.PERSON_ADDED,{source:'manual',previousCount:ctx.before.people}));
 
   // Public, deliberately small API. Native code and the future AI layer can emit
   // the same events without knowing which individual screen needs refreshing.
@@ -6911,7 +7152,7 @@ saveMemory = function(){
   }
 
   /* Existing bottom sheets: accessibility focus, keyboard dismissal, and focus restoration. */
-  const sheetOpeners=['openPerson','openAddOrSpark','openAdd','openSpark','openChoose','openEvent','openGroup','openGroupCreator','openMemory','openAddMemory','openAddDetail'];
+  const sheetOpeners=['openPerson','openAddPerson','openEvent','openGroup','openGroupCreator','openMemory','openAddMemory','openAddDetail'];
   sheetOpeners.forEach(name=>{
     if(typeof window[name]!=='function') return;
     const original=window[name];
@@ -8006,7 +8247,7 @@ saveMemory = function(){
     return `<button class="btn primary" onclick="event.stopPropagation();completePlan('${esc(pl.id)}')">I reached out</button><button class="btn secondary" onclick="event.stopPropagation();openPerson(${Number(pl.personId)})">Their story</button>`;
   }
   function enhanceTendingActions(){
-    const open=(typeof activePlans==='function'?activePlans():[]).sort((a,b)=>planSortValue(a)-planSortValue(b));
+    const open=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).sort((a,b)=>planSortValue(a)-planSortValue(b));
     const next=open[0];
     if(next && !next.groupActivity){
       const hero=document.querySelector('.t-nudge-card');
@@ -8543,7 +8784,7 @@ saveMemory = function(){
   };
   function groupFeedbackMarkup(plan){const name=plan.groupName||CATEGORIES[plan.groupKey]||'your time together';return `<div class="checkin-q">Anything from <b>${esc(name)}</b> worth remembering?</div><div class="checkin-opts"><button class="ci-btn good" onclick="event.stopPropagation();rememberGroupPlan('${esc(plan.id)}')">Remember something</button><button class="ci-btn" onclick="event.stopPropagation();leaveGroupPlan('${esc(plan.id)}')">Leave it be</button></div>`;}
   function enhanceGroupFeedback(){
-    const open=(typeof activePlans==='function'?activePlans():[]).sort((a,b)=>planSortValue(a)-planSortValue(b));
+    const open=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).sort((a,b)=>planSortValue(a)-planSortValue(b));
     const hero=q('#people .t-nudge-card');if(hero&&open[0]?.groupActivity&&['feedback_pending','remembering'].includes(open[0].reflectionPromptDisposition)){const actions=q('.t-actions',hero);if(actions){actions.classList.add('checkin');actions.innerHTML=groupFeedbackMarkup(open[0]);}}
     [...document.querySelectorAll('#peopleRest .t-plan-row')].forEach((row,index)=>{const plan=open[index+1];if(plan?.groupActivity&&['feedback_pending','remembering'].includes(plan.reflectionPromptDisposition)){row.onclick=null;row.insertAdjacentHTML('beforeend',`<div class="t-row-actions checkin">${groupFeedbackMarkup(plan)}</div>`);}});
   }

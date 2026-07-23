@@ -53,7 +53,7 @@
   <div class="screen" id="screen-circle" style="display:none">
     <div class="scroll" style="padding-top:20px">
       <div class="circle-actions ui">
-        <button class="circle-action" onclick="openAddOrSpark()">
+        <button class="circle-action" onclick="openAddPerson()">
           <span class="ca-plus">+</span>
           <span class="ca-label">Add someone</span>
           
@@ -194,8 +194,7 @@
       <div class="settings-group-label ui">Connected</div>
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
       <div class="prow ui" ><span>Calendar<span class="prow-sub">iOS asks for full calendar access, but Hearth only reads timing to suggest good moments — it never adds, edits, or shares anything</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
-      <div class="prow ui"><span>Contacts<span class="prow-sub">Pick someone from Contacts when you add them; otherwise add people by hand</span></span><button type="button" id="permToggleContacts" class="ptog" role="switch" aria-label="Contacts access" aria-checked="false" onclick="hearthToggleContacts()"><i></i></button></div>
-      <div class="prow ui" style="border:none"><span>Photos<span class="prow-sub">Photos come in only through the picker — Hearth never browses your library.</span></span><span class="pval">On</span></div>
+      <div class="prow ui" style="border:none"><span>Contacts<span class="prow-sub">Pick someone from Contacts when you add them; otherwise add people by hand</span></span><button type="button" id="permToggleContacts" class="ptog" role="switch" aria-label="Contacts access" aria-checked="false" onclick="hearthToggleContacts()"><i></i></button></div>
 
       <div class="settings-group-label ui">Quick capture</div>
       <button type="button" class="prow ui prow-action" onclick="HearthCapture.showPermissionSheet()"><span>Tell Hearth faster<span class="prow-sub">Set up voice access, then assign Tell Hearth in Action Button or Shortcuts settings.</span></span><span class="pval">Set up</span></button>
@@ -319,6 +318,32 @@
   </section>
 </div>
 
+<!-- Edit person sheet: stacks above the profile sheet, but below the detail sheet and the
+     remove-person confirm sheet so both can still open on top of it. -->
+<div class="sheet" id="editPersonSheet">
+  <div class="grab"></div>
+  <div class="sheet-name" style="margin-bottom:4px">Edit their profile</div>
+  <div class="sheet-meta ui">Update what Hearth remembers about them.</div>
+  <div class="field ui">
+    <label>Their name</label>
+    <input id="editName" placeholder="e.g. Alex" oninput="checkEditSave()">
+  </div>
+  <div class="field ui">
+    <label>Who are they to you?</label>
+    <div class="cat-pills" id="editCatGrid"></div>
+  </div>
+  <div class="field ui">
+    <label>What Hearth remembers</label>
+    <div id="editPersonDetails"></div>
+    <div class="cover-adds" style="margin-top:10px">
+      <button class="cover-add" type="button" onclick="openAddDetail('note')">+ Detail</button>
+      <button class="cover-add" type="button" onclick="openAddDetail('date')">+ Date</button>
+    </div>
+  </div>
+  <button class="save ui" id="editSaveBtn" disabled onclick="saveEditPerson()">Save changes</button>
+  <button type="button" class="edit-remove-link ui" onclick="openRemovePersonSheet(editPersonId)">Remove <span id="editRemoveName"></span> from Hearth</button>
+</div>
+
 <!-- Reach-out prompt: one precise suggestion, proceed or remind me -->
 <div class="reach-overlay" id="reachOverlay" onclick="closeReachPrompt()"></div>
 <div class="reach-prompt" id="reachPromptSheet">
@@ -355,6 +380,27 @@
   <div id="showUpBody"></div>
 </div>
 
+<!-- Remove-person confirm sheet: the one destructive/irreversible choice in the app -->
+<div class="reach-overlay" id="removePersonOverlay"></div>
+<div class="reach-prompt showup-prompt" id="removePersonSheet" role="dialog" aria-modal="true"
+     aria-labelledby="removePersonTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <h2 class="reach-prompt-name showup-title" id="removePersonTitle" tabindex="-1">
+    Step back from <span id="removePersonName"></span>?
+  </h2>
+  <div class="remove-person-choices">
+    <button type="button" class="remove-choice" onclick="confirmArchivePerson()">
+      <b>Keep at a distance</b>
+      <span>They'll leave Tending, My Folks, and Hearth Gathering. Everything you've saved together stays safe in Tales, and you can bring them back anytime.</span>
+    </button>
+    <button type="button" class="remove-choice destructive" onclick="confirmDeletePersonCascade()">
+      <b>Delete everything</b>
+      <span>Removes them and every memory, plan, and promise connected to them. This can't be undone.</span>
+    </button>
+  </div>
+  <button type="button" class="reach-prompt-remind" onclick="closeRemovePersonSheet()">Never mind</button>
+</div>
+
 <!-- Add detail mini-sheet -->
 <div class="sheet" id="detailSheet">
   <div class="grab"></div>
@@ -375,6 +421,7 @@
     <input id="dateWhen" type="date" oninput="checkDetail()">
   </div>
   <button class="save ui" id="detailSave" disabled onclick="saveDetail()">Save</button>
+  <button type="button" class="story-save ui" id="detailRemove" style="display:none" onclick="removeDetailAt(detailMode, detailEditIndex)">Remove this</button>
 </div>
 
 <!-- Add a photo memory sheet. Reporting stays integrated into the Hearth flow. -->
@@ -395,34 +442,14 @@
   <button class="save ui" id="memorySave" disabled onclick="saveMemory()">Save to Memory Book</button>
 </div>
 
-<!-- Add sheet (existing relationships) -->
-<div class="sheet" id="addSheet">
+<!-- Add-person sheet: one shared capture form (see renderPersonCaptureForm), used
+     here and — via the same function, different mount and footer — in onboarding. -->
+<div class="sheet" id="addPersonSheet">
   <div class="grab"></div>
   <div class="sheet-name" style="margin-bottom:4px">Add someone who matters</div>
-  <div class="sheet-meta ui">Just a name and what you hope for. Most relationships just need to stay warm — that's the default.</div>
-  <button class="contacts-btn ui" onclick="openContactPicker()">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:17px;height:17px;flex-shrink:0"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19 a6.5 6.5 0 0 1 13 0"/></svg> Choose from contacts
-  </button>
-  <div class="or-divider ui"><span>or add by hand</span></div>
-  <div class="field ui" style="display:flex;flex-direction:column;align-items:center">
-    <button type="button" class="photo-pick" id="addPhotoPick" aria-label="Add a photo" onclick="pickFormPhoto('add')">
-      <span class="pp-plus">+</span>
-    </button>
-    <div style="font-family:'Inter',sans-serif;font-size:11px;color:var(--faint);margin-top:6px">Add a photo (optional)</div>
-  </div>
-  <div class="field ui">
-    <label>Their name</label>
-    <input id="newName" placeholder="e.g. Alex" oninput="checkSave()">
-  </div>
-  <div class="field ui">
-    <label>Who are they to you?</label>
-    <div class="cat-pills" id="catGrid"></div>
-  </div>
-  <div class="field ui">
-    <label>What do you hope for with them?</label>
-    <div class="intent-grid" id="intentGrid"></div>
-  </div>
-  <button class="save ui" id="saveBtn" disabled onclick="savePerson()">Add to My Folks</button>
+  <div class="sheet-meta ui">Just a name is enough to start. Everything else can come later.</div>
+  <div id="addPersonFormMount"></div>
+  <button class="save ui" id="addPersonSaveBtn" disabled onclick="saveAddPerson()">Add to My Folks</button>
 </div>
 
 <!-- New group / custom category -->
@@ -438,75 +465,6 @@
     <div class="cat-creator-swatches" id="groupSwatches"></div>
   </div>
   <button class="save ui" id="groupSaveBtn" disabled onclick="saveGroup()">Add category</button>
-</div>
-
-<!-- New-connection sheet — reached through the single "add someone" flow -->
-<div class="sheet" id="sparkSheet">
-  <div class="grab"></div>
-  <div class="sheet-name" style="margin-bottom:4px;color:var(--rekindle)">Add a new connection</div>
-  <button class="contacts-btn ui" onclick="openContactPicker('spark')">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:17px;height:17px;flex-shrink:0"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19 a6.5 6.5 0 0 1 13 0"/></svg> Choose from contacts
-  </button>
-  <button class="contacts-btn ui" style="margin-top:10px" onclick="sparkSpeak()">
-    Tell the Hearth about them
-  </button>
-  <div class="or-divider ui"><span>or add by hand</span></div>
-  <div class="field ui" style="display:flex;flex-direction:column;align-items:center">
-    <button type="button" class="photo-pick" id="sparkPhotoPick" aria-label="Add a photo" onclick="pickFormPhoto('spark')">
-      <span class="pp-plus">+</span>
-    </button>
-    <div style="font-family:'Inter',sans-serif;font-size:11px;color:var(--faint);margin-top:6px">Add a photo (optional)</div>
-  </div>
-  <div class="field ui">
-    <label>Their name</label>
-    <input id="sparkName" placeholder="e.g. Alex, or the recruiter from the fair" oninput="checkSpark()">
-  </div>
-  <div class="field ui">
-    <label>Who are they to you? <span style="text-transform:none;letter-spacing:0;color:var(--faint)">(optional)</span></label>
-    <div class="cat-pills" id="sparkCatGrid"></div>
-  </div>
-
-  <!-- details to remember -->
-  <div class="field ui">
-    <label>Worth remembering <span style="text-transform:none;letter-spacing:0;color:var(--faint)">(optional)</span></label>
-    <div class="hint-row" id="sparkHints"></div>
-    <div id="sparkNotesList" class="spark-notes"></div>
-    <div class="addbar">
-      <input id="sparkNote" class="addbar-input" placeholder="A detail — favorite drink, what they're into…" onkeydown="if(event.key==='Enter'){addSparkNote();}">
-      <button class="addbar-btn" onclick="addSparkNote()">+</button>
-    </div>
-  </div>
-
-  <!-- special days -->
-  <div class="field ui">
-    <div id="sparkDatesList" class="spark-notes"></div>
-    <button class="special-days-bar" id="specialDaysBar" onclick="toggleSparkDate()">
-      <span>Special days for them</span>
-      <span class="sdb-plus">+</span>
-    </button>
-    <div class="special-days-form" id="sparkDateForm">
-      <input id="sparkDateOcc" class="addbar-input" placeholder="What's the occasion? (birthday, anniversary…)">
-      <input id="sparkDateWhen" type="date" class="addbar-input" style="margin-top:8px">
-      <button class="sd-add" onclick="addSparkDate()">Add this day</button>
-    </div>
-  </div>
-
-  <button class="save ui" id="sparkBtn" disabled onclick="saveSpark()" style="background:var(--rekindle)">Add connection</button>
-</div>
-
-<!-- Choose: known person or new spark -->
-<div class="sheet" id="chooseSheet">
-  <div class="grab"></div>
-  <div class="sheet-name" style="margin-bottom:4px">Add someone</div>
-  <div class="sheet-meta ui">Are they already part of your life, or a new connection you want to remember?</div>
-  <button class="choose-opt" onclick="closeSheet(); openAdd()">
-    <span class="co-title">Someone in my life</span>
-    <span class="co-sub">Family, a friend, a mentor, or anyone you want to keep close</span>
-  </button>
-  <button class="choose-opt spark" onclick="closeSheet(); openSpark()">
-    <span class="co-title">A new connection</span>
-    <span class="co-sub">Someone you just met and would like to remember</span>
-  </button>
 </div>
 
 <!-- Event planner -->
