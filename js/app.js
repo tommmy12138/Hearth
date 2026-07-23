@@ -7615,8 +7615,10 @@ saveMemory = function(){
     if(overlay) overlay.classList.remove('show');
     if(sheet){ sheet.classList.remove('show'); sheet.setAttribute('aria-hidden','true'); sheet.inert=true; }
     document.removeEventListener('keydown', showUpKeydown, true);
-    // Undo tracking: if this ShowUp session just created a new plan for someone who had none before, record it.
-    if(ShowUp.personId && ShowUp.hadPlanBeforeSheet===false){
+    // Undo tracking: only for a ShowUp session that started from the Gathering swipe queue —
+    // otherwise a Show Up opened from a person's profile or My Folks would get misattributed
+    // as an undoable "swipe" later, in an unrelated Gathering session.
+    if(ShowUp.fromSwipeQueue && ShowUp.personId && ShowUp.hadPlanBeforeSheet===false){
       const created=(PLANS||[]).find(pl=>!pl.groupActivity && String(pl.personId)===String(ShowUp.personId) && !pl.done && pl.state!=='released');
       if(created) window.HE_SWIPE_UNDO_STACK.push({personId:ShowUp.personId, kind:'plan', planId:created.id});
     }
@@ -7640,6 +7642,10 @@ saveMemory = function(){
     ShowUp.whenTimestamp=null; ShowUp.draft=''; ShowUp.slots=null; ShowUp.rescheduleId=null;
     ShowUp.manualDate=''; ShowUp.manualTime='';
     ShowUp.returnFocus=document.activeElement;
+    // Defaults to false — only the Hearth Gathering swipe queue marks this true (right after
+    // calling this function), so the Undo stack never picks up Show Up sessions started
+    // elsewhere (person profile, My Folks quick-reach icon).
+    ShowUp.fromSwipeQueue=false;
     // Snapshot for undo: did this person already have a plan before this sheet opened?
     // (existing is guaranteed falsy here — the early return above already handled that case —
     // this additionally covers the group-plan centeredPersonId case for defensive correctness.)
@@ -7982,7 +7988,7 @@ saveMemory = function(){
     if(!personId) return;
     if(card && (card.classList.contains('swipe-right') || card.classList.contains('swipe-left'))) return;
     if(card) card.classList.add('swipe-right');
-    setTimeout(()=>{ window.openShowUpSheet(personId); },170);
+    setTimeout(()=>{ window.openShowUpSheet(personId); ShowUp.fromSwipeQueue=true; },170);
   };
 
   /* ── Tending: state-aware actions on the "up next" hero card ── */
