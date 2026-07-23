@@ -2,11 +2,13 @@
   "appId": "com.hearth.relationships",
   "appName": "Hearth",
   "webDir": "www",
+  "backgroundColor": "#17120f",
   "server": {
     "iosScheme": "hearth"
   },
   "ios": {
-    "contentInset": "always",
-    "preferredContentMode": "mobile"
+    "contentInset": "never",
+    "preferredContentMode": "mobile",
+    "backgroundColor": "#17120f"
   }
 }

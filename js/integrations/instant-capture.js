@@ -185,8 +185,15 @@ function createCaptureCoordinator({
     if (permission.status === 'authorized') {
       return startVisibleCapture({ navigate: false, localOnly: true });
     }
+    if (permission.status !== 'denied' && permission.status !== 'notDetermined') {
+      // Voice genuinely isn't available here — there's no permission to ask for,
+      // so skip the explanation sheet and type right on the Hearth tab instead.
+      globalObject.__hearthQuickCaptureLocalOnly = false;
+      schedule(() => { globalObject.hhShowTyping?.(); }, 120);
+      return { status: 'typing' };
+    }
     showPermissionSheet({
-      state: permission.status === 'denied' ? 'denied' : permission.status === 'notDetermined' ? 'intro' : 'unavailable',
+      state: permission.status === 'denied' ? 'denied' : 'intro',
       startWhenReady: true
     });
     return { status: 'permission-needed' };
@@ -228,10 +235,7 @@ function createCaptureCoordinator({
     globalObject.__hearthQuickCaptureLocalOnly = false;
     closeSetup();
     navigateToHearth();
-    schedule(() => {
-      globalObject.openFireside?.('day', null);
-      schedule(() => byId('fsText')?.focus(), 0);
-    }, 120);
+    schedule(() => { globalObject.hhShowTyping?.(); }, 120);
   }
 
   async function openSettings() {

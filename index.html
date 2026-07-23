@@ -98,6 +98,11 @@
 
       <!-- resting hint -->
       <div class="hh-rest" id="hhRest">Tap the hearth to talk</div>
+      <!-- inline typing, right here on Hearth — no separate page. Shown when voice isn't available or chosen. -->
+      <div class="hh-type-wrap" id="hhTypeWrap" style="display:none">
+        <textarea id="hhTypeText" class="hh-type-text" rows="2" placeholder="Or type a line, if you'd rather…" oninput="hhCheckType()"></textarea>
+        <button type="button" class="hh-type-submit" id="hhTypeSubmit" onclick="hhSubmitType()" disabled>Tell the Hearth</button>
+      </div>
       <div class="quick-capture-controls ui" aria-label="Voice capture controls">
         <button type="button" onclick="HearthCapture.review()">Stop and review</button>
         <button type="button" onclick="HearthCapture.cancel()">Cancel recording</button>
@@ -193,7 +198,7 @@
 
       <div class="settings-group-label ui">Connected</div>
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
-      <div class="prow ui" ><span>Calendar<span class="prow-sub">iOS asks for full calendar access, but Hearth only reads timing to suggest good moments — it never adds, edits, or shares anything</span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
+      <div class="prow ui" ><span>Calendar<span class="prow-sub">iOS asks for full calendar access, but Hearth only reads timing to suggest good moments — it never adds, edits, or shares anything</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
       <div class="prow ui"><span>Contacts<span class="prow-sub">Pick someone from Contacts when you add them; otherwise add people by hand</span></span><button type="button" id="permToggleContacts" class="ptog" role="switch" aria-label="Contacts access" aria-checked="false" onclick="hearthToggleContacts()"><i></i></button></div>
       <div class="prow ui" style="border:none"><span>Photos<span class="prow-sub">Photos come in only through the picker — Hearth never browses your library.</span></span><span class="pval">On</span></div>
 
@@ -380,9 +385,10 @@
 <!-- Add a photo memory sheet. Reporting stays integrated into the Hearth flow. -->
 <div class="sheet" id="memorySheet">
   <div class="grab"></div>
-  <div class="sheet-name" id="memoryTitle" style="margin-bottom:4px">Add a photo</div>
-  <div class="sheet-meta ui">Save a shared moment to <span id="memoryFor">their</span> Memory Book. You can add the story behind it anytime through Hearth.</div>
+  <div class="sheet-name" id="memoryTitle" style="margin-bottom:4px">Save a memory</div>
+  <div class="sheet-meta ui">Save a shared moment to <span id="memoryFor">their</span> Memory Book — a note, a photo, or both.</div>
   <div id="memoryAttachLine" class="mb-attached ui" style="margin:12px 0 2px"></div>
+  <textarea class="ob-textarea" id="memoryText" placeholder="What do you want to remember?" oninput="checkMemory()" style="margin-top:10px"></textarea>
   <div class="mb-photo-row media-only">
     <button class="mb-photo-btn" onclick="document.getElementById('memoryPhotoInput').click()">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:6px"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16 l-5-5-9 9"/></svg>
