@@ -2706,7 +2706,7 @@ function renderPersonCaptureForm(container, opts={}){
       <button type="button" class="photo-pick${personFormPhoto?' has-photo':''}" id="personFormPhotoPick" aria-label="Add a photo"${photoStyle}>
         <span class="pp-plus">+</span>
       </button>
-      <div style="font-family:'Inter',sans-serif;font-size:11px;color:var(--faint);margin-top:6px">Add a photo (optional)</div>
+      <div style="font-family:'Figtree',sans-serif;font-size:11px;color:var(--faint);margin-top:6px">Add a photo (optional)</div>
     </div>
     <div class="field ui">
       <label>Their name</label>
@@ -5249,13 +5249,26 @@ saveMemory = function(){
       <button class="ob-btn quiet ob-form-skip" type="button" onclick="hearthOnboarding.skipPeople()">I’ll add people later</button>
     </div></div>`;
   }
+  let lastRenderedStep=-1;
   function renderStep(){
     const card=q('#hearthOnboardingCard'); if(!card) return;
+    // On a step change, drop any software keyboard so it never carries onto a
+    // step the user didn't tap a field on (e.g. the intention step). Same-step
+    // re-renders — typing, timing pills — are left untouched.
+    if(lastRenderedStep!==ob.step){
+      const ae=document.activeElement;
+      if(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName||'')){ try{ae.blur();}catch(e){} }
+      lastRenderedStep=ob.step;
+    }
+    // The Gathering step is designed to fit a phone screen without scrolling;
+    // ob-compact-step tightens the shell's rhythm for that step only.
+    const shellEl=q('#hearthOnboarding');
+    if(shellEl) shellEl.classList.toggle('ob-compact-step', ob.step===1);
     persistDraft();
     if(ob.step===0){
       card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">Hearth helps you show up for the ones you love.</h1><p class="ob-copy">Not everyone.<br>Just the few you would hate to drift from.</p><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.next()">Begin</button></div>`;
     } else if(ob.step===1){
-      card.innerHTML=`${progress()}<div class="ob-kicker">Your weekly rhythm</div><h1 class="ob-title">Choose your Hearth Gathering.</h1><p class="ob-copy">Hearth Gathering is a quiet five-minute moment for the relationships you want to keep close.<br><br>You’ll look back, choose who matters this week, and turn that into small acts of care.</p><p class="ob-copy"><b>When would you actually do that?</b></p><div class="ob-fieldset"><div class="ob-row"><select class="ob-select" id="obDay">${days.map((d,i)=>`<option value="${i}" ${i===ob.day?'selected':''}>${d}</option>`).join('')}</select><input class="ob-input" id="obTime" type="time" value="${esc(ob.time)}"></div></div><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.saveEvening()">Set my Hearth Gathering</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div><div class="ob-actions"><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.connectCalendar()">${(localStorage.getItem('hearth_calendar_context')||'off')==='on' ? 'Calendar connected' : 'Connect calendar (optional)'}</button></div><p class="ob-footnote">Optional — Hearth can look at your free evenings to suggest good times for your Gathering. iOS will ask for full calendar access, but Hearth only reads timing here — it never adds, edits, or shares anything.</p>`;
+      card.innerHTML=`${progress()}<div class="ob-kicker">Your weekly check-in</div><h1 class="ob-title ob-title-sm">Choose a time for your Hearth Gathering.</h1><p class="ob-copy">Once a week, Hearth gives you five quiet minutes to reflect on the people you care about.</p><p class="ob-copy">You’ll choose who you want to show up for and make a few simple plans to stay close.</p><p class="ob-copy"><b>When can you give it five minutes each week?</b></p><div class="ob-fieldset"><div class="ob-row"><select class="ob-select" id="obDay">${days.map((d,i)=>`<option value="${i}" ${i===ob.day?'selected':''}>${d}</option>`).join('')}</select><input class="ob-input" id="obTime" type="time" value="${esc(ob.time)}"></div></div><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.saveEvening()">Set my weekly Gathering</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.connectCalendar()">${(localStorage.getItem('hearth_calendar_context')||'off')==='on' ? 'Calendar connected' : 'Find a time with my calendar'}</button></div><p class="ob-footnote">Optional — Hearth can check when you’re usually free and suggest a good time. Your calendar events stay private.</p>`;
     } else if(ob.step===2){
       if(ob.formOpen){
         card.innerHTML=`${progress()}${renderPersonFormScreen()}`;
@@ -5288,6 +5301,22 @@ saveMemory = function(){
       const first=ob.plans[0];
       card.innerHTML=`${progress()}<div class="ob-kicker">Ready</div><h1 class="ob-title">This week has care built in.</h1>${first?`<p class="ob-copy">Your first act of care appears in Tending:<br><b>${esc(first.title||first.action)}</b></p>`:''}<div class="ob-next-steps"><div class="ob-next-label">What happens next</div><ol class="ob-next-list"><li><span class="ob-next-num">1</span>Your first act of care appears in Tending.</li><li><span class="ob-next-num">2</span>After you do it, open Hearth and tell it how it went.</li><li><span class="ob-next-num">3</span>You decide what to keep.</li></ol></div><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.finish()">Enter Hearth</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div>`;
     }
+  }
+  // Gentle, slower fade between onboarding steps: fade the current card out,
+  // swap in the next step, then fade it back in. Same-step updates keep calling
+  // renderStep directly, so only true step changes animate. Reduced-motion skips.
+  function stepTransition(mutate){
+    const card=q('#hearthOnboardingCard');
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(!card || reduce){ mutate(); renderStep(); return; }
+    card.classList.remove('ob-step-in');
+    card.classList.add('ob-step-out');
+    setTimeout(()=>{
+      mutate(); renderStep();
+      const el=q('#hearthOnboardingCard'); if(!el) return;
+      el.classList.remove('ob-step-out');
+      el.classList.remove('ob-step-in'); void el.offsetWidth; el.classList.add('ob-step-in');
+    }, 260);
   }
   function show(step){
     if(typeof step==='number') ob.step=step;
@@ -5341,8 +5370,8 @@ saveMemory = function(){
     clearDraft();
   }
   window.hearthOnboarding={
-    next(){ob.step=Math.min(5,ob.step+1); renderStep();},
-    back(){ob.step=Math.max(0,ob.step-1); renderStep();},
+    next(){stepTransition(()=>{ob.step=Math.min(5,ob.step+1);});},
+    back(){stepTransition(()=>{ob.step=Math.max(0,ob.step-1);});},
     show:show,
     saveEvening(){ob.day=Number(q('#obDay')?.value||0); ob.time=q('#obTime')?.value||'20:00'; window.HEARTH_EVENING={day:ob.day,time:ob.time}; saveAll(); this.next();},
     // Opens the shared capture form, with the same fade transition the old
@@ -5383,7 +5412,7 @@ saveMemory = function(){
       renderStep();
     },
     removePerson(id){ob.people=ob.people.filter(p=>String(p.id)!==String(id)); ob.plans=ob.plans.filter(pl=>String(pl.personId)!==String(id) && !(pl.peopleIds||[]).includes(id)); renderStep();},
-    skipPeople(){ob.step=3; ob.intentionOpen=false; ob.lastPlanSaved=false; ob.formOpen=false; renderStep();},
+    skipPeople(){stepTransition(()=>{ob.step=3; ob.intentionOpen=false; ob.lastPlanSaved=false; ob.formOpen=false;});},
     // Reuses the real EventKit permission pathway (window.hearthToggleCalendar) — no
     // separate onboarding-only calendar flow. The toggle's own on/off bookkeeping
     // resolves asynchronously, so this re-renders slightly after it, not immediately.
@@ -5411,7 +5440,7 @@ saveMemory = function(){
       ob.reminder='This week'; ob.when='This week'; ob.planText=''; ob.planPersonId=''; ob.groupTitle=''; ob.groupPeopleIds=[]; ob.intentionOpen=false; ob.lastPlanSaved=true; ob.planMode='person'; renderStep();
     },
     removePlan(id){ob.plans=ob.plans.filter(p=>p.id!==id); renderStep();},
-    editReview(){ob.step=2; ob.formOpen=false; renderStep();},
+    editReview(){stepTransition(()=>{ob.step=2; ob.formOpen=false;});},
     finish(){commit(); hide(); refreshAll(); safe(()=>window.go&&window.go('home'));},
     reset(){resetState();},
   };
