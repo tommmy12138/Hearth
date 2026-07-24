@@ -401,6 +401,28 @@
   <button type="button" class="reach-prompt-remind" onclick="closeRemovePersonSheet()">Never mind</button>
 </div>
 
+<!-- Duplicate-person confirm sheet: catches a likely double-add at save time -->
+<div class="reach-overlay" id="duplicatePersonOverlay"></div>
+<div class="reach-prompt showup-prompt" id="duplicatePersonSheet" role="dialog" aria-modal="true"
+     aria-labelledby="duplicatePersonTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <h2 class="reach-prompt-name showup-title" id="duplicatePersonTitle" tabindex="-1">
+    Is this the same <span id="duplicatePersonName"></span>?
+  </h2>
+  <div class="reach-prompt-text" id="duplicatePersonSub">Hearth already knows someone by this name.</div>
+  <div class="remove-person-choices">
+    <button type="button" class="remove-choice" onclick="confirmMergeDuplicatePerson()">
+      <b>Bring them together</b>
+      <span>What you just added joins what Hearth already remembers about them. Nothing is lost.</span>
+    </button>
+    <button type="button" class="remove-choice" onclick="confirmDiscardDuplicatePerson()">
+      <b>Never mind — don't add</b>
+      <span>Sets aside what you just typed and keeps them exactly as they are.</span>
+    </button>
+  </div>
+  <button type="button" class="reach-prompt-remind" onclick="closeDuplicatePersonSheet()">Go back</button>
+</div>
+
 <!-- Add detail mini-sheet -->
 <div class="sheet" id="detailSheet">
   <div class="grab"></div>

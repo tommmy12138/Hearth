@@ -13,7 +13,7 @@ const MONTHS = new Map([
 ]);
 
 function annualDate(spokenDate) {
-  const match = String(spokenDate || '').match(/^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})$/i);
+  const match = String(spokenDate || '').match(/^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?$/i);
   if (!match) return null;
   const month = MONTHS.get(match[1].toLowerCase());
   const day = Number(match[2]);
@@ -31,7 +31,7 @@ function localInterpret(transcript) {
   const addMatch = text.match(/\b(?:add|remember|met)\s+([\p{L}][\p{L}'’-]*(?:\s+[\p{L}][\p{L}'’-]*)?)/iu);
   const lovesMatch = text.match(/\b(?:loves?|likes?|enjoys?)\s+([^.!?]+)/iu);
   const groupMatch = [...GROUP_WORDS.keys()].find(word => new RegExp(`\\b${word}\\b`, 'i').test(text));
-  const birthdayMatch = text.match(/\bbirthday(?:\s+is|\s+on)?\s+([^,.!?]+)/iu);
+  const birthdayMatch = text.match(/\bbirthday(?:\s+is)?(?:\s+on)?\s+([^,.!?]+)/iu);
   const birthdaySpoken = birthdayMatch ? clean(birthdayMatch[1], 80) : '';
   const birthdayWhen = annualDate(birthdaySpoken);
   const person = addMatch ? clean(addMatch[1], 80).replace(/\b(?:who|she|he|they|is)$/iu, '').trim() : '';

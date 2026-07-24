@@ -185,6 +185,8 @@ body.recording .spark-svg .spark-flame{animation:none}
 .showup-prompt{max-height:calc(100svh - env(safe-area-inset-top) - 12px);max-height:calc(100dvh - env(safe-area-inset-top) - 12px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none;scroll-padding-bottom:calc(28px + env(safe-area-inset-bottom));}
 .showup-prompt::-webkit-scrollbar{display:none;width:0;height:0}
 .showup-title{margin-bottom:16px}
+.showup-context{font-family:"Inter",sans-serif;font-size:13px;line-height:1.45;color:var(--cream);
+    background:var(--tint-4);border:1px solid var(--line);border-radius:16px;padding:11px 13px;margin-bottom:14px}
 .showup-eyebrow{font-family:"Inter",sans-serif;font-size:12px;letter-spacing:.4px;color:var(--muted);text-transform:uppercase;margin-bottom:10px}
 .showup-body{font-family:"EB Garamond","Georgia",serif;font-size:17px;line-height:1.5;color:var(--cream);margin-bottom:16px}
 .showup-actions{display:flex;flex-direction:column;gap:10px}
@@ -1197,6 +1199,16 @@ body.recording #hhQuote, .home-hearth[data-state="listening"] #hhQuote{opacity:0
     rgba(255,243,227,.035) !important;
   box-shadow:0 14px 36px rgba(0,0,0,.16) !important;}
 .he-candidate.v20.priority{border-color:color-mix(in srgb, var(--person-accent, var(--ember)) 28%, rgba(255,243,227,.10)) !important;}
+.he-swipe-photo{
+  height:clamp(200px, 34vh, 280px);
+  margin:0 0 14px;
+  border-radius:18px;
+  background-size:cover;
+  background-position:center;
+  display:flex;align-items:center;justify-content:center;
+  font-family:'EB Garamond','Georgia',serif;font-size:44px;font-weight:600;color:var(--cream);
+  position:relative;z-index:1;
+}
 .he-candidate.v20 .he-candidate-head{align-items:flex-start !important;gap:12px !important;}
 .he-candidate.v20 .he-candidate-name{font-size:15.5px !important;letter-spacing:-.01em !important;}
 .he-candidate.v20 .he-candidate-meta{font-size:11.5px !important;}
@@ -3601,7 +3613,8 @@ body[data-theme="day"] #screen-tales .tales-search{
   opacity:.76 !important;
 }
 #screen-tales .tales-search input{
-  font-size:13.5px !important;
+  /* 16px minimum: anything smaller makes iOS zoom the viewport on focus. */
+  font-size:16px !important;
   line-height:1.2 !important;
 }
 
@@ -6193,6 +6206,17 @@ body[data-theme="day"] #screen-profile .appearance-row .theme-toggle{
 }
 .hint-chip{min-height:30px !important;padding:5px 12px !important;}
 
+/* ── Person capture form: suggestion chips + important-date rows ──
+   Base look for .hint-chip (sizing comes from the shared pill rule above),
+   reusing the dashed-affordance tokens from .cover-add / .fs-hint. */
+.pf-hints{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.hint-chip{font-family:"Inter",sans-serif;font-weight:600;color:var(--muted);background:transparent;border:1px dashed var(--line);cursor:pointer}
+.hint-chip:active{border-color:var(--ember);color:var(--ember-soft)}
+.pf-date-row{display:flex;align-items:center;gap:8px;margin-top:8px}
+.pf-date-row .pf-date-occ{flex:1 1 auto;min-width:0}
+.pf-date-row .pf-date-when{flex:0 0 auto;width:142px}
+.pf-date-row .cat-del{border:0;background:none;color:var(--muted);cursor:pointer;font-size:16px;line-height:1;padding:8px 6px}
+
 /* ── Screen transitions: a touch more presence, still fast ── */
 .screen.entering{animation:screenEnter .5s cubic-bezier(.32,.9,.35,1) !important;}
 @keyframes screenEnter{
@@ -6298,3 +6322,15 @@ body.recording .quick-capture-controls{display:grid;}
 .quick-capture-secondary{width:100%;min-height:44px;margin-top:8px;}
 body[data-theme="day"] .quick-capture-controls button{background:rgba(255,250,242,.88);border-color:rgba(48,38,31,.14);}
 @media (prefers-reduced-motion:reduce){.quick-capture-sheet{transition:none!important;}}
+
+/* iOS zoom guard: WKWebView/Safari auto-zooms (and shows an edge pan bar) when a
+   focused text field's font-size is under 16px. A dozen component rules across this
+   file set 13-15px on inputs; this single guard keeps every typing surface at the
+   16px threshold so the viewport never zooms or shifts while entering text.
+   Buttons/radios/checkboxes are unaffected by zoom, so only text-entry controls
+   are guarded here. */
+input[type="text"], input[type="tel"], input[type="email"], input[type="search"],
+input[type="date"], input[type="time"], input[type="number"], input:not([type]),
+textarea, select{
+  font-size:16px !important;
+}
