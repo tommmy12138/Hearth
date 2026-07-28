@@ -251,44 +251,43 @@ function createCaptureCoordinator({
     globalObject.hearthCancelCapture?.();
   }
 
+  /* Hand a proposed person to the real add-person flow, prefilled. The user
+     still reviews and saves — accepting a suggestion opens the form, it does
+     not create anyone. */
   function openPersonDraft(proposal = {}) {
     const name = String(proposal.name || '').trim();
     if (!name) return false;
+    if (typeof globalObject.openAddPerson !== 'function') return false;
+
+    const details = (Array.isArray(proposal.details) ? proposal.details : [])
+      .map(detail => String(detail || '').trim())
+      .filter(Boolean);
+
+    // A date Hearth could not resolve to a real calendar date is kept as a
+    // note rather than dropped, so the user can correct it themselves.
+    const dates = [];
+    for (const date of Array.isArray(proposal.dates) ? proposal.dates : []) {
+      const occasion = String(date?.occ || date?.occasion || '').trim();
+      const when = String(date?.when || '').trim();
+      if (!occasion) continue;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(when)) {
+        dates.push({ occ: occasion, when });
+        continue;
+      }
+      const spoken = String(date?.spokenDate || '').trim();
+      if (spoken) details.push(`${occasion}: ${spoken}`);
+    }
+
     globalObject.closeFireside?.();
     globalObject.go?.('circle');
     schedule(() => {
-      globalObject.openSpark?.();
-      const nameField = byId('sparkName');
-      if (nameField) {
-        nameField.value = name;
-        nameField.dispatchEvent(new globalObject.Event('input', { bubbles: true }));
-      }
-      if (proposal.groupKey) {
-        const pills = [...(byId('sparkCatGrid')?.querySelectorAll('.cat-pill') || [])];
-        pills.find(pill => pill.textContent.trim().toLocaleLowerCase().includes(String(proposal.groupKey).toLocaleLowerCase()))?.click();
-      }
-      for (const detail of Array.isArray(proposal.details) ? proposal.details : []) {
-        const field = byId('sparkNote');
-        if (!field || !String(detail || '').trim()) continue;
-        field.value = String(detail).trim();
-        globalObject.addSparkNote?.();
-      }
-      for (const date of Array.isArray(proposal.dates) ? proposal.dates : []) {
-        const occasion = String(date?.occ || date?.occasion || '').trim();
-        const when = String(date?.when || '').trim();
-        if (!occasion || !/^\d{4}-\d{2}-\d{2}$/.test(when)) {
-          const spoken = String(date?.spokenDate || '').trim();
-          if (occasion && spoken && byId('sparkNote')) {
-            byId('sparkNote').value = `${occasion}: ${spoken}`;
-            globalObject.addSparkNote?.();
-          }
-          continue;
-        }
-        if (byId('sparkDateOcc')) byId('sparkDateOcc').value = occasion;
-        if (byId('sparkDateWhen')) byId('sparkDateWhen').value = when;
-        globalObject.addSparkDate?.();
-      }
-      const heading = byId('sparkSheet')?.querySelector('.sheet-name');
+      globalObject.openAddPerson({
+        name,
+        cat: proposal.groupKey || '',
+        detail: details.join('. '),
+        dates,
+      });
+      const heading = byId('addPersonSheet')?.querySelector('.sheet-name');
       if (heading) {
         heading.setAttribute('tabindex', '-1');
         heading.focus();

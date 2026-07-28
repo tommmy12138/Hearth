@@ -737,23 +737,7 @@ body[data-theme="day"] .remove-choice{border-color:rgba(48,38,31,.09)}
 .hh-fu-btn.ghost{background:transparent}
 .hh-rest{position:absolute; left:0; right:0; bottom:calc(100px + env(safe-area-inset-bottom)); z-index:5; text-align:center;
     font-family:"EB Garamond","Georgia",serif; font-style:italic; font-size:15px; letter-spacing:.2px; color:var(--hh-ember); opacity:.78; transition:opacity .8s ease; text-shadow:0 2px 12px rgba(0,0,0,.5)}
-.hh-ask{position:absolute; left:0; right:0; top:44%; transform:translateY(-50%); z-index:6;
-    text-align:center; padding:0 40px; opacity:0; visibility:hidden; pointer-events:none;
-    transition:opacity .7s ease, visibility .7s; touch-action:pan-y}
-.hh-ask.show{opacity:1; visibility:visible; pointer-events:auto}
-.hh-ask-line{font-family:"EB Garamond","Georgia",serif; font-size:23px; font-weight:500; line-height:1.4;
-    color:var(--hh-ink); text-shadow:0 2px 18px rgba(0,0,0,.6); will-change:transform;
-    transition:transform .35s cubic-bezier(.22,1,.36,1)}
-.hh-ask-line b{color:var(--hh-gold); font-weight:600}
-.hh-ask.dragging .hh-ask-line{transition:none}
-.hh-ask-hint{display:flex; justify-content:space-between; margin-top:22px;
-    font-family:"Figtree",sans-serif; font-size:12px; letter-spacing:.4px; opacity:.5; transition:opacity .3s}
-.hh-ask-hint .ah-no{color:rgba(247,239,227,.65)}
-.hh-ask-hint .ah-yes{color:var(--hh-ember)}
-.hh-ask.teach .hh-ask-line{animation:askTeach 2.4s ease-in-out 2}
 @keyframes askTeach{0%,100%{transform:translateX(0)}25%{transform:translateX(22px)}60%{transform:translateX(-16px)}}
-.hh-ask.toward-yes .ah-yes{opacity:1; text-shadow:0 0 12px rgba(240,163,94,.6)}
-.hh-ask.toward-no .ah-no{opacity:1}
 .hh-choices{display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px 12px; margin-top:20px}
 .hh-word-choice{font-family:"EB Garamond","Georgia",serif; font-style:italic; font-size:21px; color:var(--hh-gold);
     cursor:pointer; padding:4px 12px; border-radius:20px; border:1px solid rgba(243,217,166,.28); transition:.15s; -webkit-tap-highlight-color:transparent}
@@ -6213,10 +6197,10 @@ body[data-theme="day"] #screen-profile .appearance-row .theme-toggle{
 
 /* ===== source: <style id="hearth-tales-ownership-css"> (originally line 12143) ===== */
 
-#talesMemoryBookSheet, #memoryDetailSheet, #chapterShelfSheet{
+#talesMemoryBookSheet, #memoryDetailSheet{
   max-height:88svh; max-height:88dvh; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none;
 }
-#talesMemoryBookSheet::-webkit-scrollbar, #memoryDetailSheet::-webkit-scrollbar, #chapterShelfSheet::-webkit-scrollbar{display:none;width:0;height:0}
+#talesMemoryBookSheet::-webkit-scrollbar, #memoryDetailSheet::-webkit-scrollbar::-webkit-scrollbar{display:none;width:0;height:0}
 .tmb-cover{position:relative;overflow:hidden;border:1px solid rgba(224,113,62,.24);border-radius:28px;
   background:radial-gradient(130% 100% at 100% 0%,rgba(210,167,97,.16),transparent 48%),linear-gradient(160deg,var(--night-2),var(--cardgrad));
   padding:18px;margin:2px 0 14px;box-shadow:var(--soft-shadow)}

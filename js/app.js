@@ -396,6 +396,15 @@ function daysSinceContact(p){
   // Unknown history stays unknown. Hearth must never invent when two people last spoke.
   return null;
 }
+/* Recency as a feeling, never a number. A raw count ("47 days since last
+   touch") reads as a measurement of the user's attention; see docs/COPY.md.
+   Lowercase, for use inside a longer meta line. */
+function softRecencyPhrase(days){
+  if(!Number.isFinite(days)) return 'no check-in history yet';
+  if(days < 4) return 'you talked recently';
+  if(days < 21) return 'it’s been a couple weeks';
+  return 'it’s been a while';
+}
 // Mark a person tended right now (resets the "time since contact" clock)
 function tend(p){ p.lastTended = Date.now(); }
 // Upcoming date within N days (birthday/anniversary), rolls to this year
@@ -631,11 +640,7 @@ function circleItem(p){
   el.onclick=()=>openPerson(p.id);
   // soft recency — a feeling, never a number
   const days = daysSinceContact(p);
-  let recency;
-  if(!Number.isFinite(days)) recency = 'no check-in history yet';
-  else if(days < 4) recency = 'you talked recently';
-  else if(days < 21) recency = 'it’s been a couple weeks';
-  else recency = 'it’s been a while';
+  const recency = softRecencyPhrase(days);
   const up = upcomingDateDays(p);
   const dateHint = (up && up.days<=14) ? ` · ${up.occ} soon` : '';
   const memHint = memCount ? ` · ${memCount} memor${memCount>1?'ies':'y'}` : '';
@@ -724,37 +729,9 @@ function closeReachPrompt(){
   document.getElementById('reachPromptSheet').classList.remove('show');
 }
 
-/* Insights screen — warm, not a scoreboard */
-function renderInsights(){
-  const body = document.getElementById('insightsBody');
-  if(!body) return; // Hearth uses the current home experience; this older stats body is optional.
-  const warm = PEOPLE.filter(p=>p.warmth>=2).length;
-  const rows = PEOPLE.map(p=>`
-    <div class="warmth-row">
-      <span class="wr-name">${p.name}</span>
-      <div class="wr-bar"><div class="wr-fill" style="width:${(p.warmth/3*100)}%"></div></div>
-    </div>`).join('');
-  body.innerHTML = `
-    <div class="stat-card">
-      <div class="stat-big">${PEOPLE.length}</div>
-      <div class="stat-label">people in your circle — small and intentional, the way warmth works best</div>
-    </div>
-    <div class="stat-card">
-      <div class="stat-big">${warm}</div>
-      <div class="stat-label">people feeling warm right now. The rest are simply waiting for a little tending.</div>
-    </div>
-    <div class="stat-card">
-      <div class="stat-label" style="margin-bottom:10px;color:var(--gold)">How recently each person has been tended</div>
-      ${rows}
-    </div>
-    <div class="stat-card" style="background:rgba(232,116,59,.07);border-color:rgba(232,116,59,.25)">
-      <div class="stat-label" style="color:var(--ember-soft)">You are tending the people who matter — quietly, specifically, and on purpose.</div>
-    </div>`;
-}
-
 /* Navigation */
 function go(screen){
-  if(screen!=='insights'){ hearthListening=false; document.body.classList.remove('recording'); stopEmbers&&stopEmbers(); hhFlowActive=false; hhAwaitingTend=false; hhAwaitingRest=false; hhFlow=null; const _a=document.getElementById('hhAsk'); if(_a){ _a.classList.remove('show'); _a.onclick=null; } if(typeof hhTimer!=='undefined'){clearInterval(hhTimer);} if(typeof hhLineTimer!=='undefined'){clearInterval(hhLineTimer);} }
+  if(screen!=='insights'){ hearthListening=false; document.body.classList.remove('recording'); stopEmbers&&stopEmbers(); if(typeof hhTimer!=='undefined'){clearInterval(hhTimer);} if(typeof hhLineTimer!=='undefined'){clearInterval(hhLineTimer);} }
   ['home','circle','insights','tales','profile'].forEach(s=>{
     const el=document.getElementById('screen-'+s);
     if(!el) return;
@@ -897,82 +874,6 @@ function hhSetQuote(){
   el.textContent = hhTodayQuote();
 }
 
-// ── Swipe-to-confirm ────────────────────────────────────────────────
-// The fire asks a yes/no memory catch; the user swipes right=keep, left=let go.
-// Tap still means "talk". "Let go" is non-destructive by design (caller decides).
-let hhAskActive=false;
-function askToKeep(html, onYes, onNo){
-  const ask=document.getElementById('hhAsk');
-  const line=document.getElementById('hhAskLine');
-  const hint=document.getElementById('hhAskHint');
-  if(!ask||!line) return;
-  hhAskActive=true;
-  if(hint) hint.style.display='';
-  line.innerHTML=html;
-  ask.classList.remove('toward-yes','toward-no','dragging');
-  ask.classList.add('show');
-  // first-run teaching drift, once ever
-  let taught=false;
-  try{ taught = localStorage.getItem('hearth_swipe_taught')==='1'; }catch(e){}
-  if(!taught){
-    ask.classList.add('teach');
-    setTimeout(()=>ask.classList.remove('teach'), 5000);
-    try{ localStorage.setItem('hearth_swipe_taught','1'); }catch(e){}
-  }
-  const THRESH=90;                 // deliberate swipe distance
-  let x0=null, dx=0, dragging=false;
-  const onDown=(e)=>{ x0=(e.touches?e.touches[0].clientX:e.clientX); dragging=true; ask.classList.add('dragging'); ask.classList.remove('teach'); };
-  const onMove=(e)=>{
-    if(!dragging||x0==null) return;
-    const x=(e.touches?e.touches[0].clientX:e.clientX);
-    dx=x-x0;
-    line.style.transform=`translateX(${dx}px) rotate(${dx*0.02}deg)`;
-    line.style.opacity=String(Math.max(.35, 1-Math.abs(dx)/300));
-    ask.classList.toggle('toward-yes', dx>24);
-    ask.classList.toggle('toward-no', dx<-24);
-  };
-  const finish=(commit)=>{
-    dragging=false; ask.classList.remove('dragging');
-    document.removeEventListener('pointermove',onMove); document.removeEventListener('pointerup',onUp);
-    document.removeEventListener('touchmove',onMove); document.removeEventListener('touchend',onUp);
-    if(commit==='yes'||commit==='no'){
-      // fly the line off in the chosen direction, then close
-      line.style.transition='transform .4s ease, opacity .4s ease';
-      line.style.transform=`translateX(${commit==='yes'?600:-600}px)`;
-      line.style.opacity='0';
-      setTimeout(()=>{
-        ask.classList.remove('show','toward-yes','toward-no');
-        line.style.transition=''; line.style.transform=''; line.style.opacity='';
-        hhAskActive=false;
-        if(commit==='yes'){ onYes&&onYes(); } else { onNo&&onNo(); }
-      }, 360);
-    } else {
-      // spring back
-      line.style.transform=''; line.style.opacity='';
-      ask.classList.remove('toward-yes','toward-no');
-    }
-  };
-  const onUp=()=>{ if(dx>THRESH) finish('yes'); else if(dx<-THRESH) finish('no'); else finish(null); dx=0; x0=null; };
-  const no=ask.querySelector('.ah-no');
-  const yes=ask.querySelector('.ah-yes');
-  [[no,'Let go','no'],[yes,'Keep','yes']].forEach(([control,label,choice])=>{
-    if(!control) return;
-    control.setAttribute('role','button');
-    control.setAttribute('tabindex','0');
-    control.setAttribute('aria-label',label);
-    control.onclick=e=>{e.stopPropagation();finish(choice);};
-    control.onkeydown=e=>{
-      if(e.key==='Enter'||e.key===' '){e.preventDefault();finish(choice);}
-    };
-  });
-  ask.onpointerdown=onDown;
-  document.addEventListener('pointermove',onMove);
-  document.addEventListener('pointerup',onUp);
-  // touch fallback
-  ask.ontouchstart=onDown;
-  document.addEventListener('touchmove',onMove,{passive:true});
-  document.addEventListener('touchend',onUp);
-}
 
 // Surface a single open intention as a warm question — never a backlog, once per session.
 let hhFollowedUp=false;
@@ -1128,9 +1029,6 @@ function hhStopLines(){
 
 // The center hearth tap: go home if elsewhere; begin/finish telling if already home.
 async function hearthTap(){
-  // At the closing moment: by day the tap tends (→ Today); at night it rests.
-  if(hhAwaitingRest){ restNow(); return; }
-  if(hhAwaitingTend){ tendNow(); return; }
   // If a follow-up is active, tapping the fire = tell more about THAT person
   // (scoped — the fire already knows who; it's just listening for the how).
   if(hhActiveIntention){
@@ -1138,8 +1036,6 @@ async function hearthTap(){
     captureFromFollowUp(pid);
     return;
   }
-  // While the post-story conversation is running, swipes/word-taps drive it.
-  if(hhFlowActive){ return; }
   const onHome = document.getElementById('screen-insights').style.display!=='none';
   if(!onHome){ go('insights'); return; }
   const hh=document.getElementById('homeHearth');
@@ -1247,24 +1143,11 @@ window.hearthCancelCapture=function(){
 // and invites the user back to Tending. AI extraction will later replace this
 // with memory + follow-up suggestions for user approval.
 let hhLastSecs=0;
-let hhFlow=null, hhFlowActive=false;
-function fireSay(html){
-  const ask=document.getElementById('hhAsk');
-  const line=document.getElementById('hhAskLine');
-  const hint=document.getElementById('hhAskHint');
-  if(hint) hint.style.display='none';
-  line.innerHTML=html; line.style.transform=''; line.style.opacity='';
-  ask.classList.remove('show'); void ask.offsetWidth; ask.classList.add('show');
-}
-function hhCloseAsk(){ const a=document.getElementById('hhAsk'); if(a) a.classList.remove('show'); }
 
 // Entry point after finishing a story.
 function showConfirm(secs){
   const text=(window.__hhTranscript||'').trim();
   window.__hhTranscript='';
-  hhFlowActive=false;
-  hhFlow=null;
-  hhCloseAsk();
   document.getElementById('hhPrompt').style.opacity='';
   document.getElementById('hhGreet').style.opacity='';
   if(!text){
@@ -1283,73 +1166,6 @@ function showConfirm(secs){
   enterHearthHome();
 }
 
-// Step 3 — spoken closing thank-you, time-aware: rest at night, tend by day.
-function flowThanks(){
-  hhFlow.kept.filter(x=>x.kind==='commitment').forEach(x=>{
-    COMMITMENTS.unshift({ id:'c'+Date.now()+Math.random().toFixed(3),
-      personId:hhFlow.person?hhFlow.person.id:null, personName:hhFlow.person?hhFlow.person.name:null,
-      text:x.text, made:Date.now(), status:'open', outcome:null, asks:0 });
-  });
-  saveExtras();
-  const month=new Date().toISOString().slice(0,7);
-  const monthlyRecords=window.HearthMemories?.all?.() || STORIES;
-  const memoryCount=monthlyRecords.filter(m=>{
-    const ts=Number(m.ts);
-    return Number.isFinite(ts) && new Date(ts).toISOString().startsWith(month);
-  }).length;
-  const total=Math.max(1,memoryCount);
-  const hr=new Date().getHours();
-  const isNight = (hr>=21 || hr<5);
-  const who = hhFlow.person ? ` about <b>${escapeHtml(hhFlow.person.name.split(' ')[0])}</b>` : '';
-  let inner;
-  if(isNight){
-    // suggest rest — but don't shut them out; the door to tend stays open, quietly
-    inner = `Thank you for telling me${who}.`
-      + `<span class="hh-say-soft">You've done real work tonight — that's your ${ordinal(total)} story this month.</span>`
-      + `<div class="hh-say-cta">Rest now. Come back in the daylight and we'll find a good way to reach someone.</div>`
-      + `<div class="hh-say-alt" id="hhSayAlt">or tend someone now →</div>`;
-  } else {
-    // daytime energy — gently open the door to action
-    inner = `Thank you for telling me${who}.`
-      + `<span class="hh-say-soft">That's your ${ordinal(total)} story this month — warmth given to the people who matter.</span>`
-      + `<div class="hh-say-cta">Tap to see who else is on your mind →</div>`;
-  }
-  fireSay(inner);
-  const line=document.getElementById('hhAskLine');
-  for(let k=0;k<10;k++) setTimeout(spawnEmber, k*70);
-  setTimeout(()=>{
-    if(isNight){
-      // main tap = rest (return to calm hearth); the small "or tend now" opens Today
-      hhAwaitingTend = false; hhAwaitingRest = true;
-      line.onclick = restNow;
-      document.getElementById('hhAsk').onclick = restNow;
-      const alt=document.getElementById('hhSayAlt');
-      if(alt) alt.onclick=(e)=>{ e.stopPropagation(); tendNow(); };
-    } else {
-      hhAwaitingTend = true; hhAwaitingRest = false;   // hearthTap routes to Today
-      line.onclick = tendNow;
-      document.getElementById('hhAsk').onclick = tendNow;
-    }
-  }, 700);
-}
-let hhAwaitingTend=false, hhAwaitingRest=false;
-function tendNow(){
-  hhAwaitingTend=false; hhFlowActive=false; hhFlow=null;
-  hhCloseAsk();
-  document.getElementById('hhPrompt').style.opacity='';
-  document.getElementById('hhGreet').style.opacity='';
-  const a=document.getElementById('hhAsk'); if(a) a.onclick=null;
-  go('home');
-}
-function restNow(){
-  hhAwaitingTend=false; hhAwaitingRest=false; hhFlowActive=false; hhFlow=null;
-  hhCloseAsk();
-  const a=document.getElementById('hhAsk'); if(a) a.onclick=null;
-  enterHearthHome();   // settle back to the calm fire
-}
-function ordinal(n){ const s=['th','st','nd','rd'], v=n%100; return n+(s[(v-20)%10]||s[v]||s[0]); }
-function dismissNoticed(){ hhCloseAsk(); document.getElementById('hhPrompt').style.opacity=''; document.getElementById('hhGreet').style.opacity=''; enterHearthHome(); }
-function hhEmitSpark(){ spawnEmber(); }
 
 function switchTale(which){
   if(which==='library'){ closeHearthEvening(); return; }
@@ -2905,10 +2721,13 @@ function renderPersonCaptureForm(container, opts={}){
 }
 
 let addPersonFormController = null;
-function openAddPerson(){
+// `initial` prefills the form — used when a voice capture proposes someone, so
+// the suggestion lands in the real add-person flow instead of a second one.
+function openAddPerson(initial){
   document.getElementById('overlay').classList.add('show');
   document.getElementById('addPersonSheet').classList.add('show');
   addPersonFormController = renderPersonCaptureForm(document.getElementById('addPersonFormMount'), {
+    initial: (initial && typeof initial==='object') ? initial : {},
     onChange: syncAddPersonSaveBtn
   });
   syncAddPersonSaveBtn();
@@ -3174,41 +2993,6 @@ function dismissDetectedSpark(){
   document.getElementById('detectSheet').classList.remove('show');
   setTimeout(nextDetectedSpark, 300);
 }
-// Gentle check-ins at the Hearth: open commitments + recent events
-function renderCheckins(){
-  const box=document.getElementById('hearthCheckins');
-  if(!box) return;
-  box.innerHTML='';
-  const now=Date.now();
-  // 1) open commitments made at least ~a day ago
-  COMMITMENTS.filter(c=>c.status==='open' && (now-c.made) > 0).slice(0,2).forEach(c=>{
-    const made = new Date(c.made);
-    const when = (now-c.made) < 2*86400000 ? 'recently' : 'a little while ago';
-    const el=document.createElement('div');
-    el.className='checkin';
-    el.innerHTML=`<div class="checkin-q">You set out to <b>${(c.text||'reach out').replace(/^I will /i,'')}</b> with <b>${c.personName}</b> ${when}. How did it go?</div>
-      <div class="checkin-opts">
-        <button class="ci-btn good" onclick="commitFeedback('${c.id}','good')">It went well</button>
-        <button class="ci-btn" onclick="commitFeedback('${c.id}','okay')">It was okay</button>
-        <button class="ci-btn" onclick="commitFeedback('${c.id}','not')">Didn't happen</button>
-      </div>`;
-    box.appendChild(el);
-  });
-  // 2) events whose date has passed and not yet reflected on
-  const todayStr=new Date().toISOString().slice(0,10);
-  EVENTS.filter(ev=>ev.when < todayStr && !ev.reflected).slice(0,1).forEach(ev=>{
-    const names = ev.people.map(id=>{const p=PEOPLE.find(x=>x.id===id);return p?p.name:null;}).filter(Boolean);
-    const who = names.length ? names.join(', ') : 'your people';
-    const el=document.createElement('div');
-    el.className='checkin event';
-    el.innerHTML=`<div class="checkin-q">You had <b>${escapeHtml(ev.name)}</b> with <b>${escapeHtml(who)}</b>. How was it?</div>
-      <div class="checkin-opts">
-        <button class="ci-btn good" onclick="eventReflect('${ev.ts}','good')">It was lovely</button>
-        <button class="ci-btn" onclick="eventReflect('${ev.ts}','skip')">Skip</button>
-      </div>`;
-    box.appendChild(el);
-  });
-}
 function commitFeedback(id, outcome){
   const c=COMMITMENTS.find(x=>String(x.id)===String(id)); if(!c) return;
   c.status='closed'; c.outcome=outcome; c.closed=Date.now(); c.completedAt=c.closed;
@@ -3233,99 +3017,6 @@ function eventReflect(ts, kind){
   showToast(kind==='good' ? 'Warmth all around. Your people are glowing.' : 'Noted.');
 }
 
-// The weekly reflection — a warm mirror, not a to-do. Absorb, don't act.
-// Built from real data only (stories told, people spoken of, dates ahead).
-function renderWeeklyReflection(){
-  const el=document.getElementById('weeklyReflection');
-  if(!el) return;
-  const weekAgo = Date.now() - 7*86400000;
-
-  // The real reward: memories captured this week (the history of caring)
-  let weekMemories = [];
-  const canonical=window.HearthMemories?.all?.();
-  if(canonical){
-    canonical.forEach(m=>{
-      if((m.ts||0)<weekAgo) return;
-      const p=(m.personIds||[]).map(id=>PEOPLE.find(person=>String(person.id)===String(id))).find(Boolean)||null;
-      weekMemories.push({p,m});
-    });
-  } else {
-    PEOPLE.forEach(p=>{
-      personMemories(p).forEach(m=>{ if((m.ts||0)>=weekAgo) weekMemories.push({p, m}); });
-    });
-  }
-  weekMemories.sort((a,b)=>b.m.ts-a.m.ts);
-  const shownUpFor = [...new Set(weekMemories.filter(x=>x.p&&x.m.kind==='reached_out').map(x=>x.p.name.split(' ')[0]))];
-  const upcoming = PEOPLE.map(p=>({p, up:upcomingDateDays(p)}))
-    .filter(x=>x.up && x.up.days<=14).sort((a,b)=>a.up.days-b.up.days);
-
-  // Is it Hearth Gathering (the appointment)? Sunday.
-  const isHearthEvening = new Date().getDay()===0;
-  const apptLine = isHearthEvening
-    ? `<div class="he-appt he-now">It's your Hearth Gathering. Come, let's look back at your week.</div>`
-    : `<div class="he-appt">Your Hearth Gathering is Sunday, 8pm — a moment to savor the week and plan the next.</div>`;
-
-  let lines = [];
-  if(shownUpFor.length){
-    lines.push(`This week you showed up for <b>${shownUpFor.slice(0,3).join(', ')}</b>${shownUpFor.length>3?` and ${shownUpFor.length-3} more`:''}. That's the quiet work of a real friend.`);
-  }
-  if(weekMemories.length){
-    lines.push(`You saved <b>${weekMemories.length}</b> new memor${weekMemories.length>1?'ies':'y'} — small treasures you'll be glad to have.`);
-  }
-  if(!shownUpFor.length && !weekMemories.length){
-    lines.push(`A quiet week — and that's okay. The people you love are still here, and so is the fire, whenever you're ready.`);
-  }
-  if(upcoming.length){
-    const u=upcoming[0];
-    const when = u.up.days===0?'today':u.up.days===1?'tomorrow':`in ${u.up.days} days`;
-    lines.push(`Looking ahead: <b>${u.p.name.split(' ')[0]}</b>'s ${u.up.occ} is ${when}.`);
-  }
-
-  el.innerHTML = `
-    <div class="wr-card">
-      ${apptLine}
-      <div class="wr-quote">${weeklyLine()}</div>
-      ${lines.map(l=>`<div class="wr-line">${l}</div>`).join('')}
-    </div>`;
-}
-// Featured memory for the "Do you remember…" section — rotates daily
-function renderRememberFeature(){
-  const el=document.getElementById('rememberFeature');
-  if(!el) return;
-  let all=[];
-  const canonical=window.HearthMemories?.all?.();
-  if(canonical){
-    canonical.forEach(m=>{
-      const p=(m.personIds||[]).map(id=>PEOPLE.find(person=>String(person.id)===String(id))).find(Boolean);
-      if(p && m.text && m.text!=='(spoken memory)' && isResurfaceable(m)) all.push({p,m});
-    });
-  } else {
-    PEOPLE.forEach(p=>{ personMemories(p).forEach(m=>{ if(m.text && m.text!=='(spoken memory)' && isResurfaceable(m)) all.push({p,m}); }); });
-  }
-  if(!all.length){
-    el.innerHTML = `<div class="remember-empty">The memories you save will resurface here — little moments worth remembering, brought back when you least expect them.</div>`;
-    return;
-  }
-  const dayIdx = Math.floor(Date.now()/86400000) % all.length;
-  const {p,m} = all[dayIdx];
-  const cc = catColors(p);
-  const first = p.name.split(' ')[0];
-  const ago = new Date(m.ts).toLocaleDateString(undefined,{month:'long',day:'numeric'});
-  const photoInner = m.photo
-    ? `<div class="polaroid-photo"><img src="${m.photo}" alt=""></div>`
-    : `<div class="polaroid-photo polaroid-glow" style="--pc:${cc.solid}"></div>`;
-  const src = m.source==='voice' ? 'Saved from a voice note to Hearth.' : 'A moment you chose to keep.';
-  el.innerHTML = `
-    <div class="memory-feature" onclick="openPerson(${p.id})">
-      <div class="polaroid">
-        ${photoInner}
-        <div class="polaroid-caption">${first}, ${ago}</div>
-      </div>
-      <div class="mf-quote">"${escapeHtml(m.text)}"</div>
-      <div class="mf-sub">${src} Hearth keeps the small emotional details that make the next reach-out feel human.</div>
-      <button class="btn secondary" onclick="event.stopPropagation();openPerson(${p.id})">Open ${first}'s book</button>
-    </div>`;
-}
 // A gentle reflective header line for the week, rotating weekly.
 function weeklyLine(){
   const lines=[
@@ -3445,7 +3136,7 @@ function renderTalesLibrary(q){
       const rawDays=daysSinceContact(p);
       const days=Number.isFinite(rawDays)?Math.floor(rawDays):null;
       const rec=Number.isFinite(days)&&days<=3;
-      const contactLine=!Number.isFinite(days)?'no check-in history yet':days<=1?'recently tended':days+' days since last touch';
+      const contactLine=softRecencyPhrase(days);
       const meta = `${mems.length} saved moment${mems.length===1?'':'s'} · ${contactLine}`;
       return `<div class="tales-book ${rec?'recent':''}" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}" onclick="openPerson(${p.id})">
         <div class="tales-book-head">
@@ -3529,37 +3220,12 @@ function renderTalesLibrary(q){
   syncTalesTabs();
 }
 
+/* Renders the Recent memory list in Tales. An earlier insights layer — a
+   check-in strip, a weekly reflection, a rotating "do you remember" card, a
+   month calendar and a stats row — also lived here; its containers were
+   removed from index.html long ago, so it had been silently doing nothing. */
 function renderHearth(){
-  renderCheckins();
-  renderWeeklyReflection();
-  renderRememberFeature();
   const memoryRecords=savedMemoryRecords();
-  const cal=document.getElementById('hearthCalendar');
-  if(cal){
-    cal.innerHTML='';
-    const now=new Date();
-    const year=now.getFullYear(), month=now.getMonth();
-    const days=new Date(year, month+1, 0).getDate();
-    const todayStr=now.toISOString().slice(0,10);
-    const storyDates=new Set(memoryRecords.filter(s=>s.ts).map(s=>new Date(s.ts).toISOString().slice(0,10)));
-    for(let d=1; d<=days; d++){
-      const ds=`${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-      const cell=document.createElement('div');
-      cell.className='cal-day'+(storyDates.has(ds)?' has-story':'')+(ds===todayStr?' today':'');
-      cell.textContent=d;
-      cal.appendChild(cell);
-    }
-  }
-  const stats=document.getElementById('hearthStats');
-  if(stats){
-    const thisMonth=new Date().toISOString().slice(0,7);
-    const storiesThisMonth=memoryRecords.filter(s=>s.ts&&new Date(s.ts).toISOString().startsWith(thisMonth)).length;
-    const sparks=PEOPLE.filter(p=>p.intent==='spark').length;
-    stats.innerHTML=`
-      <div class="hstat"><div class="hstat-num">${storiesThisMonth}</div><div class="hstat-label">stories told</div></div>
-      <div class="hstat"><div class="hstat-num">${sparks}</div><div class="hstat-label">new connections</div></div>
-      <div class="hstat"><div class="hstat-num">${PEOPLE.length}</div><div class="hstat-label">people tended</div></div>`;
-  }
   const list=document.getElementById('storyList');
   if(list){
     list.innerHTML='';
@@ -4174,38 +3840,6 @@ openFireside = function(mode, personName){
   fsSetIdlePrompt();
   const rest=document.getElementById('fsRest');
   if(rest && (!mode || mode==='day')) rest.textContent = 'Come close to Hearth. Say one honest thing; Hearth will help you keep what matters.';
-};
-// More intentional check-in language for open loops.
-renderCheckins = function(){
-  const box=document.getElementById('hearthCheckins');
-  if(!box) return;
-  box.innerHTML='';
-  const now=Date.now();
-  COMMITMENTS.filter(c=>c.status==='open' && (now-c.made) > 0).slice(0,2).forEach(c=>{
-    const first=(c.personName||'them').split(' ')[0];
-    const el=document.createElement('div');
-    el.className='checkin open-loop';
-    el.innerHTML=`<div class="checkin-q"><span class="wrapped-kicker" style="display:block;margin-bottom:6px">Open loop</span>You planned to <b>${escapeHtml((c.text||'reach out').replace(/^I will /i,''))}</b> with <b>${escapeHtml(first)}</b>. How did it go?</div>
-      <div class="checkin-opts">
-        <button class="ci-btn good" onclick="commitFeedback('${c.id}','good')">It went well</button>
-        <button class="ci-btn" onclick="commitFeedback('${c.id}','okay')">It was tender</button>
-        <button class="ci-btn" onclick="commitFeedback('${c.id}','not')">Not yet</button>
-      </div>`;
-    box.appendChild(el);
-  });
-  const todayStr=new Date().toISOString().slice(0,10);
-  EVENTS.filter(ev=>ev.when < todayStr && !ev.reflected).slice(0,1).forEach(ev=>{
-    const names = ev.people.map(id=>{const p=PEOPLE.find(x=>x.id===id);return p?p.name:null;}).filter(Boolean);
-    const who = names.length ? names.join(', ') : 'your people';
-    const el=document.createElement('div');
-    el.className='checkin event';
-    el.innerHTML=`<div class="checkin-q"><span class="wrapped-kicker" style="display:block;margin-bottom:6px">A moment to keep</span>You had <b>${escapeHtml(ev.name)}</b> with <b>${escapeHtml(who)}</b>. What should Hearth remember?</div>
-      <div class="checkin-opts">
-        <button class="ci-btn good" onclick="eventReflect('${ev.ts}','good')">Remember something</button>
-        <button class="ci-btn" onclick="eventReflect('${ev.ts}','skip')">Leave it be</button>
-      </div>`;
-    box.appendChild(el);
-  });
 };
 // Color-code all category pills, built-in and custom.
 const _renderCatPillsBase = renderCatPills;
@@ -7128,9 +6762,6 @@ saveMemory = function(){
     if(!document.getElementById('memoryDetailSheet')){
       document.body.insertAdjacentHTML('beforeend',`<div class="sheet" id="memoryDetailSheet"><div class="grab"></div><div id="memoryDetailContent"></div></div>`);
     }
-    if(!document.getElementById('chapterShelfSheet')){
-      document.body.insertAdjacentHTML('beforeend',`<div class="sheet" id="chapterShelfSheet"><div class="grab"></div><div id="chapterShelfContent"></div></div>`);
-    }
   }
   function showSheet(id){
     ensureSheet();
@@ -7138,7 +6769,7 @@ saveMemory = function(){
     const el=document.getElementById(id); if(el) el.classList.add('show');
   }
   function closeTalesSheets(){
-    ['talesMemoryBookSheet','memoryDetailSheet','chapterShelfSheet'].forEach(id=>{const el=document.getElementById(id); if(el) el.classList.remove('show');});
+    ['talesMemoryBookSheet','memoryDetailSheet'].forEach(id=>{const el=document.getElementById(id); if(el) el.classList.remove('show');});
   }
   const oldClose=window.closeSheet;
   window.closeSheet=function(){ if(typeof oldClose==='function') oldClose.apply(this,arguments); closeTalesSheets(); };
@@ -7208,22 +6839,6 @@ saveMemory = function(){
     showSheet('memoryDetailSheet');
   };
 
-  window.openChapterShelf=function(key){
-    ensureSheet();
-    const categoryLabel=(cats()[key]||key||'Shared chapter');
-    const ps=people().filter(p=>p.cat===key);
-    const uniqueEntries=new Map();
-    ps.forEach(p=>mems(p).forEach(m=>{
-      const id=String(m.id||`${m.ts||0}:${m.text||''}`);
-      if(!uniqueEntries.has(id)) uniqueEntries.set(id,{p,m,ts:m.ts||0,text:m.text||''});
-    }));
-    const entries=[...uniqueEntries.values()].sort((a,b)=>(b.ts||0)-(a.ts||0));
-    const content=document.getElementById('chapterShelfContent');
-    content.innerHTML=`<div class="sheet-name" style="margin-bottom:4px">${h(categoryLabel)}</div>
-      <div class="sheet-meta ui">A shared shelf. Individual memories still belong to each person’s Memory Book.</div>
-      <div class="tmb-section">${entries.length?entries.slice(0,12).map(it=>`<div class="tmb-entry" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(it.m.id)).replace(/"/g,'&quot;')}})"><div class="tmb-entry-top"><span class="tmb-dot"></span><span>${h(firstName(it.p))} · ${h(dateLabel(it.ts))}</span></div><div class="tmb-entry-body">${h(short(it.text,150))}</div></div>`).join(''):`<div class="tmb-empty">This chapter is waiting for its first shared memory.</div>`}</div>`;
-    showSheet('chapterShelfSheet');
-  };
 
   window.openTalesAddMemory=function(personId){
     safe(()=>window.closeSheet&&window.closeSheet());
@@ -7256,7 +6871,7 @@ saveMemory = function(){
     }
     if(bookList){
       const ps=people().filter(p=>{ if(!q) return true; const hay=[p.name,p.meta,p.why,cats()[p.cat],...(p.details||[]),...mems(p).map(m=>m.text)].join(' ').toLowerCase(); return hay.includes(q); });
-      const bookCard=function(p){ const cc=catColor(p), pm=mems(p), l=pm[0]; const rawDays=safe(()=>daysSinceContact(p),null); const days=Number.isFinite(rawDays)?Math.floor(rawDays):null; const contactLine=!Number.isFinite(days)?'no check-in history yet':days<=1?'recently tended':days+' days since last touch'; const meta=`${pm.length} saved moment${pm.length===1?'':'s'} · ${contactLine}`; return `<div class="tales-book ${Number.isFinite(days)&&days<=3?'recent':''}" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-book-head"><div class="avatar sm" style="${avBg(p,cc)}">${avInner(p)}</div><div><div class="tales-book-name">${h(p.name)}</div><div class="tales-book-meta">${h(meta)}</div></div><span class="tales-pill">Tales</span></div><div class="tales-book-snippet">${l?'Latest: “'+h(short(l.text,92))+'”':'No memories yet. The first saved moment will begin this book.'}</div></div>`; };
+      const bookCard=function(p){ const cc=catColor(p), pm=mems(p), l=pm[0]; const rawDays=safe(()=>daysSinceContact(p),null); const days=Number.isFinite(rawDays)?Math.floor(rawDays):null; const contactLine=softRecencyPhrase(days); const meta=`${pm.length} saved moment${pm.length===1?'':'s'} · ${contactLine}`; return `<div class="tales-book ${Number.isFinite(days)&&days<=3?'recent':''}" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-book-head"><div class="avatar sm" style="${avBg(p,cc)}">${avInner(p)}</div><div><div class="tales-book-name">${h(p.name)}</div><div class="tales-book-meta">${h(meta)}</div></div><span class="tales-pill">Tales</span></div><div class="tales-book-snippet">${l?'Latest: “'+h(short(l.text,92))+'”':'No memories yet. The first saved moment will begin this book.'}</div></div>`; };
       if(!ps.length) bookList.innerHTML=q
         ? `<div class="tales-empty">No books match that search. Try a name, memory, or chapter.</div>`
         : `<div class="tales-empty">Memory Books begin with the people you choose to keep close.<div style="margin-top:14px"><button class="btn primary" onclick="go('circle');setTimeout(()=>openAddPerson(),80)">Add someone</button></div></div>`;
@@ -7565,7 +7180,7 @@ saveMemory = function(){
   }
 
   /* Tales behaves like one native navigation destination, not stacked modal sheets. */
-  const talesIds=['talesMemoryBookSheet','memoryDetailSheet','chapterShelfSheet'];
+  const talesIds=['talesMemoryBookSheet','memoryDetailSheet'];
   function prepareTalesTarget(targetId){
     rememberOrigin();
     dismissKeyboard();
@@ -7576,8 +7191,7 @@ saveMemory = function(){
   }
   [
     ['openMemoryBook','talesMemoryBookSheet'],
-    ['openMemoryDetail','memoryDetailSheet'],
-    ['openChapterShelf','chapterShelfSheet']
+    ['openMemoryDetail','memoryDetailSheet']
   ].forEach(([name,targetId])=>{
     if(typeof window[name]!=='function') return;
     const original=window[name];
@@ -9202,15 +8816,5 @@ saveMemory = function(){
   }
   const baseRenderPeople=window.renderPeople;
   window.renderPeople=function(){const result=baseRenderPeople?.apply(this,arguments);enhanceGroupFeedback();return result;};
-  const baseRenderCheckins=window.renderCheckins;
-  window.renderCheckins=function(){
-    if(typeof baseRenderCheckins==='function')baseRenderCheckins();
-    const box=q('#hearthCheckins');if(!box)return;
-    [...box.querySelectorAll('.checkin.event')].forEach(node=>node.remove());
-    const openGroup=(COMMITMENTS||[]).find(c=>c.status==='open'&&c.groupActivity);
-    if(openGroup){const el=document.createElement('div');el.className='checkin';const label=openGroup.personName||'your time together';el.innerHTML=`<div class="checkin-q">Anything from <b>${esc(label)}</b> worth remembering?</div><div class="checkin-opts"><button class="ci-btn good" onclick="rememberGroupCommitment('${esc(openGroup.id)}')">Remember something</button><button class="ci-btn" onclick="leaveGroupCommitment('${esc(openGroup.id)}')">Leave it be</button></div>`;box.prepend(el);}
-    const today=new Date().toISOString().slice(0,10);const event=(EVENTS||[]).find(ev=>ev.when<today&&!ev.reflected);
-    if(event){const el=document.createElement('div');el.className='checkin event';el.innerHTML=`<div class="checkin-q">Anything from <b>${esc(event.name||'your time together')}</b> worth remembering?</div><div class="checkin-opts"><button class="ci-btn good" onclick="rememberEvent('${esc(event.id??event.ts)}')">Remember something</button><button class="ci-btn" onclick="leaveEvent('${esc(event.id??event.ts)}')">Leave it be</button></div>`;box.appendChild(el);}
-  };
   if(typeof renderPeople==='function')renderPeople();
 })();

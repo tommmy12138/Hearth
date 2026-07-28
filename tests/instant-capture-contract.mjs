@@ -22,8 +22,8 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
   for (const id of [
     'fireside', 'fsConfirmHeading', 'overlay', 'quickCaptureSheet', 'quickCaptureTitle',
     'quickCaptureStatus', 'quickCaptureIntro', 'quickCaptureDenied', 'quickCaptureAllow',
-    'quickCaptureUnavailable', 'quickCaptureOpenSettings', 'quickCaptureLiveStatus', 'fsText', 'sparkName', 'sparkNote', 'sparkCatGrid',
-    'sparkSheet', 'sparkDateOcc', 'sparkDateWhen', 'hearthOnboarding', 'hearthOnboardingCard',
+    'quickCaptureUnavailable', 'quickCaptureOpenSettings', 'quickCaptureLiveStatus', 'fsText', 'addPersonSheet',
+    'hearthOnboarding', 'hearthOnboardingCard',
     'heCalendarExport', 'heCalendarExportTitle', 'sheet', 'detailSheet', 'memorySheet', 'addSheet',
     'groupSheet', 'chooseSheet', 'eventSheet', 'detectSheet', 'cropSheet', 'reachPromptSheet', 'showUpSheet'
   ]) {
@@ -39,6 +39,7 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
       setAttribute() {},
       focus() { calls.push(`focus:${id}`); },
       dispatchEvent() {},
+      querySelector() { return null; },
       querySelectorAll() { return []; }
     });
   }
@@ -51,7 +52,7 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
     hearthCancelCapture() { calls.push('cancel'); },
     openFireside() { calls.push('openFireside'); },
     closeFireside() { calls.push('closeFireside'); },
-    openSpark() { calls.push('openSpark'); },
+    openAddPerson(initial) { calls.push('openAddPerson:' + JSON.stringify(initial || {})); },
     addEventListener(name, handler) { globalListeners.set(name, handler); }
   };
   const documentObject = {
@@ -233,17 +234,13 @@ test('setup dialog traps focus and restores background state when closed', async
   assert.equal(background.aria, null);
 });
 
-test('a new-person proposal opens the rich Spark draft with details and dates, without saving', () => {
-  const { coordinator, calls, elements, globalObject, flush } = fixture();
+test('a new-person proposal prefills the real add-person form, without saving', () => {
+  const { coordinator, calls, elements, flush } = fixture();
   const heading = {
     setAttribute() {},
-    focus() { calls.push('focus:spark-heading'); }
+    focus() { calls.push('focus:add-person-heading'); }
   };
-  const friendPill = { textContent: 'Friends', click() { calls.push('group:friends'); } };
-  elements.get('sparkSheet').querySelector = selector => selector === '.sheet-name' ? heading : null;
-  elements.get('sparkCatGrid').querySelectorAll = () => [friendPill];
-  globalObject.addSparkNote = () => calls.push(`detail:${elements.get('sparkNote').value}`);
-  globalObject.addSparkDate = () => calls.push(`date:${elements.get('sparkDateOcc').value}:${elements.get('sparkDateWhen').value}`);
+  elements.get('addPersonSheet').querySelector = selector => selector === '.sheet-name' ? heading : null;
 
   assert.equal(coordinator.openPersonDraft({
     name: 'Maya',
@@ -253,11 +250,39 @@ test('a new-person proposal opens the rich Spark draft with details and dates, w
   }), true);
   flush();
 
-  assert.equal(calls.includes('openSpark'), true);
-  assert.equal(calls.includes('group:friends'), true);
-  assert.equal(calls.includes('detail:Pottery'), true);
-  assert.equal(calls.includes('detail:Jazz'), true);
-  assert.equal(calls.includes('date:Birthday:2026-10-12'), true);
-  assert.equal(calls.at(-1), 'focus:spark-heading');
+  const opened = calls.find(call => call.startsWith('openAddPerson:'));
+  assert.ok(opened, 'the proposal should open the shared add-person form');
+  const prefill = JSON.parse(opened.slice('openAddPerson:'.length));
+  assert.equal(prefill.name, 'Maya');
+  assert.equal(prefill.cat, 'friends');
+  assert.equal(prefill.detail, 'Pottery. Jazz');
+  assert.deepEqual(prefill.dates, [{ occ: 'Birthday', when: '2026-10-12' }]);
+  assert.equal(calls.at(-1), 'focus:add-person-heading');
   assert.equal(calls.some(call => call.includes('save')), false);
+});
+
+test('a date the interpreter could not resolve is kept as a note rather than dropped', () => {
+  const { coordinator, calls, flush } = fixture();
+
+  assert.equal(coordinator.openPersonDraft({
+    name: 'Maya',
+    dates: [
+      { occ: 'Birthday', when: '2026-10-12' },
+      { occ: 'Anniversary', spokenDate: 'sometime in June' }
+    ]
+  }), true);
+  flush();
+
+  const prefill = JSON.parse(calls.find(call => call.startsWith('openAddPerson:')).slice('openAddPerson:'.length));
+  assert.deepEqual(prefill.dates, [{ occ: 'Birthday', when: '2026-10-12' }]);
+  assert.equal(prefill.detail, 'Anniversary: sometime in June');
+});
+
+test('a proposal cannot open the add-person form when the app has not exposed one', () => {
+  const { coordinator, globalObject, calls, flush } = fixture();
+  delete globalObject.openAddPerson;
+
+  assert.equal(coordinator.openPersonDraft({ name: 'Maya' }), false);
+  flush();
+  assert.equal(calls.some(call => call.startsWith('openAddPerson')), false);
 });
