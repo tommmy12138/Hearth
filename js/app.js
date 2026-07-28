@@ -152,7 +152,8 @@ function resetState(){
     'fireside_people','fireside_stories','fireside_commitments','fireside_events','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup',
     'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
     'hearth_calendar_context','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_stage_seen',
-    'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1'
+    'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
+    'hearth_first_gathering_v1','hearth_gathering_swipe_taught_v1'
   ];
   const finish=()=>{
     keys.forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});
@@ -1462,6 +1463,9 @@ function hearthPriorityCandidates(){
     let reason;
     if(ev) reason = `${ev.text}. Because ${first} is ${CATEGORIES[p.cat]||'someone close'}, this is a good week to tend them intentionally.`;
     else if(overdue) reason = `It's been a little while since you last connected. Nothing is wrong — this is simply a good week to keep the thread warm.`;
+    // Someone with no history yet. p.why is a profile blurb, not a reason for
+    // this week, so say the honest thing instead of borrowing it.
+    else if(!Number.isFinite(days)) reason = `You chose to keep ${first} close. This is a good week to begin.`;
     else reason = p.why || `${first} is close enough to keep intentionally warm, even when nothing dramatic is happening.`;
     const chips=[];
     if(ev) chips.push(`Timely: ${ev.label}`, `Weight: ${ev.weight}`);
@@ -2526,15 +2530,20 @@ function hearthInferCat(name='', detail=''){
 
 // Shared category-pill renderer for the add-person capture form and the edit-person sheet.
 // mode: 'edit' (drives checkEditSave) or 'personForm' (drives the shared form's onChange).
-function renderCatPills(container, mode){
+/* mode: 'edit' | 'personForm' | 'onboarding'. Onboarding passes
+   {selected, onSelect} and gets one unified chip — no color dots, no category
+   creator — because a first run should ask one question, not offer a system. */
+function renderCatPills(container, mode, opts){
   container.innerHTML='';
-  const selectedKey = mode==='edit' ? selectedEditCat : selectedPersonCat;
+  const onboarding = mode==='onboarding';
+  const options = opts||{};
+  const selectedKey = onboarding ? options.selected : (mode==='edit' ? selectedEditCat : selectedPersonCat);
   Object.entries(CATEGORIES).forEach(([key,label])=>{
     const b=document.createElement('button');
     b.type='button';
     b.className='cat-pill'+(key===selectedKey?' sel':'');
     // custom categories get a small color dot + a long-press/× to remove
-    if(isCustomCat(key)){
+    if(isCustomCat(key) && !onboarding){
       const cc=CAT_COLORS[key];
       b.innerHTML=`<span class="cat-dot" style="background:${cc.solid}"></span>${label}<span class="cat-del" title="Remove">×</span>`;
       b.querySelector('.cat-del').onclick=(e)=>{
@@ -2553,6 +2562,11 @@ function renderCatPills(container, mode){
       b.textContent=label;
     }
     b.onclick=()=>{
+      if(onboarding){
+        renderCatPills(container, mode, Object.assign({}, options, {selected:key}));
+        if(typeof options.onSelect==='function') options.onSelect(key);
+        return;
+      }
       if(mode==='edit'){
         selectedEditCat=key;
       } else {
@@ -2565,6 +2579,7 @@ function renderCatPills(container, mode){
     };
     container.appendChild(b);
   });
+  if(onboarding) return;
   // "+ New" pill
   const add=document.createElement('button');
   add.type='button';
@@ -4194,8 +4209,10 @@ renderCheckins = function(){
 };
 // Color-code all category pills, built-in and custom.
 const _renderCatPillsBase = renderCatPills;
-renderCatPills = function(container, mode){
-  _renderCatPillsBase(container, mode);
+renderCatPills = function(container, mode, opts){
+  _renderCatPillsBase(container, mode, opts);
+  // Onboarding asks one plain question, so its chips stay one unified colour.
+  if(mode==='onboarding') return;
   Array.from(container.querySelectorAll('.cat-pill')).forEach((pill, idx)=>{
     const entries=Object.entries(CATEGORIES);
     if(pill.classList.contains('cat-pill-new')) return;
@@ -5153,28 +5170,50 @@ saveMemory = function(){
   ['PEOPLE','nextId','STORIES','EVENTS','COMMITMENTS','PLANS','HEARTH_EVENING','CATEGORIES'].forEach(bridge);
 })();
 
+/* ── The first Hearth Gathering: the guided one, right after onboarding ──
+   Onboarding hands off with this pending. While it is, the Gathering teaches
+   with buttons instead of assuming gestures, offers the shortest honest path to
+   a first plan, and ends by finally asking for a weekly time. */
+(function(){
+  const PENDING_KEY='hearth_first_gathering_v1';
+  const TAUGHT_KEY='hearth_gathering_swipe_taught_v1';
+  const read=(key)=>{try{return localStorage.getItem(key);}catch(e){return null;}};
+  const write=(key,value)=>{try{localStorage.setItem(key,value);}catch(e){}};
+  window.hearthFirstGathering={
+    pending(){ return read(PENDING_KEY)==='pending'; },
+    begin(){ write(PENDING_KEY,'pending'); },
+    finish(){ if(read(PENDING_KEY)==='pending') write(PENDING_KEY,'done'); },
+    /* The gesture hint, once, after the user's first real choice — never before
+       they know what choosing means, and never again after. */
+    teachSwipeOnce(){
+      if(!this.pending() || read(TAUGHT_KEY)==='true') return;
+      write(TAUGHT_KEY,'true');
+      if(typeof window.showToast==='function') window.showToast('Next time you can also swipe — right to show up, left to pass.');
+    }
+  };
+})();
+
 /* ===== source: <script id="hearth-surgical-onboarding-script"> (originally line 4447) ===== */
 
 (function(){
   const ONBOARDED_KEY='hearth_has_onboarded';
   const ONBOARDING_DRAFT_KEY='hearth_onboarding_draft_v1';
   const q=(s,r=document)=>r.querySelector(s);
-  const qa=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const safe=(fn,fallback)=>{try{return fn()}catch(e){console.warn('[Hearth onboarding]',e);return fallback;}};
   const esc=(s)=>String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]||c));
-  const uid=(p='id')=> p+'-'+Date.now()+'-'+Math.random().toString(16).slice(2);
-  const days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   const catLabel=(key)=> (window.CATEGORIES&&window.CATEGORIES[key]) || ({family:'Family',friends:'Friends',mentors:'Mentors',professional:'Professional connections',special:'Special someone'}[key]) || 'Someone important';
-  let obPersonFormController=null; // the shared capture form's controller, while the person-add form is open
+  const cleanName=(x)=>String(x||'').trim().replace(/\s+/g,' ');
+  const firstNameOf=(p)=>String(p&&p.name||'').split(' ')[0]||'them';
+  const LAST_STEP=4;
+  const MAX_PEOPLE=3;
+  // One warm invitation per person, in order. Only the first is required; the
+  // rest are offered one at a time so they read as an invitation, not a form.
+  const PROMPTS=[
+    {kicker:'Your first person', title:'Who is someone you never want to drift from?', cta:''},
+    {kicker:'One more', title:'Who feels like home to you?', cta:'Add someone who feels like home'},
+    {kicker:'One more', title:'Who helps you grow?', cta:'Add someone who helps you grow'}
+  ];
   const isOnboarded=()=>safe(()=>localStorage.getItem(ONBOARDED_KEY)==='true',false);
-  const saveAll=()=>{
-    safe(()=>localStorage.setItem('fireside_people', JSON.stringify(window.PEOPLE||[])));
-    safe(()=>localStorage.setItem('fireside_stories', JSON.stringify(window.STORIES||[])));
-    safe(()=>localStorage.setItem('fireside_events', JSON.stringify(window.EVENTS||[])));
-    safe(()=>localStorage.setItem('fireside_commitments', JSON.stringify(window.COMMITMENTS||[])));
-    safe(()=>localStorage.setItem('fireside_plans', JSON.stringify(window.PLANS||[])));
-    safe(()=>localStorage.setItem('hearth_evening', JSON.stringify(window.HEARTH_EVENING||{day:0,time:'20:00'})));
-  };
   const refreshAll=()=>{
     safe(()=>window.renderPeople&&window.renderPeople());
     safe(()=>window.renderTalesLibrary&&window.renderTalesLibrary());
@@ -5183,123 +5222,125 @@ saveMemory = function(){
     const pc=q('#profCount'); if(pc) pc.textContent=(window.PEOPLE||[]).length;
   };
 
-  const defaultOb={step:0, formOpen:false, planMode:'person', day:0, time:'20:00', people:[], plans:[], reminder:'This week', when:'This week', planText:'', planPersonId:'', groupTitle:'', groupPeopleIds:[], draftPerson:{}, intentionOpen:false, lastPlanSaved:false, msg:''};
+  /* Draft state is deliberately small: which step we're on, whether the name
+     field is open, what's typed, and the ids of the people added so far. The
+     people themselves are real from the moment they're kept, so an abandoned
+     session never loses them. */
+  const defaultOb={step:0, mode:'choose', draftName:'', peopleIds:[], pendingId:null};
   const savedOb=safe(()=>JSON.parse(localStorage.getItem(ONBOARDING_DRAFT_KEY)||'null'),null);
-  const ob=Object.assign({},defaultOb,savedOb&&typeof savedOb==='object'?savedOb:{});
-  if(!Array.isArray(ob.people)) ob.people=[];
-  if(!Array.isArray(ob.plans)) ob.plans=[];
-  if(!Array.isArray(ob.groupPeopleIds)) ob.groupPeopleIds=[];
-  if(!ob.draftPerson || typeof ob.draftPerson!=='object' || Array.isArray(ob.draftPerson)) ob.draftPerson={};
+  const ob=Object.assign({},defaultOb);
+  if(savedOb && typeof savedOb==='object' && !Array.isArray(savedOb)){
+    Object.keys(defaultOb).forEach(key=>{ if(savedOb[key]!==undefined) ob[key]=savedOb[key]; });
+  }
+  ob.step=Math.min(LAST_STEP, Math.max(0, Number(ob.step)||0));
+  ob.mode = ob.mode==='name' ? 'name' : 'choose';
+  ob.draftName=String(ob.draftName||'');
+  if(!Array.isArray(ob.peopleIds)) ob.peopleIds=[];
   const persistDraft=()=>safe(()=>localStorage.setItem(ONBOARDING_DRAFT_KEY,JSON.stringify(ob)));
   const clearDraft=()=>safe(()=>localStorage.removeItem(ONBOARDING_DRAFT_KEY));
-  const cleanName=(x)=>String(x||'').trim().replace(/\s+/g,' ');
-  // Likely-duplicate check: same normalized name or phone, against both the draft
-  // roster and anyone already in Hearth. Returns the matched person (or null).
-  const dupe=(name,phone)=>{
+
+  // The people added during this onboarding, resolved against real state so a
+  // person removed elsewhere simply disappears from the list.
+  function obPeople(){
+    const all=window.PEOPLE||[];
+    return ob.peopleIds.map(id=>all.find(p=>String(p.id)===String(id))).filter(Boolean);
+  }
+  function pendingPerson(){
+    const all=window.PEOPLE||[];
+    return all.find(p=>String(p.id)===String(ob.pendingId))||null;
+  }
+  function promptFor(index){ return PROMPTS[Math.min(index, PROMPTS.length-1)]; }
+  // Likely-duplicate check against everyone already in Hearth.
+  function dupe(name, phone){
     const candidate={name:cleanName(name), phone:cleanName(phone||'')};
-    if(typeof window.hearthFindLikelyDuplicate!=='function') return ob.people.find(p=>p.name.toLowerCase()===candidate.name.toLowerCase())||null;
-    return window.hearthFindLikelyDuplicate(candidate,(ob.people||[]).concat(window.PEOPLE||[]));
-  };
-  function makePerson(name,cat='friends',detail='',extra={}){
-    name=cleanName(name);
-    const phone=cleanName(extra.phone||'');
-    const email=cleanName(extra.email||'');
-    const details=[];
-    if(detail) details.push(detail);
-    return {
-      id:uid('ob-person'),
+    const all=window.PEOPLE||[];
+    if(typeof window.hearthFindLikelyDuplicate!=='function'){
+      return all.find(p=>!p.archived && String(p.name||'').toLowerCase()===candidate.name.toLowerCase())||null;
+    }
+    return window.hearthFindLikelyDuplicate(candidate, all);
+  }
+  /* Create the person for real, right away. Same shape saveAddPerson uses, so
+     there is only one kind of person in Hearth. */
+  function createPerson(values){
+    const name=cleanName(values.name);
+    if(!name) return null;
+    const cat=values.cat||'friends';
+    const person={
+      id: window.nextId++,
       name,
       cat,
-      meta:catLabel(cat),
+      meta: catLabel(cat),
       intent:'spark',
-      why:detail||'Added during first Hearth setup.',
+      why:'You just added them to your circle — Hearth will help you find warm ways to stay close.',
       warmth:1,
-      details,
-      phone,
-      email,
-      dates:Array.isArray(extra.dates)?extra.dates:[],
-      photo:extra.photo||null,
-      memories:[],
+      details:[],
+      dates:[],
+      phone: cleanName(values.phone||''),
+      email: cleanName(values.email||''),
+      photo: values.photo||null,
       createdAt:new Date().toISOString()
     };
+    (window.PEOPLE||[]).unshift(person);
+    safe(()=>window.save&&window.save());
+    return person;
   }
-  function progress(){return `<div class="ob-progress">${[0,1,2,3,4,5].map(i=>`<span class="ob-dot ${i<=ob.step?'on':''}"></span>`).join('')}</div>`;}
+
+  function progress(){return `<div class="ob-progress">${[0,1,2,3,4].map(i=>`<span class="ob-dot ${i<=ob.step?'on':''}"></span>`).join('')}</div>`;}
   function personChips(){
-    if(!ob.people.length) return '';
-    return ob.people.map(p=>`<div class="ob-person-chip"><div class="ob-person-main"><div class="ob-person-name">${esc(p.name)}</div><div class="ob-person-meta">${esc(catLabel(p.cat))}${p.details&&p.details[0]?' · '+esc(p.details[0]):''}</div></div><button class="ob-remove" onclick="hearthOnboarding.removePerson('${esc(p.id)}')" aria-label="Remove ${esc(p.name)}">×</button></div>`).join('');
+    const people=obPeople();
+    if(!people.length) return '';
+    return people.map(p=>`<div class="ob-person-chip"><div class="ob-person-main"><div class="ob-person-name">${esc(p.name)}</div><div class="ob-person-meta">${esc(catLabel(p.cat))}</div></div><button class="ob-remove" type="button" onclick="hearthOnboarding.removePerson('${esc(p.id)}')" aria-label="Remove ${esc(p.name)}">×</button></div>`).join('');
   }
-  function planChips(){
-    if(!ob.plans.length) return `<p class="ob-footnote">This is optional. Hearth can learn as you go.</p>`;
-    return ob.plans.map(pl=>`<div class="ob-plan-chip"><div class="ob-plan-main"><div class="ob-plan-name">${esc(pl.title||pl.action)}</div><div class="ob-plan-meta">${esc(pl.when||pl.scheduledFor||'This week')}</div></div><button class="ob-remove" onclick="hearthOnboarding.removePlan('${esc(pl.id)}')" aria-label="Remove plan">×</button></div>`).join('');
+  function nameList(){
+    const first=obPeople().map(firstNameOf);
+    if(first.length<=1) return first[0]||'them';
+    if(first.length===2) return `${first[0]} and ${first[1]}`;
+    return `${first.slice(0,-1).join(', ')}, and ${first[first.length-1]}`;
   }
-  function peopleOptions(){return ob.people.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(ob.planPersonId)?'selected':''}>${esc(p.name)}</option>`).join('');}
-  function timingButtons(){return ['Today','This week','Later'].map(r=>`<button type="button" class="${(ob.when||'This week')===r?'on':''}" onclick="hearthOnboarding.setWhen('${r}')">${r}</button>`).join('');}
-  function guidance(){
-    if(ob.people.length<1) return '';
-    if(ob.plans.length<1) return 'This is optional. Hearth can learn as you go.';
-    return 'Your first act of care will appear in Tending.';
-  }
-  // The person-add form screen: back/skip footer around the shared capture form
-  // (renderPersonCaptureForm), mounted right after this markup is attached.
-  function renderPersonFormScreen(){
-    return `<div class="ob-person-form-screen"><div class="ob-form-top"><button class="ob-back-btn" type="button" onclick="hearthOnboarding.closeForm()">← Back</button><button class="ob-skip-inline" type="button" onclick="hearthOnboarding.skipPeople()">I’ll add people later</button></div><div class="ob-fieldset">
-      <div id="obPersonFormMount"></div>
-      <div id="obPersonWarning" class="ob-warning"></div>
-      <button class="ob-btn primary" onclick="hearthOnboarding.addPerson()">Keep this person</button>
-      <button class="ob-btn quiet ob-form-skip" type="button" onclick="hearthOnboarding.skipPeople()">I’ll add people later</button>
-    </div></div>`;
-  }
+
   let lastRenderedStep=-1;
   function renderStep(){
     const card=q('#hearthOnboardingCard'); if(!card) return;
     // On a step change, drop any software keyboard so it never carries onto a
-    // step the user didn't tap a field on (e.g. the intention step). Same-step
-    // re-renders — typing, timing pills — are left untouched.
-    if(lastRenderedStep!==ob.step){
+    // step the user didn't tap a field on. Same-step re-renders are untouched.
+    const stepKey=ob.step+':'+ob.mode;
+    if(lastRenderedStep!==stepKey){
       const ae=document.activeElement;
       if(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName||'')){ try{ae.blur();}catch(e){} }
-      lastRenderedStep=ob.step;
+      lastRenderedStep=stepKey;
     }
-    // The Gathering step is designed to fit a phone screen without scrolling;
-    // ob-compact-step tightens the shell's rhythm for that step only.
-    const shellEl=q('#hearthOnboarding');
-    if(shellEl) shellEl.classList.toggle('ob-compact-step', ob.step===1);
     persistDraft();
     if(ob.step===0){
-      card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">Hearth helps you show up for the ones you love.</h1><p class="ob-copy">Not everyone.<br>Just the few you would hate to drift from.</p><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.next()">Begin</button></div>`;
+      card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">Hearth helps you show up for the ones you love.</h1><p class="ob-copy">Not everyone.<br>Just the few you would hate to drift from.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Start with one person</button></div>`;
     } else if(ob.step===1){
-      card.innerHTML=`${progress()}<div class="ob-kicker">Your weekly check-in</div><h1 class="ob-title ob-title-sm">Choose a time for your Hearth Gathering.</h1><p class="ob-copy">Once a week, Hearth gives you five quiet minutes to reflect on the people you care about.</p><p class="ob-copy">You’ll choose who you want to show up for and make a few simple plans to stay close.</p><p class="ob-copy"><b>When can you give it five minutes each week?</b></p><div class="ob-fieldset"><div class="ob-row"><select class="ob-select" id="obDay">${days.map((d,i)=>`<option value="${i}" ${i===ob.day?'selected':''}>${d}</option>`).join('')}</select><input class="ob-input" id="obTime" type="time" value="${esc(ob.time)}"></div></div><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.saveEvening()">Set my weekly Gathering</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.connectCalendar()">${(localStorage.getItem('hearth_calendar_context')||'off')==='on' ? 'Calendar connected' : 'Find a time with my calendar'}</button></div><p class="ob-footnote">Optional — Hearth can check when you’re usually free and suggest a good time. Your calendar events stay private.</p>`;
-    } else if(ob.step===2){
-      if(ob.formOpen){
-        card.innerHTML=`${progress()}${renderPersonFormScreen()}`;
-        const mount=q('#obPersonFormMount');
-        if(mount){
-          obPersonFormController = renderPersonCaptureForm(mount, {
-            initial: ob.draftPerson,
-            onChange(values){ ob.draftPerson=values; persistDraft(); },
-            ids:{name:'obPersonName'}
-          });
-        }
+      const prompt=promptFor(ob.peopleIds.length);
+      const head=`${progress()}<div class="ob-kicker">${esc(prompt.kicker)}</div><h1 class="ob-title ob-title-sm">${esc(prompt.title)}</h1>`;
+      if(ob.mode==='name'){
+        card.innerHTML=`${head}<p class="ob-copy">A name is enough. Everything else can come later.</p><div class="ob-fieldset"><input class="ob-input" id="obPersonName" type="text" autocomplete="name" autocapitalize="words" placeholder="Their name" value="${esc(ob.draftName)}"><div id="obPersonWarning" class="ob-warning" role="status"></div></div><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.keepPerson()">Continue</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.closeName()">Back</button></div>`;
       } else {
-        card.innerHTML=`${progress()}<div class="ob-kicker">Your people</div><h1 class="ob-title">Who do you want to stay close to?</h1><p class="ob-copy">Start with one person you don’t want to lose touch with. You can add more later.</p><div class="ob-people-list">${personChips()}</div>${guidance()?`<p class="ob-footnote">${esc(guidance())}</p>`:''}<div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.showTell()">Add someone</button>${ob.people.length?'<button class="ob-btn quiet" onclick="hearthOnboarding.next()">Continue</button>':'<button class="ob-btn quiet" onclick="hearthOnboarding.skipPeople()">I’ll add people later</button>'}</div>`;
+        card.innerHTML=`${head}<p class="ob-copy">A name is enough. Everything else can come later.</p><div class="ob-choice-grid compact"><button class="ob-choice" type="button" onclick="hearthOnboarding.pickContact()"><div class="ob-choice-title">Choose from Contacts</div><div class="ob-choice-sub">The quickest way. Hearth keeps only the person you pick.</div></button><button class="ob-choice" type="button" onclick="hearthOnboarding.typeName()"><div class="ob-choice-title">Add a name</div><div class="ob-choice-sub">Type it yourself.</div></button></div><div id="obPersonWarning" class="ob-warning" role="status"></div><div class="ob-actions"><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
+      }
+    } else if(ob.step===2){
+      const person=pendingPerson();
+      if(!person){ ob.step=1; ob.mode='choose'; renderStep(); return; }
+      const first=firstNameOf(person);
+      card.innerHTML=`${progress()}<div class="ob-kicker">Who they are to you</div><h1 class="ob-title ob-title-sm">Who is ${esc(first)} to you?</h1><div class="ob-cats" id="obCatPills"></div><p class="ob-footnote left">You can always change this later.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue</button></div>`;
+      const pills=q('#obCatPills');
+      if(pills && typeof window.renderCatPills==='function'){
+        window.renderCatPills(pills,'onboarding',{selected:person.cat, onSelect:(key)=>window.hearthOnboarding.setCat(key)});
       }
     } else if(ob.step===3){
-      const hasPeople=ob.people.length>0;
-      const groupChecks = ob.people.map(p=>`<label class="ob-check"><input type="checkbox" name="obGroupPeople" value="${esc(p.id)}" ${ob.groupPeopleIds.includes(String(p.id))?'checked':''}><span>${esc(p.name)}</span></label>`).join('');
-      const saved = ob.lastPlanSaved && ob.plans.length;
-      const emptyState = !hasPeople ? `<p class="ob-footnote left">You can skip for now. Add your first person anytime to make Hearth useful.</p>` : '';
-      const collapsedActions = hasPeople && !ob.intentionOpen && !saved ? `<div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.startIntention()">Add an intention</button><button class="ob-btn quiet" onclick="hearthOnboarding.next()">Skip for now</button></div>` : '';
-      const noPeopleActions = !hasPeople ? `<div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.next()">Continue</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div>` : '';
-      const savedConfirm = saved && !ob.intentionOpen ? `<div class="ob-soft-confirm">Kept warm for this week. You’ll see it in Tending.</div><div class="ob-plan-list">${planChips()}</div><div class="ob-actions"><button class="ob-btn" onclick="hearthOnboarding.startIntention()">Add another</button><button class="ob-btn primary" onclick="hearthOnboarding.next()">Continue</button></div>` : '';
-      const form = hasPeople && ob.intentionOpen ? `<div class="ob-intention-card"><textarea class="ob-textarea ob-intention-text" id="obPlanText" placeholder="Ask how their week has been…">${esc(ob.planText)}</textarea><div class="ob-mini-label">Who is this for?</div>${ob.planMode==='group'?`<input class="ob-input" id="obGroupTitle" placeholder="Group name, e.g. Family" value="${esc(ob.groupTitle)}"><div class="ob-checks">${groupChecks}</div>`:`<select class="ob-select" id="obPlanPerson">${peopleOptions()}</select>`}<button type="button" class="ob-mini-link" onclick="hearthOnboarding.setPlanMode('${ob.planMode==='group'?'person':'group'}')">${ob.planMode==='group'?'Make this for one person':'+ Make this for a few people'}</button><div class="ob-mini-label">Timing</div><div class="ob-time-pills">${timingButtons()}</div><button class="ob-btn primary" onclick="hearthOnboarding.addPlan()">Save this intention</button></div>` : '';
-      card.innerHTML=`${progress()}<div class="ob-kicker">This week</div><h1 class="ob-title ob-title-sm">One small intention for this week?</h1><p class="ob-copy">This is optional. Add one small thing you care about. If you save it, it becomes your first Tending card.</p>${emptyState}${collapsedActions}${noPeopleActions}${form}${savedConfirm}${(hasPeople&&!ob.intentionOpen&&!saved)?`<p class="ob-footnote">This is optional. Hearth can learn as you go.</p>`:''}${(hasPeople&&(ob.intentionOpen||saved))?`<div class="ob-actions"><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div>`:''}`;
-    } else if(ob.step===4){
-      const people = ob.people.length ? ob.people.map(p=>esc(p.name)).join('<br>') : 'You can add people later.';
-      const plans = ob.plans.length ? ob.plans.map(p=>esc(p.title||p.action)).join('<br>') : 'Nothing planned yet.';
-      card.innerHTML=`${progress()}<div class="ob-kicker">Review</div><h1 class="ob-title">Your Hearth this week</h1><div class="ob-review"><div class="ob-review-card"><div class="ob-review-label">Hearth Gathering</div><div class="ob-review-body">${days[Number(ob.day)||0]} at ${esc(ob.time||'20:00')}</div></div><div class="ob-review-card"><div class="ob-review-label">People</div><div class="ob-review-body">${people}</div></div><div class="ob-review-card"><div class="ob-review-label">Plans</div><div class="ob-review-body">${plans}</div></div></div><div class="ob-actions"><button class="ob-btn quiet" onclick="hearthOnboarding.editReview()">Edit</button><button class="ob-btn primary" onclick="hearthOnboarding.next()">Looks good</button></div>`;
+      const people=obPeople();
+      if(!people.length){ ob.step=1; ob.mode='choose'; renderStep(); return; }
+      const first=firstNameOf(people[0]);
+      const canAdd=people.length<MAX_PEOPLE;
+      const nextPrompt=promptFor(people.length);
+      const addBtn=canAdd?`<button class="ob-btn" type="button" onclick="hearthOnboarding.addAnother()">${esc(nextPrompt.cta)}</button>`:'';
+      card.innerHTML=`${progress()}<div class="ob-kicker">Your Hearth</div><h1 class="ob-title ob-title-sm">Your Hearth can begin with just ${esc(first)}.</h1><p class="ob-copy">You can add more people any time.</p><div class="ob-people-list">${personChips()}</div><div class="ob-actions">${addBtn}<button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue with ${esc(nameList())}</button></div>`;
     } else {
-      const first=ob.plans[0];
-      card.innerHTML=`${progress()}<div class="ob-kicker">Ready</div><h1 class="ob-title">This week has care built in.</h1>${first?`<p class="ob-copy">Your first act of care appears in Tending:<br><b>${esc(first.title||first.action)}</b></p>`:''}<div class="ob-next-steps"><div class="ob-next-label">What happens next</div><ol class="ob-next-list"><li><span class="ob-next-num">1</span>Your first act of care appears in Tending.</li><li><span class="ob-next-num">2</span>After you do it, open Hearth and tell it how it went.</li><li><span class="ob-next-num">3</span>You decide what to keep.</li></ol></div><div class="ob-actions"><button class="ob-btn primary" onclick="hearthOnboarding.finish()">Enter Hearth</button><button class="ob-btn quiet" onclick="hearthOnboarding.back()">Back</button></div>`;
+      const people=obPeople();
+      if(!people.length){ ob.step=1; ob.mode='choose'; renderStep(); return; }
+      card.innerHTML=`${progress()}<div class="ob-kicker">One quiet minute</div><h1 class="ob-title ob-title-sm">Let’s try your first Hearth Gathering.</h1><p class="ob-copy">You’ll think about one person and choose one small way to show up.</p><p class="ob-copy">Nothing is sent. Nothing is shared. You decide everything.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.begin()">Begin</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
     }
   }
   // Gentle, slower fade between onboarding steps: fade the current card out,
@@ -5319,7 +5360,7 @@ saveMemory = function(){
     }, 260);
   }
   function show(step){
-    if(typeof step==='number') ob.step=step;
+    if(typeof step==='number') ob.step=Math.min(LAST_STEP,Math.max(0,step));
     document.body.classList.add('onboarding-active');
     const shell=q('#hearthOnboarding');
     if(shell){ shell.classList.add('show'); shell.removeAttribute('aria-hidden'); try{shell.inert=false;}catch(e){} }
@@ -5330,118 +5371,90 @@ saveMemory = function(){
     const shell=q('#hearthOnboarding');
     if(shell){ shell.classList.remove('show'); shell.setAttribute('aria-hidden','true'); try{shell.inert=true;}catch(e){} }
   }
-  function capturePlanDraft(){
-    const text=q('#obPlanText'); if(text) ob.planText=text.value;
-    const person=q('#obPlanPerson'); if(person) ob.planPersonId=person.value;
-    const group=q('#obGroupTitle'); if(group) ob.groupTitle=group.value;
-    if(ob.planMode==='group') ob.groupPeopleIds=qa('input[name="obGroupPeople"]:checked').map(x=>String(x.value));
-  }
-  // The person-form fields persist their own draft via renderPersonCaptureForm's
-  // onChange (see ob.draftPerson above) — this only needs day/time and the plan draft.
   function captureVisibleDraft(){
-    const day=q('#obDay'); if(day) ob.day=Number(day.value)||0;
-    const time=q('#obTime'); if(time) ob.time=time.value||'20:00';
-    capturePlanDraft();
+    const name=q('#obPersonName'); if(name) ob.draftName=name.value;
     persistDraft();
   }
-  function addPersonObject(p){
-    const name=cleanName(p.name);
-    if(!name) return false;
-    const match=dupe(name, p.phone);
-    if(match){ ob.msg=`It looks like ${match.name} is already in your Hearth.`; safe(()=>window.showToast&&showToast(ob.msg)); return false; }
-    ob.people.push({...p,name}); ob.msg=''; return true;
+  function warn(message){
+    const el=q('#obPersonWarning');
+    if(el) el.textContent=message||'';
   }
-  function commit(){
-    window.HEARTH_EVENING={day:Number(ob.day)||0,time:ob.time||'20:00'};
-    window.PEOPLE=ob.people.map((p,i)=>({...p,id:i+1}));
-    window.nextId=(window.PEOPLE.length||0)+1;
-    const idMap=new Map(ob.people.map((p,i)=>[String(p.id),i+1]));
-    window.STORIES=[]; window.EVENTS=[]; window.COMMITMENTS=[];
-    window.PLANS=ob.plans.map(pl=>{
-      if(pl.type==='group'){
-        const peopleIds=(pl.peopleIds||[]).map(id=>idMap.get(String(id))).filter(Boolean);
-        return {id:pl.id,type:'group',groupActivity:true,groupName:pl.groupName||'Group',peopleIds,participantSnapshot:participantSnapshotFor(peopleIds),what:pl.title,when:pl.when||'This week',reasonKind:'onboarding_group',reason:'You chose this group act during your first Hearth setup.',planned:Date.now(),done:false,source:'onboarding',calendar:true,reminder:pl.reminder||'No reminder'};
-      }
-      const mapped=idMap.get(String(pl.personId));
-      return {id:pl.id,personId:mapped||1,what:pl.title||pl.action,when:pl.when||pl.scheduledFor||'This week',reasonKind:'onboarding',reason:'You chose this during your first Hearth setup.',planned:Date.now(),done:false,source:'onboarding',calendar:true,reminder:pl.reminder||'No reminder'};
-    });
-    saveAll();
-    safe(()=>localStorage.setItem(ONBOARDED_KEY,'true'));
-    clearDraft();
+  /* Keep a person: validate, refuse a duplicate, create them for real, then ask
+     what they are to you. */
+  function keepPerson(values){
+    const name=cleanName(values.name);
+    if(!name){ warn('Add a name first.'); return false; }
+    const match=dupe(name, values.phone);
+    if(match){ warn(`It looks like ${match.name} is already in your Hearth.`); return false; }
+    const person=createPerson(values);
+    if(!person){ warn('Add a name first.'); return false; }
+    ob.peopleIds.push(person.id);
+    ob.pendingId=person.id;
+    ob.draftName='';
+    ob.mode='choose';
+    warn('');
+    stepTransition(()=>{ob.step=2;});
+    return true;
   }
+
   window.hearthOnboarding={
-    next(){stepTransition(()=>{ob.step=Math.min(5,ob.step+1);});},
-    back(){stepTransition(()=>{ob.step=Math.max(0,ob.step-1);});},
+    next(){stepTransition(()=>{ob.step=Math.min(LAST_STEP,ob.step+1);});},
+    back(){stepTransition(()=>{ob.step=Math.max(0,ob.step-1); ob.mode='choose';});},
     show:show,
-    saveEvening(){ob.day=Number(q('#obDay')?.value||0); ob.time=q('#obTime')?.value||'20:00'; window.HEARTH_EVENING={day:ob.day,time:ob.time}; saveAll(); this.next();},
-    // Opens the shared capture form, with the same fade transition the old
-    // per-mode switch used. Called by the roster screen's "Add someone" button
-    // (and directly, e.g. by tests exercising draft-resume).
-    showTell(){
-      const card=q('#hearthOnboardingCard');
-      const scroll=q('#hearthOnboarding .onboarding-scroll');
-      const apply=()=>{
-        ob.formOpen=true; renderStep();
-        if(scroll) scroll.scrollTo({top:0,behavior:(window.hearthScrollBehavior?window.hearthScrollBehavior():'smooth')});
-        const next=q('#hearthOnboardingCard');
-        if(next){
-          next.classList.add('ob-fade-in');
-          setTimeout(()=>next.classList.remove('ob-fade-in'),340);
-        }
-        setTimeout(()=>obPersonFormController && obPersonFormController.focusName(),120);
-      };
-      if(card){
-        card.classList.add('ob-fade-out');
-        setTimeout(()=>{ card.classList.remove('ob-fade-out'); apply(); },180);
-      } else apply();
+    // Reveal the name field only when the user asks for it — the keyboard should
+    // never appear before they've chosen to type.
+    typeName(){
+      ob.mode='name'; renderStep();
+      setTimeout(()=>{ const el=q('#obPersonName'); if(el) el.focus(); },120);
     },
-    // Back out of the form to the roster, without discarding what was typed —
-    // reopening the form later restores it from ob.draftPerson.
-    closeForm(){ob.formOpen=false; renderStep();},
-    addPerson(){
-      if(!obPersonFormController) return;
-      const {name, cat, phone, email, detail, photo, dates} = obPersonFormController.getValues();
-      const cleaned=cleanName(name);
-      const warn=q('#obPersonWarning');
-      if(!cleaned){ if(warn) warn.textContent='Add a name first.'; return; }
-      const match=dupe(cleaned, phone);
-      if(match){ if(warn) warn.textContent=`It looks like ${match.name} is already in your Hearth.`; return; }
-      addPersonObject(makePerson(cleaned, cat||'friends', detail, {phone, email, dates:Array.isArray(dates)?dates:[], photo}));
-      ob.formOpen=false;
-      ob.draftPerson={};
+    closeName(){ captureVisibleDraft(); ob.mode='choose'; warn(''); renderStep(); },
+    // Reuses the real contact picker; a name is all Hearth needs, but a phone,
+    // email, or photo that comes with it is worth keeping.
+    async pickContact(){
+      let picked=null;
+      if(typeof window.hearthNativePickContact==='function'){
+        picked=await safe(()=>window.hearthNativePickContact(), null);
+      }
+      if(!picked){ this.typeName(); return; }
+      const name=Array.isArray(picked.name)?picked.name[0]:(picked.name||'');
+      const phone=Array.isArray(picked.tel)?picked.tel[0]:(picked.tel||'');
+      const email=Array.isArray(picked.email)?picked.email[0]:(picked.email||'');
+      let photo=null;
+      if(picked._photo && typeof window.hearthSafeMediaURL==='function') photo=window.hearthSafeMediaURL(picked._photo)||null;
+      if(!cleanName(name)){ ob.draftName=''; this.typeName(); return; }
+      keepPerson({name, phone, email, photo});
+    },
+    keepPerson(){
+      captureVisibleDraft();
+      keepPerson({name:ob.draftName});
+    },
+    setCat(key){
+      const person=pendingPerson(); if(!person) return;
+      person.cat=key;
+      person.meta=catLabel(key);
+      safe(()=>window.save&&window.save());
       renderStep();
     },
-    removePerson(id){ob.people=ob.people.filter(p=>String(p.id)!==String(id)); ob.plans=ob.plans.filter(pl=>String(pl.personId)!==String(id) && !(pl.peopleIds||[]).includes(id)); renderStep();},
-    skipPeople(){stepTransition(()=>{ob.step=3; ob.intentionOpen=false; ob.lastPlanSaved=false; ob.formOpen=false;});},
-    // Reuses the real EventKit permission pathway (window.hearthToggleCalendar) — no
-    // separate onboarding-only calendar flow. The toggle's own on/off bookkeeping
-    // resolves asynchronously, so this re-renders slightly after it, not immediately.
-    connectCalendar(){
-      if(typeof window.hearthToggleCalendar==='function') window.hearthToggleCalendar();
-      setTimeout(()=>renderStep(),400);
+    addAnother(){stepTransition(()=>{ob.step=1; ob.mode='choose'; ob.draftName='';});},
+    removePerson(id){
+      ob.peopleIds=ob.peopleIds.filter(pid=>String(pid)!==String(id));
+      if(String(ob.pendingId)===String(id)) ob.pendingId=null;
+      safe(()=>window.deletePersonCascade&&window.deletePersonCascade(id));
+      renderStep();
     },
-    startIntention(){ob.intentionOpen=true; ob.lastPlanSaved=false; ob.planText=''; ob.planPersonId=ob.people[0]?.id||''; ob.groupTitle=''; ob.groupPeopleIds=ob.people.map(p=>String(p.id)); if(!ob.when) ob.when='This week'; renderStep();},
-    setPlanMode(mode){capturePlanDraft(); ob.planMode=mode==='group'?'group':'person'; renderStep();},
-    setWhen(r){capturePlanDraft(); ob.when=r||'This week'; renderStep();},
-    setReminder(r){ob.reminder=r; renderStep();},
-    addPlan(){
-      capturePlanDraft();
-      const when=ob.when||'This week'; const reminder=when;
-      if(ob.planMode==='group'){
-        const selected=[...ob.groupPeopleIds];
-        const groupName=cleanName(ob.groupTitle)||'Group';
-        let title=cleanName(ob.planText)||`Plan something with ${groupName}`;
-        ob.plans.push({id:uid('ob-group-plan'),type:'group',groupName,peopleIds:selected,title,when,reminder,source:'onboarding'});
-      } else {
-        const pid=ob.planPersonId||q('#obPlanPerson')?.value; const p=ob.people.find(x=>String(x.id)===String(pid)); if(!p){safe(()=>window.showToast&&showToast('Add a person first.'));return;}
-        let title=cleanName(ob.planText)||`Call ${p.name.split(' ')[0]} this week`;
-        ob.plans.push({id:uid('ob-plan'),type:'person',personId:p.id,personName:p.name,title,when,reminder,source:'onboarding'});
-      }
-      ob.reminder='This week'; ob.when='This week'; ob.planText=''; ob.planPersonId=''; ob.groupTitle=''; ob.groupPeopleIds=[]; ob.intentionOpen=false; ob.lastPlanSaved=true; ob.planMode='person'; renderStep();
+    /* Hand off to the real Gathering. Onboarding is marked finished first so the
+       navigation guard lets the app through — and so an abandoned first
+       Gathering leaves a usable Hearth rather than a trapped one. */
+    begin(){
+      if(!obPeople().length){ stepTransition(()=>{ob.step=1; ob.mode='choose';}); return; }
+      safe(()=>localStorage.setItem(ONBOARDED_KEY,'true'));
+      safe(()=>window.hearthFirstGathering&&window.hearthFirstGathering.begin());
+      clearDraft();
+      hide();
+      refreshAll();
+      safe(()=>window.go&&window.go('tales'));
+      setTimeout(()=>safe(()=>window.openHearthEvening&&window.openHearthEvening('forward')),140);
     },
-    removePlan(id){ob.plans=ob.plans.filter(p=>p.id!==id); renderStep();},
-    editReview(){stepTransition(()=>{ob.step=2; ob.formOpen=false;});},
-    finish(){commit(); hide(); refreshAll(); safe(()=>window.go&&window.go('home'));},
     reset(){resetState();},
   };
 
@@ -5687,10 +5700,13 @@ saveMemory = function(){
     const panel=q('#talesEvening[data-stage="forward"] .wrapped-forward');
     if(!panel || panel.dataset.v20==='1') return;
     panel.dataset.v20='1';
+    // A first Gathering should open on a person, not a permission. Calendar
+    // stays available in You, and returns here from the second Gathering on.
+    const firstRun=safe(()=>window.hearthFirstGathering&&window.hearthFirstGathering.pending(),false);
     panel.innerHTML=`<div class="wrapped-kicker">Planning forward</div>
       <h3>Who needs your warmth this week?</h3>
       <p>Start with the people Hearth noticed. Plan something one-on-one, or gather a few people around them. Calendar stays optional until a plan is real.</p>
-      <div class="he-calendar-context"><div class="he-calendar-context-main"><div class="he-calendar-context-title">Calendar context</div><div class="he-calendar-context-sub" id="heCalendarContextCopy">${esc(planCalendarCopy())}</div></div><button type="button" id="heCalendarContextBtn" onclick="heToggleCalendarContextV20()">${calendarOn()?'Calendar on':'Use calendar'}</button></div>`;
+      ${firstRun?'':`<div class="he-calendar-context"><div class="he-calendar-context-main"><div class="he-calendar-context-title">Calendar context</div><div class="he-calendar-context-sub" id="heCalendarContextCopy">${esc(planCalendarCopy())}</div></div><button type="button" id="heCalendarContextBtn" onclick="heToggleCalendarContextV20()">${calendarOn()?'Calendar on':'Use calendar'}</button></div>`}`;
   }
 
   window.renderHearthPlanShelf=function(el){
@@ -6003,7 +6019,16 @@ saveMemory = function(){
     const total=candidatesAll().length;
     const remaining=all.length;
     const planned=currentPlans().length;
-    const intro=`<div class="he-swipe-intro ui"><div class="he-swipe-intro-top"><div class="he-swipe-eyebrow">People to consider</div><div class="he-swipe-count">${esc(remaining)} left · ${esc(planned)} planned</div></div><div class="he-swipe-title">Take them one at a time.</div><div class="he-swipe-sub">Swipe right to show up. Swipe left to pass for this week. Group activities are always one tap away.</div></div>`;
+    const skipped=(window.HE_SWIPE_SKIPPED&&window.HE_SWIPE_SKIPPED.size)||0;
+    // The gesture hint waits until after the first choice, so it explains
+    // something the user has already done rather than something they haven't.
+    if(window.hearthFirstGathering && (planned>0 || skipped>0)) window.hearthFirstGathering.teachSwipeOnce();
+    // On a first Gathering the buttons do the teaching, so the intro doesn't
+    // lead with a gesture the user hasn't been shown yet.
+    const sub = window.hearthFirstGathering && window.hearthFirstGathering.pending()
+      ? 'Choose what feels right for each person. Nothing is sent until you say so.'
+      : 'Swipe right to show up. Swipe left to pass for this week. Group activities are always one tap away.';
+    const intro=`<div class="he-swipe-intro ui"><div class="he-swipe-intro-top"><div class="he-swipe-eyebrow">People to consider</div><div class="he-swipe-count">${esc(remaining)} left · ${esc(planned)} planned</div></div><div class="he-swipe-title">Take them one at a time.</div><div class="he-swipe-sub">${esc(sub)}</div></div>`;
     const undoBtn=(window.HE_SWIPE_UNDO_STACK&&window.HE_SWIPE_UNDO_STACK.length)?`<button class="he-swipe-control undo" type="button" onclick="heUndoLastSwipe()" aria-label="Undo last swipe"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h9a5 5 0 0 1 0 10H8"/><path d="M7 5 3 10l4 5"/></svg></button>`:'';
     if(!current){
       box.innerHTML=`<div class="he-planner-v21">${intro}<div class="he-empty ritual-empty">You’ve cleared the people Hearth noticed for now. You can still gather people or finish Hearth Gathering.</div>${undoBtn?`<div class="he-swipe-controls solo">${undoBtn}</div>`:''}${groupRouteMarkup()}</div>`;
@@ -6143,9 +6168,12 @@ saveMemory = function(){
     const h=panel.querySelector('h3');
     const p=panel.querySelector('p');
     if(h) h.textContent='Who needs your warmth this week?';
-    if(p) p.textContent= on()
-      ? 'Swipe through the people Hearth noticed. Plan care, or leave it for another week.'
-      : 'Connect calendar once for smarter timing, then Hearth will start here next time.';
+    const firstRun = typeof window.hearthFirstGathering==='object' && window.hearthFirstGathering && window.hearthFirstGathering.pending();
+    if(p) p.textContent= firstRun
+      ? 'Take one person at a time. Plan care, or leave it for another week.'
+      : on()
+        ? 'Swipe through the people Hearth noticed. Plan care, or leave it for another week.'
+        : 'Connect calendar once for smarter timing, then Hearth will start here next time.';
   }
   function afterRender(){
     cleanStageChips();
@@ -6389,10 +6417,74 @@ saveMemory = function(){
     const planner=q('#hearthPlanner',eve);
     if(planner) planner.insertAdjacentElement('afterend',wrap);
   }
+  /* After a first Gathering — and only then — Hearth asks for a weekly time.
+     By now the user has seen exactly what they would be scheduling. */
+  const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  let scheduleStep='ask';
+  function currentEvening(){
+    const eve=(window.HEARTH_EVENING)||{};
+    return {day:Number(eve.day)||0, time:eve.time||'20:00'};
+  }
+  function scheduleMarkup(){
+    const eve=currentEvening();
+    if(scheduleStep==='notify'){
+      return `<div class="he-reward-schedule-title">Hearth can send one quiet nudge when it’s time.</div>
+        <div class="he-reward-schedule-sub">Just the one. No badges, no counting.</div>
+        <div class="he-reward-schedule-actions"><button type="button" class="he-reward-schedule-go" data-schedule="allow">Allow nudges</button><button type="button" class="he-reward-schedule-skip" data-schedule="skip-notify">Not now</button></div>`;
+    }
+    if(scheduleStep==='done'){
+      const shown=safe(()=>displayHearthTime(eve.time), eve.time);
+      return `<div class="he-reward-schedule-done">Your Hearth Gathering: <b>${esc(DAYS[eve.day]||'Sunday')} at ${esc(shown)}</b>. You can change it in You.</div>`;
+    }
+    if(scheduleStep==='skipped'){
+      return `<div class="he-reward-schedule-done">No weekly time for now. You can choose one in You whenever you like.</div>`;
+    }
+    return `<div class="he-reward-schedule-title">Want this to come back each week?</div>
+      <div class="he-reward-schedule-sub">Five quiet minutes, on a day that suits you.</div>
+      <div class="he-reward-schedule-row">
+        <label class="he-reward-schedule-field"><span>Day</span><select id="heRewardDay">${DAYS.map((d,i)=>`<option value="${i}"${i===eve.day?' selected':''}>${d}</option>`).join('')}</select></label>
+        <label class="he-reward-schedule-field"><span>Time</span><input id="heRewardTime" type="time" value="${esc(eve.time)}"></label>
+      </div>
+      <div class="he-reward-schedule-actions"><button type="button" class="he-reward-schedule-go" data-schedule="set">Set my weekly Gathering</button><button type="button" class="he-reward-schedule-skip" data-schedule="skip">Not yet</button></div>`;
+  }
+  function renderSchedule(){
+    const host=q('#heRewardSchedule');
+    if(host) host.innerHTML=scheduleMarkup();
+  }
+  document.addEventListener('click',e=>{
+    const target=e.target;
+    if(!target || !target.closest) return;
+    // Carrying forward ends the first Gathering, whatever the user chose.
+    if(target.closest('.he-warmth-primary')){ safe(()=>window.hearthFirstGathering&&window.hearthFirstGathering.finish()); return; }
+    const btn=target.closest('[data-schedule]');
+    if(!btn) return;
+    const action=btn.getAttribute('data-schedule');
+    if(action==='set'){
+      const dayEl=document.getElementById('heRewardDay'), timeEl=document.getElementById('heRewardTime');
+      window.HEARTH_EVENING={day:Number(dayEl&&dayEl.value)||0, time:(timeEl&&timeEl.value)||'20:00'};
+      scheduleStep='notify';
+      safe(()=>window.saveHearthEvening&&window.saveHearthEvening());
+      // Saving refreshes the whole Gathering view on the next frame, which
+      // rebuilds this panel — so redraw it once that has happened.
+      const redraw=()=>{ if((window.HE_STAGE||'')==='reward') renderFinish(); };
+      if(typeof requestAnimationFrame==='function') requestAnimationFrame(()=>requestAnimationFrame(redraw));
+      else setTimeout(redraw,0);
+      return;
+    } else if(action==='skip'){
+      scheduleStep='skipped';
+    } else if(action==='allow'){
+      safe(()=>window.requestGentleNotificationPermission&&window.requestGentleNotificationPermission());
+      scheduleStep='done';
+    } else if(action==='skip-notify'){
+      scheduleStep='done';
+    } else return;
+    renderSchedule();
+  });
   function renderFinish(){
     const eve=q('#talesEvening[data-stage="reward"]'), body=q('#heStageBody'); if(!eve||!body) return;
     const list=plans().sort((a,b)=> (typeof planSortValue==='function'?planSortValue(a)-planSortValue(b):0));
     const names=list.map(planTitle).filter(Boolean).slice(0,4);
+    const firstRun=safe(()=>window.hearthFirstGathering&&window.hearthFirstGathering.pending(),false);
     body.classList.remove('he-fade-in'); void body.offsetWidth; body.classList.add('he-fade-in');
     body.innerHTML=`<section class="he-warmth-finish ui he-stage-panel">
       <div class="he-warmth-kicker">Finish</div>
@@ -6400,6 +6492,7 @@ saveMemory = function(){
       <div class="he-warmth-copy">Hearth will keep these small promises warm${names.length?` — especially for <b>${esc(names.join(', '))}</b>`:''}. You can still move, soften, or remove anything before carrying it forward.</div>
       <div class="he-warmth-kicker">This Week's Warmth</div>
       ${list.length?`<div class="he-warmth-list">${list.map(planRow).join('')}</div>`:`<div class="he-warmth-empty">Nothing is locked in. You can carry forward a quiet week, or go back and choose one small act of care.</div>`}
+      ${firstRun?`<div class="he-reward-schedule" id="heRewardSchedule">${scheduleMarkup()}</div>`:''}
       <div class="he-warmth-footer"><button class="he-warmth-secondary" type="button" onclick="heSetHearthEveningStage('forward')">Make a change</button><button class="he-warmth-primary" type="button" onclick="heCarryWarmthForward()">Carry it forward</button></div>
     </section>`;
   }
@@ -7689,7 +7782,8 @@ saveMemory = function(){
   const HEARTH_KEYS=['fireside_people','fireside_stories','fireside_events','fireside_commitments','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup',
     'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
     'hearth_calendar_context','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_stage_seen',
-    'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1'];
+    'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
+    'hearth_first_gathering_v1','hearth_gathering_swipe_taught_v1'];
 
   async function clearNativeMirrors(keys){
     const P=cap();
@@ -8254,8 +8348,11 @@ saveMemory = function(){
     const title=document.getElementById('showUpTitle'); if(title) title.textContent=`How would you like to show up for ${first}?`;
     const body=document.getElementById('showUpBody'); if(!body) return;
     const context=showUpContextSnippet(p);
+    // On a first Gathering, lead with the smallest true thing — the shortest
+    // honest path to one saved intention. Everything else stays available.
+    const firstRun = !!(window.hearthFirstGathering && window.hearthFirstGathering.pending());
     body.innerHTML=`${context?`<div class="showup-context">${context}</div>`:''}<div class="showup-actions">
-      <button type="button" class="showup-option" data-showup="choice-reach" aria-label="Reach out to ${esc(first)}"><b>Reach out</b><span>Send a message, call, or set an intention for later.</span></button>
+      <button type="button" class="showup-option${firstRun?' lead':''}" data-showup="choice-reach" aria-label="Reach out to ${esc(first)}"><b>Reach out</b><span>Send a message, call, or set an intention for later.</span></button>
       <button type="button" class="showup-option" data-showup="choice-maketime" aria-label="Make time together with ${esc(first)}"><b>Make time together</b><span>Plan an activity and, if it helps, a time.</span></button>
       <button type="button" class="showup-back" data-showup="close">Not right now</button>
     </div>`;
@@ -8274,11 +8371,15 @@ saveMemory = function(){
     const missingNote = (!hasPhone && !hasEmail)
       ? `<div class="showup-body">${esc(first)} doesn't have a phone number or email saved yet, so Hearth can't open a message or call for you. You can still set an intention to reach out.</div>`
       : '';
+    const firstRun = !!(window.hearthFirstGathering && window.hearthFirstGathering.pending());
+    const later=`<button type="button" class="showup-option${firstRun?' lead':''}" data-showup="reach-later" aria-label="Keep an intention to reach out to ${esc(first)} in Tending."><b>Keep in Tending</b><span>Hold the intention without choosing a time.</span></button>`;
     const options=[];
+    // A first Gathering leads with the choice that needs nothing else to be true.
+    if(firstRun) options.push(later);
     if(hasPhone) options.push(`<button type="button" class="showup-option" data-showup="reach-message" aria-label="Send a message to ${esc(first)}. Opens Messages — nothing sends until you do."><b>Send a message</b><span>Opens Messages — nothing sends until you do.</span></button>`);
     if(hasPhone) options.push(`<button type="button" class="showup-option" data-showup="reach-call" aria-label="Call ${esc(first)}. Opens your phone, ready to dial."><b>Call</b><span>Opens your phone, ready to dial.</span></button>`);
     if(!hasPhone && hasEmail) options.push(`<button type="button" class="showup-option" data-showup="reach-email" aria-label="Send an email to ${esc(first)}. Opens Mail — nothing sends until you do."><b>Send an email</b><span>Opens Mail — nothing sends until you do.</span></button>`);
-    options.push(`<button type="button" class="showup-option" data-showup="reach-later" aria-label="Keep an intention to reach out to ${esc(first)} in Tending."><b>Keep in Tending</b><span>Hold the intention without choosing a time.</span></button>`);
+    if(!firstRun) options.push(later);
     body.innerHTML=`${missingNote}<div class="showup-actions">${options.join('')}<button type="button" class="showup-back" data-showup="back-choice">Back</button></div>`;
     showUpFocus();
   }

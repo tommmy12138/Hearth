@@ -84,12 +84,23 @@ const onboarding = await evaluate(`(() => {
 check('Fresh install shows onboarding', onboarding.exists && onboarding.visible, onboarding);
 check('Fresh install has no horizontal overflow', onboarding.overflow === 0, onboarding);
 
-await evaluate(`(async () => {
+// Onboarding asks for one person before anything else, and never opens the
+// keyboard until the user chooses to type.
+const onboardingFirstAsk = await evaluate(`(async () => {
   hearthOnboarding.next();
-  document.querySelector('#obDay').value = '3';
-  document.querySelector('#obTime').value = '19:30';
-  hearthOnboarding.saveEvening();
-  hearthOnboarding.showTell();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  return {
+    title: document.querySelector('.ob-title')?.textContent || '',
+    choices: [...document.querySelectorAll('.ob-choice-title')].map(el => el.textContent),
+    keyboardField: Boolean(document.querySelector('#obPersonName')),
+    schedulingField: Boolean(document.querySelector('#obDay') || document.querySelector('#obTime')),
+  };
+})()`);
+check('Onboarding asks for a person before a schedule', onboardingFirstAsk.choices.length === 2 && !onboardingFirstAsk.schedulingField, onboardingFirstAsk);
+check('Onboarding does not raise the keyboard unprompted', onboardingFirstAsk.keyboardField === false, onboardingFirstAsk);
+
+await evaluate(`(async () => {
+  hearthOnboarding.typeName();
   await new Promise(resolve => setTimeout(resolve, 220));
   const input = document.querySelector('#obPersonName');
   input.value = 'Draft Person';
@@ -99,14 +110,87 @@ await evaluate(`(async () => {
 await sleep(260);
 await evaluate(`location.reload(); true`);
 await sleep(800);
-const onboardingResume = await evaluate(`(() => ({
-  visible: document.querySelector('#hearthOnboarding')?.classList.contains('show') || false,
-  name: document.querySelector('#obPersonName')?.value || '',
-  step: JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}').step,
-  day: JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}').day,
-  time: JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}').time,
-}))()`);
-check('Interrupted onboarding restores its step and draft', onboardingResume.visible && onboardingResume.name === 'Draft Person' && onboardingResume.step === 2 && onboardingResume.day === 3 && onboardingResume.time === '19:30', onboardingResume);
+const onboardingResume = await evaluate(`(() => {
+  const draft = JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}');
+  return {
+    visible: document.querySelector('#hearthOnboarding')?.classList.contains('show') || false,
+    name: document.querySelector('#obPersonName')?.value || '',
+    step: draft.step,
+    mode: draft.mode,
+  };
+})()`);
+check('Interrupted onboarding restores its step and draft', onboardingResume.visible && onboardingResume.name === 'Draft Person' && onboardingResume.step === 1 && onboardingResume.mode === 'name', onboardingResume);
+
+// A person kept during onboarding is real immediately, so an abandoned first
+// run never loses them — and finishing never clears adjacent state.
+await evaluate(`localStorage.setItem('fireside_commitments', JSON.stringify([{id:'c-smoke',personId:99,personName:'Prior',text:'kept',status:'open',made:Date.now()}])); location.reload(); true`);
+await sleep(1000);
+const onboardingRealPeople = await evaluate(`(async () => {
+  hearthOnboarding.keepPerson();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  const stored = JSON.parse(localStorage.getItem('fireside_people') || '[]');
+  hearthOnboarding.begin();
+  await new Promise(resolve => setTimeout(resolve, 600));
+  return {
+    storedDuringOnboarding: stored.length,
+    storedName: stored[0] && stored[0].name,
+    commitmentsKept: JSON.parse(localStorage.getItem('fireside_commitments') || '[]').length,
+    onboarded: localStorage.getItem('hearth_has_onboarded'),
+    firstGathering: localStorage.getItem('hearth_first_gathering_v1'),
+    stage: document.querySelector('#talesEvening')?.dataset.stage || '',
+  };
+})()`);
+check('A person kept during onboarding is stored immediately', onboardingRealPeople.storedDuringOnboarding === 1 && onboardingRealPeople.storedName === 'Draft Person', onboardingRealPeople);
+check('Finishing onboarding preserves adjacent saved state', onboardingRealPeople.commitmentsKept === 1, onboardingRealPeople);
+check('Onboarding hands off into the first Hearth Gathering', onboardingRealPeople.onboarded === 'true' && onboardingRealPeople.firstGathering === 'pending' && onboardingRealPeople.stage === 'forward', onboardingRealPeople);
+
+// The Gathering can always be answered without a swipe, and can be undone.
+const gatheringControls = await evaluate(`(() => {
+  const controls = document.querySelector('#talesEvening .he-swipe-controls');
+  const card = document.querySelector('#heSwipeCurrentCardV21');
+  return {
+    controlsVisible: Boolean(controls) && getComputedStyle(controls).display !== 'none',
+    labels: [...document.querySelectorAll('#talesEvening .he-swipe-control')].map(b => b.textContent.trim()).filter(Boolean),
+    whyNow: card ? card.querySelector('.he-reason')?.textContent.replace(/\\s+/g, ' ').trim() : '',
+  };
+})()`);
+check('Gathering choices are reachable without a swipe', gatheringControls.controlsVisible && gatheringControls.labels.length === 2, gatheringControls);
+check('A brand-new person gets a true reason, not a setup note', /good week to begin/.test(gatheringControls.whyNow) && !/first Hearth setup/.test(gatheringControls.whyNow), gatheringControls);
+
+const gatheringUndo = await evaluate(`(async () => {
+  heSwipeSkipCurrentV21();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  const undoVisible = Boolean(document.querySelector('#talesEvening .he-swipe-control.undo'));
+  heUndoLastSwipe();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  return { undoVisible, backInQueue: Boolean(document.querySelector('#heSwipeCurrentCardV21')) };
+})()`);
+check('Passing on someone can be undone', gatheringUndo.undoVisible && gatheringUndo.backInQueue, gatheringUndo);
+
+// The weekly time is asked for at the end of the first Gathering, not before it.
+const firstGatheringSchedule = await evaluate(`(async () => {
+  finishHearthEvening();
+  await new Promise(resolve => setTimeout(resolve, 700));
+  const shown = Boolean(document.getElementById('heRewardSchedule'));
+  const day = document.getElementById('heRewardDay');
+  const time = document.getElementById('heRewardTime');
+  if (day) day.value = '3';
+  if (time) time.value = '19:30';
+  document.querySelector('[data-schedule="set"]')?.click();
+  await new Promise(resolve => setTimeout(resolve, 500));
+  const notifyStep = document.querySelector('[data-schedule="skip-notify"]');
+  notifyStep?.click();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  document.querySelector('.he-warmth-primary')?.click();
+  await new Promise(resolve => setTimeout(resolve, 1800));
+  return {
+    shown,
+    evening: localStorage.getItem('hearth_evening'),
+    firstGathering: localStorage.getItem('hearth_first_gathering_v1'),
+  };
+})()`);
+check('The weekly time is offered after the first Gathering', firstGatheringSchedule.shown && firstGatheringSchedule.evening === '{"day":3,"time":"19:30"}', firstGatheringSchedule);
+check('Carrying forward ends the guided first Gathering', firstGatheringSchedule.firstGathering === 'done', firstGatheringSchedule);
 
 await evaluate(`(() => {
   localStorage.clear();

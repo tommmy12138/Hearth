@@ -2269,6 +2269,19 @@ body[data-theme="day"] .ob-copy{color:#5d4c3c;}
   .ob-link{color:var(--ember-soft);background:transparent;border:0;font:inherit;font-weight:760;text-decoration:none;padding:0;}
   .ob-warning{color:var(--ember-soft);font-size:13px;line-height:1.4;margin-top:4px;min-height:18px;}
 
+  /* Relationship chips: one unified pill, sized for a thumb. */
+  .ob-cats{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;}
+  .ob-cats .cat-pill{
+    min-height:44px;padding:11px 16px;font-size:14px;font-weight:650;border-radius:999px;
+    border:1px solid rgba(255,243,227,.12);background:rgba(255,243,227,.045);color:var(--cream,#fff3e3);
+  }
+  /* One question, one chip design — the colour-coded dot belongs to the rest of
+     the app, where categories are already familiar. */
+  .ob-cats .cat-pill::before{display:none;}
+  .ob-cats .cat-pill.sel{border-color:rgba(232,111,63,.42);background:rgba(232,111,63,.13);color:var(--cream,#fff3e3);}
+  body[data-theme="day"] .ob-cats .cat-pill{background:rgba(255,255,255,.45);border-color:rgba(80,48,24,.12);color:#2a1a11;}
+  body[data-theme="day"] .ob-cats .cat-pill.sel{background:rgba(217,101,53,.12);border-color:rgba(217,101,53,.38);}
+
   /* Gathering step only: tightened rhythm so the whole screen fits a phone
      viewport without scrolling. */
   #hearthOnboarding.ob-compact-step .onboarding-scroll{
@@ -4986,9 +4999,13 @@ body[data-theme="day"] .he-swipe-control.skip{
 #talesEvening .he-swipe-card.dragging{
   cursor:grabbing!important;
 }
+/* Buttons first, gestures second: the skip / show-up / undo row is the only
+   visible way to pass on someone or take a choice back, so it stays visible. */
 #talesEvening .he-swipe-controls{
-  display:none!important;
+  display:grid!important;
+  margin:14px 24px 0!important;
 }
+#talesEvening .he-swipe-controls.solo{display:flex!important;justify-content:center!important;}
 #talesEvening .he-swipe-footer{
   margin:12px 24px 0!important;
   display:flex!important;
@@ -5793,6 +5810,58 @@ body[data-theme="day"] .he-calendar-export-field input{color-scheme:light;}
     border:1px solid var(--line);
   }
   .he-reward-primary:active,.he-reward-secondary:active{transform:scale(.98)}
+  /* First Gathering only: the weekly time, asked once the user has seen what
+     they'd be scheduling. Sits between the week's warmth and the way out. */
+  .he-reward-schedule{
+    width:100%;
+    max-width:340px;
+    margin:0 auto;
+    padding:16px 17px;
+    border-radius:20px;
+    border:1px solid var(--line);
+    background:rgba(255,255,255,.26);
+    text-align:left;
+    display:grid;
+    gap:9px;
+  }
+  body[data-theme="night"] .he-reward-schedule{background:rgba(255,255,255,.04)}
+  .he-reward-schedule-title{
+    font-family:'EB Garamond',Georgia,serif;
+    font-size:19px;
+    line-height:1.3;
+    color:var(--cream);
+  }
+  .he-reward-schedule-sub,.he-reward-schedule-done{
+    font-family:'Figtree',system-ui,sans-serif;
+    font-size:12.5px;
+    line-height:1.45;
+    color:var(--muted);
+  }
+  .he-reward-schedule-done b{color:var(--cream);font-weight:800}
+  .he-reward-schedule-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;}
+  .he-reward-schedule-field{display:grid;gap:5px;min-width:0;}
+  .he-reward-schedule-field span{
+    font-family:'Figtree',system-ui,sans-serif;
+    font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--brass);font-weight:900;
+  }
+  .he-reward-schedule-field select,.he-reward-schedule-field input{
+    width:100%;min-width:0;box-sizing:border-box;min-height:46px;
+    border-radius:14px;border:1px solid var(--line);background:var(--tint-4);
+    color:var(--cream);font-family:'Figtree',system-ui,sans-serif;font-size:15px;padding:11px 12px;
+    -webkit-appearance:none;appearance:none;
+  }
+  .he-reward-schedule-field input[type="time"]::-webkit-date-and-time-value{text-align:left;margin:0}
+  .he-reward-schedule-actions{display:grid;gap:8px;margin-top:2px;}
+  .he-reward-schedule-go,.he-reward-schedule-skip{
+    width:100%;min-height:46px;border-radius:999px;cursor:pointer;
+    font-family:'Figtree',system-ui,sans-serif;font-size:13.5px;font-weight:800;
+    transition:transform .16s ease;
+  }
+  .he-reward-schedule-go{color:var(--cream);background:var(--tint-8);border:1px solid rgba(224,113,62,.38)}
+  .he-reward-schedule-skip{color:var(--muted);background:transparent;border:1px solid var(--line)}
+  .he-reward-schedule-go:active,.he-reward-schedule-skip:active{transform:scale(.98)}
+  /* First Gathering only: a gentle lead, not a louder button. */
+  .showup-option.lead{border-color:rgba(224,113,62,.34);background:var(--tint-8)}
   .he-carry-overlay{
     position:fixed;
     inset:0;
