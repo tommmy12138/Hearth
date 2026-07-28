@@ -1,7 +1,7 @@
 # Hearth Documentation Status
 
 **Release track:** July 22, 2026 browser demo and first tester cohort  
-**Last reviewed:** 2026-07-17
+**Last reviewed:** 2026-07-27
 
 ## Authority order for the current demo
 
@@ -21,8 +21,21 @@
 | `COPY.md` | Approved current language direction |
 | `AI.md` | Approved current AI and privacy boundaries |
 | `DECISIONS.md` | Approved current decisions |
+| `FEATURE-MAP.md` | Current map of built code to loop stage |
 | `ROUTING.md` | Active work routing |
 | `DEMO_TEST_REPORT.md` | Current release-candidate evidence |
+
+## Planning documents that call themselves a source of truth
+
+Three imported documents describe themselves as a source of truth while ranking at tier 5 above. This is resolved by scope, not by rank: each is authoritative for its own question and for nothing else.
+
+| Document | Authoritative for | Never authoritative for |
+|---|---|---|
+| `product/core-loop.md` | Stage-level loop behavior, data, failure and recovery | What ships, which surface hosts what, what is built |
+| `product/v1-scope.md` | The V1 boundary — required, conditional, deferred, excluded | What is built, or the demo's behavior |
+| `architecture/navigation.md` | Navigation model for the future-native rebuild | The shipped browser demo's navigation |
+
+None of the three is evidence that a behavior exists. Where any of them disagrees with `DEMO_BASELINE.md`, an uppercase document, or verified code about what ships today, the demo authority wins. What is actually built is recorded in `FEATURE-MAP.md`.
 
 ## Imported planning system
 

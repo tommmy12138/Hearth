@@ -72,6 +72,8 @@ Over time, what the user keeps should make Hearth more timely and require less e
 
 The full loop with stage-level behavior, data, failure modes, and recovery is specified in `docs/product/core-loop.md`.
 
+Every stage has one obvious home in the interface: Notice at the central spark, from any tab; Hold in My Folks and Tales; Surface in the Hearth Gathering, entered from Tending; Show Up in Tending; Remember in Tales. Which capability sits where, and whether it is built, is recorded in `docs/FEATURE-MAP.md`. The arrangement itself was decided on 2026-07-27; see `docs/DECISIONS.md`.
+
 ## Product Principles
 
 ### Presence over productivity

@@ -3,10 +3,10 @@
 > **Imported planning reference:** This file does not override `docs/DEMO_BASELINE.md` or the uppercase current-product documents. SwiftUI/native guidance is future-track only; browser-demo work must preserve the exact established UI and UX.
 
 **Status:** Foundation  
-**Authority:** Product behavior source of truth  
+**Authority:** Source of truth for **stage-level loop behavior** — what the user is doing at each stage, what data moves, and what must not happen. The five-stage summary itself is owned by `docs/PRODUCT.md`; this file expands it. It does not decide what ships, which surface hosts what, or what is currently built: for those, `docs/STATUS.md` ranks `DEMO_BASELINE.md`, the uppercase documents, and verified code above this file. Built state is recorded in `docs/FEATURE-MAP.md`.  
 **Applies to:** Product design, UX, navigation, state management, data modeling, AI behavior, testing, and feature prioritization  
 **Owner:** Hearth product owner  
-**Last reviewed:** 2026-07-17
+**Last reviewed:** 2026-07-27
 
 ---
 
@@ -406,8 +406,7 @@ Hearth should make the choice simple and emotionally neutral.
 
 Primary choices may include:
 
-- plan something
-- reach out now
+- show up — leading to a choice between reaching out and making time together
 - not this week
 - remind me later
 - choose someone else
@@ -431,7 +430,7 @@ It must not:
 When using the approved focused-person-card pattern:
 
 - one person is presented at a time
-- swipe right may mean the user wants to plan
+- swipe right means the user wants to show up, and opens the choice between reaching out and making time together — it does not create a plan directly (`docs/DECISIONS.md`, 2026-07-20)
 - swipe left means “not this week”
 - equivalent accessible controls must be available
 - the interaction must not visually imply dating-app rejection
@@ -724,6 +723,10 @@ Media failure must not erase written reflection.
 
 ## 10. Stage 7: Learn gently
 
+> **Not a stage, and not built.** Learning is a direction the product may grow in, not something the user does; see §2, *Learn is a direction, not a stage*. As of this revision no part of this section is implemented: there is no per-person frequency control, no reason feedback, no adaptive timing, and no contextual retrieval. It also carries an unresolved question — whether learned per-person state is meaningfully different from the relationship scores Hearth forbids.
+>
+> Read everything below as **constraints on a future build, not a specification to implement**. Do not build any of it without an explicit owner decision recorded in `docs/DECISIONS.md`. The "Hearth must not learn" list applies today regardless.
+
 ### User need
 
 Over time, the user benefits when Hearth becomes more relevant without becoming invasive or overconfident.
@@ -807,7 +810,7 @@ The user must be able to:
 
 ## Behavioral outcome over legacy flow
 
-The seven-stage loop defines the intended behavioral outcome.
+The loop defines the intended behavioral outcome — the five stages of §2, expressed through the finer-grained sections mapped there.
 
 It does not require the rebuild to preserve:
 
@@ -985,7 +988,7 @@ For every connected source, define:
 
 # Part IV — Core entities and state
 
-## 13. Core product entities
+## 16. Core product entities
 
 The loop will likely depend on these enduring concepts:
 
@@ -1055,7 +1058,7 @@ It defines the conceptual role of each entity.
 
 ---
 
-## 14. State model
+## 17. State model
 
 Every core-loop feature must define:
 
@@ -1084,7 +1087,7 @@ No feature specification is complete if it describes only the happy path.
 
 ---
 
-## 15. State transition rules
+## 18. State transition rules
 
 ### Recommendations
 
@@ -1146,7 +1149,7 @@ User choice and technical failure must remain distinct.
 
 # Part V — AI and logic boundaries
 
-## 16. Deterministic safeguards beneath AI
+## 19. Deterministic safeguards beneath AI
 
 Use deterministic logic when the rule is clear.
 
@@ -1176,7 +1179,7 @@ AI must not replace a clear rule with an opaque judgment.
 
 ---
 
-## 17. Recommendation logic principles
+## 20. Recommendation logic principles
 
 Recommendation logic may consider:
 
@@ -1212,7 +1215,7 @@ Every recommendation must carry:
 
 ---
 
-## 18. Feedback loop
+## 21. Feedback loop
 
 User feedback should improve future recommendations.
 
@@ -1236,7 +1239,7 @@ The user should understand what changed when giving corrective feedback.
 
 # Part VI — UI and interaction requirements
 
-## 19. UI hierarchy
+## 22. UI hierarchy
 
 The UI should clearly distinguish:
 
@@ -1252,7 +1255,7 @@ Secondary context should remain available without overwhelming the screen.
 
 ---
 
-## 20. Focused decision design
+## 23. Focused decision design
 
 When the user is making a relationship-care decision:
 
@@ -1267,7 +1270,7 @@ When the user is making a relationship-care decision:
 
 ---
 
-## 21. Confirmation behavior
+## 24. Confirmation behavior
 
 Confirmations should be used when:
 
@@ -1284,7 +1287,7 @@ After saving a plan or memory, the user should receive clear but calm confirmati
 
 ---
 
-## 22. Completion behavior
+## 25. Completion behavior
 
 Completion should acknowledge follow-through without gamification.
 
@@ -1312,7 +1315,7 @@ A full-screen affirmation may be used when it is calm, brief, dismissible, and a
 
 # Part VII — Failure, recovery, and interruption
 
-## 23. Interruption principles
+## 26. Interruption principles
 
 The user may leave at any point.
 
@@ -1327,7 +1330,7 @@ Where practical:
 
 ---
 
-## 24. Technical failure principles
+## 27. Technical failure principles
 
 When a technical operation fails:
 
@@ -1348,7 +1351,7 @@ Examples:
 
 ---
 
-## 25. Empty-state principles
+## 28. Empty-state principles
 
 An empty state should help the user move forward without implying failure.
 
@@ -1372,7 +1375,7 @@ Every empty state should define:
 
 # Part VIII — Measurement and quality
 
-## 26. Core-loop success measures
+## 29. Core-loop success measures
 
 Useful measures may include:
 
@@ -1394,7 +1397,7 @@ Measures must not be interpreted as proof of relationship quality.
 
 ---
 
-## 27. Core-loop quality criteria
+## 30. Core-loop quality criteria
 
 The loop is healthy when:
 
@@ -1425,7 +1428,7 @@ The loop is unhealthy when:
 
 ---
 
-## 28. Core-loop feature review
+## 31. Core-loop feature review
 
 Every feature touching the loop must answer:
 
@@ -1449,7 +1452,7 @@ If these are unresolved, implementation is not ready.
 
 ---
 
-## 29. Document relationships
+## 32. Document relationships
 
 This document governs behavior.
 
@@ -1468,7 +1471,7 @@ When a feature specification conflicts with this core loop, the conflict must be
 
 ---
 
-## 30. Final core-loop statement
+## 33. Final core-loop statement
 
 > Hearth lets the user set down what matters, holds it accurately and without demand, brings it back at a moment when acting is possible, makes the next human action easier, and keeps what is worth remembering.
 

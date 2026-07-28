@@ -400,7 +400,7 @@ function daysSinceContact(p){
    touch") reads as a measurement of the user's attention; see docs/COPY.md.
    Lowercase, for use inside a longer meta line. */
 function softRecencyPhrase(days){
-  if(!Number.isFinite(days)) return 'no check-in history yet';
+  if(!Number.isFinite(days)) return 'nothing here yet';
   if(days < 4) return 'you talked recently';
   if(days < 21) return 'it’s been a couple weeks';
   return 'it’s been a while';
@@ -548,22 +548,6 @@ function softWhen(b){
   return { 'Today':'today','Tonight':'tonight','Tomorrow':'tomorrow','This week':'this week','This weekend':'this weekend','Next week':'next week','Someday':'sometime soon' }[b] || b.toLowerCase();
 }
 
-// "I reached out" → report the intention. The fire asks how it went later, at the Hearth.
-function completePlan(planId){
-  const pl=(PLANS||[]).find(x=>x.id===planId); if(!pl) return;
-  pl.done=true; pl.completedAt=Date.now(); savePlans();
-  const p=PEOPLE.find(x=>x.id===pl.personId);
-  if(p){
-    tend(p); save();
-    glowMoment(p);
-    logCommitment(p, pl.what, null, {type:'promise', id:pl.id});   // keeps the follow-up linked to the promise that created it
-  }
-  renderPeople();
-  if(p){
-    showToast(`You reached out to <b>${p.name.split(' ')[0]}</b>. The fire will ask how it went when you next visit.`);
-  }
-}
-
 /* My Folks screen */
 function renderCircle(){
   const activePeople = PEOPLE.filter(p=>!p.archived);
@@ -586,7 +570,7 @@ function renderCircle(){
   if(!activePeople.length){
     c.innerHTML = `<div class="today-empty ui" style="padding-top:32px">
       <div class="today-empty-title">Who belongs close to your Hearth?</div>
-      <div class="today-empty-sub">Add one person you want to remember well and show up for intentionally.</div>
+      <div class="today-empty-sub">This is where Hearth keeps what it knows about the people you choose — the details, the dates, the small things — so you don’t have to hold them. Start with one.</div>
       <button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>
     </div>`;
   }
@@ -652,9 +636,7 @@ function circleItem(p){
         <div class="folk-meta">${escapeHtml(p.meta||'')}</div>
         <div class="folk-recency">${escapeHtml(recency+dateHint+memHint)}</div>
       </div>
-      <button class="folk-reach" onclick="event.stopPropagation();openShowUpSheet(${p.id})" aria-label="Reach out to ${escapeHtml(first)}">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 h13"/><path d="M12 6 l6 6 -6 6"/></svg>
-      </button>
+      <button type="button" class="folk-showup" onclick="event.stopPropagation();openShowUpSheet(${p.id})" aria-label="Show up for ${escapeHtml(first)}">Show up</button>
     </div>`;
   return el;
 }
@@ -687,48 +669,6 @@ function glowMoment(p){
   requestAnimationFrame(()=>g.classList.add('show'));
   setTimeout(()=>{ g.classList.remove('show'); setTimeout(()=>g.remove(), 700); }, 2200);
 }
-// One precise, honest suggestion for how to reach out — proceed or remind me later.
-function reachSuggestion(p){
-  const r = tendingReason(p);
-  const first = p.name.split(' ')[0];
-  if(r && r.kind==='date'){
-    const up = upcomingDateDays(p);
-    return `${up.occ} is ${up.days===0?'today':up.days===1?'tomorrow':`in ${up.days} days`} — send ${first} a warm note to mark it.`;
-  }
-  if(r && r.kind==='event'){ return r.reason; }
-  if(r && r.kind==='reconnect'){
-    return `It's been a little while — send ${first} a quick message just to say you were thinking of them.`;
-  }
-  // closeness baseline: draw on something you know about them, if we have it
-  if(p.details && p.details.length){
-    return `Ask ${first} about ${String(p.details[0]).toLowerCase()} — people love being remembered.`;
-  }
-  return `Send ${first} a short note — no agenda, just to reach out.`;
-}
-let reachPersonId = null;
-function openReachPrompt(id){
-  const p=PEOPLE.find(x=>x.id===id); if(!p) return;
-  reachPersonId = id;
-  const cc=catColors(p);
-  document.getElementById('reachPromptName').textContent = p.name;
-  document.getElementById('reachPromptName').style.color = cc.solid;
-  document.getElementById('reachPromptText').textContent = reachSuggestion(p);
-  document.getElementById('reachPromptRemind').onclick = ()=>{ closeReachPrompt(); remindLater(p.name); };
-  document.getElementById('reachOverlay').classList.add('show');
-  document.getElementById('reachPromptSheet').classList.add('show');
-}
-// The user picked how they'll reach out — record the channel and fire the loop.
-function chooseReach(channel){
-  const id = reachPersonId;
-  closeReachPrompt();
-  const p=PEOPLE.find(x=>x.id===id); if(!p) return;
-  doActionFor(id, channel);
-}
-function closeReachPrompt(){
-  document.getElementById('reachOverlay').classList.remove('show');
-  document.getElementById('reachPromptSheet').classList.remove('show');
-}
-
 /* Navigation */
 function go(screen){
   if(screen!=='insights'){ hearthListening=false; document.body.classList.remove('recording'); stopEmbers&&stopEmbers(); if(typeof hhTimer!=='undefined'){clearInterval(hhTimer);} if(typeof hhLineTimer!=='undefined'){clearInterval(hhLineTimer);} }
@@ -756,8 +696,9 @@ function go(screen){
   if(hdr) hdr.style.display = (screen==='insights') ? 'none' : 'flex';
   // refresh dynamic screens on entry
   if(screen==='insights') enterHearthHome();
-  if(screen==='tales'){ renderHearth(); renderEvents(); renderTalesLibrary(); renderHearthEvening(); renderHearthPlanner(); }
+  if(screen==='tales'){ renderHearth(); renderTalesLibrary(); renderHearthEvening(); renderHearthPlanner(); }
   if(screen==='profile' && window.hearthCalendar){ window.hearthCalendar.refresh().then(()=>{ if(window.applyCalendarLine) window.applyCalendarLine(); }); }
+  if(screen==='profile') renderGatheringSetting();
 }
 
 // Entering the fire home: greet, and reignite the embers into a warm fire.
@@ -805,7 +746,9 @@ function enterHearthHome(){
 
   // reignite: glow blooms up as you arrive
   hh.setAttribute('data-state','ember');
-  requestAnimationFrame(()=>{ hh.setAttribute('data-state','warm'); });
+  // Arriving can now begin capture in the same tap, so the reignite must not
+  // settle the fire back to resting on top of a recording that just started.
+  requestAnimationFrame(()=>{ if(!hearthListening) hh.setAttribute('data-state','warm'); });
   startEmbers('idle');
   // One gentle follow-up on an open intention takes priority over the generic nudge.
   hhFollowedUp=false;
@@ -879,6 +822,10 @@ function hhSetQuote(){
 let hhFollowedUp=false;
 function maybeFollowUp(){
   if(hhFollowedUp) return;
+  // Arriving at the fire can now begin capture in the same tap. A follow-up that
+  // landed on top of that would rewrite the prompt mid-recording and re-scope the
+  // next tap to a person the user never chose.
+  if(hearthListening) return;
   const open = (COMMITMENTS||[]).filter(c=>c.status==='open');
   if(!open.length) return;
   hhFollowedUp=true;
@@ -1027,7 +974,10 @@ function hhStopLines(){
   const el=document.getElementById('hhListen'); if(el) el.classList.remove('show');
 }
 
-// The center hearth tap: go home if elsewhere; begin/finish telling if already home.
+// The center hearth tap: begin or finish telling, from anywhere.
+// Notice is the first stage of the loop, so it must never cost a navigation the
+// user did not ask for — from another tab this arrives at the fire *and* starts
+// listening in the same tap.
 async function hearthTap(){
   // If a follow-up is active, tapping the fire = tell more about THAT person
   // (scoped — the fire already knows who; it's just listening for the how).
@@ -1037,7 +987,7 @@ async function hearthTap(){
     return;
   }
   const onHome = document.getElementById('screen-insights').style.display!=='none';
-  if(!onHome){ go('insights'); return; }
+  if(!onHome) go('insights');
   const hh=document.getElementById('homeHearth');
   if(!hearthListening){
     // begin telling — with real ears now
@@ -1167,10 +1117,6 @@ function showConfirm(secs){
 }
 
 
-function switchTale(which){
-  if(which==='library'){ closeHearthEvening(); return; }
-  openHearthEvening(which==='plan'?'forward':'arrive');
-}
 function ritualFadeTo(stage){
   const root=document.querySelector('#screen-tales .tales-scroll');
   if(!root) return;
@@ -1202,6 +1148,25 @@ function updateHearthEveningSetting(key, value){
   saveHearthEvening();
   renderHearthEvening();
 }
+// The weekly day and time were only findable by entering the Gathering. They live
+// in You as well now, on the same setting — one implementation, two doors.
+function renderGatheringSetting(){
+  const daySel=document.getElementById('youGatheringDay');
+  const timeInput=document.getElementById('youGatheringTime');
+  const nextLine=document.getElementById('youGatheringNext');
+  if(!daySel && !timeInput && !nextLine) return;
+  if(!HEARTH_EVENING) loadHearthEvening();
+  if(daySel){
+    daySel.innerHTML = HE_DAYS.map((d,i)=>`<option value="${i}" ${HEARTH_EVENING.day===i?'selected':''}>${d}</option>`).join('');
+  }
+  if(timeInput) timeInput.value = HEARTH_EVENING.time || '20:00';
+  if(nextLine){
+    const next=nextHearthEveningDate();
+    nextLine.textContent = `Next Hearth Gathering: ${heDateLabel(next)} at ${displayHearthTime(HEARTH_EVENING.time)}`;
+  }
+}
+function hearthSetGatheringDay(value){ updateHearthEveningSetting('day', value); renderGatheringSetting(); }
+function hearthSetGatheringTime(value){ updateHearthEveningSetting('time', value); renderGatheringSetting(); }
 function displayHearthTime(t){
   const [h,m]=(t||'20:00').split(':').map(Number);
   const suffix=h>=12?'PM':'AM';
@@ -1321,22 +1286,6 @@ function daysUntilHearthEveningLabel(next){
   if(days<=1) return 'Hearth Gathering tonight';
   return `Hearth Gathering in ${days} days`;
 }
-function renderHearthEveningLegend(){
-  const el=document.getElementById('hearthEveningLegend');
-  if(!el) return;
-  if(!HEARTH_EVENING) loadHearthEvening();
-  const next=nextHearthEveningDate();
-  const planned=activePlans().length;
-  const fresh=collectMemoryItems().filter(x=>(x.ts||0)>=Date.now()-7*86400000).length;
-  el.innerHTML=`<div class="he-legend-glow"></div>
-    <div class="he-legend-main">
-      <div class="he-legend-kicker">${escapeHtml(daysUntilHearthEveningLabel(next))}</div>
-      <div class="he-legend-title">Open your week in review</div>
-      <div class="he-legend-sub">${planned?`${planned} tending promise${planned===1?'':'s'} already warming the week`:(fresh?`Look back on ${fresh} saved moment${fresh===1?'':'s'}, then plan forward`:'Look back on the week, then plan forward')}</div>
-    </div>
-    <div class="he-legend-arrow">→</div>`;
-  el.onclick=()=>openHearthEvening('arrive');
-}
 function renderHearthLookBack(el, meta){
   const items=lastWeekReflectionItems();
   const openPlans=(PLANS||[]).filter(pl=>!pl.done).length;
@@ -1378,20 +1327,6 @@ function renderHearthReward(){
     <div class="he-reward-copy">You did more than make a list. You gave the coming week a shape of care${names.length?` — especially for <b>${escapeHtml(names.join(', '))}</b>`:''}. Small, specific attention can change the way someone experiences their week.</div>
   </div>`;
 }
-function hearthPlanPerson(personId){
-  const p=PEOPLE.find(x=>x.id===personId); if(!p) return;
-  const c=hearthPriorityCandidates().find(x=>x.p.id===personId) || {suggested:`Reach out to ${p.name}`, reason:'Chosen during Hearth Gathering.', event:null};
-  const action=(document.getElementById(`hePlanAction-${personId}`)?.value||c.suggested||`Reach out to ${p.name}`).trim();
-  const when=document.getElementById(`hePlanWhen-${personId}`)?.value || 'This weekend';
-  const existing=activePlans().find(pl=>pl.personId===personId);
-  if(existing){ showToast(`<b>${p.name}</b> is already in Tending for this week.`); return; }
-  PLANS.unshift({ id:'he-'+Date.now()+'-'+Math.random().toString(16).slice(2), personId:p.id, what:action, when, reasonKind:c.event?'event':'hearth_evening', reason:c.reason, planned:Date.now(), done:false, source:'hearth_evening', calendar:true });
-  saveExtras();
-  renderPeople(); renderHearthPlanner(); renderHearthEvening(); renderTalesLibrary();
-  ritualFadeTo('forward');
-  showToast(`<b>${p.name}</b> added to Tending. Hearth will nudge you to follow through.`);
-}
-
 
 /* Quota-safe localStorage write: surfaces failures instead of losing data silently. */
 let hearthQuotaWarned=false;
@@ -1474,28 +1409,6 @@ function handleFormPhoto(e){
   e.target.value='';
 }
 
-function toggleSheetReach(){
-  document.getElementById('sheetReachBtn').classList.toggle('open');
-  document.getElementById('sheetReachDrop').classList.toggle('open');
-}
-function showMoreIdeas(){
-  document.querySelectorAll('#ideas .idea').forEach(d=>{ if(d.dataset.extra==='1') d.style.display=''; });
-  document.getElementById('moreIdeasBtn').style.display='none';
-}
-function syncCommitBtn(){
-  const v=document.getElementById('commitInput').value.trim();
-  document.getElementById('commitBtn').disabled = !v;
-}
-function saveCommit(){
-  const p=PEOPLE.find(x=>x.id===openPersonId); if(!p) return;
-  const v=document.getElementById('commitInput').value.trim(); if(!v) return;
-  p.commitment = v;
-  logCommitment(p, v);
-  save();
-  renderPeople();
-  closeSheet();
-  showToast(`Intention set for <b>${p.name}</b>. The hearth will check in with you.`);
-}
 
 // ── The Memory Book: the history of caring for a person ──
 function formatBookDate(ts, withYear=false){
@@ -1768,6 +1681,8 @@ function openPerson(id){
   // Memory book — the history of caring
   const mbNameEl = document.getElementById('mbName');
   if(mbNameEl) mbNameEl.textContent = p.name.split(' ')[0];
+  const removeNameEl = document.getElementById('personRemoveName');
+  if(removeNameEl) removeNameEl.textContent = p.name.split(' ')[0];
   renderMemoryBook(p);
 
   // Details + special dates
@@ -3243,98 +3158,10 @@ function renderHearth(){
   }
 }
 
-/* ── Events ── */
-let eventSelected=new Set();
-function openEventPlanner(){
-  document.getElementById('eventName').value='';
-  document.getElementById('eventWhen').value='';
-  eventSelected=new Set();
-  const grid=document.getElementById('eventPeople');
-  grid.innerHTML='';
-  // group people by category, render each as a collapsible dropdown
-  const groups = {};
-  PEOPLE.forEach(p=>{ const k = (p.cat && CATEGORIES[p.cat]) ? p.cat : '_other'; (groups[k]=groups[k]||[]).push(p); });
-  const order = [...Object.keys(CATEGORIES), '_other'];
-  order.forEach(k=>{
-    const list = groups[k]; if(!list || !list.length) return;
-    const label = k==='_other' ? 'New connections' : CATEGORIES[k];
-    const wrap=document.createElement('div');
-    wrap.className='evcat';
-    const head=document.createElement('button');
-    head.className='evcat-head';
-    head.innerHTML=`<span>${label}</span><span class="evcat-meta"><span class="evcat-count" data-cat="${k}"></span><span class="evcat-caret">▾</span></span>`;
-    head.onclick=()=>wrap.classList.toggle('open');
-    const body=document.createElement('div');
-    body.className='evcat-body';
-    list.forEach(p=>{
-      const cc=catColors(p);
-      const chip=document.createElement('div');
-      chip.className='event-person';
-      chip.innerHTML=`<span class="ev-avatar" style="width:20px;height:20px;font-size:9px;${avatarBG(p,cc)}">${avatarInner(p)}</span>${escapeHtml(p.name)}`;
-      chip.onclick=()=>{
-        if(eventSelected.has(p.id)){ eventSelected.delete(p.id); chip.classList.remove('sel'); }
-        else { eventSelected.add(p.id); chip.classList.add('sel'); }
-        updateEventCounts(); checkEvent();
-      };
-      body.appendChild(chip);
-    });
-    wrap.appendChild(head); wrap.appendChild(body);
-    grid.appendChild(wrap);
-  });
-  updateEventCounts();
-  document.getElementById('eventSaveBtn').disabled=true;
-  document.getElementById('overlay').classList.add('show');
-  document.getElementById('eventSheet').classList.add('show');
-}
-function updateEventCounts(){
-  const groups={};
-  PEOPLE.forEach(p=>{ if(eventSelected.has(p.id)){ const k=(p.cat&&CATEGORIES[p.cat])?p.cat:'_other'; groups[k]=(groups[k]||0)+1; } });
-  document.querySelectorAll('.evcat-count').forEach(el=>{
-    const n=groups[el.dataset.cat]||0;
-    el.textContent = n ? `${n} selected` : '';
-  });
-}
-function checkEvent(){
-  const ok=document.getElementById('eventName').value.trim() && document.getElementById('eventWhen').value && eventSelected.size>0;
-  document.getElementById('eventSaveBtn').disabled=!ok;
-}
-function saveEvent(){
-  const name=document.getElementById('eventName').value.trim();
-  const when=document.getElementById('eventWhen').value;
-  if(!name || !when || !eventSelected.size) return;
-  const people=[...eventSelected];
-  EVENTS.push({ name, when, people, participantSnapshot:participantSnapshotFor(people), ts:Date.now() });
-  saveExtras();
-  closeSheet();
-  renderEvents();
-  showToast(`<b>${name}</b> is on the calendar.`);
-}
-function renderEvents(){
-  const list=document.getElementById('eventsList');
-  if(!list) return;
-  list.innerHTML='';
-  const upcoming=[...EVENTS].sort((a,b)=>a.when.localeCompare(b.when));
-  if(!upcoming.length){
-    list.innerHTML='<div class="event-empty">No tales ahead yet. Set a moment with someone who matters — a chapter waiting to be lived.</div>';
-    return;
-  }
-  upcoming.forEach(ev=>{
-    const el=document.createElement('div');
-    el.className='event-card';
-    const d=new Date(ev.when+'T00:00:00').toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'});
-    const avatars=ev.people.map(id=>{
-      const p=PEOPLE.find(x=>x.id===id); if(!p) return '';
-      const cc=catColors(p);
-      return `<span class="ev-avatar" style="${avatarBG(p,cc)}">${avatarInner(p)}</span>`;
-    }).join('');
-    el.innerHTML=`<div class="ev-name">${escapeHtml(ev.name)}</div><div class="ev-when">${escapeHtml(d)}</div><div class="ev-who">${avatars}</div>`;
-    list.appendChild(el);
-  });
-}
-
 loadCustomCats();
 renderPeople();
-go('insights');
+// Open where a returning user actually is: on the plans they already made.
+go('home');
 (function(){
   // (center button no longer bobs on scroll — it stays fixed and prominent)
 })();
@@ -3989,15 +3816,6 @@ function enableSwipeToClose(){
   }, {passive:true});
 }
 enableSwipeToClose();
-// Make Hearth Gathering more discoverable by using a stronger label and keeping it ritual-first.
-const _renderHearthEveningLegendBase = renderHearthEveningLegend;
-renderHearthEveningLegend = function(){
-  _renderHearthEveningLegendBase();
-  const title=document.querySelector('#hearthEveningLegend .he-legend-title');
-  const sub=document.querySelector('#hearthEveningLegend .he-legend-sub');
-  if(title) title.textContent = hearthEveningDistanceLabel();
-  if(sub) sub.textContent = 'Tap to open your weekly look-back and plan-forward ritual';
-};
 // Remove emoji from memory save toast.
 const _saveMemoryBase = saveMemory;
 saveMemory = function(){
@@ -4096,19 +3914,6 @@ saveMemory = function(){
       return el;
     };
   }
-  if(typeof openReachPrompt === 'function'){
-    const _openReachPromptTheme = openReachPrompt;
-    window.openReachPrompt = function(id){
-      const p=PEOPLE.find(x=>String(x.id)===String(id));
-      _openReachPromptTheme(id);
-      if(p){
-        const cc=catColors(p);
-        const sheet=document.getElementById('reachPromptSheet');
-        if(sheet) sheet.style.setProperty('--reach-accent', cc.solid);
-      }
-    };
-  }
-
   // Remove visible micro-icons beside every Tell the Hearth label while preserving the center Hearth icon.
   function scrubTellIcons(){
     ['detailVoiceBtn','memoryVoiceBtn'].forEach(id=>{
@@ -4223,11 +4028,20 @@ saveMemory = function(){
     };
   }
 
-  // Planning forward: people plus group activities.
-  if(typeof renderHearthPlanner === 'function'){
+
+
+
+  // A plan only earns a calendar affordance once it has an exact moment attached.
+  // Loose time buckets stay drafts — there is nothing honest to put in a file yet.
+  // See docs/DECISIONS.md, 2026-07-22 (plans can be exported as local Calendar files).
+  function planHasRealTime(pl){
+    if(!pl) return false;
+    if(typeof pl.whenTimestamp==='number' && Number.isFinite(pl.whenTimestamp)) return true;
+    const reviewed=pl.calendarEvent;
+    return !!(reviewed && reviewed.startAt && Number.isFinite(Date.parse(reviewed.startAt)));
   }
-
-
+  window.hearthPlanHasExactTime=planHasRealTime;
+  const CALENDAR_ICON='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18"/><path d="M8 3v4M16 3v4"/></svg>';
 
   window.renderPeople = function(){
     const c=document.getElementById('people');
@@ -4237,8 +4051,17 @@ saveMemory = function(){
       const open=tendingOpenPlans().sort((a,b)=>planSortValue(a)-planSortValue(b));
       const sr=document.querySelector('#screen-home .section-row');
       if(!open.length){
-        const hasPeople=(window.PEOPLE||[]).length>0;
-        c.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?"You're all caught up.":'Your Hearth begins with one person.'}</div><div class="today-empty-sub">${hasPeople?"At your next Hearth Gathering, you'll look back on your week and gently choose who to reach for.":'Add someone who matters, then Hearth can help you carry one thoughtful intention into the week.'}</div><button class="btn primary" style="margin-top:18px" onclick="${hasPeople?"go('tales');setTimeout(()=>openHearthEvening('arrive'),80)":'openAddPerson()'}">${hasPeople?'Start Hearth Gathering':'Add someone'}</button></div>`;
+        // Empty here is not a backlog cleared — it is an open week. The first-visit
+        // version says what Tending is for; the returning one says the week is free.
+        const hasPeople=(window.PEOPLE||[]).filter(p=>!p.archived).length>0;
+        const title=hasPeople?'Your week is open.':'This is where what you decide to do lives.';
+        const sub=hasPeople
+          ? 'Nothing is waiting here right now. When you’re ready, the Gathering above brings a few people forward and you choose one small way to show up.'
+          : 'Nothing is waiting yet. Add someone who matters, and the first thing you choose to do for them will be held here until the moment comes.';
+        // With people, the Gathering entrance sits directly above this — repeating its
+        // button here would put two primary actions for one destination on one screen.
+        const action=hasPeople?'':'<button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>';
+        c.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${title}</div><div class="today-empty-sub">${sub}</div>${action}</div>`;
         if(sr) sr.style.display='none';
       }else{
         if(sr) sr.style.display=open.length>1?'flex':'none';
@@ -4253,14 +4076,14 @@ saveMemory = function(){
             <div><div class="t-name">${escapeHtml(title)}</div><div class="t-meta">${escapeHtml(next.groupActivity?'Group activity':(PEOPLE.find(p=>String(p.id)===String(next.personId))?.meta||''))}</div></div>
           </div>
           <div class="t-reason">${escapeHtml(next.what)}</div>
-          <div class="t-actions"><button class="btn primary" onclick="event.stopPropagation();completePlan('${next.id}')">${next.groupActivity?'It happened':'I reached out'}</button>${next.groupActivity?'<button class="btn secondary" onclick="event.stopPropagation();go(\'tales\')">Review plan</button>':'<button class="btn secondary" onclick="event.stopPropagation();openPerson('+next.personId+')">Their story</button>'}</div>`;
+          <div class="t-actions"><button class="btn primary" onclick="event.stopPropagation();completePlan('${next.id}')">${next.groupActivity?'It happened':'I reached out'}</button>${next.groupActivity?'<button class="btn secondary" onclick="event.stopPropagation();openHearthEvening(\'forward\')">Review plan</button>':'<button class="btn secondary" onclick="event.stopPropagation();openPerson('+next.personId+')">Their story</button>'}${(next.groupActivity&&planHasRealTime(next))?`<button class="btn secondary" onclick="event.stopPropagation();hearthOpenCalendarExport('${next.id}')">Review calendar</button>`:''}</div>`;
         c.appendChild(hero);
         if(restC){
           open.slice(1).forEach(pl=>{
             const row=document.createElement('div');
             row.className='t-plan-row'+(pl.groupActivity?' group-plan':'');
             if(!pl.groupActivity) row.onclick=()=>openPerson(pl.personId);
-            row.innerHTML=`${planAvatar(pl,'sm')}<div class="t-row-main"><div class="t-row-name">${escapeHtml(planLabel(pl))}</div><div class="t-row-note">${escapeHtml(pl.what)}</div></div><span class="t-when sm">${escapeHtml(planDisplayWhen(pl))}</span>`;
+            row.innerHTML=`${planAvatar(pl,'sm')}<div class="t-row-main"><div class="t-row-name">${escapeHtml(planLabel(pl))}</div><div class="t-row-note">${escapeHtml(pl.what)}</div></div><span class="t-when sm">${escapeHtml(planDisplayWhen(pl))}</span>${(pl.groupActivity&&planHasRealTime(pl))?`<button type="button" class="folk-reach t-row-calendar" aria-label="Review the calendar event for ${escapeHtml(planLabel(pl))}" onclick="event.stopPropagation();hearthOpenCalendarExport('${pl.id}')">${CALENDAR_ICON}</button>`:''}`;
             restC.appendChild(row);
           });
         }
@@ -4268,6 +4091,8 @@ saveMemory = function(){
     }
     renderCircle();
     renderHearth();
+    // The Gathering's entrance lives above the plan list, so it refreshes with it.
+    if(typeof window.renderHearthEveningLegend === 'function') window.renderHearthEveningLegend();
     const pc=document.getElementById('profCount'); if(pc) pc.textContent=PEOPLE.length;
     const ht=document.getElementById('hearthText'); if(ht) ht.innerHTML=`You're keeping <b>${PEOPLE.length} people</b> close. That's the quiet work of a real friend.`;
     scrubTellIcons();
@@ -4421,7 +4246,7 @@ saveMemory = function(){
       <div class="he-reward-copy">You did more than make a list. You gave the coming week a shape of care${names.length?` — especially for <b>${escapeHtml(names.join(', '))}</b>`:''}. Small, specific attention can change the way someone experiences their week.</div>
       <div class="he-stage-row in-panel reward-row">
         <div class="he-stage-note">Your plan is now living in Tending. Come back to Tell the Hearth after you follow through.</div>
-        <button class="he-stage-btn" onclick="closeHearthEvening()">Return to Tales</button>
+        <button class="he-stage-btn" onclick="closeHearthEvening()">Return to ${escapeHtml(window.heReturnLabel ? window.heReturnLabel() : 'Tending')}</button>
       </div>
     </div>`;
   }
@@ -4452,6 +4277,10 @@ saveMemory = function(){
   window.renderHearthEveningLegend = function(){
     const el=q('#hearthEveningLegend');
     if(!el) return;
+    // Before there is anyone to bring forward, the entrance would promise something
+    // the Gathering cannot deliver. The empty state carries the invitation instead.
+    if(!(window.PEOPLE||[]).filter(p=>!p.archived).length){ el.hidden=true; el.innerHTML=''; el.onclick=null; return; }
+    el.hidden=false;
     heEnsureState();
     const stats=heStats();
     const distance=String(window.hearthEveningDistanceLabel ? window.hearthEveningDistanceLabel() : 'Hearth Gathering soon');
@@ -4467,33 +4296,73 @@ saveMemory = function(){
     el.onclick=()=>openHearthEvening('arrive');
   };
 
+  // The Gathering presents over whatever screen it was entered from, and returns
+  // the user there. Anything outside the layer is taken out of the reading and
+  // focus order while it is up; the navigation stays reachable.
+  const HE_SCREEN_NAMES={home:'Tending', circle:'My Folks', insights:'Hearth', tales:'Tales', profile:'You'};
+  function heCurrentScreen(){
+    const open=Array.from(document.querySelectorAll('.screen')).find(el=>el.style.display!=='none');
+    return open ? String(open.id||'').replace(/^screen-/,'') : 'home';
+  }
+  window.heReturnScreen = window.heReturnScreen || 'home';
+  window.heReturnLabel = function(){ return HE_SCREEN_NAMES[window.heReturnScreen] || 'Tending'; };
+  function heSetLayerOpen(open){
+    const layer=q('#hearthGatheringLayer');
+    if(layer){
+      layer.classList.toggle('show', open);
+      if(open){ layer.removeAttribute('aria-hidden'); try{ layer.inert=false; }catch(e){} }
+      else { layer.setAttribute('aria-hidden','true'); try{ layer.inert=true; }catch(e){} }
+    }
+    const behind=[q('#appHeader'), ...qa('.screen')];
+    behind.forEach(el=>{
+      if(!el) return;
+      if(open){ el.setAttribute('aria-hidden','true'); try{ el.inert=true; }catch(e){} }
+      else { el.removeAttribute('aria-hidden'); try{ el.inert=false; }catch(e){} }
+    });
+  }
   window.openHearthEvening = function(stage='arrive'){
     heEnsureState();
+    if(!TALES_RITUAL_OPEN) window.heReturnScreen = heCurrentScreen();
     TALES_RITUAL_OPEN = true;
     window.HE_STAGE = stage || 'arrive';
-    const def=q('#talesDefault');
     const eve=q('#talesEvening');
-    if(def) def.style.display='none';
     if(eve){
-      eve.style.display='block';
       eve.dataset.stage=window.HE_STAGE;
-      eve.innerHTML = `<button class="he-back ui" onclick="closeHearthEvening()">Back to Tales</button>${heProgress(window.HE_STAGE)}<div id="heStageBody" class="he-stage-body"></div>`;
+      eve.innerHTML = `<button class="he-back ui" onclick="closeHearthEvening()">← Back to ${escapeHtml(window.heReturnLabel())}</button>${heProgress(window.HE_STAGE)}<div id="heStageBody" class="he-stage-body"></div>`;
     }
+    heSetLayerOpen(true);
     heRenderBody();
-    setTimeout(()=>q('#talesEvening')?.scrollIntoView({behavior:(window.hearthScrollBehavior?window.hearthScrollBehavior():'smooth'),block:'start'}),30);
+    setTimeout(()=>q('#hearthGatheringScroll')?.scrollTo({top:0,behavior:(window.hearthScrollBehavior?window.hearthScrollBehavior():'smooth')}),30);
   };
   window.closeHearthEvening = function(){
+    const back=window.heReturnScreen||'home';
     TALES_RITUAL_OPEN = false;
     HEARTH_REWARD_OPEN = false;
     window.HE_STAGE='arrive';
     window.HE_SWIPE_UNDO_STACK=[];
-    const def=q('#talesDefault'); const eve=q('#talesEvening');
-    if(eve){ eve.style.display='none'; eve.dataset.stage='arrive'; }
-    if(def) def.style.display='block';
+    const eve=q('#talesEvening');
+    if(eve) eve.dataset.stage='arrive';
+    heSetLayerOpen(false);
+    if(typeof go === 'function' && heCurrentScreen()!==back) go(back);
     if(typeof renderTalesLibrary === 'function') renderTalesLibrary();
     renderHearthEveningLegend();
-    setTimeout(()=>q('#screen-tales .scroll')?.scrollTo({top:0,behavior:(window.hearthScrollBehavior?window.hearthScrollBehavior():'smooth')}),30);
   };
+  // Choosing a tab while the Gathering is up leaves it. The user asked to be
+  // somewhere else, and a layer left hanging over a screen they did not enter it
+  // from is a trap with no obvious way out.
+  const _goBeforeGathering = window.go;
+  if(typeof _goBeforeGathering === 'function'){
+    window.go = function(){
+      if(TALES_RITUAL_OPEN){
+        TALES_RITUAL_OPEN=false;
+        HEARTH_REWARD_OPEN=false;
+        window.HE_STAGE='arrive';
+        window.HE_SWIPE_UNDO_STACK=[];
+        heSetLayerOpen(false);
+      }
+      return _goBeforeGathering.apply(this, arguments);
+    };
+  }
   window.heSetHearthEveningStage = function(stage){
     const allowed=new Set(['arrive','lookback','forward','reward']);
     window.HE_STAGE = allowed.has(stage) ? stage : 'arrive';
@@ -4504,45 +4373,13 @@ saveMemory = function(){
   };
   window.renderHearthEvening = function(){
     renderHearthEveningLegend();
-    const def=q('#talesDefault'), eve=q('#talesEvening');
-    if(def) def.style.display = TALES_RITUAL_OPEN ? 'none' : 'block';
-    if(eve) eve.style.display = TALES_RITUAL_OPEN ? 'block' : 'none';
+    heSetLayerOpen(TALES_RITUAL_OPEN);
     if(TALES_RITUAL_OPEN){
       if(!q('#heStageBody')) openHearthEvening(window.HE_STAGE||'arrive');
       else heRenderBody();
     }
   };
 
-  // Make individual and group planning keep the user in Plan Forward.
-  if(typeof window.hearthPlanPerson === 'function'){
-    const _planPersonStable = window.hearthPlanPerson;
-    window.hearthPlanPerson = function(personId){
-      const before=safe(()=>activePlans().length,0);
-      _planPersonStable(personId);
-      window.HE_STAGE='forward';
-      if(safe(()=>activePlans().length,0) !== before && typeof showToast === 'function'){}
-      if(TALES_RITUAL_OPEN) openHearthEvening('forward');
-    };
-  }
-  window.hearthPlanGroup = function(){
-    const key=q('#heGroupSelect')?.value || Object.keys(CATEGORIES||{})[0] || 'family';
-    const customName=(q('#heGroupName')?.value||'').trim();
-    const groupName=customName || ((CATEGORIES&&CATEGORIES[key]) || 'People you care about');
-    const action=(q('#heGroupAction')?.value||`Plan something small with ${groupName}`).trim();
-    const when=q('#heGroupWhen')?.value || 'This weekend';
-    const people=PEOPLE.filter(p=>p.cat===key).map(p=>p.id);
-    PLANS.unshift({ id:'heg-'+Date.now()+'-'+Math.random().toString(16).slice(2), groupActivity:true, groupKey:key, groupName, personIds:people, participantSnapshot:participantSnapshotFor(people), what:action, when, reasonKind:'group_activity', reason:'Planned during Hearth Gathering as a shared act of care.', planned:Date.now(), done:false, source:'hearth_evening', calendar:true });
-    saveExtras();
-    if(typeof renderPeople==='function') renderPeople();
-    if(typeof renderTalesLibrary==='function') renderTalesLibrary();
-    window.HE_STAGE='forward';
-    if(TALES_RITUAL_OPEN) openHearthEvening('forward');
-    if(typeof showToast==='function') showToast(`<b>${escapeHtml(groupName)}</b> activity added to Tending.`);
-  };
-
-  // Add/keep group block to any planner render.
-  if(typeof renderHearthPlanner === 'function'){
-  }
   // Group-safe plan shelf.
   window.finishHearthEvening = function(){
     HEARTH_REWARD_OPEN=true;
@@ -4744,7 +4581,7 @@ saveMemory = function(){
   // on their own close path. If those flows ever nest or close out of order, the nav
   // and screens can be left inert/aria-hidden with nothing visible on top — dead taps.
   // Whenever no modal is actually open, force the shell back to interactive.
-  const MODAL_OPEN_SELECTOR='.sheet.show, .crop-sheet.show, .fireside.show, #overlay.show, .reach-prompt.show, .he-calendar-export.show, .onboarding-shell.show';
+  const MODAL_OPEN_SELECTOR='.sheet.show, .crop-sheet.show, .fireside.show, #overlay.show, .reach-prompt.show, .he-calendar-export.show, .onboarding-shell.show, .hearth-gathering-layer.show';
   window.healShellInteractivity = function(){
     if(document.querySelector(MODAL_OPEN_SELECTOR)) return;
     qa('.phone, .screen, nav.navbar').forEach(el=>{
@@ -4843,7 +4680,7 @@ saveMemory = function(){
   // One warm invitation per person, in order. Only the first is required; the
   // rest are offered one at a time so they read as an invitation, not a form.
   const PROMPTS=[
-    {kicker:'Your first person', title:'Who is someone you never want to drift from?', cta:''},
+    {kicker:'Your first person', title:'Who is someone you want to stay close to?', cta:''},
     {kicker:'One more', title:'Who feels like home to you?', cta:'Add someone who feels like home'},
     {kicker:'One more', title:'Who helps you grow?', cta:'Add someone who helps you grow'}
   ];
@@ -4945,7 +4782,7 @@ saveMemory = function(){
     }
     persistDraft();
     if(ob.step===0){
-      card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">Hearth helps you show up for the ones you love.</h1><p class="ob-copy">Not everyone.<br>Just the few you would hate to drift from.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Start with one person</button></div>`;
+      card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">You shouldn’t have to hold all of it.</h1><p class="ob-copy">The dates, the promises, the small things you meant to remember.<br>Hearth carries them for a few people, so you have more room to show up.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Start with one person</button></div>`;
     } else if(ob.step===1){
       const prompt=promptFor(ob.peopleIds.length);
       const head=`${progress()}<div class="ob-kicker">${esc(prompt.kicker)}</div><h1 class="ob-title ob-title-sm">${esc(prompt.title)}</h1>`;
@@ -5086,7 +4923,7 @@ saveMemory = function(){
       clearDraft();
       hide();
       refreshAll();
-      safe(()=>window.go&&window.go('tales'));
+      safe(()=>window.go&&window.go('home'));
       setTimeout(()=>safe(()=>window.openHearthEvening&&window.openHearthEvening('forward')),140);
     },
     reset(){resetState();},
@@ -5665,7 +5502,7 @@ saveMemory = function(){
     const intro=`<div class="he-swipe-intro ui"><div class="he-swipe-intro-top"><div class="he-swipe-eyebrow">People to consider</div><div class="he-swipe-count">${esc(remaining)} left · ${esc(planned)} planned</div></div><div class="he-swipe-title">Take them one at a time.</div><div class="he-swipe-sub">${esc(sub)}</div></div>`;
     const undoBtn=(window.HE_SWIPE_UNDO_STACK&&window.HE_SWIPE_UNDO_STACK.length)?`<button class="he-swipe-control undo" type="button" onclick="heUndoLastSwipe()" aria-label="Undo last swipe"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h9a5 5 0 0 1 0 10H8"/><path d="M7 5 3 10l4 5"/></svg></button>`:'';
     if(!current){
-      box.innerHTML=`<div class="he-planner-v21">${intro}<div class="he-empty ritual-empty">You’ve cleared the people Hearth noticed for now. You can still gather people or finish Hearth Gathering.</div>${undoBtn?`<div class="he-swipe-controls solo">${undoBtn}</div>`:''}${groupRouteMarkup()}</div>`;
+      box.innerHTML=`<div class="he-planner-v21">${intro}<div class="he-empty ritual-empty">That’s everyone Hearth brought forward this week. You can still gather a few people together, or finish here.</div>${undoBtn?`<div class="he-swipe-controls solo">${undoBtn}</div>`:''}${groupRouteMarkup()}</div>`;
       return;
     }
     box.innerHTML=`<div class="he-planner-v21">${intro}<div class="he-swipe-stage">${swipeCard(current,window.HE_SWIPE_INDEX,all.length)}</div><div class="he-swipe-controls${undoBtn?' with-undo':''}"><button class="he-swipe-control skip" type="button" onclick="heSwipeSkipCurrentV21()">← Not this week</button>${undoBtn}<button class="he-swipe-control plan" type="button" onclick="heSwipePlanCurrentV21()">Show up →</button></div><div class="he-swipe-progress">${progressDots(Math.max(all.length,1),window.HE_SWIPE_INDEX)}</div><div class="he-swipe-footer"><button class="he-swipe-link" type="button" onclick="heTogglePriorityListV21()">View all priorities</button><button class="he-swipe-link strong" type="button" onclick="heOpenGroupRouteV21()">Plan group activity</button></div>${priorityListMarkup(all)}${groupRouteMarkup()}</div>`;
@@ -6173,8 +6010,8 @@ saveMemory = function(){
   };
   window.heCarryWarmthForward=function(){
     if(typeof showToast==='function') showToast('This week has care built in.');
+    // Closing returns the user to the screen the Gathering was entered from.
     if(typeof closeHearthEvening==='function') closeHearthEvening();
-    setTimeout(()=>{ safe(()=>{ if(typeof go==='function') go('home'); }); },80);
   };
 
   const oldSet=window.heSetHearthEveningStage;
@@ -6430,10 +6267,10 @@ saveMemory = function(){
     document.body.appendChild(overlay);
     document.body.classList.add('he-carrying-to-tending');
     requestAnimationFrame(()=>overlay.classList.add('show'));
-    // While the affirmation is still visible, quietly move the app behind it into Tending.
+    // While the affirmation is still visible, quietly close the Gathering behind it.
+    // Closing returns the user to the screen they entered from.
     setTimeout(()=>{
       try{ if(typeof closeHearthEvening==='function') closeHearthEvening(); }catch(e){}
-      try{ if(typeof go==='function') go('home'); }catch(e){}
     }, 1250);
   };
 })();
@@ -6445,9 +6282,9 @@ saveMemory = function(){
   function safe(fn,fallback){try{return fn();}catch(e){return fallback;}}
   function esc(v){return (typeof escapeHtml==='function')?escapeHtml(v):String(v||'').replace(/[&<>\"]/g,function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[m]||m;});}
   function countPlans(){return safe(function(){return activePlans().length;},0);}
+  // Closing the Gathering returns the user to the screen they entered it from.
   function moveBehindPopupToTending(){
     try{ if(typeof closeHearthEvening==='function') closeHearthEvening(); }catch(e){}
-    try{ if(typeof go==='function') go('home'); }catch(e){}
   }
   function showCarryAffirmation(){
     var existing=q('#heCarryOverlay');
@@ -6714,14 +6551,6 @@ saveMemory = function(){
     if(typeof go==='function') go('insights');
   };
 
-  window.openNextGentleReminder=function(kind){
-    const q=window.scheduleGentleNotifications().filter(n=>n.type===kind);
-    if(kind==='gathering'){ window.handleNotificationOpen({type:'gathering'}); return; }
-    const n=q.find(x=>x.relatedId) || q[0];
-    if(!n){ if(typeof showToast==='function') showToast(kind==='promise'?'No pending promises right now.':'No saved follow-ups right now.'); return; }
-    window.handleNotificationOpen(n);
-  };
-
   // Follow-up reminders land on Hearth, where the matching open intention is shown gently.
 
   document.addEventListener('DOMContentLoaded',()=>{window.renderGentleToggles(); window.scheduleGentleNotifications(); startDeliveryLoop();});
@@ -6844,7 +6673,9 @@ saveMemory = function(){
     safe(()=>window.closeSheet&&window.closeSheet());
     safe(()=>window.go&&window.go('insights'));
     if(!personId){
-      // No specific person — just land on the Hearth tab; tap the hearth to record.
+      // No specific person — open the typed surface directly. "Add memory" is a
+      // request to write something down, not an instruction to find the fire.
+      setTimeout(function(){ if(typeof openFireside==='function') openFireside('day', null); },160);
       return;
     }
     setTimeout(function(){
@@ -6883,21 +6714,17 @@ saveMemory = function(){
     }
     if(circleBooks){
       const groupMemories=(window.HearthMemories?.all()||[]).filter(memory=>memory.scope==='group');
-      circleBooks.innerHTML=groupMemories.length?groupMemories.map(memory=>{const names=(memory.participantSnapshot||[]).map(p=>p.name?.split(' ')[0]).filter(Boolean);return `<div class="circle-book" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(memory.id)).replace(/"/g,'&quot;')}})"><div class="circle-title"><span>Group Memory</span><span class="tales-pill">${h(dateLabel(memory.ts))}</span></div><div class="circle-sub">${h(short(memory.text,150))}</div><div class="circle-people">${names.map(name=>`<span class="mini-chip">${h(name)}</span>`).join('')}</div><div class="tm-attach">Private in your Hearth. Not shared with attendees.</div></div>`;}).join(''):`<div class="tales-empty">Group Memories you choose to keep will appear here once, privately.</div>`;
+      circleBooks.innerHTML=groupMemories.length?groupMemories.map(memory=>{const names=(memory.participantSnapshot||[]).map(p=>p.name?.split(' ')[0]).filter(Boolean);return `<div class="circle-book" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(memory.id)).replace(/"/g,'&quot;')}})"><div class="circle-title"><span>Group Memory</span><span class="tales-pill">${h(dateLabel(memory.ts))}</span></div><div class="circle-sub">${h(short(memory.text,150))}</div><div class="circle-people">${names.map(name=>`<span class="mini-chip">${h(name)}</span>`).join('')}</div><div class="tm-attach">Private in your Hearth. Not shared with attendees.</div></div>`;}).join(''):`<div class="tales-empty">Memories from time spent together gather here — kept once, privately, and never shared with the people in them.</div>`;
     }
     if(chapters){
       const associated=(window.HearthMemories?.all()||[]).filter(memory=>(memory.personIds||[]).length>1);
-      chapters.innerHTML=associated.length?associated.map(memory=>`<div class="chapter-card" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(memory.id)).replace(/"/g,'&quot;')}})"><div class="chapter-title"><span>Group Memory</span><span>→</span></div><div class="chapter-sub">${h(short(memory.text,150))} · Private in your Hearth, not shared with attendees.</div></div>`).join(''):`<div class="tales-empty">Shared associations stay private. Nothing is shared with attendees.</div>`;
+      chapters.innerHTML=associated.length?associated.map(memory=>`<div class="chapter-card" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(memory.id)).replace(/"/g,'&quot;')}})"><div class="chapter-title"><span>Group Memory</span><span>→</span></div><div class="chapter-sub">${h(short(memory.text,150))} · Private in your Hearth, not shared with attendees.</div></div>`).join(''):`<div class="tales-empty">When something you keep belongs to more than one person, it gathers here. It stays private in your Hearth — nothing is shared with anyone in it.</div>`;
     }
     if(typeof syncTalesTabs==='function') syncTalesTabs();
   }
 
   window.renderTalesLibrary=renderTalesLibraryOwned;
 
-  function wireTalesAddButton(){
-    const btn=document.querySelector('#screen-tales .tales-library-head button');
-    if(btn){btn.textContent='Add memory'; btn.onclick=function(e){e.preventDefault(); window.openTalesAddMemory();};}
-  }
   function normalizePersonProfile(){
     const sheet=document.getElementById('sheet'); if(!sheet) return;
     const kicker=sheet.querySelector('.history-kicker'); if(kicker){kicker.textContent='Profile context'; kicker.classList.add('profile-mode');}
@@ -6911,10 +6738,10 @@ saveMemory = function(){
   if(typeof oldOpenPerson==='function'){
     window.openPerson=function(id){ const r=oldOpenPerson.apply(this,arguments); setTimeout(normalizePersonProfile,0); return r; };
   }
-  document.addEventListener('DOMContentLoaded',function(){ ensureSheet(); wireTalesAddButton(); setTimeout(function(){safe(()=>window.renderTalesLibrary&&window.renderTalesLibrary()); wireTalesAddButton();},120); });
+  document.addEventListener('DOMContentLoaded',function(){ ensureSheet(); setTimeout(function(){safe(()=>window.renderTalesLibrary&&window.renderTalesLibrary());},120); });
   const oldGo=window.go;
   if(typeof oldGo==='function'){
-    window.go=function(screen){ const r=oldGo.apply(this,arguments); if(screen==='tales') setTimeout(function(){wireTalesAddButton(); safe(()=>window.renderTalesLibrary&&window.renderTalesLibrary());},0); return r; };
+    window.go=function(screen){ const r=oldGo.apply(this,arguments); if(screen==='tales') setTimeout(function(){ safe(()=>window.renderTalesLibrary&&window.renderTalesLibrary()); },0); return r; };
   }
 })();
 
@@ -7224,32 +7051,12 @@ saveMemory = function(){
     };
   }
 
-  /* Reach-out prompt follows the same presentation rules. */
-  if(typeof window.openReachPrompt==='function'){
-    const originalOpenReachPrompt=window.openReachPrompt;
-    window.openReachPrompt=function(){
-      rememberOrigin();
-      const result=originalOpenReachPrompt.apply(this,arguments);
-      preparePresentation(document.getElementById('reachPromptSheet'));
-      return result;
-    };
-  }
-  if(typeof window.closeReachPrompt==='function'){
-    const originalCloseReachPrompt=window.closeReachPrompt;
-    window.closeReachPrompt=function(){
-      dismissKeyboard();
-      const result=originalCloseReachPrompt.apply(this,arguments);
-      finishPresentation();
-      return result;
-    };
-  }
-
   /* Escape is a web-prototype equivalent of an iOS dismiss gesture; it does not change app navigation. */
   document.addEventListener('keydown',function(event){
     if(event.key!=='Escape') return;
     if(document.getElementById('fireside')?.classList.contains('show')){ event.preventDefault(); window.closeFireside&&window.closeFireside(); return; }
     if(document.querySelector(SHEET_SELECTOR)){ event.preventDefault(); window.closeSheet&&window.closeSheet(); return; }
-    if(document.getElementById('reachPromptSheet')?.classList.contains('show')){ event.preventDefault(); window.closeReachPrompt&&window.closeReachPrompt(); }
+    if(document.getElementById('hearthGatheringLayer')?.classList.contains('show')){ event.preventDefault(); window.closeHearthEvening&&window.closeHearthEvening(); }
   });
 
   const presentationObserver=new MutationObserver(syncPresentationState);
@@ -8261,6 +8068,11 @@ saveMemory = function(){
   /* ── Tending: state-aware actions on the "up next" hero card ── */
   function heShowUpActionsMarkup(pl){
     const state=pl.state||'reach_out_later';
+    // A plan that holds an exact moment can be handed to a calendar as a local
+    // file. Loose time buckets are still drafts, so they get no calendar offer.
+    const calendar=(typeof window.hearthPlanHasExactTime==='function' && window.hearthPlanHasExactTime(pl))
+      ? `<button class="btn secondary" onclick="event.stopPropagation();hearthOpenCalendarExport('${esc(pl.id)}')">Review calendar</button>`
+      : '';
     if(state==='reach_out_later' && pl.planKind==='proposal_draft'){
       return `<button class="btn primary" onclick="event.stopPropagation();markProposalAsked('${esc(pl.id)}')">I sent the ask</button><button class="btn secondary" onclick="event.stopPropagation();rescheduleProposedPlan('${esc(pl.id)}')">Choose another time</button><button class="btn secondary" onclick="event.stopPropagation();releaseProposedPlan('${esc(pl.id)}')">Let this go</button>`;
     }
@@ -8268,9 +8080,9 @@ saveMemory = function(){
       return `<button class="btn primary" onclick="event.stopPropagation();confirmProposedPlan('${esc(pl.id)}')">It's confirmed</button><button class="btn secondary" onclick="event.stopPropagation();rescheduleProposedPlan('${esc(pl.id)}')">Choose another time</button><button class="btn secondary" onclick="event.stopPropagation();releaseProposedPlan('${esc(pl.id)}')">Let this go</button>`;
     }
     if(state==='confirmed' || (state==='elapsed_unconfirmed' && pl.everConfirmed)){
-      return `<button class="btn primary" onclick="event.stopPropagation();openPerson(${Number(pl.personId)})">Their story</button><button class="btn secondary" onclick="event.stopPropagation();rescheduleProposedPlan('${esc(pl.id)}')">Change plan</button>`;
+      return `<button class="btn primary" onclick="event.stopPropagation();openPerson(${Number(pl.personId)})">Their story</button><button class="btn secondary" onclick="event.stopPropagation();rescheduleProposedPlan('${esc(pl.id)}')">Change plan</button>${calendar}`;
     }
-    return `<button class="btn primary" onclick="event.stopPropagation();completePlan('${esc(pl.id)}')">I reached out</button><button class="btn secondary" onclick="event.stopPropagation();openPerson(${Number(pl.personId)})">Their story</button>`;
+    return `<button class="btn primary" onclick="event.stopPropagation();completePlan('${esc(pl.id)}')">I reached out</button><button class="btn secondary" onclick="event.stopPropagation();openPerson(${Number(pl.personId)})">Their story</button>${calendar}`;
   }
   function enhanceTendingActions(){
     const open=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).sort((a,b)=>planSortValue(a)-planSortValue(b));

@@ -6443,3 +6443,76 @@ input[type="date"], input[type="time"], input[type="number"], input:not([type]),
 textarea, select{
   font-size:16px !important;
 }
+
+/* The Hearth Gathering presents over whatever screen it was entered from, and
+   returns the user there. It sits above the screens and below the persistent
+   navigation, so the weekly moment gets the whole surface without the user
+   losing their way out. */
+.hearth-gathering-layer{
+  position:absolute; inset:0; z-index:20;
+  display:none; flex-direction:column;
+  background:
+    radial-gradient(120% 80% at 50% 0%, var(--glow1), transparent 55%),
+    radial-gradient(140% 90% at 50% 110%, var(--glow2), transparent 50%),
+    var(--night);
+}
+.hearth-gathering-layer.show{display:flex}
+.hearth-gathering-layer .scroll{padding-top:calc(30px + env(safe-area-inset-top)) !important}
+/* The earlier reduced-motion rule for .hearth-evening-journey is overridden by a
+   later plain rule, so the entry animation survived. It now runs on a full screen
+   every time the Gathering opens, which is exactly what Reduce Motion is for. */
+@media (prefers-reduced-motion:reduce){
+  .hearth-gathering-layer .hearth-evening-journey{animation:none}
+}
+
+/* Speaking is never the only way in. The typed path sits beside the resting hint
+   on the fire screen, and steps out of the way once the hearth is listening. */
+.hh-rest-stack{
+  position:absolute; left:0; right:0; bottom:calc(106px + env(safe-area-inset-bottom));
+  z-index:5; display:flex; flex-direction:column; align-items:center; gap:10px;
+  transition:opacity .8s ease;
+}
+.hh-rest-stack .hh-rest{position:static; left:auto; right:auto; bottom:auto}
+.hh-type-instead{
+  min-height:36px; padding:8px 16px; border-radius:999px;
+  border:1px solid rgba(243,217,166,.28); background:transparent;
+  font:750 12.5px/1.2 "Figtree",sans-serif; letter-spacing:.2px;
+  color:var(--hh-gold); opacity:.82; cursor:pointer; transition:background .15s ease;
+}
+.hh-type-instead:active{background:rgba(243,217,166,.14)}
+.home-hearth[data-state="listening"] .hh-rest-stack{opacity:0; pointer-events:none}
+@media (prefers-reduced-motion:reduce){.hh-rest-stack{transition:none}}
+
+/* Showing up from My Folks says what it does. It was an unlabeled arrow, which
+   gave the loop's central action the same weight as a chevron. */
+.folk-showup{
+  flex-shrink:0; min-height:38px; padding:9px 15px; border-radius:999px;
+  border:1px solid color-mix(in srgb, var(--person-accent, var(--ember)) 24%, var(--line));
+  background:color-mix(in srgb, var(--person-accent, var(--ember)) 9%, transparent);
+  color:var(--person-accent, var(--ember));
+  font:800 12.5px/1.2 "Figtree",sans-serif; letter-spacing:.01em; white-space:nowrap;
+  cursor:pointer; transition:background .15s ease, transform .15s ease;
+  -webkit-tap-highlight-color:transparent;
+}
+.folk-showup:active{
+  transform:scale(.95);
+  background:color-mix(in srgb, var(--person-accent, var(--ember)) 18%, transparent);
+}
+body[data-theme="day"] .folk-showup{
+  border-color:color-mix(in srgb, var(--person-accent, var(--ember)) 22%, rgba(70,51,36,.12));
+}
+
+/* The weekly Gathering time, in You. Same control as the one inside the Gathering,
+   laid out to match the surrounding settings rows. */
+.he-setting-row{display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:end}
+.he-setting-field{display:flex; flex-direction:column; gap:6px; min-width:0}
+.he-setting-field > span{
+  font:850 10.5px/1.2 "Figtree",sans-serif; letter-spacing:.12em;
+  text-transform:uppercase; color:var(--faint);
+}
+.he-setting-field .he-select, .he-setting-field .he-time{min-height:46px; width:100%}
+.he-setting-next{padding-top:2px}
+.he-setting-next .prow-sub{
+  display:block; margin-top:0;
+  font:600 12.5px/1.5 "Figtree",sans-serif; color:var(--muted);
+}

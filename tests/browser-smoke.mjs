@@ -206,12 +206,16 @@ await evaluate(`(() => {
 await sleep(800);
 const emptyTending = await evaluate(`(() => {
   go('home');
+  const legend = document.querySelector('#hearthEveningLegend');
   return {
     title: document.querySelector('#people .today-empty-title')?.textContent || '',
+    sub: document.querySelector('#people .today-empty-sub')?.textContent || '',
     action: document.querySelector('#people .today-empty button')?.textContent || '',
+    gatheringEntranceVisible: Boolean(legend && !legend.hidden && legend.innerHTML.trim()),
   };
 })()`);
-check('Skipping people leaves an Add someone path', /begins with one person/.test(emptyTending.title) && emptyTending.action.trim() === 'Add someone', emptyTending);
+check('Skipping people leaves an Add someone path', emptyTending.title.trim().length > 0 && emptyTending.sub.trim().length > 0 && emptyTending.action.trim() === 'Add someone', emptyTending);
+check('Tending explains itself before there is anyone in it', !emptyTending.gatheringEntranceVisible, emptyTending);
 
 const person = {
   id: 1,
@@ -935,6 +939,145 @@ const malformedBackupRejection = await evaluate(`(async () => {
   return result;
 })()`);
 check('Malformed, empty, and unknown-only backup payloads are rejected before replacement', malformedBackupRejection.confirmations===0 && malformedBackupRejection.peopleUnchanged && malformedBackupRejection.sentinel==='malformed-backup-sentinel', malformedBackupRejection);
+
+/* ── The interface arranged around the loop (docs/DECISIONS.md, 2026-07-27) ── */
+
+await evaluate(`(() => {
+  localStorage.clear();
+  localStorage.setItem('hearth_has_onboarded', 'true');
+  localStorage.setItem('fireside_people', JSON.stringify([
+    {id:9001,name:'Ali Reyes',cat:'friends',meta:'an old friend',why:'stay close',intent:'maintain',details:[],dates:[],last:Date.now()-9*86400000}
+  ]));
+  localStorage.setItem('fireside_plans', JSON.stringify([
+    {id:'loop-exact',personId:9001,what:'dinner together',when:'Friday',whenTimestamp:Date.now()+86400000,planned:Date.now(),source:'show_up',state:'confirmed',everConfirmed:true},
+    {id:'loop-loose',personId:9001,what:'a quick note',when:'This week',planned:Date.now(),state:'reach_out_later'}
+  ]));
+  location.reload();
+  return true;
+})()`);
+await sleep(1200);
+
+const launchScreen = await evaluate(`[...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)`);
+check('The app launches on Tending', launchScreen.length === 1 && launchScreen[0] === 'screen-home', launchScreen);
+
+const gatheringEntrance = await evaluate(`(() => {
+  const legend = document.querySelector('#hearthEveningLegend');
+  return {
+    onTending: Boolean(legend && document.getElementById('screen-home').contains(legend)),
+    visible: Boolean(legend && !legend.hidden && legend.innerHTML.trim()),
+    inTales: Boolean(document.querySelector('#screen-tales #hearthEveningLegend')),
+    gatheringInTales: Boolean(document.querySelector('#screen-tales #talesEvening')),
+  };
+})()`);
+check('The Gathering is entered from Tending, and Tales is only a library', gatheringEntrance.onTending && gatheringEntrance.visible && !gatheringEntrance.inTales && !gatheringEntrance.gatheringInTales, gatheringEntrance);
+
+const gatheringPresentation = await evaluate(`(() => {
+  openHearthEvening('arrive');
+  const layer = document.getElementById('hearthGatheringLayer');
+  return {
+    open: Boolean(layer && layer.classList.contains('show')),
+    backLabel: (document.querySelector('#talesEvening .he-back')?.textContent || '').trim(),
+    behindInert: Boolean(document.getElementById('screen-home').inert),
+    navReachable: !document.querySelector('nav.navbar').inert,
+    screenBehind: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0],
+  };
+})()`);
+check('The Gathering presents over the screen it was entered from', gatheringPresentation.open && /Tending/.test(gatheringPresentation.backLabel) && gatheringPresentation.behindInert && gatheringPresentation.navReachable && gatheringPresentation.screenBehind === 'screen-home', gatheringPresentation);
+
+const gatheringReturn = await evaluate(`(() => {
+  closeHearthEvening();
+  const layer = document.getElementById('hearthGatheringLayer');
+  return {
+    closed: !layer.classList.contains('show'),
+    restored: !document.getElementById('screen-home').inert,
+    screen: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0],
+  };
+})()`);
+check('Leaving the Gathering returns to the entry screen', gatheringReturn.closed && gatheringReturn.restored && gatheringReturn.screen === 'screen-home', gatheringReturn);
+
+const globalCapture = await evaluate(`(() => {
+  window.hearthSpeech = { supported: () => true, start(cb){ this._cb = cb; }, stop: () => 'a walk with Ali', cancel(){} };
+  go('circle');
+  document.querySelector('.navspark').click();
+  return {
+    screen: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0],
+    recording: document.body.classList.contains('recording'),
+    controlsVisible: getComputedStyle(document.querySelector('.quick-capture-controls')).display !== 'none',
+    fireState: document.getElementById('homeHearth').dataset.state,
+  };
+})()`);
+check('One tap on the spark begins capture from another tab', globalCapture.screen === 'screen-insights' && globalCapture.recording && globalCapture.controlsVisible && globalCapture.fireState === 'listening', globalCapture);
+
+const typedCapture = await evaluate(`(() => {
+  window.hearthCancelCapture();
+  const button = document.querySelector('.hh-type-instead');
+  button.click();
+  document.getElementById('fsText').value = 'coffee with Ali on Sunday';
+  fsPrimary();
+  return {
+    hasButton: Boolean(button),
+    firesideOpen: document.getElementById('fireside').classList.contains('show'),
+    reviewShown: /Keep this memory/.test(document.getElementById('fsReflect').textContent || ''),
+  };
+})()`);
+check('Typed capture has its own visible entry point', typedCapture.hasButton && typedCapture.firesideOpen && typedCapture.reviewShown, typedCapture);
+
+await evaluate(`(() => { fsLetGoPending(); closeFireside(); go('home'); return true; })()`);
+await sleep(200);
+
+const calendarAffordance = await evaluate(`(() => {
+  const labels = [...document.querySelectorAll('#people .t-actions button')].map(b => b.textContent.trim());
+  const looseLabels = [...document.querySelectorAll('#peopleRest .t-row-actions button')].map(b => b.textContent.trim());
+  const review = [...document.querySelectorAll('#people .t-actions button')].find(b => b.textContent.includes('Review calendar'));
+  if (review) review.click();
+  return {
+    labels,
+    looseOffersCalendar: looseLabels.some(l => l.includes('Review calendar')),
+    modalOpen: document.getElementById('heCalendarExport').classList.contains('show'),
+    title: document.getElementById('heCalendarTitle').value,
+  };
+})()`);
+check('Calendar export is reachable again, and only from an exact-time plan', calendarAffordance.labels.some(l => l.includes('Review calendar')) && !calendarAffordance.looseOffersCalendar && calendarAffordance.modalOpen && calendarAffordance.title === 'dinner together', calendarAffordance);
+
+const orphansGone = await evaluate(`(() => ({
+  symbols: ['openReachPrompt','chooseReach','closeReachPrompt','openEventPlanner','saveEvent','checkEvent','renderEvents','switchTale','hearthPlanGroup','hearthPlanPerson','showMoreIdeas','toggleSheetReach','saveCommit','syncCommitBtn','openNextGentleReminder'].filter(name => typeof window[name] !== 'undefined'),
+  nodes: ['#reachPromptSheet','#reachOverlay','#eventSheet'].filter(sel => document.querySelector(sel)),
+  markup: (document.body.innerHTML.match(/openReachPrompt|chooseReach|openEventPlanner|checkEvent|switchTale|showMoreIdeas|saveCommit/g) || []),
+  addMemoryDestination: document.querySelector('#screen-tales .tales-library-head button')?.getAttribute('onclick') || '',
+}))()`);
+check('Unreachable surfaces are gone, and Add memory has one destination', orphansGone.symbols.length === 0 && orphansGone.nodes.length === 0 && orphansGone.markup.length === 0 && orphansGone.addMemoryDestination === 'openTalesAddMemory()', orphansGone);
+
+const flattenedPaths = await evaluate(`(() => {
+  document.querySelector('#heCalendarExport [data-calendar-close]')?.click();
+  go('circle');
+  const showUp = document.querySelector('.folk-showup');
+  openPerson(9001);
+  const removeLink = document.getElementById('personRemoveLink');
+  removeLink.click();
+  const sheetOpen = document.getElementById('removePersonSheet').classList.contains('show');
+  closeRemovePersonSheet();
+  closeSheet();
+  go('profile');
+  return {
+    showUpLabel: (showUp?.textContent || '').trim(),
+    removeLabel: (removeLink?.textContent || '').replace(/\\s+/g,' ').trim(),
+    removeReachableFromPerson: sheetOpen,
+    gatheringDay: document.getElementById('youGatheringDay')?.value ?? null,
+    gatheringTime: document.getElementById('youGatheringTime')?.value ?? null,
+  };
+})()`);
+check('Buried paths are flattened', flattenedPaths.showUpLabel === 'Show up' && /Step back from/.test(flattenedPaths.removeLabel) && flattenedPaths.removeReachableFromPerson && flattenedPaths.gatheringDay !== null && flattenedPaths.gatheringTime !== null, flattenedPaths);
+
+const gatheringSettingInYou = await evaluate(`(() => {
+  hearthSetGatheringDay('3');
+  hearthSetGatheringTime('19:30');
+  const stored = JSON.parse(localStorage.getItem('hearth_evening') || '{}');
+  return { day: stored.day, time: stored.time, next: document.getElementById('youGatheringNext')?.textContent || '' };
+})()`);
+check('The weekly Gathering time can be set from You', gatheringSettingInYou.day === 3 && gatheringSettingInYou.time === '19:30' && /Wednesday/.test(gatheringSettingInYou.next), gatheringSettingInYou);
+
+await evaluate(`(() => { go('home'); return true; })()`);
+await sleep(200);
 
 await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
 const reducedMotion = await evaluate(`(() => {

@@ -611,6 +611,51 @@ Accepted
 
 ---
 
+## 2026-07-27 — The interface is arranged around the loop, not around the screens it grew into
+
+### Context
+
+The core loop — Notice → Hold → Surface → Show Up → Remember — was settled two commits earlier. The interface was never rebuilt around it; it grew screen by screen, so the five tabs and the five stages did not line up.
+
+Four mismatches, each verified in code:
+
+- **Notice had no global affordance.** The central spark navigated to the fire screen on the first tap and only began recording on the second. Typed capture had zero entry points anywhere in `index.html` — Fireside was reachable only as a side effect of speaking.
+- **Surface was filed inside a library.** The Hearth Gathering, the weekly centerpiece, lived as a card in the Tales tab next to a search index and a person directory.
+- **The app launched on the fire screen.** A returning user with three open plans saw a dark room and a prompt instead of their plans.
+- **Three complete sheets had no entry point at all**: the reach prompt, the event planner, and the calendar-file export — the last lost its button to a later `renderPeople` override.
+
+### Decision
+
+1. **The Gathering is entered from Tending.** Surface and Show Up are adjacent stages; the Gathering creates exactly what Tending holds. The Gathering becomes a presentation layer over whatever screen the user came from, and returns them there. Tales becomes only a library.
+2. **The central spark captures from anywhere**, in one tap, with a visible *type instead* alongside it. Notice becomes reachable from every tab.
+3. **Five tabs and the central spark stay.** The mismatch is fixed by moving capabilities between and within tabs, not by changing the tab bar.
+4. **The app launches on Tending** — the stage a returning user is actually in.
+5. **Unreachable surfaces are resolved rather than left in place.** Calendar export is restored to plan cards; the reach prompt and event planner are deleted as superseded.
+
+### Rationale
+
+Every stage of the loop should have one obvious home. A user who has finished onboarding should be able to find each of them without being taught. Burying the weekly moment inside a library made the product's centerpiece the hardest thing to reach, and gating capture behind a screen change made Notice cost a navigation the user did not ask for.
+
+Keeping the tab bar fixed keeps the change to information architecture rather than redesign, which is what `docs/DEMO_BASELINE.md` protects.
+
+### Alternatives considered
+
+Giving the Gathering its own tab — rejected because it would change the navigation composition the baseline preserves, and because a weekly moment does not deserve permanent real estate. Leaving the Gathering in Tales and adding a second entrance from Tending — rejected as two doors to one room, which is how the duplication started. Making the spark's first tap navigate and second tap capture, as today — rejected because it makes the cheapest stage in the loop cost the most taps.
+
+### Consequences
+
+`docs/DEMO_BASELINE.md` changes in two places: Tales no longer carries the Gathering entrance, and Tending does. The Gathering's exit is no longer hard-coded to a single screen. The smoke tests' assumptions about the launch screen and the Tales-hosted Gathering are updated with the code.
+
+This does not reopen onboarding, which was reworked in `6930568`, and it does not add a tour or coach marks. What each surface is for is explained by its own first-visit empty state, in the loop's language.
+
+`docs/FEATURE-MAP.md` is created as the standing map from built code to loop stage, because no document mapped features to the loop and the traceability matrix that was meant to had gone stale.
+
+### Status
+
+Accepted
+
+---
+
 ## New Decision Template
 
 ## YYYY-MM-DD — Decision title

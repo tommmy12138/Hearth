@@ -3,8 +3,8 @@
 > **Future-native planning only:** `docs/DEMO_BASELINE.md` and the existing floating navigation govern the current browser demo.
 
 **Status:** Proposed foundation  
-**Authority:** Navigation source of truth  
-**Last reviewed:** 2026-07-17
+**Authority:** Navigation source of truth **for the future-native rebuild only**. For the shipped browser demo it ranks below the active authority listed in `docs/STATUS.md` — `DEMO_BASELINE.md`, then the uppercase current-product documents, then verified code. Where this file and those disagree about what ships, they win.  
+**Last reviewed:** 2026-07-27
 
 ## Purpose
 
@@ -40,7 +40,16 @@ Hearth must preserve access to these responsibilities:
 - **Tales** — the broader living-memory library.
 - **You** — permissions, integrations, preferences, privacy, data controls, and appearance.
 
-The exact tab arrangement is unresolved. A product area may be nested only through an explicit decision that preserves discoverability and mental-model clarity.
+A product area may be nested only through an explicit decision that preserves discoverability and mental-model clarity.
+
+### Settled for the shipped product
+
+`docs/DECISIONS.md` (2026-07-27, interface arranged around the loop) settles four items this document previously left open. They govern the browser demo and are the starting assumption for the native rebuild:
+
+- **Tab composition is Tending, My Folks, Hearth, Tales, You**, with Hearth as a central spark.
+- **The central spark is a capability, not decoration.** It begins capture — the Notice stage — in one tap from any tab. A central action that only navigated, or only decorated, is what this document was right to warn against; one that performs the loop's first stage is not.
+- **Hearth Gathering is entered from Tending, and returns there.** Gathering entry moved out of Tales, which is now only the memory library. Surface and Show Up are adjacent stages, so the flow that creates plans opens from the surface that holds them.
+- **The Gathering presents over the screen it was entered from** rather than living inside one tab's stack, and completion returns to that screen.
 
 ## Recommended route model
 
@@ -95,7 +104,7 @@ Persistent bottom navigation should:
 - respect the safe area
 - expose selected state without color alone
 - use accessible labels
-- avoid a central decorative action that obscures tab semantics
+- carry a central action only when it is a real capability rather than decoration
 
 Full-screen flows may temporarily hide bottom navigation when focus genuinely requires it and a clear exit exists.
 
@@ -134,7 +143,7 @@ Navigation must define:
 - interruption behavior
 - stale session handling
 
-Completion should normally lead to Tending or another explicitly approved destination.
+Completion returns the user to the screen the Gathering was entered from, which is normally Tending.
 
 ## Modal rules
 
@@ -210,12 +219,11 @@ Test:
 
 ## Open decisions
 
-- final bottom-tab composition
-- whether Hearth uses a signature central action
 - exact navigation framework and coordinator pattern
 - whether search is global or Tales-centered
-- exact completion route after Hearth Gathering
 - exact media-viewer presentation
+
+Bottom-tab composition, the signature central action, and the Gathering's completion route are no longer open; see *Settled for the shipped product* above.
 
 ## Final rule
 

@@ -38,8 +38,9 @@
   <!-- TENDING -->
   <div class="screen" id="screen-home">
     <div class="scroll" style="padding-top:20px">
+      <div id="hearthEveningLegend" class="hearth-evening-legend ui"></div>
       <div id="people"></div>
-      <div class="section-row ui"><h3>Also this week</h3><button onclick="go('tales')">Plan more</button></div>
+      <div class="section-row ui"><h3>Also this week</h3><button onclick="openHearthEvening('forward')">Plan someone else</button></div>
       <div id="peopleRest" class="t-rest-list"></div>
       <div class="hearth-inline">
         <div class="hearth-inner">
@@ -90,8 +91,11 @@
       <!-- what the fire noticed / asks, shown after you finish or on return -->
       <div class="hh-noticed" id="hhNoticed"></div>
 
-      <!-- resting hint -->
-      <div class="hh-rest" id="hhRest">Tap the hearth to talk</div>
+      <!-- resting hint, and the typed way in — speaking is never the only way -->
+      <div class="hh-rest-stack">
+        <div class="hh-rest" id="hhRest">Tap the hearth to talk</div>
+        <button type="button" class="hh-type-instead ui" onclick="openFireside('day', null)">Type it instead</button>
+      </div>
       <div class="quick-capture-controls ui" aria-label="Voice capture controls">
         <button type="button" onclick="HearthCapture.review()">Stop and review</button>
         <button type="button" onclick="HearthCapture.cancel()">Cancel recording</button>
@@ -100,7 +104,7 @@
     </div>
   </div>
 
-  <!-- TALES — Hearth Gathering first, then the memory library showcase -->
+  <!-- TALES — the memory library -->
   <div class="screen" id="screen-tales" style="display:none">
     <div class="scroll tales-scroll tales-week-shell">
       <section id="talesDefault" class="tales-default-shell">
@@ -109,7 +113,6 @@
           Your shelf of living memory books — the pieces of care that have been saved, resurfaced, and kept warm.
         </div>
 
-        <div id="hearthEveningLegend" class="hearth-evening-legend ui"></div>
         <div id="talesHero" class="tales-hero-wrap"></div>
 
         <section id="talesLibrary" class="tales-library-section ritual-fade-block">
@@ -122,7 +125,7 @@
           </div>
           <div class="tales-library-head ui">
             <h3>Library</h3>
-            <button onclick="go('circle')">Add memory</button>
+            <button onclick="openTalesAddMemory()">Add memory</button>
           </div>
           <div class="tales-library-tabs ui" role="tablist" aria-label="Tales library sections">
             <button id="talesTabPeople" class="tales-library-tab active" role="tab" aria-selected="true" aria-controls="talesPanelPeople" data-tales-tab="people" onclick="setTalesTab('people')">People</button>
@@ -144,9 +147,62 @@
           </div>
         </section>
       </section>
+    </div>
+  </div>
 
-      <section id="talesEvening" class="hearth-evening-journey" style="display:none">
-        <button class="he-back ui" onclick="closeHearthEvening()">← Back to Tales</button>
+  <!-- PROFILE -->
+  <div class="screen" id="screen-profile" style="display:none">
+    <div class="scroll" style="padding-top:20px">
+      <div class="profile-card ui">
+        <div class="prof-avatar">H</div>
+        <div><div class="prof-name">Your Hearth</div><div class="prof-sub">Keeping <span id="profCount">0</span> people close</div></div>
+      </div>
+
+      <div class="settings-group-label ui">Connected</div>
+      <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
+      <div class="prow ui" ><span>Calendar<span class="prow-sub">iOS asks for full calendar access, but Hearth only reads timing to suggest good moments — it never adds, edits, or shares anything</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
+      <div class="prow ui" style="border:none"><span>Contacts<span class="prow-sub">Pick someone from Contacts when you add them; otherwise add people by hand</span></span><button type="button" id="permToggleContacts" class="ptog" role="switch" aria-label="Contacts access" aria-checked="false" onclick="hearthToggleContacts()"><i></i></button></div>
+
+      <div class="settings-group-label ui">Quick capture</div>
+      <button type="button" class="prow ui prow-action" onclick="HearthCapture.showPermissionSheet()"><span>Tell Hearth faster<span class="prow-sub">Set up voice access, then assign Tell Hearth in Action Button or Shortcuts settings.</span></span><span class="pval">Set up</span></button>
+
+      <div class="settings-group-label ui">Your weekly Gathering</div>
+      <div class="connected-note ui">The quiet hour when Hearth brings your week back to you. Move it whenever your weeks change.</div>
+      <div class="prow ui he-setting-row">
+        <label class="he-setting-field"><span>Day</span><select id="youGatheringDay" class="he-select" onchange="hearthSetGatheringDay(this.value)"></select></label>
+        <label class="he-setting-field"><span>Time</span><input id="youGatheringTime" class="he-time" type="time" onchange="hearthSetGatheringTime(this.value)"></label>
+      </div>
+      <div class="prow ui he-setting-next" style="border:none"><span class="prow-sub" id="youGatheringNext" role="status"></span></div>
+
+      <div class="settings-group-label ui">Gentle reminders</div>
+      <div class="connected-note ui">Quiet nudges for promises, follow-ups, and your weekly Hearth Gathering. Tap one and Hearth opens right where you can answer.</div>
+      <div class="prow ui"><span>Gentle reminders<span class="prow-sub">Hearth nudges you only for intentions you chose — promises, follow-ups, and your weekly gathering.</span></span><button type="button" id="gentleToggleAll" class="ptog on" role="switch" aria-label="Gentle reminders" aria-checked="true" onclick="toggleGentleReminder('enabled')"><i></i></button></div>
+      <div class="settings-group-label ui">Data &amp; Intelligence</div>
+      <button type="button" class="prow ui prow-action" onclick="hearthExportBackup()"><span>Back up my Hearth<span class="prow-sub">Save everything — people, memories, plans — to a file you keep.</span></span><span class="pval">Export</span></button>
+      <button type="button" class="prow ui prow-action" onclick="document.getElementById('hearthImportInput').click()"><span>Restore from backup<span class="prow-sub">Bring a saved Hearth file back onto this device.</span></span><span class="pval">Import</span></button>
+      <input type="file" id="hearthImportInput" accept="application/json,.json" style="display:none" onchange="hearthImportBackup(event)">
+      <button type="button" class="prow ui prow-action" onclick="hearthConfigureAI()"><span>Hearth intelligence<span class="prow-sub" id="hearthAIStatus">Advanced prototype: connect your own secure endpoint for optional reflections.</span></span><span class="pval" id="hearthAIStatusVal">Configure</span></button>
+      <div class="settings-group-label ui">Appearance</div>
+      <div class="prow ui appearance-row">
+        <div class="theme-toggle">
+          <button class="theme-opt" data-pref="auto" onclick="setTheme('auto')">Auto</button>
+          <button class="theme-opt" data-pref="day" onclick="setTheme('day')">Light</button>
+          <button class="theme-opt" data-pref="night" onclick="setTheme('night')">Dark</button>
+        </div>
+      </div>
+
+      <div class="settings-group-label ui">Your people &amp; data</div>
+      <button type="button" class="prow ui prow-action" onclick="resetState()"><span style="color:var(--ember-soft)">Reset Hearth</span><span class="pval">↺</span></button>
+      <div class="prow ui" style="border:none"><span style="color:var(--faint)">About Hearth</span><span class="pval">v0.1</span></div>
+    </div>
+  </div>
+
+  <!-- HEARTH GATHERING — presents over the screen it was entered from, and returns there -->
+  <div class="hearth-gathering-layer" id="hearthGatheringLayer" role="dialog" aria-modal="true"
+       aria-label="Hearth Gathering" aria-hidden="true" inert>
+    <div class="scroll tales-week-shell" id="hearthGatheringScroll">
+      <section id="talesEvening" class="hearth-evening-journey">
+        <button class="he-back ui" onclick="closeHearthEvening()">← Back</button>
         <div id="hearthEveningCard"></div>
 
         <div class="wrapped-progress ui" aria-label="Hearth Gathering flow">
@@ -174,45 +230,6 @@
         </section>
         <div id="hearthEveningReward"></div>
       </section>
-    </div>
-  </div>
-
-  <!-- PROFILE -->
-  <div class="screen" id="screen-profile" style="display:none">
-    <div class="scroll" style="padding-top:20px">
-      <div class="profile-card ui">
-        <div class="prof-avatar">H</div>
-        <div><div class="prof-name">Your Hearth</div><div class="prof-sub">Keeping <span id="profCount">0</span> people close</div></div>
-      </div>
-
-      <div class="settings-group-label ui">Connected</div>
-      <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
-      <div class="prow ui" ><span>Calendar<span class="prow-sub">iOS asks for full calendar access, but Hearth only reads timing to suggest good moments — it never adds, edits, or shares anything</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
-      <div class="prow ui" style="border:none"><span>Contacts<span class="prow-sub">Pick someone from Contacts when you add them; otherwise add people by hand</span></span><button type="button" id="permToggleContacts" class="ptog" role="switch" aria-label="Contacts access" aria-checked="false" onclick="hearthToggleContacts()"><i></i></button></div>
-
-      <div class="settings-group-label ui">Quick capture</div>
-      <button type="button" class="prow ui prow-action" onclick="HearthCapture.showPermissionSheet()"><span>Tell Hearth faster<span class="prow-sub">Set up voice access, then assign Tell Hearth in Action Button or Shortcuts settings.</span></span><span class="pval">Set up</span></button>
-
-      <div class="settings-group-label ui">Gentle reminders</div>
-      <div class="connected-note ui">Quiet nudges for promises, follow-ups, and your weekly Hearth Gathering. Tap one and Hearth opens right where you can answer.</div>
-      <div class="prow ui"><span>Gentle reminders<span class="prow-sub">Hearth nudges you only for intentions you chose — promises, follow-ups, and your weekly gathering.</span></span><button type="button" id="gentleToggleAll" class="ptog on" role="switch" aria-label="Gentle reminders" aria-checked="true" onclick="toggleGentleReminder('enabled')"><i></i></button></div>
-      <div class="settings-group-label ui">Data &amp; Intelligence</div>
-      <button type="button" class="prow ui prow-action" onclick="hearthExportBackup()"><span>Back up my Hearth<span class="prow-sub">Save everything — people, memories, plans — to a file you keep.</span></span><span class="pval">Export</span></button>
-      <button type="button" class="prow ui prow-action" onclick="document.getElementById('hearthImportInput').click()"><span>Restore from backup<span class="prow-sub">Bring a saved Hearth file back onto this device.</span></span><span class="pval">Import</span></button>
-      <input type="file" id="hearthImportInput" accept="application/json,.json" style="display:none" onchange="hearthImportBackup(event)">
-      <button type="button" class="prow ui prow-action" onclick="hearthConfigureAI()"><span>Hearth intelligence<span class="prow-sub" id="hearthAIStatus">Advanced prototype: connect your own secure endpoint for optional reflections.</span></span><span class="pval" id="hearthAIStatusVal">Configure</span></button>
-      <div class="settings-group-label ui">Appearance</div>
-      <div class="prow ui appearance-row">
-        <div class="theme-toggle">
-          <button class="theme-opt" data-pref="auto" onclick="setTheme('auto')">Auto</button>
-          <button class="theme-opt" data-pref="day" onclick="setTheme('day')">Light</button>
-          <button class="theme-opt" data-pref="night" onclick="setTheme('night')">Dark</button>
-        </div>
-      </div>
-
-      <div class="settings-group-label ui">Your people &amp; data</div>
-      <button type="button" class="prow ui prow-action" onclick="resetState()"><span style="color:var(--ember-soft)">Reset Hearth</span><span class="pval">↺</span></button>
-      <div class="prow ui" style="border:none"><span style="color:var(--faint)">About Hearth</span><span class="pval">v0.1</span></div>
     </div>
   </div>
 
@@ -310,6 +327,10 @@
     <div id="memoryInsight" class="mb-insight ui"></div>
     <div id="memoryBook" class="memory-book"></div>
   </section>
+
+  <!-- Stepping back was five taps behind three nested sheets. It belongs here,
+       quietly, on the person it concerns. -->
+  <button type="button" class="edit-remove-link ui" id="personRemoveLink" onclick="openRemovePersonSheet(openPersonId)">Step back from <span id="personRemoveName"></span></button>
 </div>
 
 <!-- Edit person sheet: stacks above the profile sheet, but below the detail sheet and the
@@ -335,35 +356,7 @@
     </div>
   </div>
   <button class="save ui" id="editSaveBtn" disabled onclick="saveEditPerson()">Save changes</button>
-  <button type="button" class="edit-remove-link ui" onclick="openRemovePersonSheet(editPersonId)">Remove <span id="editRemoveName"></span> from Hearth</button>
-</div>
-
-<!-- Reach-out prompt: one precise suggestion, proceed or remind me -->
-<div class="reach-overlay" id="reachOverlay" onclick="closeReachPrompt()"></div>
-<div class="reach-prompt" id="reachPromptSheet">
-  <div class="reach-prompt-label">A gentle idea for</div>
-  <div class="reach-prompt-name" id="reachPromptName">Someone</div>
-  <div class="reach-prompt-text" id="reachPromptText"></div>
-  <div class="reach-how-label">How will you reach out?</div>
-  <div class="reach-channels" id="reachChannels">
-    <button class="reach-ch" data-ch="Call" onclick="chooseReach('Call')">
-      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2"/></svg>
-      <span>Call</span>
-    </button>
-    <button class="reach-ch" data-ch="Text" onclick="chooseReach('Text')">
-      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 01-12.5 7.5L3 21l2-5.5A8.5 8.5 0 1121 11.5z"/></svg>
-      <span>Text</span>
-    </button>
-    <button class="reach-ch" data-ch="In person" onclick="chooseReach('In person')">
-      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>
-      <span>In person</span>
-    </button>
-    <button class="reach-ch" data-ch="Social" onclick="chooseReach('Social')">
-      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.6M8.2 13.2l7.6 4.6"/></svg>
-      <span>Social</span>
-    </button>
-  </div>
-  <button class="reach-prompt-remind" id="reachPromptRemind">Maybe later</button>
+  <button type="button" class="edit-remove-link ui" onclick="openRemovePersonSheet(editPersonId)">Step back from <span id="editRemoveName"></span></button>
 </div>
 
 <!-- Show Up sheet: the focused-person choice between reaching out and making time together -->
@@ -481,26 +474,6 @@
     <div class="cat-creator-swatches" id="groupSwatches"></div>
   </div>
   <button class="save ui" id="groupSaveBtn" disabled onclick="saveGroup()">Add category</button>
-</div>
-
-<!-- Event planner -->
-<div class="sheet" id="eventSheet">
-  <div class="grab"></div>
-  <div class="sheet-name" style="margin-bottom:4px">Plan an event</div>
-  <div class="sheet-meta ui">Pick who you want to bring together, name it, and set a date.</div>
-  <div class="field ui">
-    <label>What's the occasion?</label>
-    <input id="eventName" placeholder="e.g. Sunday dinner" oninput="checkEvent()">
-  </div>
-  <div class="field ui">
-    <label>When?</label>
-    <input id="eventWhen" type="date" oninput="checkEvent()">
-  </div>
-  <div class="field ui">
-    <label>Who's coming? <span style="text-transform:none;letter-spacing:0;color:var(--faint)">(tap to select)</span></label>
-    <div class="event-people" id="eventPeople"></div>
-  </div>
-  <button class="save ui" id="eventSaveBtn" disabled onclick="saveEvent()">Plan it</button>
 </div>
 
 <!-- Detected new spark (from a story) -->

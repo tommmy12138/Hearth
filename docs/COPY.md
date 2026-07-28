@@ -72,7 +72,7 @@ The first line in each list states the same fact. Only the framing differs.
 
 Elapsed time is a legitimate **input** to what Hearth surfaces. It is almost never legitimate as **output**. Do not put a duration in front of the user as a measure of their attention.
 
-> **Known gap.** The Tales book cards currently render a raw count — `"47 days since last touch"` ([js/app.js:7259](../js/app.js#L7259)) — which this rule forbids. The recency phrasing used elsewhere (`connectionRecencyPhrase`, [js/app.js:1442](../js/app.js#L1442)) is the correct pattern and should replace it. Recorded here so the rule is not quietly weakened to match the code.
+> **Closed 2026-07-27.** The Tales book cards once rendered a raw count — `"47 days since last touch"`. They now use `softRecencyPhrase`, which returns *"you talked recently"*, *"it's been a couple weeks"*, or *"it's been a while"*. No surface in the product puts a duration in front of the user as a measure of their attention. Verified by reading every caller of `daysSinceContact`.
 
 ### Speak about capacity, not effort
 

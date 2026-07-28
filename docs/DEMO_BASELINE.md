@@ -13,10 +13,10 @@ The SwiftUI rebuild remains preserved as future-native engineering work. Its gen
 ## Required surfaces
 
 - Onboarding: spacious and editorial, with one understandable decision at a time.
-- Tending: one focused relationship card, never a queue or overdue backlog.
+- Tending: one focused relationship card, never a queue or overdue backlog, with the Hearth Gathering entrance above it.
 - My Folks: warm grouped person cards with identity, gentle context, and direct reach-out.
 - Hearth: the immersive firelit emotional center with “Anyone on your heart?”, voice/text capture, and explicit Keep/Let go agency.
-- Tales: an editorial living-memory shelf with an accessible Hearth Gathering entry.
+- Tales: an editorial living-memory shelf.
 - You: warm settings for permissions, privacy, data ownership, reminders, and appearance.
 - Hearth Gathering: arrive, look back, plan forward, review, and finish with a grounded affirmation.
 
@@ -31,7 +31,7 @@ The SwiftUI rebuild remains preserved as future-native engineering work. Its gen
 
 ## Signature interactions and components
 
-- Preserve the custom central Hearth arch/flame/ember spark; do not replace it with a generic icon.
+- Preserve the custom central Hearth arch/flame/ember spark; do not replace it with a generic icon. It begins capture from any tab in one tap. See `docs/DECISIONS.md` (2026-07-27, interface arranged around the loop).
 - Preserve the navigation composition: Tending, My Folks, central Hearth, Tales, You.
 - Preserve the firelit Hearth room and restrained ember motion, including Reduce Motion behavior.
 - Preserve the focused-person interaction: right means Show up, opening a choice between Reach out and Make time together; left means Not this week; accessible buttons remain available. See `docs/DECISIONS.md` (2026-07-20).

@@ -1,9 +1,27 @@
 # Align Hearth's UI with its core loop
 
-**Status:** Approved, not started
+**Status:** Carried out 2026-07-27 — kept as the record of why
 **Authority:** Work plan — does not override `docs/DEMO_BASELINE.md` or `docs/PRODUCT.md`
 **Owner:** Hearth product owner
 **Approved:** 2026-07-27
+
+> **Done.** All three phases were executed. What shipped, and where each capability now lives, is
+> recorded in `docs/FEATURE-MAP.md`; the decision itself is in `docs/DECISIONS.md` (2026-07-27,
+> *the interface is arranged around the loop*). Verification: `node tests/browser-smoke.mjs` →
+> 76/76 (65 original plus 11 new), `node --test tests/instant-capture*.mjs` → 22/22.
+>
+> **Two departures from the plan as written**, both recorded in `FEATURE-MAP.md`:
+>
+> 1. **The shadowed originals of `renderPeople` and `renderTalesLibrary` were kept.** The plan
+>    listed them as dead. They are not: the boot sequence calls them before the later overrides are
+>    installed, so they run on first paint. Verified by instrumenting all four named originals and
+>    loading the app. `completePlan` and `renderHearthEveningLegend` never fired and were deleted.
+> 2. **Unscoped "Add memory" opens Fireside** rather than only landing on the fire screen. The plan
+>    asked for one destination; a request to write something down should reach a writing surface.
+>
+> One pre-existing bug was fixed in passing because the change made it prominent: the reduced-motion
+> rule for `.hearth-evening-journey` was overridden by a later plain rule, so the Gathering's entry
+> animation ignored Reduce Motion. It now runs on a full screen, so it is guarded.
 
 > **Transferable brief.** This file is written to be picked up cold in a new session. It carries
 > the diagnosis, the decisions already made, and the file references needed to execute. Read it

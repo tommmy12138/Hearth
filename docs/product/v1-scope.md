@@ -3,10 +3,10 @@
 > **Imported planning reference:** This file does not override `docs/DEMO_BASELINE.md` or the uppercase current-product documents. SwiftUI/native guidance is future-track only; browser-demo work must preserve the exact established UI and UX.
 
 **Status:** Foundation  
-**Authority:** V1 product scope source of truth  
+**Authority:** Source of truth for the **V1 boundary** — what is in scope, conditional, deferred, or excluded. It is not evidence that anything here is built, and it does not govern the shipped browser demo, which `docs/STATUS.md` ranks under `DEMO_BASELINE.md`, the uppercase documents, and verified code. Built state is recorded in `docs/FEATURE-MAP.md`.  
 **Applies to:** Product planning, feature approval, architecture, implementation, QA, design, and release readiness  
 **Owner:** Hearth product owner  
-**Last reviewed:** 2026-07-17
+**Last reviewed:** 2026-07-27
 
 ---
 
@@ -62,29 +62,48 @@ V1 is not the smallest possible demo.
 
 V1 is the smallest complete product that can deliver Hearth’s core promise:
 
-> Help the user notice who may matter now, choose how to show up, make a realistic plan, follow through, and remember what happened.
+> Carry the mental load surrounding the people the user loves, so they have more room to show up.
 
 ---
 
 ## 2. V1 release objective
 
-V1 should prove that Hearth can create meaningful, repeatable value around a small number of important relationships.
+V1 should prove that Hearth can take custody of what surrounds a small number of important relationships, and return it at a moment the user can act on.
 
-A successful V1 should allow a user to:
+The objective is scoped by the five stages of the core loop — **Notice → Hold → Surface → Show Up → Remember** — defined in `docs/PRODUCT.md` and specified in `core-loop.md`. A successful V1 should allow a user to complete each of them:
 
-1. Add a small number of people who matter.
-2. Save enough context for Hearth to be useful.
-3. See a clear, understandable suggestion or choose someone manually.
-4. Decide whether to act now, plan, defer, or say “not this week.”
-5. Create and manage a lightweight plan.
-6. Receive an optional reminder.
-7. Mark the plan complete, reschedule it, or cancel it.
-8. Save an optional reflection, memory, promise, or follow-up.
-9. Return later and find their people, plans, and memories intact.
-10. Use Hearth’s planned Contacts, Calendar, Photos, AI, and group capabilities while retaining control over permissions and data access.
-11. Build an enduring memory system through Individual Memory Books and the broader Tales library.
+### Notice
 
-V1 succeeds if this loop feels trustworthy, emotionally safe, useful, and repeatable.
+1. Capture a signal — something someone said, a date approaching, a promise made — by voice or by typing, from anywhere in the product, before it disappears.
+2. Decide explicitly whether it is kept, and to whom it belongs.
+
+### Hold
+
+3. Add a small number of people who matter, and save enough context for Hearth to be useful.
+4. Return later and find their people, plans, memories, and captured details intact, without having rehearsed any of it in the meantime.
+
+### Surface
+
+5. Receive, once a week, a small number of people and opportunities, each with an honest and visible reason.
+6. Choose someone manually rather than waiting to be offered them.
+
+### Show Up
+
+7. Decide whether to act now, make time together, or say “not this week” — with passing costing nothing.
+8. Create and manage a lightweight plan, receive an optional reminder, and reschedule or cancel it.
+
+### Remember
+
+9. Mark that the plan happened, and optionally save a reflection, memory, promise, or follow-up.
+10. Build an enduring memory system through Individual Memory Books and the broader Tales library.
+
+### Across all five
+
+11. Use Hearth’s planned Contacts, Calendar, Photos, AI, and group capabilities while retaining control over permissions and data access.
+
+V1 succeeds if this loop feels trustworthy, emotionally safe, useful, and repeatable — and if the user carries less in their head at the end of a week than at the start.
+
+Each stage must have one obvious home in the interface. See `docs/DECISIONS.md` (2026-07-27, interface arranged around the loop) and `docs/FEATURE-MAP.md`.
 
 ---
 

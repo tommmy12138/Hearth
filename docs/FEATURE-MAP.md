@@ -1,0 +1,173 @@
+# Hearth Feature Map
+
+**Status:** Current-product authority — what is built, where it lives, and what should happen to it
+**Release track:** July 22, 2026 browser demo
+**Derived from:** the code, at branch `codex/hearth-core-loop-reliability`
+**Last reviewed:** 2026-07-28
+
+## What this document is for
+
+There was no document anywhere mapping built code to features. `docs/audits/prototype-traceability-matrix.md` was the designated place and had gone stale against files that no longer exist. This is its replacement, and it is the answer to two questions that kept getting answered by guessing:
+
+- **Does this already exist, and where?**
+- **Which stage of the loop does it serve?**
+
+The loop is **Notice → Hold → Surface → Show Up → Remember** (`docs/PRODUCT.md`).
+
+A row here is evidence. A row in `docs/product/v1-scope.md` or `docs/features/` is not — those describe intent. Where they disagree, this file and the code win.
+
+### Reading the columns
+
+- **State** — `built` · `partial` (works, with a named gap) · `not built` · `unreachable` (the code exists; nothing opens it) · `deleted`
+- **Lives at** — the entry point, as a file and symbol. Symbols are the stable reference; line numbers drift.
+- **Taps** — from app launch, for a user who has finished onboarding. Counted to the point the capability is usable, not merely visible.
+- **Verdict** — `keep` · `move` · `flatten` · `delete` · `build` · `done` (the verdict was carried out; the row is kept as a record)
+
+### How taps are counted
+
+The app launches on **Tending**, so every count below starts there. Before the 2026-07-27 rearrangement it launched on the fire screen, which flattered capture and penalised everything else; that distortion is gone.
+
+---
+
+## Notice — capturing a signal
+
+| Capability | State | Lives at | Taps | Verdict |
+|---|---|---|---|---|
+| Voice capture, from any tab, in one tap | built | `js/app.js` › `hearthTap()`, via `.navspark` in `index.html` | 1 | keep |
+| Typed capture (Fireside) | built | `index.html` › `.hh-type-instead` → `openFireside('day', null)` | 2 | keep |
+| Person-scoped capture | built | `js/app.js` › `openTalesAddMemory(personId)` → `openFireside('person', …)` | 3 | keep |
+| Follow-up-scoped capture (tap the fire while a follow-up is live) | built | `js/app.js` › `captureFromFollowUp()` | 2 | keep |
+| Source-scoped capture (reflect on a finished plan) | built | `js/app.js` › `openFiresideForSource(context)` | 2 | keep |
+| Capture from outside the app (Action Button / Siri / Shortcuts) | built — unverified on a physical device | `js/integrations/instant-capture.js` › `processInvocation` | 0 | keep |
+| Recording controls (stop and review, cancel) | built — hidden until `body.recording` | `index.html` › `.quick-capture-controls` | 2 | keep |
+| Live status announcements while recording | built | `js/app.js` › `HearthCapture.announceStatus` → `#quickCaptureLiveStatus` | — | keep |
+| Local interpretation of a capture | built — local, typed, synchronous | `js/integrations/capture-interpreter.js` › `hearthInterpretMemory` | — | keep |
+| Keep / Edit / Let go review boundary | built | `js/app.js` › `fsKeepPending` · `fsEditPending` · `fsLetGoPending` | 3 | keep |
+| Destination choice (person / group / this week) | built | `js/app.js` › `destination()`, `fsDestinationChanged` | 4 | keep |
+| Secondary proposal — add a person | built | `js/app.js` › `renderProposal()` type `person` | 4 | keep |
+| Secondary proposal — keep a Tending follow-up | built | `js/app.js` › `renderProposal()` type `followup` | 4 | keep |
+| Voice permission education sheet | built | `index.html` › `#quickCaptureSheet` | 2 (You) | keep |
+| Add a detail Hearth should remember | built | `index.html` › `#detailSheet`, via `openAddDetail('note')` | 4 | keep |
+| Add an important date | built | `index.html` › `#detailSheet`, via `openAddDetail('date')` | 4 | keep |
+| Detail capture by voice | built | `js/app.js` › `toggleDetailVoice()` | 5 | keep |
+
+## Hold — custody without demand
+
+| Capability | State | Lives at | Taps | Verdict |
+|---|---|---|---|---|
+| My Folks — people grouped by category | built | `js/app.js` › `renderCircle()` → `#circleList` | 1 | keep |
+| Add someone | built — one shared form with onboarding | `js/app.js` › `openAddPerson()`, `renderPersonCaptureForm()` | 2 | keep |
+| Add a category | built | `js/app.js` › `openGroupCreator()` → `#groupSheet` | 2 | keep |
+| Person profile sheet (the book cover) | built | `js/app.js` › `openPerson(id)` → `#sheet` | 2 | keep |
+| Edit a person | built | `js/app.js` › `openEditPerson(id)` → `#editPersonSheet` | 3 | keep |
+| Person photo, with crop | built | `js/app.js` › `startPhotoCrop()` → `#cropSheet` | 3 | keep |
+| Archive a person ("keep at a distance") | built | `index.html` › `#personRemoveLink` on the person sheet → `openRemovePersonSheet()` → `confirmArchivePerson()` | 3 | keep |
+| Delete a person and everything connected | built | `index.html` › `#personRemoveLink` → `confirmDeletePersonCascade()` | 3 | keep |
+| Restore an archived person | built | `js/app.js` › `restorePerson(id)` | 2 | keep |
+| Duplicate-person catch and merge | built | `index.html` › `#duplicatePersonSheet` | — | keep |
+| Contacts picker when adding someone | built — permission-gated, unverified on device | `js/integrations/` › contacts adapter, `#permToggleContacts` | 3 | keep |
+| Upcoming important-date banner | built | `js/app.js` › `upcomingDate(p)` → `#dateBanner` | 2 | keep |
+| Recency as a phrase, never a count | built | `js/app.js` › `softRecencyPhrase()`, `connectionRecencyPhrase()` | — | keep |
+| Elapsed time as an input, never as output | built — every caller of `daysSinceContact` either scores with it or converts it to a phrase; no surface shows the user a duration | `js/app.js` › `softRecencyPhrase()`, `bookStateFor()` | — | keep |
+| Local persistence and restore across reloads | built | `js/app.js` › `save()`, `saveExtras()`, `savePlans()` | — | keep |
+| Back up my Hearth to a file | built | `js/app.js` › `hearthExportBackup()` | 2 | keep |
+| Restore from a backup file | built | `js/app.js` › `hearthImportBackup()` | 2 | keep |
+| Reset Hearth | built | `js/app.js` › `resetState()` | 2 | keep |
+
+## Surface — the weekly Gathering
+
+| Capability | State | Lives at | Taps | Verdict |
+|---|---|---|---|---|
+| Gathering entrance | built — above the plan list on Tending; hidden until there is at least one person | `js/app.js` › `renderHearthEveningLegend()` → `#hearthEveningLegend` in `#screen-home` | 1 | keep |
+| Gathering as a presentation layer | built — a top-level layer that presents over the entry screen, above the screens and below the navigation | `index.html` › `#hearthGatheringLayer`, `js/app.js` › `openHearthEvening()`, `heSetLayerOpen()` | 2 | keep |
+| Stage 1, Arrive — the week Hearth has been holding | built | `js/app.js` › `heArriveMarkup()` | 2 | keep |
+| Weekly day and time setting | built — two doors, one implementation | `js/app.js` › `heSettingControls()` in the Gathering and `renderGatheringSetting()` in You, both on `updateHearthEveningSetting()` | 2 | keep |
+| Stage 2, Look back — memories, promises, open threads | built | `js/app.js` › `renderHearthLookBack()` | 3 | keep |
+| Stage 3, Plan forward — the focused-person queue | built | `js/app.js` › `renderHearthPlanner()` | 4 | keep |
+| Swipe right — Show up | built | `js/app.js` › `heSwipePlanCurrentV21()` → `openShowUpSheet()` | 5 | keep |
+| Swipe left — Not this week | built | `js/app.js` › `heSwipeSkipCurrentV21()` | 5 | keep |
+| Accessible buttons equivalent to the swipes | built | `js/app.js` › `renderHearthPlanner()` action row | 5 | keep |
+| Undo the last swipe | built | `js/app.js` › `heUndoLastSwipe()` | 6 | keep |
+| Honest reason shown on the focused card | built | `js/app.js` › `tendingReason()`, `hearthPriorityCandidates()` | 4 | keep |
+| Group activity planning | built | `js/app.js` › `hePlanGroupV20()`, `heOpenGroupRouteV21()` | 5 | keep |
+| Plan shelf — what the week now holds | built | `js/app.js` › `renderHearthPlanShelf()` | 4 | keep |
+| Edit, move, or remove a plan inside the Gathering | built — only reachable during the Gathering's Finish stage | `js/app.js` › `heSaveWarmthPlan`, `heMoveWarmthPlan`, `heLaterWarmthPlan`, `heRemoveWarmthPlan` | 5 | keep |
+| Stage 4, Finish — the grounded affirmation | built | `js/app.js` › `heCarryForwardToTending()` → `#heCarryOverlay` | 6 | keep |
+| Return from the Gathering | built — the back button, the Finish stage, and the carry-forward affirmation all return to the entry screen and name it | `js/app.js` › `closeHearthEvening()`, `heReturnLabel()` | 1 | keep |
+| First-Gathering behavior (buttons lead, calendar suppressed) | built | `js/app.js` › `hearthFirstGathering`, key `hearth_first_gathering_v1` | — | keep |
+| Resume an interrupted Gathering | built | `js/app.js` › `renderHearthEvening()`, `TALES_RITUAL_OPEN` | — | keep |
+| Spontaneous mid-week surfacing | not built | — | — | build (unscheduled) |
+
+## Show Up — reducing the friction between caring and doing
+
+| Capability | State | Lives at | Taps | Verdict |
+|---|---|---|---|---|
+| Tending — the open plans, one focused | built | `js/app.js` › `renderPeople()` → `#people`, `#peopleRest` | 1 | keep |
+| Show Up sheet — Reach out or Make time together | built | `js/app.js` › `openShowUpSheet(personId)` → `#showUpSheet` | 2 | keep |
+| Reach out — requires an explicit external tap | built | `js/app.js` › Show Up sheet reach options | 3 | keep |
+| Make time together — calendar context | built — permission-gated | `js/app.js` › `heSuggestTimeV20/V21`, `heToggleCalendarContextV20` | 4 | keep |
+| Mark a plan done ("I reached out" / "It happened") | built | `js/app.js` › `completePlan(planId)` | 2 | keep |
+| Seven-state plan model | built | `js/app.js` › `setPlanState()` | — | keep |
+| Reschedule a proposed plan | built | `js/app.js` › `rescheduleProposedPlan(planId)` | 3 | keep |
+| Show Up from a My Folks card | built — a labelled pill in the person's accent colour | `js/app.js` › `circleItem()` `.folk-showup` | 2 | keep |
+| Show Up from the person sheet | built | `js/app.js` › person cover `Show up` | 3 | keep |
+| "Plan someone else" on Tending | built — opens the Gathering's Plan forward stage | `index.html` › `#screen-home .section-row button` → `openHearthEvening('forward')` | 1 | keep |
+| Export a plan as a local calendar file | built — offered only on plans holding an exact time; loose buckets stay drafts | `js/app.js` › `heShowUpActionsMarkup()` and `renderPeople()`, gated by `hearthPlanHasExactTime()` | 2 | keep |
+| Calendar connection toggle | built | `index.html` › `#permToggleCalendar` → `hearthToggleCalendar()` | 2 | keep |
+| Gentle reminders toggle | built | `index.html` › `#gentleToggleAll` → `toggleGentleReminder()` | 2 | keep |
+| Scheduled gentle notifications | built — unverified on a physical device | `js/app.js` › `scheduleGentleNotifications()` | — | keep |
+| ~~Reach-out prompt sheet~~ | deleted 2026-07-27 — superseded by the Show Up sheet | — | — | done |
+| ~~Event planner sheet~~ | deleted 2026-07-27 — superseded by group plans in the Gathering. The `EVENTS` store itself is kept: look-back, memories, and backup all read it | — | — | done |
+
+## Remember — closing the loop
+
+| Capability | State | Lives at | Taps | Verdict |
+|---|---|---|---|---|
+| Tales — the memory library | built | `js/app.js` › `renderTalesLibraryOwned()` | 1 | keep |
+| Library tabs: People, Recent, Groups, Shared | built | `index.html` › `.tales-library-tabs` → `setTalesTab()` | 2 | keep |
+| Search across people, memories, and groups | built | `index.html` › `#talesSearch` → `filterTales()` | 2 | keep |
+| Individual Memory Book | built | `js/app.js` › `openMemoryBook(id)` | 2 | keep |
+| Memory Book from the person sheet | built | `js/app.js` › `openMemoryBookFromProfile(id)` | 3 | keep |
+| Memory detail | built | `js/app.js` › `openMemoryDetail({memoryId})` | 3 | keep |
+| One canonical private memory record | built | `js/app.js` › `window.HearthMemories`, `createMemory()` | — | keep |
+| Group Memories | built | `js/app.js` › `renderTalesLibraryOwned()` groups panel | 2 | keep |
+| Shared associations panel | built — associations stay private | `js/app.js` › `renderTalesLibraryOwned()` shared panel | 2 | keep |
+| Save a memory with a photo | built | `index.html` › `#memorySheet` → `saveMemory()` | 4 | keep |
+| Reflection after a confirmed plan, once | built | `js/app.js` › `reflectOnPlanHappened`, `reflectOnPlanRemember`, `reflectOnPlanDismiss` | 2 | keep |
+| Recent threads preview on the person sheet | built | `js/app.js` › `renderMemoryBook(p)` → `#memoryBook` | 2 | keep |
+| "Add memory" in Tales | built — one destination; the runtime rewire that raced the static handler is gone | `index.html` › `.tales-library-head button` → `openTalesAddMemory()` → Fireside | 2 | keep |
+| Warm completion glow | built — numberless, unranked | `js/app.js` › `glowMoment(p)` | 2 | keep |
+| Tales hero — most recent memory, or first-story invitation | built | `js/app.js` › `renderTalesLibraryOwned()` hero | 1 | keep |
+
+## Across the loop
+
+| Capability | State | Lives at | Taps | Verdict |
+|---|---|---|---|---|
+| Five-tab navigation with the central spark | built | `index.html` › `.navbar` → `go(screen)` | — | keep |
+| Launch screen | built — opens on Tending | `js/app.js` › `go('home')` at boot | — | keep |
+| Onboarding: promise, one person, hand-off to a real Gathering | built | `js/app.js` › onboarding controller, `#hearthOnboarding` | — | keep |
+| Light / Dark / Auto theme | built | `js/app.js` › `setTheme()` | 2 | keep |
+| Reduced-motion handling | built | `js/app.js` › `window.HearthMotion`, CSS media query | — | keep |
+| Hearth intelligence (bring-your-own endpoint) | built — unconfigured by default; local path is the shipped one | `js/app.js` › `hearthConfigureAI()` | 2 | keep |
+| Toast messaging | built | `js/app.js` › `showToast()` | — | keep |
+| First-visit empty states that explain each surface | built — Tending, My Folks, and Tales' four panels each say what the surface is for | `js/app.js` › `renderPeople`, `renderCircle`, `renderTalesLibraryOwned` | — | keep |
+| Per-person frequency control | not built | — | — | blocked — see `core-loop.md` §2 |
+| Recommendation reason feedback | not built | — | — | blocked — see `core-loop.md` §2 |
+| Adaptive timing | not built | — | — | blocked — see `core-loop.md` §2 |
+| Contextual retrieval of the one relevant detail | not built | — | — | blocked — see `core-loop.md` §2 |
+
+The four `blocked` rows are the whole of the unbuilt "Learn" direction. They are listed so their absence is visible rather than implied. None may be built without an owner decision resolving whether learned per-person state differs meaningfully from the relationship scores Hearth forbids.
+
+## Dead code carrying no capability
+
+These symbols are defined and never called. They are not capabilities; they are listed so the map accounts for everything a reader will find in the file.
+
+**Deleted 2026-07-27:** `switchTale` · `hearthPlanGroup` · `hearthPlanPerson` · `showMoreIdeas` · `toggleSheetReach` · `saveCommit` · `syncCommitBtn` · `openNextGentleReminder` · `reachSuggestion` · `wireTalesAddButton` · two empty `if(typeof renderHearthPlanner…){}` blocks — plus the shadowed originals of `completePlan` and `renderHearthEveningLegend` (and its intermediate wrapper).
+
+**Deliberately kept:** the shadowed originals of `renderPeople` and `renderTalesLibrary`. The plan called for deleting these too, but they are not dead: the boot sequence (`loadCustomCats(); renderPeople(); go('home');`) runs *before* the later overrides are installed, so the originals execute on first paint. Verified by instrumenting all four originals and loading the app — `renderPeople` fired twice and `renderTalesLibrary` once, while `completePlan` and `renderHearthEveningLegend` never fired. Removing them would throw a `ReferenceError` at launch.
+
+The wider duplicate-override problem in `js/app.js` — 59 functions defined more than once — is explicitly deferred by the owner and is not addressed here.
+
+## Keeping this file true
+
+Update it in the same change that adds, moves, or removes a capability. A row that says `built` is a claim that someone ran it. If a capability's state is unknown, say `unknown` rather than guessing — the value of this file is that its rows can be trusted.
