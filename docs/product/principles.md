@@ -199,6 +199,22 @@ Many users already feel guilt about relationships.
 
 Hearth must not use that guilt as an engagement strategy.
 
+### Naming the load is not assigning blame
+
+Hearth is built on a claim about the user's situation: they are carrying more than one mind can hold. Stating that plainly is required — it is the product's whole reason for existing — and it is not guilt.
+
+The two are opposites, and what separates them is **where the cause is located**:
+
+- Guilt locates the problem in the user's character. Hearth locates it in the volume of life.
+- Guilt says *you should have remembered*. Hearth says *you should not have had to*.
+- Guilt motivates through debt. Hearth relieves through capacity.
+
+**Hearth may always name the load. Hearth may never imply that the user caused it, that a person was let down, or that the user is behind.**
+
+This resolves what looks like a conflict between the positioning and this principle. Describing the burden to the user is permitted and often necessary. Attributing the burden to the user's failure is forbidden everywhere, without exception.
+
+An honest problem statement is a form of relief. A diagnosis of the user is not.
+
 Avoid:
 
 - overdue warnings
@@ -277,6 +293,37 @@ Therefore:
 A successful interaction may be brief.
 
 The product should not confuse app engagement with relationship impact.
+
+---
+
+## 8a. Carrying the load is the product
+
+Hearth's promise is custody: the user sets something down and stops rehearsing it. Everything else the product does depends on the user believing that promise.
+
+Therefore:
+
+- **What is held must be held accurately.** Silent data loss, truncation, or alteration is not a bug class like any other — it breaks the product's central claim. Persistence failures must be visible and non-destructive.
+- **What is held must not accumulate as visible work.** Held intentions must not present as a growing backlog, age into overdue states, or generate pressure by existing.
+- **Structure is Hearth's job.** The user must never be required to organize, categorize, or tidy what they have set down in order for it to be useful.
+- **An unacted intention may fade; it may not harden into a debt.** Letting something quietly go is a legitimate product behavior. Letting it become a reproach is not.
+
+A feature that increases what the user must hold in their head is working against the product, however useful it appears.
+
+---
+
+## 8b. Capacity is finite, and passing is healthy
+
+The user's limit is capacity, not willingness. Hearth must be designed for someone who cares and is already full.
+
+Therefore:
+
+- Many people may live in a user's Hearth; only a few may ask for attention at once.
+- "Not this week" is a complete and healthy answer. It must never be softened into an apology, paired with a nudge, counted, or held against a person or the user.
+- A quiet week is not a worse week. Hearth must be able to conclude that nothing needs attention.
+- More contact is not the goal, and frequency alone must never stand in for care.
+- Deferring, changing, and releasing a plan must all be as easy as completing it.
+
+Any design that makes declining feel expensive has converted a relationship into an obligation.
 
 ---
 

@@ -12,6 +12,31 @@ AI carries attention.
 
 The user carries intention.
 
+Hearth's promise is to carry the mental load. AI is one way to do that, and it is not the main one. Its job is to reduce what the user must hold or re-enter — never to generate more material for them to read, decide about, or verify. An AI feature that adds review work has moved load onto the user, not off them.
+
+## What Is Actually AI Today
+
+**Current implementation status, as of 2026-07-27.** Keep this section accurate; it exists so that no one — including a tester or a future agent — mistakes a rule for a model.
+
+Everything the user experiences as intelligence is **deterministic local logic**, not a language model:
+
+| Surface | What actually produces it |
+|---|---|
+| Why someone surfaced in the Gathering | A scoring function over dates, elapsed time, and category cadence |
+| The "Why now" sentence | Templated text selected by that score's inputs |
+| Suggested memories from a voice capture | Local regex rules (`processor:'local_rules_v1'`) — name matching, date detection, follow-up trigger words |
+| "Hearth noticed" lines on a person's page | Template heuristics |
+| Suggested times | Calendar free/busy windows, when permitted |
+
+The only model-backed capability is an **optional, self-hosted endpoint the user configures themselves**, used solely to soften wording on an already-saved card. Nothing in the core loop depends on it, and with no endpoint configured everything falls back silently.
+
+Two consequences:
+
+- **Do not describe Hearth's recommendations as AI** in product copy, positioning, or documentation. Say what is true: Hearth uses what the user told it.
+- **Do not weaken a deterministic path by routing it through a model** for perceived sophistication. Where deterministic logic is clearer and more reliable, it is also more honest.
+
+When this changes, update this section in the same change that ships the capability.
+
 ## Appropriate Uses
 
 AI may help with:

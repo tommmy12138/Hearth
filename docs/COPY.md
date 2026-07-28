@@ -32,6 +32,56 @@ Hearth does not need to convince the user to love people.
 
 It helps them act on love that is already present.
 
+## The Governing Rule: Name the Load, Never Assign the Blame
+
+Hearth's positioning states a problem plainly — you are carrying more than one mind can hold. Saying so is not guilt. It is the opposite of guilt, and it is what makes the product honest.
+
+Guilt and relief can describe the exact same fact. What separates them is **where the copy locates the cause**.
+
+| | Guilt | Hearth |
+|---|---|---|
+| Locates the problem in | the user's character | the volume of life |
+| Says | you should have remembered | you should not have had to |
+| Moves the user through | debt | relief |
+| Leaves the user feeling | behind | held |
+
+**Hearth may always name the load. Hearth may never imply that the user caused it, that a person was let down, or that the user is behind.**
+
+Two tests before shipping any line:
+
+1. **The cause test.** Does this sentence suggest the user is the reason something slipped? If yes, rewrite it so life is the subject, not the user's diligence.
+2. **The debt test.** Could the user read this as something owed? If yes, it is a task-manager sentence wearing warm clothes.
+
+Held correctly:
+
+- “Ali has been on your mind.”
+- “You wanted to check in after her interview.”
+- “This has been waiting quietly.”
+- “Some weeks are full. This one can stay light.”
+- “No one can hold all of this at once. That’s what Hearth is for.”
+
+Held as guilt — never ship these:
+
+- “Six weeks since you last spoke to Ali.”
+- “You haven’t reached out in a while.”
+- “Don’t let this one slip too.”
+- “3 relationships need attention.”
+- “You’re falling behind with your people.”
+
+The first line in each list states the same fact. Only the framing differs.
+
+Elapsed time is a legitimate **input** to what Hearth surfaces. It is almost never legitimate as **output**. Do not put a duration in front of the user as a measure of their attention.
+
+> **Known gap.** The Tales book cards currently render a raw count — `"47 days since last touch"` ([js/app.js:7259](../js/app.js#L7259)) — which this rule forbids. The recency phrasing used elsewhere (`connectionRecencyPhrase`, [js/app.js:1442](../js/app.js#L1442)) is the correct pattern and should replace it. Recorded here so the rule is not quietly weakened to match the code.
+
+### Speak about capacity, not effort
+
+The user's limit is capacity, not willingness. Copy should assume a full life, not a lapse in care.
+
+- “Not this week” is a complete answer, never softened into an apology or paired with a nudge.
+- Declining, deferring, and letting go must read as healthy, not as postponed obligation.
+- Never imply that more contact is better, or that a quiet week is a worse week.
+
 ## Preferred Language
 
 Prefer language that feels human and invitational:
@@ -43,6 +93,15 @@ Prefer language that feels human and invitational:
 - Reach out
 - You’re all set
 - Someone worth showing up for
+
+Words for the load, used carefully and mostly outside the product surface:
+
+- carry / carried
+- hold / held / holding
+- room — as in *room to show up*
+- capacity
+- set it down
+- waiting quietly
 
 ## Avoid
 
@@ -60,8 +119,16 @@ Avoid terms that feel transactional or demanding:
 - manage contacts
 - relationship health score
 - weekly ritual
+- behind
+- neglected
+- slipping
+- you forgot
+- still haven’t
+- needs attention
 
 Use “reminder” carefully. Prefer language that explains the human reason behind the reminder.
+
+Avoid elapsed-time counts addressed to the user (“six weeks since…”). Prefer the recency phrasing the product already uses — “it’s been a little while,” “you talked recently” — which conveys the same thing without turning it into a measurement.
 
 ## Tone by Situation
 

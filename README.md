@@ -1,6 +1,10 @@
 # Hearth
 
-Hearth is an iOS-first relationship-care application that helps people show up for the ones they love, at the right time.
+Hearth is an iOS-first relationship-care application that carries the mental load surrounding the people you love, so you have more room to show up for them.
+
+You add the people who matter enough to make room for. Hearth quietly holds the details, intentions, memories, and unfinished threads surrounding them — then, at the right moment, brings forward one small and manageable opportunity to show up. It does not rank people, automate affection, or reduce connection to a score.
+
+`docs/PRODUCT.md` is the single source of truth for positioning.
 
 ## Current state
 

@@ -45,23 +45,27 @@ The requirement is to preserve validated value, not legacy implementation or app
 
 ## 1. Product statement
 
-Hearth helps people show up for the people they love, at the right time.
+> `docs/PRODUCT.md` is the single source of truth for Hearth's positioning. This section summarizes it for planning use and must not diverge from it.
 
-It exists to protect meaningful relationships from being slowly weakened by distraction, busyness, distance, and the passage of time.
+Hearth carries the mental load that the world throws at you, so you have more room to show up.
 
 Hearth is not a system for managing people.
 
-It is a quiet, intelligent layer of support that helps someone remember who matters, recognize when attention may be needed, make an intentional plan, follow through, and build a living record of the relationships and moments they do not want to lose.
+It is a quiet layer of support between everything a person intends to remember and the life they actually have the capacity to live. It takes custody of the details, intentions, memories, and unfinished threads surrounding the people the user has chosen, so those things no longer have to be rehearsed in the user's head — then brings forward one small, manageable opportunity to show up at a moment when acting is possible.
 
 ---
 
 ## 2. The human problem
 
-The relationships people care about most rarely disappear because love suddenly ends.
+Life fills quickly.
 
-They drift because attention is limited.
+There are people the user meant to call, plans they wanted to make, promises they intended to keep, dates approaching, and small details they hoped they would remember. They care. They simply cannot hold all of it in their head at once.
 
-Life becomes crowded. Work, school, responsibilities, entertainment, notifications, and everyday stress consume the time and mental space that relationships depend on. Days become weeks. Weeks become months. A person may still care deeply while repeatedly failing to act on that care.
+That creates a quiet emotional burden: the sense that the people and moments that matter are competing with everything else demanding attention. Days become weeks and weeks become months — not because love ended, but because a full life produces more than one mind can hold.
+
+The problem is not a lack of love, and it is not a lack of discipline. It is that no one was ever meant to carry this alone.
+
+Naming that burden is central to the product, and it is not the same as blaming the user for it. Hearth locates the problem in the volume of life, never in the user's character. See `docs/PRODUCT.md` for the governing distinction and `docs/COPY.md` for the working language rules.
 
 Existing tools do not solve this well.
 
@@ -79,13 +83,13 @@ None of these systems are designed to help a person thoughtfully care for a smal
 
 The core problem is not a lack of love.
 
-It is the gap between caring and showing up.
+It is the gap between caring and having the room to act on it.
 
 ---
 
 ## 3. The product opportunity
 
-Hearth can become the trusted place where a person carries relational attention, memory, and intention.
+Hearth can become the trusted place where a person sets down relational attention, memory, and intention — and finds them again at a moment when acting is possible.
 
 It should work with the places where life already happens—Contacts, Calendar, Photos, communication actions, and user-authored memories—so the user does not have to recreate their life manually inside another app.
 
@@ -474,6 +478,12 @@ When another document conflicts with this vision, the conflict must be made expl
 
 ## 17. North-star statement
 
-> Hearth exists so that the people who matter most are less likely to be lost in the noise of everyday life.
+> Hearth exists so that no one has to hold the people who matter in their head alone.
 
-It helps the user remember, choose, and show up—gently, intentionally, and at the right time.
+It carries the details, intentions, and unfinished threads, so the user has room to laugh more, gather more, celebrate more, grieve together, follow through, and make room for the moments that become memories.
+
+The user should be left with a quiet, reassuring feeling:
+
+> I do not have to carry everything at once.
+> I am not forgetting what matters.
+> I have room to show up.

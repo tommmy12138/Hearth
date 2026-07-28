@@ -2,15 +2,39 @@
 
 ## Purpose
 
-Hearth is an iOS-first relationship-care application that helps people show up for the small number of people they truly love, at the right time.
+Hearth is an iOS-first relationship-care application that carries the mental load surrounding the people you love, so you have more room to show up for them.
 
-> Hearth helps you show up for the ones you love, at the right time.
+> Hearth carries the mental load that the world throws at you, so you have more room to show up.
 
-Relationships usually do not fade because people stop caring. They fade because attention drifts. Hearth exists to gently bring that attention back.
+Life fills quickly. There are people you meant to call, plans you wanted to make, promises you intended to keep, dates approaching, and small details you hoped you would remember. There are friendships you want to deepen, family you want to check on, and moments you do not want to let pass unnoticed.
+
+You care. You simply cannot hold all of it in your head at once.
+
+That is not a failure of love. It is the ordinary arithmetic of a full life.
+
+Hearth holds those details, intentions, memories, and unfinished threads for you. Then, at the right moment, it brings forward one small and manageable opportunity to show up. Hearth does not manage relationships, rank people, automate affection, or reduce connection to a score. It remembers what you asked it to remember, helps you notice what might otherwise pass by, and makes the next human action easier.
+
+The goal is not only to keep relationships from fading. It is to help you participate more fully in your own life — to laugh more, gather more, celebrate more, grieve together, follow through, and make room for the moments that become memories.
+
+Hearth should leave the user with a quiet, reassuring feeling:
+
+> I do not have to carry everything at once.
+> I am not forgetting what matters.
+> I have room to show up.
 
 Hearth is not a productivity app that happens to involve relationships.
 
 Hearth is a relationship app that happens to help people plan.
+
+### Naming the load is not assigning blame
+
+Hearth is built on the claim that the load is real and that no one could carry it alone. Saying so plainly is the opposite of guilt, and this distinction governs all product language:
+
+- Guilt locates the problem in the user. Hearth locates it in the volume of life.
+- Guilt says *you should have remembered*. Hearth says *you should not have had to*.
+- Guilt motivates through debt. Hearth relieves through capacity.
+
+Hearth may always name the load. Hearth may never imply that the user caused it, that a person was let down, or that the user is behind. "Six weeks since you spoke to Ali" is a measurement of failure. "Ali has been on your mind" is the same fact, held correctly.
 
 This file defines how to build Hearth well.
 
@@ -145,17 +169,21 @@ Do not optimize engagement at the expense of meaning.
 ## Product Principles
 
 1. Relationships are not tasks.
-2. Recommendations should feel caring rather than demanding.
-3. Hearth should reduce guilt, pressure, and social obligation.
-4. Hearth focuses on a small number of meaningful relationships.
-5. Every interaction should feel gentle and intentional.
-6. Attention matters more than app engagement.
-7. Reflection matters more than measurement.
-8. Assistance matters more than automation.
-9. Privacy matters more than personalization.
-10. Simplicity matters more than completeness.
-11. Minimize onboarding friction.
-12. Calendar, contacts, photos, and notifications must feel optional and clearly explained.
+2. Carrying the load is the product; the user carries only the human part.
+3. Capacity is finite, so attention must feel finite. Many people may live in Hearth; only a few may ask for attention at once.
+4. Passing is a healthy answer. "Not this week" is capacity, not failure.
+5. Recommendations should feel caring rather than demanding.
+6. Hearth should reduce guilt, pressure, and social obligation.
+7. Hearth focuses on a small number of meaningful relationships.
+8. Every interaction should feel gentle and intentional.
+9. Attention matters more than app engagement.
+10. Reflection matters more than measurement.
+11. Assistance matters more than automation.
+12. Privacy matters more than personalization.
+13. Simplicity matters more than completeness.
+14. Minimize onboarding friction.
+15. Calendar, contacts, photos, and notifications must feel optional and clearly explained.
+16. The app should lead out of itself. Success is more time in life, not more time in Hearth.
 
 ---
 

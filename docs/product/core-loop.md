@@ -69,19 +69,46 @@ It defines product behavior that may be expressed through different layouts or i
 
 Hearth’s core loop is:
 
-1. **Notice**
-2. **Understand**
-3. **Choose**
-4. **Plan**
-5. **Show up**
-6. **Remember**
-7. **Learn gently**
+1. **Notice** — life creates a signal; the user captures it before it disappears
+2. **Hold** — Hearth takes custody of it so the user stops rehearsing it
+3. **Surface** — Hearth brings a small number of people and opportunities forward, with honest reasons
+4. **Show Up** — Hearth reduces the friction between caring and doing, then stays out of the human part
+5. **Remember** — a quiet, optional chance to close the loop
 
 A shorter user-facing interpretation is:
 
-> Notice who may matter now, choose how to show up, follow through, and remember what happened.
+> Notice what matters. Let Hearth hold it. Receive it when the moment is right. Show up in real life. Keep what is worth remembering.
 
-The loop should help the user move from care as an intention to care as a real action.
+The loop should help the user move from care as an intention to care as a real action, while carrying less of it in their head at every step.
+
+**Hold is the stage that makes the rest possible.** It is the product's core value and the reason the other stages do not feel like a task list: once something is in Hearth, the user is released from mentally rehearsing it. Any change that weakens the user's trust that Hearth is holding things accurately damages the whole loop.
+
+### Learn is a direction, not a stage
+
+Over time, what the user keeps and passes on should make Hearth more timely and require less effort from them: correcting how often someone appears, marking a reason as stale, retrieving the one relevant detail rather than a history.
+
+This is deliberately not a sixth stage:
+
+- Stages are things the **user** does. Learning is something the **system** does.
+- **None of it is built.** As of this revision there is no per-person frequency control, no reason feedback, no adaptive timing, and no contextual retrieval. Category cadence is a fixed constant.
+- It carries an unresolved product decision: adaptive per-person frequency means storing a per-person judgment. Hearth's principles forbid hidden relationship scores. Whether learned per-person state is meaningfully different from a score must be decided, and reflected in `docs/architecture/privacy.md` and the data model, **before** any of it is built.
+
+Do not implement any Learn capability without an explicit owner decision recorded in `docs/DECISIONS.md`.
+
+### Mapping to the detailed stages below
+
+Part I specifies stage behavior at a finer grain than the five-stage summary. The mapping is:
+
+| Loop stage | Detailed sections |
+|---|---|
+| Notice | §4a (capture) |
+| Hold | §4b (custody) |
+| Surface | Stage 1: Notice · Stage 2: Understand |
+| Show Up | Stage 3: Choose · Stage 4: Plan · Stage 5: Show up |
+| Remember | Stage 6: Remember |
+| *(direction)* | Stage 7: Learn gently — unbuilt; see above |
+
+The detailed sections retain their original names and numbering. Where "Notice" appears in Part I it means *Hearth surfacing something to the user*, which the summary calls **Surface**. The user-facing capture stage is specified in §4a.
 
 ---
 
@@ -117,7 +144,111 @@ The loop must not:
 
 ---
 
-# Part I — The seven stages
+# Part I — Stage behavior
+
+> Sections 4a and 4b specify the capture and custody stages. Sections 4 through 10 retain their original names; see the mapping table in §2.
+
+## 4a. Notice: capturing a signal
+
+### User need
+
+Something happens in life that the user does not want to lose: a detail someone mentioned, a date approaching, a promise just made, a person who came to mind. The window to record it is short, and the cost of recording it must be lower than the cost of trying to remember it.
+
+### Hearth’s role
+
+Hearth must accept a signal in whatever form it arrives, with as little structure as possible:
+
+- spoken naturally, without a required format
+- typed as a fragment
+- captured from outside the app, at the moment of the thought
+- entered as an important date
+- entered as a small personal detail
+- offered by Contacts or Calendar, with permission, to reduce manual entry
+
+Hearth may interpret an unstructured capture into a proposed memory, person, date, or follow-up.
+
+### Product rule
+
+**Nothing captured through voice or interpretation is saved until the user has seen it and approved it.** Where a single capture produces several proposals — a memory, a new person, a follow-up — each is approved separately. Declining one must not discard the others.
+
+Interpretation must never present a guess as a fact. If Hearth is unsure who a capture is about, it asks rather than assigning.
+
+### User control
+
+The user may edit the text, change where it is saved, approve part of it, or discard it entirely. Discarding must be a plain, unpunished option, and must not require confirmation.
+
+### Data created or updated
+
+- a memory, detail, date, or follow-up, only after approval
+- provenance: how the signal arrived and what produced the interpretation
+
+### Success condition
+
+The user has set something down and trusts that it is held.
+
+### Failure risks
+
+- capture takes long enough that the user gives up
+- interpretation silently saves something the user did not mean
+- a capture is attributed to the wrong person
+- the user cannot tell what was saved or where it went
+- requiring structure at the moment of the thought
+
+### Required recovery
+
+The user must be able to find, edit, move, and delete anything captured. If interpretation is unavailable or fails, plain typed capture must still work.
+
+---
+
+## 4b. Hold: custody without demand
+
+### User need
+
+The user needs to stop rehearsing. Once something is in Hearth, keeping it in mind should no longer be their job.
+
+This is the stage that earns the product's promise. It is also the stage with no interface of its own — it is experienced as an absence of worry, and it succeeds when the user does not think about it.
+
+### Hearth’s role
+
+Hearth holds the people, details, dates, intentions, plans, and memories the user has entrusted to it:
+
+- accurately, without silent loss or alteration
+- durably, surviving relaunch, interruption, and update
+- privately, on the user's device
+- portably, so the user can take a copy without an account
+- **without demand** — held things do not accumulate as a visible backlog, do not age into overdue items, and do not generate pressure by existing
+
+### Product rule
+
+**Holding must never become a queue.** An intention the user is not ready to act on must be able to sit indefinitely without becoming a source of guilt. Hearth may let an unacted intention fade quietly rather than let it harden into a debt.
+
+Hearth must not require the user to organize what they have set down. Structure is Hearth's job, not the user's.
+
+### User control
+
+Everything held is inspectable, editable, and removable. Removing a person offers a distinction between stepping back (reversible, memories preserved) and deleting (a genuine cascade).
+
+### Data created or updated
+
+The person record, memories, details, important dates, plans, and follow-ups — plus their persistence and backup representations.
+
+### Success condition
+
+The user stops carrying it, and finds it intact when it matters.
+
+### Failure risks
+
+- data loss, silent truncation, or corruption on restore
+- held items presented as a growing list of outstanding work
+- items aging into overdue or turning red
+- the user unable to tell whether something was saved
+- requiring an account or network to keep something
+
+### Required recovery
+
+Persistence failures must be visible and non-destructive: never overwrite good data with a failed write, and always leave the user a path back to a known-good state. Backup and restore must validate before replacing, and roll back cleanly on failure.
+
+---
 
 ## 4. Stage 1: Notice
 
@@ -125,7 +256,7 @@ The loop must not:
 
 The user needs help recognizing which person, promise, moment, or relationship context may deserve attention.
 
-The user may care deeply but not remember at the right time.
+The user may care deeply and still not have the room to hold it in mind at the moment it would matter.
 
 ### Hearth’s role
 
@@ -1339,6 +1470,6 @@ When a feature specification conflicts with this core loop, the conflict must be
 
 ## 30. Final core-loop statement
 
-> Hearth helps the user notice what may matter, understand the context, choose freely, make a realistic plan, show up in real life, remember what happened, and receive better support next time.
+> Hearth lets the user set down what matters, holds it accurately and without demand, brings it back at a moment when acting is possible, makes the next human action easier, and keeps what is worth remembering.
 
-Every major product feature should make this loop clearer, safer, more useful, or more meaningful.
+Every major product feature should make this loop clearer, safer, more useful, or more meaningful — and should leave the user carrying less than they were before.

@@ -1,45 +1,76 @@
 # Hearth Product Philosophy
 
+> This document is the single home for Hearth's positioning. Other documents may reference it. They should not restate it.
+
 ## One-Sentence Promise
 
-Hearth helps you show up for the people you love, at the right time.
+Hearth carries the mental load that the world throws at you, so you have more room to show up.
 
 ## The Problem
 
-The most important relationships in a person’s life rarely disappear all at once.
+Life fills quickly.
 
-They drift.
+There are people you meant to call, plans you wanted to make, promises you intended to keep, important dates approaching, and small details you hoped you would remember. There are friendships you want to deepen, family members you want to check on, and moments you do not want to let pass unnoticed.
 
-People remain deeply important to us, but modern life repeatedly redirects attention toward whatever is loudest, newest, or most urgent. Days become weeks. Weeks become months. Eventually someone realizes they have not checked in with a person they never intended to lose touch with.
+You care. You simply cannot hold all of it in your head at once.
 
-The problem is usually not a lack of love.
+That creates a quiet emotional burden — the feeling that the people and moments that matter are competing with everything else demanding your attention. Not because love ran out, but because a full life produces more than one mind can hold.
 
-It is a lack of timely attention.
+The problem is not a lack of love, and it is not a lack of discipline.
+
+It is that no one was ever meant to carry this alone.
 
 ## The Core Insight
 
-People should not have to manage relationships like sales leads or tasks.
+People should not have to manage relationships like sales leads or tasks, and they should not have to keep mentally rehearsing what they do not want to forget.
 
-They need quiet help remembering who matters, what is happening in those people’s lives, and when it may be meaningful to show up.
+The rehearsal is the cost. Holding an intention in your head is exhausting in a way that acting on it is not.
 
-Hearth carries attention without replacing intention.
+So Hearth takes custody of the details, intentions, memories, and unfinished threads surrounding the people you have chosen. It holds them accurately and without demand. Then, at the right moment, it brings forward one small and manageable opportunity to show up.
+
+Hearth carries the load. The user carries the human part.
+
+## Naming the Load Is Not Assigning Blame
+
+Hearth's entire premise requires stating a problem plainly: you are carrying more than you can hold. Saying so is not guilt. It is the opposite of guilt, and the difference is the most important line in the product.
+
+| | Guilt | Hearth |
+|---|---|---|
+| **Where the problem lives** | In the user's character | In the volume of life |
+| **What it says** | You should have remembered | You should not have had to |
+| **How it moves you** | Through debt | Through relief |
+| **What it produces** | Shame, avoidance, app deletion | Capacity, and a next step |
+
+Hearth may always name the load. Hearth may never imply that the user caused it, that a person was let down, or that the user is behind.
+
+The same fact can be held either way:
+
+- *"Six weeks since you last spoke to Ali."* — a measurement of failure
+- *"Ali has been on your mind."* — the same fact, held correctly
+
+This distinction is not a copy preference. It is the difference between a product that relieves a burden and one that manufactures it. See `docs/COPY.md` for the working rules.
 
 ## The User
 
-Hearth is for someone who has a small number of people they genuinely do not want to lose touch with.
+Hearth is for someone who has a small number of people they genuinely do not want to lose touch with, and a life too full to hold all of it at once.
 
 The user is not trying to optimize a network.
 
-They are trying to care well.
+They are trying to care well, with the capacity they actually have.
 
 ## The Core Loop
 
-1. Hearth helps the user notice a person who may deserve attention.
-2. The user reflects on that relationship.
-3. The user chooses a meaningful next step.
-4. Hearth helps them remember or follow through.
-5. The user records or reflects on what happened.
-6. Hearth gradually becomes more useful without becoming intrusive.
+**Notice → Hold → Surface → Show Up → Remember**
+
+1. **Notice.** Life creates a signal — something someone said, a date approaching, a promise made. Hearth gives the user a way to capture it before it disappears.
+2. **Hold.** Once it is in Hearth, the user stops mentally rehearsing it. Hearth keeps it accurately and without demand.
+3. **Surface.** Once a week, Hearth brings forward a small number of people and opportunities, each with an honest reason. It never asks the user to review their whole social world.
+4. **Show Up.** Hearth reduces the friction between caring and doing, then stays out of the human part.
+5. **Remember.** Afterward, a quiet chance to close the loop. Reflection is optional; the relationship is the reward.
+
+Over time, what the user keeps should make Hearth more timely and require less effort from them. That is a direction, not a sixth stage — the user does nothing in it, and none of it is built yet. See `docs/product/core-loop.md`.
+
+The full loop with stage-level behavior, data, failure modes, and recovery is specified in `docs/product/core-loop.md`.
 
 ## Product Principles
 

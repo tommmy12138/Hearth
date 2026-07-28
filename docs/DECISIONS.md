@@ -543,6 +543,72 @@ Calendar connection now has two discovery points (onboarding and You settings) i
 
 Accepted
 
+Superseded in part by the 2026-07-27 onboarding inversion: the calendar offer no longer appears during onboarding, because onboarding no longer contains a scheduling step. The weekly time and any calendar connection are now reached after the first Gathering, or from You. The principle — ask only where the benefit is visible, always skippable, one shared implementation — is unchanged and is what motivated the move.
+
+---
+
+## 2026-07-27 — Onboarding gives the experience before asking for the commitment
+
+### Context
+
+Onboarding asked for a weekly Gathering time on its second screen, before the user had named a single person or seen what a Gathering was. It then collected photos, phone numbers, important dates, and voice notes for each person, and manufactured a synthetic "first intention" that stood in for a real plan. Setup came first; the reason for it came last.
+
+A latent data-loss bug made this worse: the commit step replaced the people list wholesale and reset stories, events, and commitments to empty, so re-entering onboarding with existing data erased it.
+
+### Decision
+
+Invert the order. Onboarding is now: a promise, one person, what they are to you, an optional one more — then a hand-off into the real Hearth Gathering with the person just named. The weekly time, and notification permission, are offered on that Gathering's finish screen. People are written to real storage the moment they are kept.
+
+### Rationale
+
+A user cannot meaningfully consent to a weekly ritual they have not seen. Asking afterward means the commitment is informed. Using the real Gathering rather than a tutorial replica means the first thing the user learns is the actual product, and there is no second implementation to drift.
+
+### Alternatives considered
+
+A simplified Gathering replica inside onboarding — rejected because it duplicates the card, the swipe binding, and the plan-saving path. Requiring one person per relationship category — rejected because not everyone has one of each, and it turns onboarding into contact management.
+
+### Consequences
+
+Onboarding is five screens instead of six and collects a name instead of a profile. The first Gathering carries first-run behavior: buttons lead instead of gestures, the calendar panel is suppressed, and the shortest path to a saved plan is three taps. `hearth_first_gathering_v1` tracks that state. Because onboarding is marked finished before the Gathering opens, an abandoned first Gathering leaves a usable Hearth rather than a trapped one.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-27 — Hearth is positioned around mental load, not relationship drift
+
+### Context
+
+The prior positioning — *"Hearth helps you show up for the ones you love, at the right time"* — framed the problem as relationships fading because attention drifts. That framing was not comprehensive enough. It described a symptom, put the user implicitly at fault for it, and did not name what the product actually does, which is take custody of things so the user stops rehearsing them.
+
+### Decision
+
+Reposition around the mental load: *"Hearth carries the mental load that the world throws at you, so you have more room to show up."*
+
+The problem is that a full life produces more than one mind can hold — not a lack of love and not a lack of discipline. The core loop becomes **Notice → Hold → Surface → Show Up → Remember**, with **Hold** named explicitly as the stage that makes the rest possible.
+
+Adopt as a governing rule: **naming the load is not assigning blame.** Hearth may always state the problem plainly. Hearth may never imply the user caused it, that a person was let down, or that the user is behind. What separates relief from guilt is where the copy locates the cause — in the volume of life, or in the user's character.
+
+### Rationale
+
+The load framing is more honest about the mechanism, more comprehensive about scope (dates, promises, details, and unfinished threads, not only contact frequency), and moves the user from potentially-neglectful to legitimately-overloaded. It also raises the ambition: the goal is not merely preventing loss but participating more fully — gathering, celebrating, grieving together, following through.
+
+### Alternatives considered
+
+Keeping the drift framing and widening it — rejected as still describing the symptom. Avoiding the term "mental load" because of its association with domestic-labour research — considered and set aside by the owner; the term names the thing accurately and the surrounding copy carries the meaning.
+
+### Consequences
+
+`docs/PRODUCT.md` becomes the single home for positioning; `AGENTS.md`, `README.md`, and `docs/product/vision.md` reference it rather than restating it. Two new principles are enforceable: *carrying the load is the product* (§8a) and *capacity is finite, passing is healthy* (§8b). `docs/COPY.md` gains the cause test and the debt test, and bans elapsed-time counts addressed to the user.
+
+The core-loop document gains specifications for capture and custody, which previously had no stage of their own. "Learn" is recorded as a direction rather than a sixth stage: none of it is built, the user does nothing in it, and adaptive per-person frequency raises an unresolved question about whether learned per-person state differs meaningfully from the relationship scores Hearth forbids. That question must be answered here before any of it is built.
+
+### Status
+
+Accepted
+
 ---
 
 ## New Decision Template

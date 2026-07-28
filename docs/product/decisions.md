@@ -114,15 +114,21 @@ Each decision should include:
 
 ## PD-001 — Core product promise
 
-**Status:** Approved
+**Status:** Superseded 2026-07-27 — see `docs/DECISIONS.md`, "Hearth is positioned around mental load, not relationship drift"
 
 **Decision**
 
-Hearth helps people show up for the people they love, at the right time.
+Hearth carries the mental load that the world throws at you, so you have more room to show up.
+
+`docs/PRODUCT.md` is the single source of truth for positioning; this entry records the decision, not the wording.
+
+**Superseded wording**
+
+> Hearth helps people show up for the people they love, at the right time.
 
 **Rationale**
 
-The product exists to close the gap between caring and acting.
+The product exists to close the gap between caring and having the room to act. The earlier promise named the symptom — drift — rather than the cause, and implied the gap was a failure of attention rather than a limit of capacity.
 
 **Affected areas**
 

@@ -371,9 +371,43 @@ Use naturally.
 Good:
 
 - “A simple way to show up.”
-- “Hearth helps you show up at the right time.”
+- “Hearth gives you room to show up.”
 
 Avoid overusing it in every screen.
+
+### Carry, hold, room
+
+The vocabulary of Hearth's positioning: Hearth carries the mental load so the user has room to show up. These words describe **what Hearth does for the user**, and they belong mainly in positioning, onboarding, and empty states — not scattered through the interface.
+
+Good:
+
+- “Hearth will hold this gently.”
+- “You don’t have to carry all of it.”
+- “Room to show up.”
+- “Set it down here.”
+
+Avoid:
+
+- using “carry” or “hold” as button labels
+- describing the user as burdened in ordinary in-app copy
+- any phrasing that makes the user, rather than life, the source of the load
+
+The full rule is in `docs/COPY.md` under *Name the Load, Never Assign the Blame*.
+
+### Capacity
+
+Use when a user declines, defers, or lets something go. The framing is always that capacity varies, never that willingness failed.
+
+Good:
+
+- “Some weeks are full. This one can stay light.”
+- “Not this week.”
+
+Avoid:
+
+- “Maybe next time you’ll have more time.”
+- “Try to make room for Ali soon.”
+- any phrasing that treats a pass as a postponed obligation
 
 ### Remember
 
