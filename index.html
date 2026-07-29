@@ -39,6 +39,8 @@
   <div class="screen" id="screen-home">
     <div class="scroll" style="padding-top:20px">
       <div id="hearthEveningLegend" class="hearth-evening-legend ui"></div>
+      <!-- One open intention, asked as a warm question. Empty unless something is waiting. -->
+      <div id="tendingFollowUp" class="tending-followup" role="status" aria-live="polite"></div>
       <div id="people"></div>
       <div class="section-row ui"><h3>Also this week</h3><button onclick="openHearthEvening('forward')">Plan someone else</button></div>
       <div id="peopleRest" class="t-rest-list"></div>
@@ -65,12 +67,17 @@
           
         </button>
       </div>
+      <div class="folks-search ui">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.7-3.7"/></svg>
+        <input id="folksSearch" type="search" aria-label="Search your people by name, group, or detail" placeholder="Search names, groups, or details" oninput="filterFolks(this.value)">
+      </div>
       <div id="circleList"></div>
     </div>
   </div>
 
-  <!-- HEARTH — tell your story -->
-  <div class="screen" id="screen-insights" style="display:none">
+  <!-- HEARTH — the fire. Not a page: it rises over whatever screen the user is on,
+       for as long as they are speaking to it. Opened by openHearth(), never by go(). -->
+  <div class="hearth-surface" id="screen-insights" style="display:none">
     <div class="home-hearth" id="homeHearth" data-state="warm">
       <!-- firelight filling the room from below -->
       <div class="hh-room"></div>
@@ -93,14 +100,9 @@
 
       <!-- resting hint, and the typed way in — speaking is never the only way -->
       <div class="hh-rest-stack">
-        <div class="hh-rest" id="hhRest">Tap the hearth to talk</div>
-        <button type="button" class="hh-type-instead ui" onclick="openFireside('day', null)">Type it instead</button>
+        <div class="hh-rest" id="hhRest">Hold the hearth to talk</div>
+        <button type="button" class="hh-type-instead ui" onclick="openHearthReview('day', null)">Type it instead</button>
       </div>
-      <div class="quick-capture-controls ui" aria-label="Voice capture controls">
-        <button type="button" onclick="HearthCapture.review()">Stop and review</button>
-        <button type="button" onclick="HearthCapture.cancel()">Cancel recording</button>
-      </div>
-      <div class="quick-capture-live-status" id="quickCaptureLiveStatus" role="status" aria-live="polite" aria-atomic="true"></div>
     </div>
   </div>
 
@@ -160,7 +162,7 @@
 
       <div class="settings-group-label ui">Connected</div>
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
-      <div class="prow ui" ><span>Calendar<span class="prow-sub">iOS asks for full calendar access, but Hearth only reads timing to suggest good moments — it never adds, edits, or shares anything</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
+      <div class="prow ui" ><span>Calendar<span class="prow-sub">Hearth reads the times and names of events on your coming week, so it can find open evenings and offer to bring someone into something already planned. It never adds, edits, or shares anything, and nothing from your calendar leaves this device.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
       <div class="prow ui" style="border:none"><span>Contacts<span class="prow-sub">Pick someone from Contacts when you add them; otherwise add people by hand</span></span><button type="button" id="permToggleContacts" class="ptog" role="switch" aria-label="Contacts access" aria-checked="false" onclick="hearthToggleContacts()"><i></i></button></div>
 
       <div class="settings-group-label ui">Quick capture</div>
@@ -233,6 +235,15 @@
     </div>
   </div>
 
+  <!-- Recording lives outside any one screen, so its state is reported here rather than
+       on the Hearth screen. The visible line is decoration; the live region below it is
+       what assistive tech actually announces, and it sits outside the screens so it keeps
+       working wherever the user happens to be. -->
+  <div class="hearth-listening-line ui" id="hearthListeningLine" aria-hidden="true">
+    <span class="hll-dot"></span>the hearth is listening &middot; tap to finish
+  </div>
+  <div class="quick-capture-live-status" id="quickCaptureLiveStatus" role="status" aria-live="polite" aria-atomic="true"></div>
+
   <!-- BOTTOM NAV -->
   <nav class="navbar ui">
     <button class="navitem active" data-screen="home" onclick="go('home')">
@@ -241,7 +252,7 @@
     <button class="navitem" data-screen="circle" onclick="go('circle')">
       <span class="ni-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 C12 4 8.5 7 8.5 10.3 A3.5 3.5 0 0 0 15.5 10.3 C15.5 8.9 14.7 7.7 14 6.9 14 8.1 13.4 8.8 12.7 8.8 12 8.8 12.9 6.2 12 4Z"/><path d="M5.5 11 C5.5 11 3 13.2 3 15.5 A2.5 2.5 0 0 0 8 15.5 C8 14.5 7.4 13.7 6.9 13.1 6.9 14 6.5 14.5 6 14.5 5.5 14.5 6.1 12.6 5.5 11Z" opacity="0.75"/><path d="M18.5 11 C18.5 11 16 13.2 16 15.5 A2.5 2.5 0 0 0 21 15.5 C21 14.5 20.4 13.7 19.9 13.1 19.9 14 19.5 14.5 19 14.5 18.5 14.5 19.1 12.6 18.5 11Z" opacity="0.75"/></svg></span><span class="ni-label">My Folks</span>
     </button>
-    <button class="navspark" onclick="hearthTap()" aria-label="Hearth — tap to talk">
+    <button class="navspark" id="navSpark" aria-label="Hearth — hold to talk">
       <svg class="spark-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">
         <!-- the hearth arch (our logo), framing the fire -->
         <g class="spark-arch" stroke="url(#sparkArchG)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none">
@@ -486,8 +497,8 @@
 </div>
 
 <!-- Full-screen "front of the hearth" -->
-<div class="fireside" id="fireside" role="dialog" aria-modal="true" aria-labelledby="fsPrompt" aria-hidden="true" tabindex="-1">
-  <button class="fs-close" onclick="closeFireside()" aria-label="Close">↓</button>
+<div class="hearth-review" id="hearth-review" role="dialog" aria-modal="true" aria-labelledby="fsPrompt" aria-hidden="true" tabindex="-1">
+  <button class="fs-close" onclick="closeHearthReview()" aria-label="Close">↓</button>
 
   <div class="fs-scene">
     <!-- floating words by the fire -->

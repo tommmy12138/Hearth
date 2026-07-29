@@ -218,7 +218,7 @@ The focused-person card documented in `docs/DEMO_BASELINE.md` is updated to desc
 
 ### Status
 
-Accepted
+Superseded by the 2026-07-28 entry "The Gathering separates who from how" — swipe right now records a yes and schedules nothing; Show Up moves to the yes pile that follows triage.
 
 ---
 
@@ -683,3 +683,219 @@ What becomes easier, harder, or intentionally excluded?
 ### Status
 
 Proposed, accepted, superseded, or reversed.
+
+---
+
+## 2026-07-28 — Recording is global, and the hearth is held rather than tapped
+
+### Context
+
+Tapping the centre hearth navigated to the Hearth screen before recording, and leaving that screen ended the recording outright (`go()` cleared `hearthListening`). Recording also drew two floating controls, "Stop and review" and "Cancel recording", over the fire.
+
+### Decision
+
+The hearth records wherever the user already is; it never navigates. Hold for 350ms to begin, tap to finish and open review. A tap with nothing recording shows a hint rather than doing nothing. The two floating controls are removed: discarding is offered at review, where the words are visible, and review gains "Keep recording" alongside Keep, Edit, and Let go.
+
+### Rationale
+
+A thought worth capturing arrives while the user is looking at something else, and making them leave that place first is how the thought gets lost. Holding prevents an accidental brush against the nav bar from opening a microphone, while tapping stays the light action because finishing is the one the user always means. A cancel button during recording is a panicked choice; discarding at review is an informed one.
+
+### Consequences
+
+`body.recording .navbar>.navitem{opacity:0; pointer-events:none}` was removed — hiding navigation made sense when capture only happened at the fire, but would now strand the user on whatever screen they started from. Recording state is reported by a heartbeat on the spark and a live region outside the screens. Assistive tech and keyboards keep a plain activate, since a hold gesture cannot be performed by VoiceOver; this needs verification on a device.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-28 — The Gathering separates who from how
+
+### Context
+
+The forward stage asked "who" and "how" on the same card. "Show up" appeared three times with two different behaviours — the in-card button opened a sheet, the control below opened an inline composer, and swipe-right did the latter. "Gather people" had three entrances. The instruction "take one person at a time" appeared twice. The stage did not fit on one screen.
+
+### Decision
+
+Planning forward runs Gather → triage → the yes pile. Gather is asked first, across the week. Triage presents one card carrying no actions at all, answered with "Not this week" or "This week"; swipe-right records a yes and schedules nothing. The yes pile then offers Show Up per person. Each of "show up" and "gather people" has exactly one entrance.
+
+### Rationale
+
+Whether something should be one evening together is only answerable across people, never from inside a single person's card — and settling it first shrinks the queue, because anyone carried by a group plan never comes up individually. Separating the two questions is also what lets the whole decision fit on one screen.
+
+### Consequences
+
+Supersedes the 2026-07-20 entry "Show Up replaces direct plan creation on swipe right": swipe-right no longer opens Show Up. The Context and Timing tiles are removed and the timing phrase joins the relationship line. A yes is stored in `hearth_swipe_kept_v1` and expires with the week exactly as a pass does, so an unplanned yes never becomes a backlog.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-28 — Hearth suggests gatherings only within a user's own categories
+
+### Context
+
+`CATEGORIES` defaults to family, friends, mentors, professional, and special. These describe a relationship to the user, not a social circle: two people both tagged "friends" may never have met.
+
+### Decision
+
+Hearth may name a user's own category and invite them to pick who comes. It must never propose that two named people belong in a room together. The user's own selections are not restricted at all.
+
+### Rationale
+
+Suggesting dinner for two people who have never met is precisely the false certainty the product forbids. The user knows who has met whom; Hearth cannot.
+
+### Consequences
+
+Group suggestions stay category-scoped. The composer continues to scope person chips to one category, while a user creating a plan by hand may combine anyone.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-28 — Calendar access widens to event titles, with fresh consent
+
+### Context
+
+Calendar reading kept only start, end, and all-day, discarding titles. The permission copy promised "only reads timing to suggest good moments." Offering to bring someone into something already planned requires knowing what that something is.
+
+### Decision
+
+Hearth reads event titles as well as times, and the permission copy is rewritten to say so. Guest lists are deliberately not read. Consent is versioned by scope: anyone opted in under the old wording is switched off once and asked again against the new copy.
+
+### Rationale
+
+Consent to less is not consent to more, so a switch flipped under the narrower promise cannot silently carry over. Guest lists would let Hearth match a calendar against the user's people, which is a far larger step than this feature needs — the user chooses who comes, as everywhere else.
+
+### Consequences
+
+`hearth_calendar_scope` records the agreed scope; `event-titles-v2` is current. The Gather step shows only evening and weekend events, which keeps daytime appointments out of view. Nothing is written to the calendar and no event text leaves the device. Reading guest lists would require its own decision and its own consent.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-28 — The weekly look back tells what happened, not how much
+
+### Context
+
+The look back opened with three counters: memories saved, promises carried, threads open.
+
+### Decision
+
+The look back names people and what the user did for them. No counts, no totals, no streaks. A first Gathering says plainly that there is nothing behind it yet.
+
+### Rationale
+
+A number invites the user to judge whether it was enough, which is a scoreboard for a relationship. "You showed up for Molly and Sam" is the same week told as something they did. The first-week state matters most: an empty review would read as a failed start rather than a beginning.
+
+### Consequences
+
+The `wrapped-stats` tiles are gone from this stage. Highlight footers say what a moment did rather than what it counted toward.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-28 — Mid-week nudges for a yes with no plan
+
+### Context
+
+Someone can be given a yes during triage and never receive a plan. Without any follow-through the yes simply evaporates.
+
+### Decision
+
+One reminder per person, roughly mid-way to the next Gathering, naming the person and stating that no plan is needed and letting it wait is fine. It disappears when a plan is made for that person, and expires with the week regardless.
+
+### Rationale
+
+This is the user's own stated intention returning to them, not an invented obligation — which is what separates it from engagement bait. The copy has to carry that: it offers a message as sufficient and names waiting as an acceptable answer.
+
+### Consequences
+
+Delivered through the existing gentle-reminders system and silenced by both the master switch and the promise category. Opening one goes to Show Up for that person, since acting is the point of the nudge.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-29 — The fire is a surface, not a place
+
+### Context
+
+Hearth had a screen of its own that nothing in the navigation could reach. The spark already recorded from anywhere without navigating, so the screen survived only as the render target for the recording state machine and as the home of the follow-up question — which meant the follow-up was never asked, because the only thing that triggered it was arriving at a screen no one could arrive at.
+
+### Decision
+
+The fire is presented over whatever screen the user is on, for as long as it is being spoken to, and settles away when the words move to review. It is opened by `openHearth()` and never by `go()`. The follow-up question moves to Tending. Reminder taps land on Tending rather than on the fire.
+
+### Rationale
+
+A place to speak is not a place to be sent. Presenting the fire keeps the user where they were, which is the same reason capture was made global in the first place. Tending is where the user already is, so a question asked there is a question that actually gets asked.
+
+### Consequences
+
+`screen-insights` keeps its markup and element ids as the fire's render surface, so the recording state machine is unchanged; it is no longer a `.screen` and no longer appears in `go()`. When voice is genuinely unavailable, capture opens the typed review surface instead of a fire that cannot hear.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-29 — Looking someone up is one field, not four sort modes
+
+### Context
+
+Sorting My Folks by group, name, upcoming date, and hobby was requested. Group, name, and date were already derivable; hobby was not, because details are free text rather than a taxonomy.
+
+### Decision
+
+One search field on My Folks that matches against name, group, and the saved details and dates. All words must match. Empty query returns the ordinary grouped list.
+
+### Rationale
+
+Sorting by hobby would require the user to maintain a tag vocabulary, which is the CRM shape Hearth is not. Search over free text finds the same people with nothing to maintain, and one field is calmer than a row of sort controls on the quietest screen in the app.
+
+### Consequences
+
+Hobbies stay unstructured. A search with no matches says so plainly rather than showing an empty list. Archived people are searchable too.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-29 — "Fireside" is retired as an internal name
+
+### Context
+
+The capture and review dialog was called Fireside in code while the product called the same idea Hearth. One user-facing string had leaked the internal name.
+
+### Decision
+
+Code identifiers, CSS classes, and element ids use `hearthReview` / `hearth-review`. The `localStorage` keys keep their `fireside_` prefix.
+
+### Rationale
+
+The keys are the only record of a tester's people and memories. Renaming them would orphan every existing install for a purely cosmetic gain. `HearthReview` rather than `HearthCapture` because `window.HearthCapture` already names the Action Button coordinator.
+
+### Consequences
+
+Historical entries in this log and in `docs/UI-LOOP-ALIGNMENT-PLAN.md` still say Fireside, because they record what was true when written. Current-state documentation was updated.
+
+### Status
+
+Accepted

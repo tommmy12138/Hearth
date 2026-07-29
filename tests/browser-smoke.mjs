@@ -349,7 +349,7 @@ const inferredAssociation = await evaluate(`(async () => {
   const originalFetch = window.fetch;
   let remoteCalls = 0;
   window.fetch = async function(){ remoteCalls += 1; throw new Error('Unexpected remote call'); };
-  openFireside('day');
+  openHearthReview('day');
   document.querySelector('#fsText').value = 'Maya showed me her garden.';
   fsPrimary();
   const initial = {
@@ -360,7 +360,7 @@ const inferredAssociation = await evaluate(`(async () => {
   document.querySelector('input[name="fsDestination"][value="weekly"]').click();
   const memory = fsKeepPending();
   window.fetch = originalFetch;
-  closeFireside();
+  closeHearthReview();
   return {
     initial,
     delta:HearthMemories.all().length-before,
@@ -385,7 +385,7 @@ check('One-tap tending feedback records the outcome but never invents a Memory',
 const explicitFollowup = await evaluate(`(async () => {
   const plansBefore = PLANS.length;
   const commitmentsBefore = COMMITMENTS.length;
-  openFireside('person','Maya Chen');
+  openHearthReview('person','Maya Chen');
   document.querySelector('#fsText').value = 'I want to follow up with Maya next week.';
   fsPrimary();
   fsKeepPending();
@@ -394,7 +394,7 @@ const explicitFollowup = await evaluate(`(async () => {
   const heading = document.querySelector('#fsConfirmHeading')?.textContent || '';
   fsAcceptProposal();
   const plan = PLANS.find(item=>item.source==='local_interpretation');
-  closeFireside();
+  closeHearthReview();
   return {
     beforeSeparateApproval,
     heading,
@@ -407,23 +407,44 @@ const explicitFollowup = await evaluate(`(async () => {
 })()`);
 check('A follow-up suggestion waits for separate approval, shows timing, then enters Tending as a plan', explicitFollowup.beforeSeparateApproval === 0 && /Keep a Tending follow-up/.test(explicitFollowup.heading) && explicitFollowup.planDelta === 1 && explicitFollowup.commitmentDelta === 0 && explicitFollowup.state === 'reach_out_later' && explicitFollowup.kind === 'voice_follow_up' && explicitFollowup.when === 'Next week', explicitFollowup);
 
+/* Planning forward now runs Gather -> triage -> the yes pile. The triage card asks one
+   question and carries no actions of its own; how to show up is chosen afterwards, over
+   everyone who got a yes. */
 const gathering = await evaluate(`(async () => {
   go('tales');
   openHearthEvening('forward');
   await new Promise(resolve => setTimeout(resolve, 120));
+  const gatherStage = Boolean(document.querySelector('.he-planner-v21.gather-stage'));
+  const groupRouteReachable = Boolean(document.querySelector('#heGroupSelectV20'));
+  heGatherContinueV21();
+  await new Promise(resolve => setTimeout(resolve, 120));
   const card = document.querySelector('#heSwipeCurrentCardV21');
   const personID = card && card.dataset.personId;
-  if (personID) heChooseCareStyle(personID, 'one');
-  await new Promise(resolve => setTimeout(resolve, 80));
-  const composer = personID && document.querySelector('#heCareComposer-' + CSS.escape(String(personID)));
   return {
+    gatherStage,
+    groupRouteReachable,
     personID,
-    composerVisible: Boolean(composer && composer.classList.contains('show')),
-    hasAction: Boolean(composer && composer.querySelector('[id^="heOneAction-"]')),
-    hasSave: Boolean(composer && /Add to Tending/.test(composer.innerText)),
+    cardHasNoActions: Boolean(card) && !card.querySelector('.he-care-choice, .he-care-composer'),
+    cardHasNoTiles: Boolean(card) && !card.querySelector('.he-reason-grid'),
+    controls: [...document.querySelectorAll('.he-swipe-control:not(.undo)')].map(b => b.textContent.trim()),
   };
 })()`);
-check('Gathering one-on-one composer opens', gathering.composerVisible && gathering.hasAction && gathering.hasSave, gathering);
+check('Gather is asked before anyone is considered one at a time', gathering.gatherStage && gathering.groupRouteReachable, gathering);
+check('The triage card carries no competing actions', Boolean(gathering.personID) && gathering.cardHasNoActions && gathering.cardHasNoTiles, gathering);
+check('Triage offers exactly one pair of answers', gathering.controls.length === 2 && /Not this week/.test(gathering.controls[0]) && /This week/.test(gathering.controls[1]), gathering);
+
+const yesPile = await evaluate(`(async () => {
+  const before = document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId;
+  heSwipePlanCurrentV21();
+  await new Promise(resolve => setTimeout(resolve, 260));
+  return {
+    before,
+    kept: [...(window.HE_SWIPE_KEPT || [])],
+    plansMade: PLANS.filter(pl => String(pl.personId) === String(before) && pl.state !== 'released').length,
+    movedOn: document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId !== before,
+  };
+})()`);
+check('A yes records attention without scheduling anything', yesPile.kept.includes(String(yesPile.before)) && yesPile.plansMade === 0 && yesPile.movedOn, yesPile);
 
 const personMemory = await evaluate(`(async () => {
   const beforeStories = STORIES.length;
@@ -450,7 +471,7 @@ check('Tales person-book memory restates and uses one canonical person associati
 
 const editLetGo = await evaluate(`(async () => {
   const before = HearthMemories.all().length;
-  openFireside('person', 'Maya Chen');
+  openHearthReview('person', 'Maya Chen');
   document.querySelector('#fsText').value = 'Original visible words.';
   fsPrimary();
   const presentation = {
@@ -467,7 +488,7 @@ const editLetGo = await evaluate(`(async () => {
   fsLetGoPending();
   return {presentation, afterEdit:afterEdit-before, afterLetGo:HearthMemories.all().length-before, announcement:document.querySelector('#fsConfirmHeading')?.textContent};
 })()`);
-check('Fireside uses exact local review copy and preserves full visible text', editLetGo.presentation.kicker === 'Hearth heard you' && editLetGo.presentation.heading === 'Keep this memory?' && editLetGo.presentation.label === 'Suggested memory' && editLetGo.presentation.provenance === 'Based only on what you just shared.' && editLetGo.presentation.fullText === 'Original visible words.', editLetGo);
+check('Hearth review uses exact local review copy and preserves full visible text', editLetGo.presentation.kicker === 'Hearth heard you' && editLetGo.presentation.heading === 'Keep this memory?' && editLetGo.presentation.label === 'Suggested memory' && editLetGo.presentation.provenance === 'Based only on what you just shared.' && editLetGo.presentation.fullText === 'Original visible words.', editLetGo);
 check('Edit never saves and Let go announces nothing saved', editLetGo.afterEdit === 0 && editLetGo.afterLetGo === 0 && editLetGo.announcement === 'Nothing was saved.', editLetGo);
 
 const centralConsent = await evaluate(`(async () => {
@@ -478,21 +499,21 @@ const centralConsent = await evaluate(`(async () => {
   const beforeChoice = {
     memoryDelta: HearthMemories.forPerson(1).length - memoriesBefore,
     storyDelta: STORIES.length - storiesBefore,
-    reviewVisible: document.querySelector('#fireside')?.classList.contains('show') && document.querySelector('#fsReflect')?.classList.contains('show'),
+    reviewVisible: document.querySelector('#hearth-review')?.classList.contains('show') && document.querySelector('#fsReflect')?.classList.contains('show'),
     fullText: document.querySelector('#fsSuggestedMemory')?.textContent || '',
     disabled: document.querySelector('#fsKeepButton')?.disabled,
   };
   document.querySelector('input[name="fsDestination"][value="person"]').click();
   fsKeepPending();
   await new Promise(resolve => setTimeout(resolve, 80));
-  closeFireside();
+  closeHearthReview();
   return {
     beforeChoice,
     memoryDeltaAfterKeep: HearthMemories.forPerson(1).length - memoriesBefore,
     storyDeltaAfterKeep: STORIES.length - storiesBefore,
   };
 })()`);
-check('Central Hearth enters the full-text Fireside consent boundary', centralConsent.beforeChoice.reviewVisible && centralConsent.beforeChoice.fullText === 'I saw Maya today.' && centralConsent.beforeChoice.disabled && centralConsent.beforeChoice.memoryDelta === 0 && centralConsent.beforeChoice.storyDelta === 0, centralConsent.beforeChoice);
+check('Central Hearth enters the full-text Hearth review consent boundary', centralConsent.beforeChoice.reviewVisible && centralConsent.beforeChoice.fullText === 'I saw Maya today.' && centralConsent.beforeChoice.disabled && centralConsent.beforeChoice.memoryDelta === 0 && centralConsent.beforeChoice.storyDelta === 0, centralConsent.beforeChoice);
 check('Central Hearth Keep writes one authoritative memory', centralConsent.memoryDeltaAfterKeep === 1 && centralConsent.storyDeltaAfterKeep === 0, centralConsent);
 
 const repeatedCapture = await evaluate(`(async () => {
@@ -502,7 +523,7 @@ const repeatedCapture = await evaluate(`(async () => {
   showConfirm(8);
   const visibleText = document.querySelector('#fsSuggestedMemory')?.textContent || '';
   fsLetGoPending();
-  closeFireside();
+  closeHearthReview();
   return {
     visibleLength:visibleText.length,
     memoryDelta: HearthMemories.forPerson(1).length - memoriesBefore,
@@ -542,7 +563,7 @@ const onboardingGroupOwnership = await evaluate(`(async () => {
   fsPrimary();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   const ref=document.querySelector('#fsReflect');
-  const fire=document.querySelector('#fireside');
+  const fire=document.querySelector('#hearth-review');
   const modal={
     groupChoice:Boolean(document.querySelector('input[name="fsDestination"][value="group"]')),
     attendeeChoices:document.querySelectorAll('input[name="fsAttendee"]').length,
@@ -556,25 +577,25 @@ const onboardingGroupOwnership = await evaluate(`(async () => {
   focusables.at(-1)?.focus();
   fire.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
   modal.focusContained=fire.contains(document.activeElement);
-  fsLetGoPending();closeFireside();
+  fsLetGoPending();closeHearthReview();
   return {tended,modal,sourceState:plan.state};
 })()`);
 check('Onboarding group participants remain available for truthful Group Memory ownership', onboardingGroupOwnership.tended && onboardingGroupOwnership.modal.groupChoice && onboardingGroupOwnership.modal.attendeeChoices === 2 && onboardingGroupOwnership.sourceState === 'completed', onboardingGroupOwnership);
-check('Fireside review is reachable, contained, and uses accessible touch sizing', onboardingGroupOwnership.modal.inputHidden && onboardingGroupOwnership.modal.scrollable && onboardingGroupOwnership.modal.cardOverflow === 'visible' && onboardingGroupOwnership.modal.closeSize.every(size=>size>=44) && onboardingGroupOwnership.modal.backgroundInert && onboardingGroupOwnership.modal.focusContained, onboardingGroupOwnership.modal);
+check('Hearth review is reachable, contained, and uses accessible touch sizing', onboardingGroupOwnership.modal.inputHidden && onboardingGroupOwnership.modal.scrollable && onboardingGroupOwnership.modal.cardOverflow === 'visible' && onboardingGroupOwnership.modal.closeSize.every(size=>size>=44) && onboardingGroupOwnership.modal.backgroundInert && onboardingGroupOwnership.modal.focusContained, onboardingGroupOwnership.modal);
 
 const staleContext = await evaluate(`(() => {
   const source={id:'smoke-stale-context',groupActivity:true,groupName:'Old group',peopleIds:[1,2],what:'Old group plan',when:'Today',planned:Date.now(),done:false,state:'confirmed'};
   PLANS.unshift(source);savePlans();
   rememberGroupPlan(source.id);
-  closeFireside();
-  openFireside('day');
+  closeHearthReview();
+  openHearthReview('day');
   document.querySelector('#fsText').value='A generic reflection without a named person.';
   fsPrimary();
   const context=window.__hearthLastPending?.context;
-  fsLetGoPending();closeFireside();
+  fsLetGoPending();closeHearthReview();
   return {personIds:context?.personIds||[],sourceType:context?.sourceType||null,oldState:source.state};
 })()`);
-check('Closing scoped Fireside clears ownership before the next generic reflection', staleContext.personIds.length === 0 && staleContext.sourceType === null && staleContext.oldState === 'completed', staleContext);
+check('Closing the scoped Hearth review clears ownership before the next generic reflection', staleContext.personIds.length === 0 && staleContext.sourceType === null && staleContext.oldState === 'completed', staleContext);
 
 const groupMemoryFlow = await evaluate(`(async () => {
   const plan = {id:'smoke-group-reflection',groupActivity:true,groupName:'Sunday supper',personIds:[1,2],what:'Have supper',when:'Today',planned:Date.now(),done:false,state:'confirmed'};
@@ -626,7 +647,7 @@ const sourceWriteFailure = await evaluate(`(() => {
   const failed={delta:HearthMemories.all().length-before,state:plan.state,done:plan.done,status:document.querySelector('#fsConfirmStatus')?.textContent||'',actions:[...document.querySelectorAll('#fsReflect .fs-confirm-actions button')].map(button=>button.textContent.trim())};
   fsKeepPending();
   const retried={delta:HearthMemories.all().length-before,state:plan.state,done:plan.done};
-  closeFireside();
+  closeHearthReview();
   return {failed,retried};
 })()`);
 check('A failed source-state write removes pre-save controls and retries without duplicating the Memory', sourceWriteFailure.failed.delta === 1 && !sourceWriteFailure.failed.done && /memory was saved.*still open/i.test(sourceWriteFailure.failed.status) && sourceWriteFailure.failed.actions.join('|') === 'Try finishing|Done for now' && sourceWriteFailure.retried.delta === 1 && sourceWriteFailure.retried.state === 'reflected' && sourceWriteFailure.retried.done, sourceWriteFailure);
@@ -651,13 +672,39 @@ const finishMove = await evaluate(`(async () => {
 check('Finish review Move preserves and edits the selected plan', finishMove.opened && finishMove.preservedWhen === 'This week' && finishMove.action === 'Plan a family walk' && finishMove.when === 'Next week', finishMove);
 
 const skippedPerson = await evaluate(`(async () => {
+  /* Earlier checks have triaged everyone and put both remaining candidates into group
+     plans, which now correctly keeps them out of the queue. Add someone untouched so this
+     check is about pass-persistence and nothing else. */
+  localStorage.removeItem('hearth_swipe_kept_v1');
+  localStorage.removeItem('hearth_swipe_skipped_v1');
+  window.HE_SWIPE_KEPT = new Set();
+  window.HE_SWIPE_SKIPPED = new Set();
+  PEOPLE.unshift({
+    id: window.nextId++, name: 'Pass Test Person', cat: 'friends', meta: 'Friends',
+    intent: 'spark', why: 'Added for the pass-persistence check.', warmth: 1,
+    details: [], dates: [], phone: '', email: '', photo: null,
+    createdAt: new Date().toISOString(),
+  });
+  save();
+  window.HE_SWIPE_INDEX = 0;
   go('tales');
   openHearthEvening('forward');
+  await new Promise(resolve => setTimeout(resolve, 120));
+  heGatherContinueV21();
   await new Promise(resolve => setTimeout(resolve, 120));
   const id = document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId || null;
   if (id) heSwipeSkipCurrentV21();
   await new Promise(resolve => setTimeout(resolve, 260));
-  return {id, stored: JSON.parse(localStorage.getItem('hearth_swipe_skipped_v1') || '{}')};
+  return {
+    id,
+    stored: JSON.parse(localStorage.getItem('hearth_swipe_skipped_v1') || '{}'),
+    diag: {
+      candidates: (typeof hearthPriorityCandidates === 'function' ? hearthPriorityCandidates() : []).map(c => String(c.p.id)),
+      groupPlanPeople: PLANS.filter(pl => pl.groupActivity && pl.state !== 'released').flatMap(pl => (pl.personIds || []).map(String)),
+      soloPlanPeople: PLANS.filter(pl => !pl.groupActivity && pl.state !== 'released').map(pl => String(pl.personId)),
+      stageHTML: (document.querySelector('#hearthPlanner .he-planner-v21')?.className || 'none'),
+    },
+  };
 })()`);
 await evaluate(`location.reload(); true`);
 await sleep(800);
@@ -665,9 +712,25 @@ const skippedAfterReload = await evaluate(`(async () => {
   go('tales');
   openHearthEvening('forward');
   await new Promise(resolve => setTimeout(resolve, 120));
+  heGatherContinueV21();
+  await new Promise(resolve => setTimeout(resolve, 120));
   return document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId || null;
 })()`);
 check('Not this week persists through reload', Boolean(skippedPerson.id && skippedPerson.stored[skippedPerson.id]) && skippedAfterReload !== skippedPerson.id, {skippedPerson, skippedAfterReload});
+
+/* A yes is attention for the week, not a standing obligation: it expires the same way a
+   pass does, so an unplanned yes never accumulates into a backlog. */
+const keptPersistence = await evaluate(`(() => {
+  const stored = JSON.parse(localStorage.getItem('hearth_swipe_kept_v1') || '{}');
+  const ids = Object.keys(stored);
+  const week = 7 * 86400000;
+  return {
+    count: ids.length,
+    allExpireWithinAWeek: ids.every(id => Number(stored[id]) - Date.now() <= week + 60000),
+    noneAlreadyExpired: ids.every(id => Number(stored[id]) > Date.now()),
+  };
+})()`);
+check('A yes expires with the week rather than becoming a backlog', keptPersistence.allExpireWithinAWeek && keptPersistence.noneAlreadyExpired, keptPersistence);
 
 const calendarPresentation = await evaluate(`(async () => {
   const future=Date.now()+5*86400000;
@@ -995,6 +1058,9 @@ const gatheringReturn = await evaluate(`(() => {
 })()`);
 check('Leaving the Gathering returns to the entry screen', gatheringReturn.closed && gatheringReturn.restored && gatheringReturn.screen === 'screen-home', gatheringReturn);
 
+/* Capture is global: it begins where the user already is and does not move them.
+   Activating the spark (the path assistive tech and keyboards take) toggles it directly;
+   pointer users hold. Recording carries no on-screen controls of its own. */
 const globalCapture = await evaluate(`(() => {
   window.hearthSpeech = { supported: () => true, start(cb){ this._cb = cb; }, stop: () => 'a walk with Ali', cancel(){} };
   go('circle');
@@ -1002,11 +1068,28 @@ const globalCapture = await evaluate(`(() => {
   return {
     screen: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0],
     recording: document.body.classList.contains('recording'),
-    controlsVisible: getComputedStyle(document.querySelector('.quick-capture-controls')).display !== 'none',
+    controlsGone: !document.querySelector('.quick-capture-controls'),
+    listeningLineVisible: getComputedStyle(document.getElementById('hearthListeningLine')).display !== 'none',
     fireState: document.getElementById('homeHearth').dataset.state,
   };
 })()`);
-check('One tap on the spark begins capture from another tab', globalCapture.screen === 'screen-insights' && globalCapture.recording && globalCapture.controlsVisible && globalCapture.fireState === 'listening', globalCapture);
+check('Activating the spark begins capture without leaving the current screen', globalCapture.screen === 'screen-circle' && globalCapture.recording && globalCapture.controlsGone && globalCapture.listeningLineVisible && globalCapture.fireState === 'listening', globalCapture);
+
+const captureSurvivesNav = await evaluate(`(() => {
+  go('tales');
+  return { screen: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0], stillRecording: document.body.classList.contains('recording') };
+})()`);
+check('Walking to another tab mid-thought does not end the recording', captureSurvivesNav.screen === 'screen-tales' && captureSurvivesNav.stillRecording, captureSurvivesNav);
+
+const quickTap = await evaluate(`(() => {
+  window.hearthCancelCapture();
+  const spark = document.querySelector('.navspark');
+  const opts = { bubbles: true, pointerType: 'touch', button: 0 };
+  spark.dispatchEvent(new PointerEvent('pointerdown', opts));
+  spark.dispatchEvent(new PointerEvent('pointerup', opts));
+  return { recording: document.body.classList.contains('recording'), holding: spark.classList.contains('holding') };
+})()`);
+check('A brush against the spark does not open a microphone', !quickTap.recording && !quickTap.holding, quickTap);
 
 const typedCapture = await evaluate(`(() => {
   window.hearthCancelCapture();
@@ -1016,13 +1099,13 @@ const typedCapture = await evaluate(`(() => {
   fsPrimary();
   return {
     hasButton: Boolean(button),
-    firesideOpen: document.getElementById('fireside').classList.contains('show'),
+    hearthReviewOpen: document.getElementById('hearth-review').classList.contains('show'),
     reviewShown: /Keep this memory/.test(document.getElementById('fsReflect').textContent || ''),
   };
 })()`);
-check('Typed capture has its own visible entry point', typedCapture.hasButton && typedCapture.firesideOpen && typedCapture.reviewShown, typedCapture);
+check('Typed capture has its own visible entry point', typedCapture.hasButton && typedCapture.hearthReviewOpen && typedCapture.reviewShown, typedCapture);
 
-await evaluate(`(() => { fsLetGoPending(); closeFireside(); go('home'); return true; })()`);
+await evaluate(`(() => { fsLetGoPending(); closeHearthReview(); go('home'); return true; })()`);
 await sleep(200);
 
 const calendarAffordance = await evaluate(`(() => {

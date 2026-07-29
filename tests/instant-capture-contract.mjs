@@ -20,7 +20,7 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
   const documentListeners = new Map();
   const globalListeners = new Map();
   for (const id of [
-    'fireside', 'fsConfirmHeading', 'overlay', 'quickCaptureSheet', 'quickCaptureTitle',
+    'hearth-review', 'fsConfirmHeading', 'overlay', 'quickCaptureSheet', 'quickCaptureTitle',
     'quickCaptureStatus', 'quickCaptureIntro', 'quickCaptureDenied', 'quickCaptureAllow',
     'quickCaptureUnavailable', 'quickCaptureOpenSettings', 'quickCaptureLiveStatus', 'fsText', 'addPersonSheet',
     'hearthOnboarding', 'hearthOnboardingCard',
@@ -32,7 +32,7 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
       hidden: false,
       textContent: '',
       value: '',
-      classList: classList((id === 'fireside' && reviewOpen) || id === blockingId ? ['show'] : []),
+      classList: classList((id === 'hearth-review' && reviewOpen) || id === blockingId ? ['show'] : []),
       inert: false,
       getAttribute() { return null; },
       removeAttribute() {},
@@ -50,8 +50,10 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
     hearthIsCaptureListening() { return recording; },
     hearthReviewCaptureNow() { calls.push('review'); },
     hearthCancelCapture() { calls.push('cancel'); },
-    openFireside() { calls.push('openFireside'); },
-    closeFireside() { calls.push('closeFireside'); },
+    openHearthReview() { calls.push('openHearthReview'); },
+    closeHearthReview() { calls.push('closeHearthReview'); },
+    openHearth() { calls.push('openHearth'); },
+    closeHearth() { calls.push('closeHearth'); },
     openAddPerson(initial) { calls.push('openAddPerson:' + JSON.stringify(initial || {})); },
     addEventListener(name, handler) { globalListeners.set(name, handler); }
   };
@@ -125,7 +127,7 @@ test('a second trusted invocation stops for review instead of starting another r
   assert.equal(calls.includes('hearthTap'), false);
 });
 
-test('an existing Fireside review remains authoritative', async () => {
+test('an existing Hearth review remains authoritative', async () => {
   const { coordinator, calls, flush, quickPlugin } = fixture({ reviewOpen: true });
   const invocation = { source: 'appIntent', token: 'token-3', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
@@ -162,14 +164,16 @@ test('cold-launch invocation waits until Hearth is foreground-visible', async ()
   assert.deepEqual(setup.quickPlugin.acknowledged, ['cold-token']);
 });
 
-test('unavailable voice skips the explanation sheet and just lands on the Hearth tab', async () => {
+test('unavailable voice skips the explanation sheet and offers the typed surface instead', async () => {
   const { coordinator, elements, flush, quickPlugin, calls } = fixture({ permission: 'unavailable' });
   const invocation = { source: 'appIntent', token: 'unavailable-token', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   await coordinator.processInvocation(invocation);
   flush();
   assert.equal(elements.get('quickCaptureSheet').classList.contains('show'), false);
-  assert.equal(calls.includes('go:insights'), true);
+  // A fire that cannot hear is not a destination: the thought lands somewhere writable.
+  assert.equal(calls.includes('openHearthReview'), true);
+  assert.equal(calls.some(call => call.startsWith('go:')), false);
 });
 
 test('a forged page token cannot autostart when the bridge reports no matching pending invocation', async () => {

@@ -19,7 +19,7 @@ function createCaptureCoordinator({
   let listenersInstalled = false;
 
   const byId = id => documentObject?.getElementById(id);
-  const fireReviewOpen = () => !!byId('fireside')?.classList.contains('show');
+  const fireReviewOpen = () => !!byId('hearth-review')?.classList.contains('show');
   const captureActive = () => globalObject.hearthIsCaptureListening?.() || documentObject?.body?.classList.contains('recording');
 
   const isForegroundVisible = () => !documentObject?.visibilityState || documentObject.visibilityState === 'visible';
@@ -146,14 +146,20 @@ function createCaptureCoordinator({
     returnFocus = null;
   }
 
-  function navigateToHearth() {
-    globalObject.go?.('insights');
+  /* Hearth has no tab to land on. The fire is presented over whatever the user was
+     looking at, and the typed surface is a separate way in for when speaking is not
+     available or not wanted. */
+  function presentHearth() {
+    globalObject.openHearth?.();
+  }
+  function presentTypedSurface() {
+    globalObject.openHearthReview?.('day', null);
   }
 
   function startVisibleCapture({ navigate = true, localOnly = false } = {}) {
     const blocker = stopForPresentation();
     if (blocker) return blocker;
-    if (navigate) navigateToHearth();
+    if (navigate) presentHearth();
     schedule(() => {
       if (stopForPresentation()) return;
       if (localOnly) globalObject.__hearthQuickCaptureLocalOnly = true;
@@ -171,7 +177,7 @@ function createCaptureCoordinator({
     if (startWhenReady && !isForegroundVisible()) return { status: 'waiting-for-foreground' };
     const blocker = stopForPresentation();
     if (blocker) return { status: blocker.status };
-    navigateToHearth();
+    presentHearth();
     if (!startWhenReady) return { status: 'opened' };
     if (authority !== trustedInvocation) return { status: 'opened-without-autostart' };
     if (captureActive()) {
@@ -186,10 +192,12 @@ function createCaptureCoordinator({
       return startVisibleCapture({ navigate: false, localOnly: true });
     }
     if (permission.status !== 'denied' && permission.status !== 'notDetermined') {
-      // Voice genuinely isn't available here — there's no permission to ask for,
-      // so skip the explanation sheet. We've already navigated to Hearth above;
-      // nothing further to do here.
+      // Voice genuinely isn't available here — there's no permission to ask for, so skip
+      // the explanation sheet. A fire that cannot be spoken to is no use, so the thought
+      // gets the typed surface instead of being left at a silent one.
       globalObject.__hearthQuickCaptureLocalOnly = false;
+      globalObject.closeHearth?.();
+      presentTypedSurface();
       return { status: 'unavailable' };
     }
     showPermissionSheet({
@@ -234,7 +242,8 @@ function createCaptureCoordinator({
   function typeInstead() {
     globalObject.__hearthQuickCaptureLocalOnly = false;
     closeSetup();
-    navigateToHearth();
+    globalObject.closeHearth?.();
+    presentTypedSurface();
   }
 
   async function openSettings() {
@@ -278,7 +287,7 @@ function createCaptureCoordinator({
       if (spoken) details.push(`${occasion}: ${spoken}`);
     }
 
-    globalObject.closeFireside?.();
+    globalObject.closeHearthReview?.();
     globalObject.go?.('circle');
     schedule(() => {
       globalObject.openAddPerson({

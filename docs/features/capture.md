@@ -24,8 +24,8 @@ Something worth keeping — a detail someone mentioned, a date approaching, a pr
 
 ## Scope
 
-- Voice capture from the fire screen (the central spark)
-- Typed capture in Fireside
+- Voice capture from the central spark; the fire is presented over the current screen while it listens
+- Typed capture in the Hearth review
 - Person-scoped and follow-up-scoped capture
 - Capture from outside the app: App Intents / Action Button / Siri / Shortcuts
 - Interpretation of an unstructured capture into a proposed memory
@@ -53,9 +53,9 @@ This is enforced at one place: `fsKeepPending` ([js/app.js](../../js/app.js)) is
 |---|---|---|
 | Voice, from any tab | The central spark in the tab bar | `hearthTap` |
 | Voice, scoped to a person | Tapping the fire while a follow-up is active | `captureFromFollowUp` |
-| Typed, unscoped | "Type instead" on the fire screen | `openFireside('day', null)` |
-| Typed, scoped to a person | Add memory in Tales | `openTalesAddMemory(personId)` → `openFireside('person', name)` |
-| Typed, scoped to a source | A completed plan or gathering awaiting reflection | `openFiresideForSource(context)` |
+| Typed, unscoped | "Type instead" on the fire, or "Add memory" in Tales | `openHearthReview('day', null)` |
+| Typed, scoped to a person | Add memory in Tales | `openTalesAddMemory(personId)` → `openHearthReview('person', name)` |
+| Typed, scoped to a source | A completed plan or gathering awaiting reflection | `openHearthReviewForSource(context)` |
 | Outside the app | Action Button, Siri, Spotlight, Shortcuts | `HearthCapture.processInvocation` |
 | Review of an in-progress recording | The recording controls, or a native invocation arriving mid-capture | `HearthCapture.review` / `HearthCapture.cancel` |
 
@@ -98,7 +98,7 @@ Interpretation is local, typed, and synchronous by default. It proposes; it neve
 
 - Recording state is announced through a live region, not conveyed by ember motion alone
 - The review card's heading takes focus when it appears
-- The background is inert while Fireside is open, and focus returns to the originating control on close
+- The background is inert while the Hearth review is open, and focus returns to the originating control on close
 - Every voice affordance has a typed equivalent
 - Ember and spark motion respects `prefers-reduced-motion`
 
