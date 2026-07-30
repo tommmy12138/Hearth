@@ -6490,6 +6490,45 @@ select:focus-visible,
   outline:2px solid var(--ember-soft) !important;
   outline-offset:3px !important;
 }
+/* A few controls are drawn smaller than the thumb that reaches for them. They read
+   correctly at their drawn size, so the touch area is widened underneath them to the
+   44px minimum rather than the visual being enlarged. Nothing here changes layout. */
+.tales-library-head button,
+.tales-library-tab,
+.folk-showup,
+.mb-add,
+.cover-add,
+.he-back,
+.he-forward-summary-btn,
+.ptog{
+  position:relative;
+}
+.tales-library-head button::after,
+.tales-library-tab::after,
+.folk-showup::after,
+.mb-add::after,
+.cover-add::after,
+.he-back::after,
+.he-forward-summary-btn::after,
+.ptog::after{
+  content:"";
+  position:absolute;
+  left:0;
+  right:0;
+  top:50%;
+  transform:translateY(-50%);
+  height:100%;
+  min-height:44px;
+}
+/* Add memory sits ten pixels above the library tabs, so it reaches upward into the
+   open space instead of overlapping the tab beneath it. */
+.tales-library-head button::after{
+  top:auto;
+  bottom:-4px;
+  height:44px;
+  transform:none;
+}
+
 .photo-pick{
   padding:0;
   color:inherit;
