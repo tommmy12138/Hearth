@@ -947,3 +947,29 @@ Two fires in one app is one too many, and the resting state of this one duplicat
 ### Status
 
 Accepted
+
+---
+
+## 2026-07-29 — The calendar offers what stands out, not what fills the evening
+
+### Context
+
+The Gathering listed calendar events a gathering could be built around, choosing anything in the coming week that was not all-day and started after 4pm or fell on a weekend, then showing the first four by time. On a real tester's calendar that surfaced "Be present with family", "Dinner/Lunch prep", "For fun/yardwork" and "Prayer time!/Shower", each with a "Bring someone" button. Personal routine blocks cluster in exactly the hours the filter treated as social, and sorting by time then taking four meant a single day's routine consumed every slot before a genuine occasion later in the week could be reached.
+
+### Decision
+
+Rank by how much an event stands out from the user's own week. A title that appears three or more times across the week is a rhythm and is dropped. What remains is scored on duration, with evening and weekend timing reduced from a gate to a lean. At most two are shown, and when nothing clears the bar the section does not appear.
+
+### Rationale
+
+The old rule was not neutral about which events are social — "evening means social" is a guess, and on a calendar of self-care blocks it is the wrong one. Counting repeats is an observation about the calendar rather than a claim about the user's life: it needs no vocabulary, it cannot be culturally narrow the way matching words like "dinner" would be, and it calibrates itself to whatever a given week looks like.
+
+Detection stays inside the existing seven-day, titles-and-times consent scope. A wider or backward-looking read would catch weekly rhythms more reliably, but it would widen what the permission copy promises and force every existing tester to consent again. Daily blocks — the ones that caused this — are fully visible within the week already, and weekly events that survive the filter tend to be real occasions.
+
+### Consequences
+
+The section is empty far more often, which is the honest answer and is what makes "Bring someone" stop reading as absurd. `hearthCalendar.gatherings()` may return nothing on a full calendar. Events shorter than 45 minutes are never offered. Attendee lists and locations remain unread, though both would be stronger signals, because neither is inside the granted scope.
+
+### Status
+
+Accepted

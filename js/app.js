@@ -5684,8 +5684,9 @@ saveMemory = function(){
     }).join('');
     return `<div class="he-gather-plans">${rows}</div>`;
   }
-  /* Events already on the user's calendar this week. Hearth shows them and offers to
-     build a gathering around one; it never claims to know which are social occasions.
+  /* The one or two things on the coming week that look like occasions rather than the
+     user's own rhythm — see hearthCalendar.gatherings() for how that is decided. Often
+     there is nothing, and then this section does not appear at all.
      Rendered asynchronously because the calendar read is a native round-trip — the step
      paints immediately and this fills in if and when it arrives. */
   function calendarEventsMarkup(){
@@ -5740,7 +5741,7 @@ saveMemory = function(){
       ${calendarEventsMarkup()}
       ${groupRouteMarkup()}
       <div class="he-gather-continue">
-        <button class="he-swipe-control plan" type="button" onclick="heGatherContinueV21()">${plans.length?'Continue →':'Nothing this week →'}</button>
+        <button class="he-swipe-control plan he-gather-next" type="button" onclick="heGatherContinueV21()">Next →</button>
       </div>
     </div>`;
   }
@@ -5870,13 +5871,21 @@ saveMemory = function(){
     if(list) list.classList.toggle('show');
   };
 
+  /* This runs in the capture phase and stops the event, so anything it matches never
+     reaches its own onclick. The gather step's continue button borrows the same
+     .he-swipe-control.plan styling, so it was being read as "plan the current person",
+     which returns silently when no card is on screen — the button simply did nothing.
+     Route it here by its own class rather than leaving it to an onclick that cannot
+     fire. */
   document.addEventListener('click', function(e){
     const target=e.target;
     if(!plannerContains(target)) return;
+    const next=target.closest('.he-gather-next');
     const skip=target.closest('.he-swipe-control.skip');
     const plan=target.closest('.he-swipe-control.plan');
     const group=target.closest('.he-swipe-link.strong,.he-group-route-btn');
     const all=target.closest('.he-swipe-link:not(.strong)');
+    if(next){ e.preventDefault(); e.stopPropagation(); window.heGatherContinueV21(); return; }
     if(skip){ e.preventDefault(); e.stopPropagation(); window.heSwipeSkipCurrentV21(); return; }
     if(plan){ e.preventDefault(); e.stopPropagation(); window.heSwipePlanCurrentV21(); return; }
     if(group){ e.preventDefault(); e.stopPropagation(); window.heOpenGroupRouteV21(); return; }
@@ -7716,6 +7725,28 @@ saveMemory = function(){
     try{ localStorage.setItem(CALENDAR_SCOPE_KEY, CALENDAR_SCOPE); }catch(e){}
   };
 
+  /* Two entries belong to the same rhythm when they read the same with case and
+     punctuation set aside. Nothing here interprets the words themselves. */
+  const routineKey=(title)=>String(title||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  // Three or more times inside one week is a rhythm rather than an occasion.
+  const REPEATS_ARE_ROUTINE=3;
+  const STANDOUT_FLOOR=2;
+  /* Zero means "do not offer this at all". Everything above the floor is a candidate;
+     the score only decides which one or two are worth the user's attention. */
+  function standoutScore(event, repeats){
+    if(repeats>=REPEATS_ARE_ROUTINE) return 0;
+    const minutes=Math.max(0,(event.end-event.start)/60000);
+    if(minutes<45) return 0;                       // too brief to bring anyone into
+    let score=1;
+    if(repeats>1) score-=0.4;                      // twice in a week is still a pattern
+    if(minutes>=180) score+=1.5;
+    else if(minutes>=90) score+=1;
+    else if(minutes>=60) score+=0.75;
+    const hour=new Date(event.start).getHours(), day=new Date(event.start).getDay();
+    if(hour>=17 || day===0 || day===6) score+=0.5; // a lean towards when people gather
+    return score;
+  }
+
   window.hearthCalendar={
     plugin(){ const P=cap(); return P ? (P.CapacitorCalendar||P.Calendar||null) : null; },
     available(){ return !!this.plugin(); },
@@ -7748,21 +7779,36 @@ saveMemory = function(){
         })).filter(e=>e.start);
       }catch(e){ console.warn('[Hearth calendar read]',e); return null; }
     },
-    /* Things on the coming week that a gathering could be built around. Hearth makes no
-       claim about which events are "social" — guessing that from a title would be exactly
-       the kind of false certainty it avoids. It simply shows what is already there, in the
-       hours people usually gather, and lets the user decide. */
+    /* Things on the coming week that a gathering could be built around.
+
+       Hearth still does not read what an event means. It counts how often the same title
+       comes round: something that repeats across the week is that person's own rhythm,
+       whatever it is called, and offering to bring someone into it is noise. That is an
+       observation about the calendar rather than a claim about the user's life, which is
+       why it is safe in a way that matching titles against words like "dinner" would not
+       be — it needs no vocabulary and works the same for any kind of week.
+
+       Whatever survives is ranked by what an occasion actually looks like: it runs long,
+       and it leans towards an evening or a weekend. Timing is only a lean here. Using it
+       as the gate is what filled this list with four evening self-care blocks and left no
+       room for anything else. Two at most, and when nothing clears the bar, nothing is
+       shown — an empty answer is the honest one far more often than not. */
     async gatherings(){
       if((localStorage.getItem(CALENDAR_CONSENT_KEY)||'off')!=='on') return [];
       const evs=await this.weekAhead();
       if(!evs) return [];
       const now=Date.now();
-      return evs
-        .filter(e=>e.title && !e.allDay && e.start>now && e.start<now+7*86400000)
-        .filter(e=>{ const h=new Date(e.start).getHours(), d=new Date(e.start).getDay();
-          return h>=16 || d===0 || d===6; })
-        .sort((a,b)=>a.start-b.start)
-        .slice(0,4);
+      const timed=evs.filter(e=>e.title && !e.allDay);
+      const rhythm=new Map();
+      timed.forEach(e=>{ const key=routineKey(e.title); rhythm.set(key,(rhythm.get(key)||0)+1); });
+      return timed
+        .filter(e=>e.start>now)
+        .map(e=>({event:e, score:standoutScore(e, rhythm.get(routineKey(e.title))||1)}))
+        .filter(x=>x.score>=STANDOUT_FLOOR)
+        .sort((a,b)=>b.score-a.score || a.event.start-b.event.start)
+        .slice(0,2)
+        .sort((a,b)=>a.event.start-b.event.start)
+        .map(x=>x.event);
     },
     summary:null,
     async refresh(){
