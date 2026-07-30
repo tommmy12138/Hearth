@@ -567,13 +567,13 @@ const onboardingGroupOwnership = await evaluate(`(async () => {
   const modal={
     groupChoice:Boolean(document.querySelector('input[name="fsDestination"][value="group"]')),
     attendeeChoices:document.querySelectorAll('input[name="fsAttendee"]').length,
-    inputHidden:getComputedStyle(document.querySelector('.fs-input-wrap')).display==='none',
+    inputHidden:getComputedStyle(document.querySelector('.fs-compose')).display==='none',
     scrollable:getComputedStyle(ref).overflowY==='auto' && ref.clientHeight>200,
     cardOverflow:getComputedStyle(document.querySelector('.fs-confirm-card')).overflow,
     closeSize:[document.querySelector('.fs-close').getBoundingClientRect().width,document.querySelector('.fs-close').getBoundingClientRect().height],
     backgroundInert:document.querySelector('.phone')?.inert===true,
   };
-  const focusables=[...fire.querySelectorAll('button,input,textarea,select,[tabindex]')].filter(el=>!el.disabled&&el.getAttribute('tabindex')!=='-1'&&!el.closest('[hidden]')&&getComputedStyle(el).display!=='none');
+  const focusables=[...fire.querySelectorAll('button,input,textarea,select,[tabindex]')].filter(el=>!el.disabled&&el.getAttribute('tabindex')!=='-1'&&!el.closest('[hidden]')&&el.getClientRects().length>0);
   focusables.at(-1)?.focus();
   fire.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
   modal.focusContained=fire.contains(document.activeElement);

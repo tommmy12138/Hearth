@@ -899,3 +899,51 @@ Historical entries in this log and in `docs/UI-LOOP-ALIGNMENT-PLAN.md` still say
 ### Status
 
 Accepted
+
+---
+
+## 2026-07-29 — The first Gathering opens on a person, never on the group question
+
+### Context
+
+The Plan-forward stage asks "Anything worth doing together?" before it shows anyone, because whether people belong in one evening is only answerable across the week rather than from inside one person's card. For a user arriving straight from onboarding, that meant the first Gathering opened on a screen with nobody on it, under a header promising "Who needs your warmth this week?" — read, correctly, as Hearth having found no one.
+
+### Decision
+
+The gather step is skipped on the first Gathering unless a group plan already exists. Every Gathering after that keeps asking it first.
+
+### Rationale
+
+Onboarding ends by promising one person and one small way to show up. The first Gathering has to deliver that promise before it introduces a second idea. A returning user has context for the group question; a new one has none, and there is nothing to gather around yet anyway.
+
+### Consequences
+
+`gatherStepApplies()` reads `hearthFirstGathering.pending()`. Once the first Gathering is finished the ordering is unchanged, so the reason the step comes first still holds for every week after.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-07-29 — The Hearth review surface carries words only
+
+### Context
+
+`#hearth-review` held a second fire: a flame, a rotating invitation, floating hint chips, and its own recorder. It was surfacing between speaking and saving, and appearing on its own elsewhere. The Hearth surface already owns the fire and hold-to-talk.
+
+### Decision
+
+The review surface is a typing field, its prompt, and the confirmation card. The flame, glow, sparks, log, and hint chips are deleted, along with `fsTyping`, `emitSpark`, and `tendingHealth`, which existed only to drive them.
+
+### Rationale
+
+Two fires in one app is one too many, and the resting state of this one duplicated a surface the user had usually just come from. Deleting it removes the flash rather than chasing each path that could reveal it.
+
+### Consequences
+
+"Type it instead" opens a plain composer. `tendingHealth()` is gone, so nothing varies the interface by how well the user has been doing — which suits a product that does not score anyone. The surface states its own light-on-dark ink because its background stays dark in both themes.
+
+### Status
+
+Accepted

@@ -2846,19 +2846,8 @@ const FS_INVITES = [
   "What stayed with you today?",
   "Anyone you've been meaning to reach out to?",
 ];
-let fsRecording=false, fsTimer=null, fsSeconds=0, fsSparkTimer=null;
+let fsRecording=false, fsTimer=null, fsSeconds=0;
 
-// Overall tending health (0..1) → drives the fire's resting vividness.
-// Now based on how many people have no pressing reason to reach out (well-tended)
-// plus recent showing-up, rather than any "warmth" score.
-function tendingHealth(){
-  if(!PEOPLE.length) return 0.5;
-  const tended = PEOPLE.filter(p=>{ const r=tendingReason(p); return !r || r.tier===3; }).length;
-  let h = tended/PEOPLE.length; // 0..1: fraction with nothing urgent pending
-  const recentStory = savedMemoryRecords().some(s=>(Date.now()-(s.ts||0)) < 3*86400000);
-  if(recentStory) h = Math.min(1, h+0.15);
-  return Math.max(0.12, h);
-}
 const HEARTH_STAGES = [
   { key:0, name:"A new hearth", line:"Your hearth is just getting started. Tell it your days, and watch it grow." },
   { key:1, name:"A warm hearth", line:"Your hearth is warm — you've been showing up for your people." },
@@ -2888,44 +2877,25 @@ function checkHearthMilestone(){
   }
 }
 let fsMode='day', fsPersonName=null;
-const FS_PERSON_HINTS = ["Their birthday?","Favorite drink?","A treat they love?","What lights them up?","Where you met?","Something they said?"];
-const FS_DAY_HINTS = ["Who did you meet today?","What made you smile?","Who's on your mind?","A small moment?","Anyone you should reach out to?"];
 function openHearthReview(mode, personName){
   fsMode = mode || 'day';
   fsPersonName = personName || null;
   const fs=document.getElementById('hearth-review');
-  // prompt + hints depend on mode
+  const prompt=document.getElementById('fsPrompt');
   if(fsMode==='person' || fsMode==='followup'){
-    document.getElementById('fsPrompt').textContent = `Tell the Hearth about ${fsPersonName}`;
+    prompt.textContent = `Tell the Hearth about ${fsPersonName}`;
   } else {
-    document.getElementById('fsPrompt').textContent = FS_INVITES[Math.floor(Math.random()*FS_INVITES.length)];
+    prompt.textContent = FS_INVITES[Math.floor(Math.random()*FS_INVITES.length)];
   }
-  const hintsEl=document.getElementById('fsHints');
-  hintsEl.innerHTML='';
-  ((fsMode==='person'||fsMode==='followup')?FS_PERSON_HINTS:FS_DAY_HINTS).forEach((h,i)=>{
-    const c=document.createElement('div'); c.className='fs-hint'; c.textContent=h;
-    c.style.animationDelay=(i*0.3)+'s';
-    c.onclick=()=>{ const ta=document.getElementById('fsText'); ta.focus(); ta.setAttribute('placeholder', h+' …'); };
-    hintsEl.appendChild(c);
-  });
-  // set fire vividness from tending health (gentle, never zero)
-  const h=tendingHealth();
-  fs.style.setProperty('--firescale', (0.62 + h*0.5).toFixed(2));
-  fs.style.setProperty('--fireglow', (0.28 + h*0.5).toFixed(2));
-  // gentle resting words — invite, never accuse
+  // The resting line invites; it never measures how the user has been doing.
   const rest=document.getElementById('fsRest');
-  if(fsMode==='person' || fsMode==='followup'){
-    rest.textContent = "Whatever you'd want to remember about them.";
-  } else if(h < 0.4){
-    rest.textContent = "Hearth is quiet — and ready when you are. Tell it something.";
-  } else if(h < 0.7){
-    rest.textContent = "Warm and steady. Hearth is glad you're here.";
-  } else {
-    rest.textContent = "Hearth is glowing — you've been showing up.";
-  }
+  rest.textContent = (fsMode==='person' || fsMode==='followup')
+    ? "Whatever you'd want to remember about them."
+    : "Whatever you'd want Hearth to hold onto.";
   // reset input + reflection
-  document.getElementById('fsText').value='';
-  document.getElementById('fsText').setAttribute('placeholder', (fsMode==='person'||fsMode==='followup') ? `Or type about ${fsPersonName}, if you'd rather…` : 'Or type a line, if you\'d rather…');
+  const text=document.getElementById('fsText');
+  text.value='';
+  text.setAttribute('placeholder', (fsMode==='person'||fsMode==='followup') ? `Type about ${fsPersonName}, whenever you're ready…` : 'Type a line, whenever you\'re ready…');
   const ref=document.getElementById('fsReflect'); ref.classList.remove('show'); ref.innerHTML='';
   fsSeconds=0; fsRecording=false;
   fsResetTell();
@@ -2935,34 +2905,8 @@ function openHearthReview(mode, personName){
 const FS_MIC_SVG='<svg class="fs-tell-ico" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11 a6 6 0 0 0 12 0"/><path d="M12 17 v3"/></svg>';
 function closeHearthReview(){
   document.getElementById('hearth-review').classList.remove('show');
-  document.getElementById('hearth-review').classList.remove('speaking');
   if(fsTimer) clearInterval(fsTimer);
-  if(fsSparkTimer) clearInterval(fsSparkTimer);
   fsRecording=false;
-}
-function fsTyping(){
-  // a little flare while the user is telling their story
-  const fs=document.getElementById('hearth-review');
-  fs.classList.add('speaking');
-  emitSpark();
-  clearTimeout(fs._typeTO);
-  fs._typeTO=setTimeout(()=>fs.classList.remove('speaking'), 700);
-}
-function emitSpark(){
-  if(window.HearthMotion?.reduced || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
-  const wrap=document.getElementById('fsSparks');
-  if(!wrap) return;
-  const s=document.createElement('div');
-  s.className='fs-spark';
-  const dx=(Math.random()*60-30);
-  const dur=900+Math.random()*700;
-  s.style.left='0px'; s.style.bottom='0px';
-  wrap.appendChild(s);
-  s.animate([
-    {transform:'translate(0,0) scale(1)', opacity:1},
-    {transform:`translate(${dx}px,-${120+Math.random()*60}px) scale(.2)`, opacity:0}
-  ], {duration:dur, easing:'ease-out'});
-  setTimeout(()=>s.remove(), dur);
 }
 // One hero button = Speak + Tell the Hearth.
 // Empty box: first tap starts recording, second tap stops & saves.
@@ -4533,7 +4477,7 @@ saveMemory = function(){
     const about = names.length ? names[0] : null;
     fsPending = { text: (text||'').trim() || '(voice note)', source: source||'voice', personName: about, mode:fsMode };
     window.__hearthLastPending = fsPending;
-    if(fs){ fs.classList.remove('recording','speaking','processing'); fs.classList.add('confirming'); }
+    if(fs){ fs.classList.remove('recording','processing'); fs.classList.add('confirming'); }
     if(ta) ta.value='';
     fsSetRest('');
     if(ref){
@@ -4588,13 +4532,12 @@ saveMemory = function(){
     }
     fsRecording=true; fsSeconds=0;
     if(btn) btn.classList.add('recording');
-    if(fs){ fs.classList.add('recording','speaking'); fs.classList.remove('confirming','processing'); }
+    if(fs){ fs.classList.add('recording'); fs.classList.remove('confirming','processing'); }
     if(prompt) prompt.style.opacity='0';
     if(ref){ ref.classList.remove('show'); ref.innerHTML=''; }
     if(label) label.innerHTML='<span class="fs-rec-dot"></span>Listening... tap again to finish';
-    if(fsTimer) clearInterval(fsTimer); if(fsSparkTimer) clearInterval(fsSparkTimer);
+    if(fsTimer) clearInterval(fsTimer);
     fsTimer=setInterval(()=>{ fsSeconds++; const m=Math.floor(fsSeconds/60), sec=String(fsSeconds%60).padStart(2,'0'); const l=q('#fsTellLabel'); if(l) l.innerHTML=`<span class="fs-rec-dot"></span>Listening · ${m}:${sec} — tap to finish`; },1000);
-    fsSparkTimer=setInterval(()=>{ if(typeof emitSpark==='function') emitSpark(); },320);
     window.hearthSpeech.start(function(text, err){
       if(err){
         window.fsStopRecordUI && window.fsStopRecordUI();
@@ -4623,17 +4566,17 @@ saveMemory = function(){
   };
   // Resets recording visuals without triggering the confirm card (used on mic errors)
   window.fsStopRecordUI = function(){
-    if(fsTimer) clearInterval(fsTimer); if(fsSparkTimer) clearInterval(fsSparkTimer);
+    if(fsTimer) clearInterval(fsTimer);
     fsRecording=false;
-    const fs=q('#hearth-review'); if(fs) fs.classList.remove('recording','speaking','processing');
+    const fs=q('#hearth-review'); if(fs) fs.classList.remove('recording','processing');
     const btn=q('#fsTell'); if(btn) btn.classList.remove('recording');
     if(typeof fsResetTell==='function') fsResetTell();
   };
   window.fsStopRecord = async function(){
-    if(fsTimer) clearInterval(fsTimer); if(fsSparkTimer) clearInterval(fsSparkTimer);
+    if(fsTimer) clearInterval(fsTimer);
     fsRecording=false;
     const spoken=await Promise.resolve(window.hearthSpeech.stop());
-    const fs=q('#hearth-review'); if(fs){ fs.classList.remove('recording','speaking'); fs.classList.add('processing'); }
+    const fs=q('#hearth-review'); if(fs){ fs.classList.remove('recording'); fs.classList.add('processing'); }
     const label=q('#fsTellLabel'); if(label) label.textContent='Holding that for a moment...';
     const typed=(q('#fsText')?.value||'').trim();
     const captured=typed || spoken;
@@ -5718,10 +5661,19 @@ saveMemory = function(){
   function upcomingGroupPlans(){
     return currentPlans().filter(pl=>pl && pl.groupActivity);
   }
-  // Worth asking only when a gathering is actually possible.
+  /* Worth asking only when a gathering is actually possible — and never as the first
+     thing a new user meets. Onboarding ends by promising one person and one small way
+     to show up; opening instead on a group question, with nobody on the screen, reads
+     as Hearth having found no one. The first Gathering goes straight to the people
+     unless there is already something to gather around. */
   function gatherStepApplies(){
     const people=(window.PEOPLE||[]).filter(p=>!p.archived);
-    return people.length>1 || upcomingGroupPlans().length>0;
+    const alreadyGathering=upcomingGroupPlans().length>0;
+    if(alreadyGathering) return true;
+    let firstRun=false;
+    try{ firstRun=!!(window.hearthFirstGathering && window.hearthFirstGathering.pending()); }catch(e){}
+    if(firstRun) return false;
+    return people.length>1;
   }
   function existingGroupPlansMarkup(plans){
     if(!plans.length) return '';
@@ -6090,22 +6042,17 @@ saveMemory = function(){
 /* ===== source: <script id="hearth-evening-compact-bottom-nav-js"> (originally line 5515) ===== */
 
 (function(){
+  /* Whether the Gathering is up is now a question about its own layer. This used to
+     read #talesEvening's inline display, which the Gathering carried while it lived
+     inside the Tales screen; it has none there any more, so the test was true from
+     the first frame and both classes never came off. The Arrive copy this block also
+     used to patch is written by softenGatheringArrive(), which owns that stage. */
   function sync(stage){
-    const open=!!document.querySelector('#talesEvening[style*="display: block"], #talesEvening:not([style*="display:none"])');
+    const open=!!document.querySelector('#hearthGatheringLayer.show');
     document.body.classList.toggle('he-ritual-open', open);
     const eve=document.querySelector('#talesEvening');
     const st=stage || (eve && eve.getAttribute('data-stage')) || window.HE_STAGE || 'arrive';
     document.body.classList.toggle('he-ritual-arrive', open && st==='arrive');
-    if(open && st==='arrive'){
-      const title=document.querySelector('#talesEvening .he-arrive-panel .wrapped-hero-title');
-      const sub=document.querySelector('#talesEvening .he-arrive-panel .wrapped-hero-sub');
-      const note=document.querySelector('#talesEvening .he-arrive-panel .he-stage-note');
-      if(title) title.textContent='Take a breath. Your week is gathered.';
-      if(sub) sub.textContent='Look back at what happened, then choose who and what to tend next.';
-      if(note) note.textContent='A quiet moment to turn care into a plan.';
-      const sc=document.querySelector('#screen-tales .scroll');
-      if(sc) sc.scrollTo({top:0,behavior:'auto'});
-    }
   }
   function wrap(){
     if(window.__heCompactBottomNavWrapped) return;
@@ -8752,7 +8699,11 @@ saveMemory = function(){
   }
   function trapHearthReviewFocus(event){
     const fire=q('#hearth-review');if(event.key!=='Tab'||!fire?.classList.contains('show'))return;
-    const focusable=[...fire.querySelectorAll('button,input,textarea,select,[tabindex]')].filter(el=>!el.disabled&&el.getAttribute('tabindex')!=='-1'&&!el.closest('[hidden]')&&getComputedStyle(el).display!=='none');
+    /* Rendered, not merely un-hidden. Asking each element for its own display misses a
+       hidden ancestor — the composer's own fields kept counting as focusable while the
+       block containing them was closed, so Tab handed focus to something invisible and
+       escaped the dialog. */
+    const focusable=[...fire.querySelectorAll('button,input,textarea,select,[tabindex]')].filter(el=>!el.disabled&&el.getAttribute('tabindex')!=='-1'&&!el.closest('[hidden]')&&el.getClientRects().length>0);
     if(!focusable.length){event.preventDefault();fire.focus();return;}
     const first=focusable[0],last=focusable[focusable.length-1];
     if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
@@ -8814,7 +8765,7 @@ saveMemory = function(){
     }
     pending={raw:String(raw||''),suggestion:interpretation.suggestion,source:source||'text',context,interpretation};
     window.__hearthLastPending=pending;
-    const fire=q('#hearth-review');if(fire){fire.classList.remove('recording','speaking','processing');fire.classList.add('confirming');}
+    const fire=q('#hearth-review');if(fire){fire.classList.remove('recording','processing');fire.classList.add('confirming');}
     const prompt=q('#fsPrompt');if(prompt)prompt.style.opacity='';
     const rest=q('#fsRest');if(rest)rest.textContent='';
     const tell=q('#fsTell');if(tell)tell.classList.remove('recording');
@@ -8979,10 +8930,10 @@ saveMemory = function(){
   };
   window.openHearthReviewForSource=function(context){nextOpenContext={...context,personIds:unique(context.personIds||[]),participantSnapshot:context.participantSnapshot||snapshotFor(context.personIds||[])};return window.openHearthReview('followup',context.sourceName||context.groupName||null);};
   window.closeHearthReview=function(){
-    if(fsTimer)clearInterval(fsTimer);if(fsSparkTimer)clearInterval(fsSparkTimer);fsRecording=false;
+    if(fsTimer)clearInterval(fsTimer);fsRecording=false;
     try{if(window.hearthSpeech?.cancel)window.hearthSpeech.cancel();else window.hearthSpeech?.stop?.();}catch(e){}
     if(activeContext?.sourceType&&!pending?.persistedMemory)dismissSource(activeContext,'dismissed');
-    const fire=q('#hearth-review');if(fire)fire.classList.remove('show','recording','speaking','processing','confirming','has-reflection');
+    const fire=q('#hearth-review');if(fire)fire.classList.remove('show','recording','processing','confirming','has-reflection');
     activeContext=null;nextOpenContext=null;pending=null;proposalQueue=[];activeProposal=null;window.__hearthLastPending=null;
     setBackgroundInert(false);
     const origin=returnFocus;returnFocus=null;
@@ -8998,9 +8949,9 @@ saveMemory = function(){
     window.fsStartRecord();
   };
   window.fsStopRecord=async function(){
-    if(fsTimer)clearInterval(fsTimer);if(fsSparkTimer)clearInterval(fsSparkTimer);fsRecording=false;
+    if(fsTimer)clearInterval(fsTimer);fsRecording=false;
     const tell=q('#fsTell');if(tell)tell.classList.remove('recording');const label=q('#fsTellLabel');if(label)label.textContent='Tell the Hearth';
-    const fire=q('#hearth-review');if(fire){fire.classList.remove('recording','speaking');fire.classList.add('processing');}
+    const fire=q('#hearth-review');if(fire){fire.classList.remove('recording');fire.classList.add('processing');}
     const spoken=await Promise.resolve(window.hearthSpeech?.stop?.()||'');const typed=(q('#fsText')?.value||'').trim();const captured=typed||spoken;
     if(!captured){if(fire)fire.classList.remove('processing');const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Hearth didn’t catch any words — try again, or type below.';}q('#fsText')?.focus();return;}
     showConfirm(captured,'voice');
@@ -9069,6 +9020,17 @@ saveMemory = function(){
   const listening = () => !!(window.hearthIsCaptureListening && window.hearthIsCaptureListening());
   const buzz = () => { try{ window.dispatchEvent(new CustomEvent('hearth:native-feedback',{detail:{kind:'light'}})); }catch(e){} };
 
+  /* A hold outlasts iOS's own long-press threshold, so WebKit may already have begun
+     selecting the bar underneath before the recording starts. A live selection turns the
+     next tap into a dismissal, which is what left My Folks, the spark, and Tales dead
+     after speaking. Drop anything selected as each gesture resolves. */
+  function dropStraySelection(){
+    try{
+      const selection = window.getSelection && window.getSelection();
+      if(selection && !selection.isCollapsed) selection.removeAllRanges();
+    }catch(e){}
+  }
+
   function clearHold(){
     if(holdTimer) clearTimeout(holdTimer);
     holdTimer = null;
@@ -9094,6 +9056,7 @@ saveMemory = function(){
     clearHold();
     started = false;
     pointerRun = Date.now();
+    dropStraySelection();
     if(crossed) return;                  // recording already began on the threshold
     if(listening()){ window.hearthTap && window.hearthTap(); return; }
     if(typeof showToast === 'function') showToast('Hold the hearth to talk.');
@@ -9101,9 +9064,14 @@ saveMemory = function(){
 
   spark.addEventListener('pointerdown', e => { if(e.button === 0 || e.pointerType !== 'mouse') beginHold(); });
   spark.addEventListener('pointerup', endHold);
-  spark.addEventListener('pointercancel', () => { clearHold(); started = false; pointerRun = Date.now(); });
+  spark.addEventListener('pointercancel', () => { clearHold(); started = false; pointerRun = Date.now(); dropStraySelection(); });
   spark.addEventListener('pointerleave', () => { if(holdTimer) { clearHold(); started = false; } });
   spark.addEventListener('contextmenu', e => e.preventDefault());
+  /* The one place a preventDefault is worth its cost. It tells WebKit not to run any of
+     its own gestures for this touch, which is what raises the magnifier mid-hold. Pointer
+     events are unaffected, and the click handler below still fires for keyboards and
+     VoiceOver, which never send touches. */
+  spark.addEventListener('touchstart', e => e.preventDefault(), {passive:false});
 
   /* Assistive tech and keyboards activate a button; they cannot hold one. For them the
      spark stays a plain toggle, so voice capture never becomes gesture-only. A click that

@@ -500,34 +500,18 @@
 <div class="hearth-review" id="hearth-review" role="dialog" aria-modal="true" aria-labelledby="fsPrompt" aria-hidden="true" tabindex="-1">
   <button class="fs-close" onclick="closeHearthReview()" aria-label="Close">↓</button>
 
-  <div class="fs-scene">
-    <!-- floating words by the fire -->
-    <div class="fs-words">
-      <div class="fs-prompt" id="fsPrompt">What's your story today?</div>
-      <div class="fs-rest" id="fsRest"></div>
-      <div class="fs-hints" id="fsHints"></div>
+  <!-- Words only. There is one fire in Hearth and it lives on the Hearth surface;
+       a second one here was the old Fireside screen, which had begun surfacing on
+       its own between speaking and saving. -->
+  <div class="fs-compose">
+    <h2 class="fs-prompt" id="fsPrompt">What's on your mind?</h2>
+    <div class="fs-rest" id="fsRest" role="status" aria-live="polite"></div>
+    <div class="fs-input-wrap">
+      <textarea id="fsText" class="fs-text" rows="5" aria-label="What you'd like Hearth to remember" placeholder="Type a line, whenever you're ready…"></textarea>
+      <button class="fs-tell" id="fsTell" onclick="fsPrimary()">
+        <span id="fsTellLabel">Tell the Hearth</span>
+      </button>
     </div>
-    <!-- the fire -->
-    <div class="fs-fire" id="fsFire">
-      <div class="fs-glow"></div>
-      <svg class="fs-flame" viewBox="0 0 120 160" fill="none">
-        <defs><linearGradient id="ffg" x1="60" y1="20" x2="60" y2="150" gradientUnits="userSpaceOnUse">
-          <stop stop-color="#ffe7a0"/><stop offset=".45" stop-color="#ff9a3d"/><stop offset="1" stop-color="#e8502b"/></linearGradient></defs>
-        <path class="fs-flame-outer" d="M60 8 C60 8 22 44 22 92 a38 40 0 0 0 76 0 c0 -14 -7 -26 -14 -33 .8 9 -5 16 -11 16 C62 91 70 44 60 8Z" fill="url(#ffg)"/>
-        <path class="fs-flame-inner" d="M60 60 c0 0 -17 15 -17 31 a17 17 0 0 0 34 0 c0 -9 -5 -15 -9 -19 .5 5 -3 8 -6 8 C58 79 65 66 60 60Z" fill="#fff3d0"/>
-      </svg>
-      <!-- rising sparks -->
-      <div class="fs-sparks" id="fsSparks"></div>
-      <!-- log -->
-      <div class="fs-log"></div>
-    </div>
-  </div>
-
-  <div class="fs-input-wrap">
-    <textarea id="fsText" class="fs-text" rows="2" placeholder="Or type a line, if you'd rather…" oninput="fsTyping()"></textarea>
-    <button class="fs-tell" id="fsTell" onclick="fsPrimary()">
-      <span id="fsTellLabel">Tell the Hearth</span>
-    </button>
   </div>
 
   <!-- reflection shown after saving -->
