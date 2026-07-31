@@ -1,6 +1,6 @@
 # Hearth Architecture Overview
 
-> **Future-native planning only:** This document does not describe or govern the current HTML/CSS/JavaScript demo implementation.
+> **Future-native planning only:** This document does not describe or govern the current HTML/CSS/JavaScript implementation.
 
 **Status:** Proposed foundation  
 **Authority:** Architecture source of truth  

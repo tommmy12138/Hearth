@@ -1,9 +1,9 @@
 # Hearth V1 Scope
 
-> **Imported planning reference:** This file does not override `docs/DEMO_BASELINE.md` or the uppercase current-product documents. SwiftUI/native guidance is future-track only; browser-demo work must preserve the exact established UI and UX.
+> **Planning reference:** This file does not override approved current-product documents, accepted decisions in `docs/DECISIONS.md`, or verified current behavior.
 
 **Status:** Foundation  
-**Authority:** Source of truth for the **V1 boundary** — what is in scope, conditional, deferred, or excluded. It is not evidence that anything here is built, and it does not govern the shipped browser demo, which `docs/STATUS.md` ranks under `DEMO_BASELINE.md`, the uppercase documents, and verified code. Built state is recorded in `docs/FEATURE-MAP.md`.  
+**Authority:** Source of truth for the **V1 boundary** — what is in scope, conditional, deferred, or excluded. It is not evidence that anything here is built. Built state is recorded in `docs/FEATURE-MAP.md` and verified code.
 **Applies to:** Product planning, feature approval, architecture, implementation, QA, design, and release readiness  
 **Owner:** Hearth product owner  
 **Last reviewed:** 2026-07-27

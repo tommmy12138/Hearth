@@ -1,6 +1,6 @@
 # Hearth Operating Rules
 
-> **Current demo note:** For the July 22, 2026 browser demo, `docs/DEMO_BASELINE.md` and the uppercase current-product documents outrank this imported planning reference. The original prototype is the approved UI/UX baseline during demo hardening.
+> **Planning reference:** Accepted decisions and approved current-product documents outrank this foundation where they conflict.
 
 **Status:** Approved foundation  
 **Last reviewed:** 2026-07-17
@@ -19,11 +19,9 @@ This file contains cross-cutting rules that other documents should reference rat
 
 The user is final product authority.
 
-## Current demo reference rule
+## Legacy reference rule
 
-The original Hearth browser prototype is the approved product and design baseline for the July 22 demo and first tester cohort. Preserve its visible UI and UX exactly while improving reliability, accessibility, restoration, and failure handling. Any visible redesign requires explicit owner approval.
-
-For later future-native work, the prototype remains evidence of validated outcomes rather than a requirement to copy its technical implementation.
+The existing prototype remains evidence of validated outcomes rather than a requirement to copy its visual treatment, interaction model, or technical implementation.
 
 Preserve:
 

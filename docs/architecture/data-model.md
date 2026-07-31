@@ -1,6 +1,6 @@
 # Hearth Data Model
 
-> **Future-native planning only:** This document does not replace the current browser prototype's verified storage behavior for the July 22 demo.
+> **Future-native planning only:** This document does not replace the current implementation's verified storage behavior until its architecture is approved and migrated.
 
 **Status:** Proposed foundation  
 **Authority:** Domain-model source of truth  

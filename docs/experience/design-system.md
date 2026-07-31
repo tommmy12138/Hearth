@@ -1,6 +1,6 @@
 # Hearth Design System
 
-> **Proposed planning reference:** `docs/DESIGN.md` and `docs/DEMO_BASELINE.md` govern the current browser demo. This document may guide a future-native system but cannot authorize demo redesign.
+> **Proposed planning reference:** `docs/DESIGN.md` governs the current experience direction. This document may guide a future-native system but does not become implementation authority until approved.
 
 **Status:** Foundation  
 **Authority:** Visual-system source of truth  

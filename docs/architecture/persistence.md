@@ -1,6 +1,6 @@
 # Hearth Persistence
 
-> **Future-native planning only:** This document does not govern the current browser demo's localStorage and backup behavior.
+> **Future-native planning only:** This document does not govern the current implementation's localStorage and backup behavior until its architecture is approved and migrated.
 
 **Status:** Proposed foundation  
 **Authority:** Persistence and data-durability source of truth  

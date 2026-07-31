@@ -1,5 +1,6 @@
 # Hearth Demo Test Report
 
+**Status:** Historical release evidence — not active test authority
 **Candidate:** Original browser prototype plus reliability hardening  
 **Demo date:** July 22, 2026  
 **Last run:** July 17, 2026
@@ -39,7 +40,7 @@ Then run:
 HEARTH_WIDTH=390 HEARTH_HEIGHT=844 node tests/browser-smoke.mjs
 ```
 
-## Remaining pre-demo checks
+## Unverified at release
 
 These require real-device or hosted-origin verification and are not release blockers for local development:
 
@@ -49,9 +50,9 @@ These require real-device or hosted-origin verification and are not release bloc
 - confirm backup export and restore through the real mobile file picker
 - verify the hosted URL, favicon/install behavior, and first-load font availability on cellular data
 
-Contacts and Calendar are browser-context helpers rather than native integrations in this candidate. Their fallback copy must remain understandable if the browser cannot expose those capabilities.
+Contacts and Calendar were browser-context helpers rather than native integrations in this candidate. Their fallback copy was expected to remain understandable when the browser could not expose those capabilities.
 
-## Suggested five-minute demo path
+## Recorded five-minute demo path
 
 1. Complete onboarding with one person and one intention.
 2. Open that person from My Folks and add a memory.

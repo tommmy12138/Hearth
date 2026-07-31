@@ -1,9 +1,9 @@
 # Hearth Core Loop
 
-> **Imported planning reference:** This file does not override `docs/DEMO_BASELINE.md` or the uppercase current-product documents. SwiftUI/native guidance is future-track only; browser-demo work must preserve the exact established UI and UX.
+> **Planning reference:** This file does not override approved current-product documents, accepted decisions in `docs/DECISIONS.md`, or verified current behavior.
 
 **Status:** Foundation  
-**Authority:** Source of truth for **stage-level loop behavior** — what the user is doing at each stage, what data moves, and what must not happen. The five-stage summary itself is owned by `docs/PRODUCT.md`; this file expands it. It does not decide what ships, which surface hosts what, or what is currently built: for those, `docs/STATUS.md` ranks `DEMO_BASELINE.md`, the uppercase documents, and verified code above this file. Built state is recorded in `docs/FEATURE-MAP.md`.  
+**Authority:** Source of truth for **stage-level loop behavior** — what the user is doing at each stage, what data moves, and what must not happen. The five-stage summary itself is owned by `docs/PRODUCT.md`; this file expands it. It does not decide which surface hosts what or what is currently built. Built state is recorded in `docs/FEATURE-MAP.md` and verified code.
 **Applies to:** Product design, UX, navigation, state management, data modeling, AI behavior, testing, and feature prioritization  
 **Owner:** Hearth product owner  
 **Last reviewed:** 2026-07-27

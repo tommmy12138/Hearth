@@ -59,15 +59,6 @@ This file defines how to build Hearth well.
 
 Treat the current prototype as a product-validation environment, not automatically as production-ready architecture.
 
-### July 22, 2026 demo release
-
-- This repository is the canonical runnable product for the July 22 demo and its first tester cohort.
-- The current HTML/CSS/JavaScript experience is the approved visual and interaction baseline.
-- Preserve the exact navigation composition, Hearth spark, editorial typography, warm themes, spatial rhythm, copy tone, and focused-person interactions documented in `docs/DEMO_BASELINE.md`.
-- Demo hardening may improve reliability, accessibility, restoration, and failure handling without redesigning the visible experience.
-- The separate SwiftUI rebuild and its ADRs are future-native planning. They do not govern the current web implementation.
-- Do not port, restyle, modernize, or reorganize the demo unless the owner explicitly approves that change.
-
 ## Specialist Workflow
 
 For meaningful work, use the Hearth specialist definitions for the active tool:

@@ -44,10 +44,6 @@ Do not invoke for a small isolated edit or a focused specialist review.
 4. Route approved implementation to Hearth Developer, architecture decisions to Hearth Architect, experience decisions to Hearth Experience, and verification to Hearth Logic/QA.
 5. Return an evidence-backed readiness recommendation. The user remains final authority.
 
-## Demo baseline
-
-Through the July 22, 2026 demo release, the original browser prototype is the approved product, UI, and UX baseline. Preserve its visible experience exactly while coordinating reliability, accessibility, restoration, and regression work. Any redesign requires explicit owner approval. Future-native documents do not override the current demo.
-
 ## Required output
 
 State:

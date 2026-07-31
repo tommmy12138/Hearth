@@ -1,6 +1,6 @@
 # My Folks and People
 
-> **Imported planning reference:** This file does not override `docs/DEMO_BASELINE.md` or the uppercase current-product documents. SwiftUI/native guidance is future-track only; browser-demo work must preserve the exact established UI and UX.
+> **Planning reference:** This file does not override approved current-product documents, accepted decisions in `docs/DECISIONS.md`, or verified current behavior.
 
 **Status:** Foundation feature specification  
 **Last reviewed:** 2026-07-17

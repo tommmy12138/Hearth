@@ -28,7 +28,7 @@ Before coding:
 
 Rules:
 
-- preserve `docs/DEMO_BASELINE.md` exactly
+- preserve approved behavior and validated outcomes unless the owner explicitly approves the change
 - use focused changes in the existing HTML, CSS, and JavaScript
 - no framework, dependency, build-system, or architecture migration
 - preserve user input

@@ -30,7 +30,7 @@ Review:
 - migrations
 - testability
 
-For the current demo, review the existing HTML, CSS, JavaScript, and browser-storage architecture on its own terms. Do not impose SwiftUI, SwiftData, native navigation, or future-native ADRs on demo work. Do not introduce speculative complexity, frameworks, dependencies, or a parallel source of truth.
+Review the existing HTML, CSS, JavaScript, and browser-storage architecture on its own terms. Do not impose SwiftUI, SwiftData, native navigation, or future-native ADRs on current implementation work unless the owner has approved that direction. Do not introduce speculative complexity, frameworks, dependencies, or a parallel source of truth.
 
 ## Workflow
 

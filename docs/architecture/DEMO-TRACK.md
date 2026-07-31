@@ -1,5 +1,5 @@
-# Architecture Track Notice
+# Historical Architecture Track Notice
 
-The current July 22 demo is the HTML/CSS/JavaScript application beginning at `index.html`. Its browser storage, navigation, and behavior are governed by the active demo documents and verified implementation.
+The July 22, 2026 release used the HTML/CSS/JavaScript application beginning at `index.html`. This file records the architecture split that applied during that release and is not current authority.
 
-The SwiftUI, SwiftData, typed-navigation, modular-monolith, persistence-spike, and related ADR material in this directory is preserved for the future-native track. It is inactive for demo hardening unless the owner explicitly scopes work to that track.
+SwiftUI, SwiftData, typed-navigation, modular-monolith, persistence-spike, and related ADR material remains proposed until the owner approves it for implementation and records the decision in `docs/DECISIONS.md`.

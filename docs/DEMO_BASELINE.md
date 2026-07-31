@@ -1,16 +1,16 @@
 # Hearth Demo UI/UX Baseline
 
-**Status:** Approved release baseline  
+**Status:** Historical release record — not active authority
 **Release:** July 22, 2026 browser demo and first tester cohort  
-**Owner decision:** Preserve the exact UI and UX of the original Hearth while hardening its behavior.
+**Owner decision at the time:** Preserve the exact UI and UX of the original Hearth while hardening its behavior.
 
-## Authority
+## Historical scope
 
-For the current demo, this document and the verified browser experience govern presentation. Reliability work may fix broken behavior, accessibility, restoration, and failure handling without changing the established visual or emotional experience.
+This document records the presentation constraints that governed the July 22, 2026 release. It no longer governs current product or implementation work. Its imperative language is preserved only as historical evidence.
 
-The SwiftUI rebuild remains preserved as future-native engineering work. Its generic system presentation is not the demo's design target.
+At the time, the SwiftUI rebuild was treated as separate future-native engineering work rather than the release's design target.
 
-## Required surfaces
+## Release surfaces
 
 - Onboarding: spacious and editorial, with one understandable decision at a time.
 - Tending: one focused relationship card, never a queue or overdue backlog, with the Hearth Gathering entrance above it.
@@ -20,7 +20,7 @@ The SwiftUI rebuild remains preserved as future-native engineering work. Its gen
 - You: warm settings for permissions, privacy, data ownership, reminders, and appearance.
 - Hearth Gathering: arrive, look back, plan forward, review, and finish with a grounded affirmation.
 
-## Exact visual DNA
+## Release visual DNA
 
 - Night: background `#17120f`, raised surface `#211a16`, ember `#e0713e`, gold `#f0d29a`, primary text `#f8ecdc`.
 - Day: background `#f7f1e8`, raised surface `#fffaf2`, ember `#d96535`, primary ink `#352a22`.
@@ -29,17 +29,17 @@ The SwiftUI rebuild remains preserved as future-native engineering work. Its gen
 - Established radii: 34px, 24px, and 18px roles.
 - Translucent floating navigation, restrained warm gradients, and low-contrast shadows.
 
-## Signature interactions and components
+## Release interactions and components
 
-- Preserve the custom central Hearth arch/flame/ember spark; do not replace it with a generic icon. It begins capture from any tab in one tap. See `docs/DECISIONS.md` (2026-07-27, interface arranged around the loop).
-- Preserve the navigation composition: Tending, My Folks, central Hearth, Tales, You.
-- Preserve the firelit Hearth room and restrained ember motion, including Reduce Motion behavior.
-- Preserve the focused-person interaction: right means Show up, opening a choice between Reach out and Make time together; left means Not this week; accessible buttons remain available. See `docs/DECISIONS.md` (2026-07-20).
-- Preserve Tales' book and editorial hierarchy rather than converting it into equal-weight lists.
-- Preserve warm Light and Dark Mode, phone safe areas, persistent navigation, and mobile touch targets.
-- Preserve relationship-centered language and explicit user consent before saving memories or reflections.
+- The release used the custom central Hearth arch/flame/ember spark, which began capture from any tab in one tap. See `docs/DECISIONS.md` (2026-07-27, interface arranged around the loop).
+- The navigation composition was Tending, My Folks, central Hearth, Tales, and You.
+- The firelit Hearth room used restrained ember motion and included Reduce Motion behavior.
+- The focused-person interaction used right for Show up, opening a choice between Reach out and Make time together; left meant Not this week; accessible buttons remained available. See `docs/DECISIONS.md` (2026-07-20).
+- Tales used a book and editorial hierarchy rather than equal-weight lists.
+- Light and Dark Mode, phone safe areas, persistent navigation, and mobile touch targets were part of the release baseline.
+- Relationship-centered language and explicit user consent before saving memories or reflections were part of the release baseline.
 
-## Demo-critical outcomes
+## Release-critical outcomes
 
 - Onboarding produces a usable Hearth and survives relaunch.
 - A person can be added, viewed, remembered, and tended.
@@ -49,6 +49,6 @@ The SwiftUI rebuild remains preserved as future-native engineering work. Its gen
 - Hearth Gathering can create one-on-one and group plans and can be resumed safely.
 - Tales, search, themes, backup, and restore behave consistently across reloads.
 
-## Change rule
+## Change rule used for the release
 
-Any visible redesign, new navigation model, rewritten emotional language, removed capability, or replacement of a signature component requires explicit owner approval. Demo hardening should prefer the smallest behavior-only change.
+During release hardening, visible redesigns, navigation changes, rewritten emotional language, removed capabilities, and signature-component replacements required explicit owner approval. The team preferred the smallest behavior-only change.

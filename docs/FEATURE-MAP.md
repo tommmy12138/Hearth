@@ -1,7 +1,7 @@
 # Hearth Feature Map
 
 **Status:** Current-product authority — what is built, where it lives, and what should happen to it
-**Release track:** July 22, 2026 browser demo
+**Product track:** Current browser implementation
 **Derived from:** the code, at branch `codex/hearth-core-loop-reliability`
 **Last reviewed:** 2026-07-28
 

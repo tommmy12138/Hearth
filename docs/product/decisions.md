@@ -1,6 +1,6 @@
 # Hearth Product Decisions
 
-> **Future-native planning reference:** This imported decision set does not override accepted decisions in `docs/DECISIONS.md` or the approved experience in `docs/DEMO_BASELINE.md` for the current browser demo.
+> **Future-native planning reference:** This imported decision set does not override accepted decisions in `docs/DECISIONS.md` or verified current behavior.
 
 **Status:** Foundation  
 **Authority:** Approved product-decision register  

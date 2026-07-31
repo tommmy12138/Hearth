@@ -10,21 +10,21 @@ spark captures from any tab in one tap, the app launches on Tending, and the unr
 resolved. The plan is kept as the record of why. For what is built and where it lives, read
 `FEATURE-MAP.md`; for the decision itself, `DECISIONS.md` (2026-07-27).
 
-## Current browser demo
+## Current product work
 
-Always begin with `DEMO_BASELINE.md` and the relevant active authority file.
+Begin with the relevant active authority file and check `FEATURE-MAP.md` before assuming a capability is absent.
 
 | Task | Required documents |
 |---|---|
-| Demo scope or product behavior | `DEMO_BASELINE.md`, `PRODUCT.md`, `DECISIONS.md` |
+| Product scope or behavior | `PRODUCT.md`, `DECISIONS.md` |
 | Product loop or stage behavior | `PRODUCT.md`, `product/core-loop.md`, `DECISIONS.md` |
 | "Is this built, and where does it live?" | `FEATURE-MAP.md`, then the code it points at |
-| Adding, moving, or removing a capability | `FEATURE-MAP.md`, `DEMO_BASELINE.md`, `DECISIONS.md`, `product/v1-scope.md` |
-| UI, interaction, navigation, motion, or accessibility | `DEMO_BASELINE.md`, `DESIGN.md`, `FEATURE-MAP.md`, relevant code |
-| Copy or terminology | `DEMO_BASELINE.md`, `COPY.md`, `DECISIONS.md` |
+| Adding, moving, or removing a capability | `FEATURE-MAP.md`, `DECISIONS.md`, `product/v1-scope.md` |
+| UI, interaction, navigation, motion, or accessibility | `DESIGN.md`, `FEATURE-MAP.md`, relevant code |
+| Copy or terminology | `COPY.md`, `DECISIONS.md` |
 | AI or privacy behavior | `AI.md`, `DECISIONS.md`, relevant code |
-| Logic or persistence fix | `DEMO_BASELINE.md`, `DECISIONS.md`, relevant code, `tests/browser-smoke.mjs` |
-| Demo release readiness | `DEMO_BASELINE.md`, `DEMO_TEST_REPORT.md`, current browser evidence |
+| Logic or persistence fix | `DECISIONS.md`, relevant code, `tests/browser-smoke.mjs` |
+| Release readiness | Current scope and decision documents, current test evidence, relevant code |
 
 `FEATURE-MAP.md` is the answer to "does this already exist?" — check it before building anything that sounds like it might. `product/core-loop.md`, `product/v1-scope.md`, and `architecture/navigation.md` each describe themselves as a source of truth; `STATUS.md` records what each is actually authoritative for. None of them is evidence that a behavior is built.
 
@@ -37,4 +37,6 @@ Use the lowercase planning tree for work explicitly scoped to the native rebuild
 - relevant `architecture/` specifications and ADRs
 - `engineering/` standards
 
-Future-native documents do not override the current browser demo's visible behavior or technical implementation.
+Future-native documents become implementation authority only when the owner approves that direction and the decision is recorded in `DECISIONS.md`.
+
+`DEMO_BASELINE.md` and `DEMO_TEST_REPORT.md` are retained as historical July 2026 release evidence, not active instructions.

@@ -1,7 +1,7 @@
 # Align Hearth's UI with its core loop
 
-**Status:** Carried out 2026-07-27 — kept as the record of why
-**Authority:** Work plan — does not override `docs/DEMO_BASELINE.md` or `docs/PRODUCT.md`
+**Status:** Historical completed plan — carried out 2026-07-27
+**Authority:** Historical record only; current authority is listed in `docs/STATUS.md`
 **Owner:** Hearth product owner
 **Approved:** 2026-07-27
 
@@ -23,9 +23,7 @@
 > rule for `.hearth-evening-journey` was overridden by a later plain rule, so the Gathering's entry
 > animation ignored Reduce Motion. It now runs on a full screen, so it is guarded.
 
-> **Transferable brief.** This file is written to be picked up cold in a new session. It carries
-> the diagnosis, the decisions already made, and the file references needed to execute. Read it
-> top to bottom before touching code.
+> The remaining phase instructions are preserved as implementation history, not current work.
 >
 > Line numbers were accurate at the commit below and will drift as Phase 3 moves code. Trust the
 > element ids, function names, and file names over the line numbers; re-grep before editing.
@@ -36,7 +34,7 @@
 > the elapsed-time copy; deleted three dead layers).
 >
 > **Verification harness:** headless Chrome on CDP port 9223 plus `tests/browser-smoke.mjs`
-> (65 checks) and `node --test tests/instant-capture*.mjs` (22 tests). Both must stay green.
+> (65 checks) and `node --test tests/instant-capture*.mjs` (22 tests). Both were required to stay green during execution.
 > Start Chrome with:
 > `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --remote-debugging-port=9223 --user-data-dir=<scratch>/chrome-profile --no-first-run about:blank`
 
@@ -76,7 +74,7 @@ being taught.
 1. **The Gathering is entered from Tending.** Surface and Show Up are adjacent stages — the Gathering
    creates exactly what Tending holds. Tales becomes only a library.
 2. **The centre button captures from anywhere**, one tap, with a visible "type instead" alongside it.
-3. **Five tabs and the central spark stay** (`docs/DEMO_BASELINE.md`). Fix the mismatch by moving
+3. **Five tabs and the central spark stayed** under the release baseline. The mismatch was fixed by moving
    capabilities between and within tabs, not by changing the tab bar.
 4. **The app launches on Tending.**
 
@@ -94,16 +92,16 @@ describe a *different* loop, and three of them claim to be a source of truth.
   reads as an active spec while §2 says none of it is built; line ~810 still calls it a seven-stage
   loop; and §§13-15 are numbered twice.
 - **`docs/architecture/navigation.md`** — says to "avoid a central decorative action that obscures tab
-  semantics," which directly contradicts the shipped spark that `DEMO_BASELINE.md` mandates
-  preserving. Record decision 3 above and reconcile.
+  semantics," which directly contradicted the shipped spark that the release baseline then required
+  preserving. Decision 3 above was recorded and reconciled.
 - **`docs/STATUS.md` / `docs/ROUTING.md`** — `core-loop.md`, `v1-scope.md`, and `navigation.md` each
   self-describe as "source of truth" while STATUS ranks them tier 5 and ROUTING never routes to any
   of them. Resolve explicitly; add a route for core-loop and for the new map from Phase 2.
 - **No feature doc exists for capture** — no `docs/features/` entry covers Tell the Hearth, voice, or
   Quick Capture, though all ship. Add one, since Notice is stage one.
 
-Record the IA decisions in `docs/DECISIONS.md` before any code moves — `DEMO_BASELINE.md` freezes the
-current experience, so moving the Gathering entrance needs a written decision.
+The IA decisions were recorded in `docs/DECISIONS.md` before code moved because the release baseline
+then froze the experience and moving the Gathering entrance required a written decision.
 
 ## Phase 2 — Map features to the loop (the missing artifact)
 
@@ -246,8 +244,8 @@ Run the app from the repo root at a 390×844 viewport with `localStorage.clear()
 10. `node tests/browser-smoke.mjs` → 65/65 (plus new checks for the moved Gathering and global
     capture). `node --test tests/instant-capture*.mjs` → 22/22.
 
-Per `AGENTS.md`, this is a redesign of a demo-baseline surface: hearth-experience should review copy
-and fidelity, and hearth-logic-qa should own steps 3, 4, and 9 before it is called done.
+Under the workflow in effect at the time, Hearth Experience reviewed copy and fidelity, and Hearth
+Logic/QA owned steps 3, 4, and 9 before completion.
 
 ## Sequencing note
 

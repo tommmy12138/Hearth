@@ -1,9 +1,9 @@
 # Hearth Navigation Architecture
 
-> **Future-native planning only:** `docs/DEMO_BASELINE.md` and the existing floating navigation govern the current browser demo.
+> **Future-native planning only:** This document proposes navigation for the native rebuild; it does not describe current implemented navigation.
 
 **Status:** Proposed foundation  
-**Authority:** Navigation source of truth **for the future-native rebuild only**. For the shipped browser demo it ranks below the active authority listed in `docs/STATUS.md` — `DEMO_BASELINE.md`, then the uppercase current-product documents, then verified code. Where this file and those disagree about what ships, they win.  
+**Authority:** Navigation source of truth **for the future-native rebuild only**. Accepted decisions govern intended behavior, while `docs/FEATURE-MAP.md` and verified code describe the current implementation.
 **Last reviewed:** 2026-07-27
 
 ## Purpose
@@ -44,7 +44,7 @@ A product area may be nested only through an explicit decision that preserves di
 
 ### Settled for the shipped product
 
-`docs/DECISIONS.md` (2026-07-27, interface arranged around the loop) settles four items this document previously left open. They govern the browser demo and are the starting assumption for the native rebuild:
+`docs/DECISIONS.md` (2026-07-27, interface arranged around the loop) settles four items this document previously left open. They govern the current implementation and are the starting assumption for the native rebuild:
 
 - **Tab composition is Tending, My Folks, Hearth, Tales, You**, with Hearth as a central spark.
 - **The central spark is a capability, not decoration.** It begins capture — the Notice stage — in one tap from any tab. A central action that only navigated, or only decorated, is what this document was right to warn against; one that performs the loop's first stage is not.
