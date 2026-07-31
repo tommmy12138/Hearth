@@ -25,7 +25,7 @@ Something worth keeping — a detail someone mentioned, a date approaching, a pr
 ## Scope
 
 - Voice capture from the central spark; the fire is presented over the current screen while it listens
-- Typed capture in the Hearth review
+- Typed capture, on the fire itself
 - Person-scoped and follow-up-scoped capture
 - Capture from outside the app: App Intents / Action Button / Siri / Shortcuts
 - Interpretation of an unstructured capture into a proposed memory
@@ -47,13 +47,20 @@ Something worth keeping — a detail someone mentioned, a date approaching, a pr
 
 This is enforced at one place: `fsKeepPending` ([js/app.js](../../js/app.js)) is the only path from a capture to `createMemory`. Recording, stopping, interpreting, and closing all leave storage untouched.
 
+## Where capture happens
+
+Capture and review both happen on the fire. There is no separate composing screen: the
+typed field and the *Keep this memory?* card rise on the Hearth surface itself, over the
+firelit room, and the fire settles when the user is done. See `docs/DECISIONS.md`,
+2026-07-31.
+
 ## Entry points
 
 | Path | Trigger | Function |
 |---|---|---|
 | Voice, from any tab | The central spark in the tab bar | `hearthTap` |
 | Voice, scoped to a person | Tapping the fire while a follow-up is active | `captureFromFollowUp` |
-| Typed, unscoped | "Type instead" on the fire, or "Add memory" in Tales | `openHearthReview('day', null)` |
+| Typed, unscoped | "Type it instead" on the fire, or "Add memory" in Tales | `openHearthReview('day', null)` |
 | Typed, scoped to a person | Add memory in Tales | `openTalesAddMemory(personId)` → `openHearthReview('person', name)` |
 | Typed, scoped to a source | A completed plan or gathering awaiting reflection | `openHearthReviewForSource(context)` |
 | Outside the app | Action Button, Siri, Spotlight, Shortcuts | `HearthCapture.processInvocation` |
@@ -98,7 +105,7 @@ Interpretation is local, typed, and synchronous by default. It proposes; it neve
 
 - Recording state is announced through a live region, not conveyed by ember motion alone
 - The review card's heading takes focus when it appears
-- The background is inert while the Hearth review is open, and focus returns to the originating control on close
+- The background is inert while capture is open — the screens, the navbar, and the fire's own resting words — and focus returns to the originating control on close
 - Every voice affordance has a typed equivalent
 - Ember and spark motion respects `prefers-reduced-motion`
 

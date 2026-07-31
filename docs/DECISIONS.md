@@ -973,3 +973,33 @@ The section is empty far more often, which is the honest answer and is what make
 ### Status
 
 Accepted
+
+---
+
+## 2026-07-31 — Capture and review happen on the fire, not on a surface of their own
+
+### Context
+
+`#hearth-review` was a separate full-screen surface holding the typed composer and the *Keep this memory?* card. Reaching it meant leaving the Hearth surface: speaking to the fire closed the fire and opened the review, "Type it instead" replaced the fire with a composer, and the Action Button landed there whenever speech was unavailable. Stripped to words only by the 2026-07-29 decision, its resting state was a heading, a field, and a button on a black screen — the fire's own greeting, prompt, and embers gone, with nothing to say where the user was.
+
+### Decision
+
+Delete the surface. The typed field and the review card become a layer on the Hearth surface itself (`#hearthCapture`, `.hh-capture`), presented over the firelit room. The fire's own words carry the invitation, so a person or a finished plan is named once rather than repeated by a second heading. `openHearthReview()` raises the fire if it is not already up; `closeHearthReview()` settles it, returning the user to the screen they came from.
+
+### Rationale
+
+The words were already spoken to the fire; sending them elsewhere to be kept made the app change places at the one moment the user was most engaged. One surface also removes the class of bug where the composer appeared on its own: there is nothing left to appear.
+
+Every route now lands on the hearth, including the Action Button when voice is unavailable — the reason this was raised. Typing stays, on the fire: it is the only way in for anyone who cannot or will not speak, and removing it would have made voice a requirement.
+
+### Consequences
+
+`#fsPrompt` and the close button are gone; `#hhPrompt` is the single heading, and the review is dismissed through the card's own actions or "Not now". Navigating away mid-review closes it properly, so a plan or gathering behind it is left resolved rather than half-asked. `setBackgroundInert` now walks three levels — the layers beside the app shell, the screens and navbar beside the fire, and the fire's resting words — because capture is nested rather than a sibling of everything. The navbar stays visible and is dimmed while capture is open.
+
+Neither the capture layer nor the review card animates `visibility` any more. Doing so left the field and the review actions rendered but unfocusable for the length of the animation, which broke keyboard and VoiceOver access to them.
+
+Element ids and CSS classes for capture read `hearthCapture` / `hh-capture` rather than the `hearth-review` of 2026-07-29. The `openHearthReview` / `closeHearthReview` function names are unchanged, and `localStorage` keys are untouched.
+
+### Status
+
+Accepted

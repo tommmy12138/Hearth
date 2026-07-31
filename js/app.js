@@ -752,6 +752,14 @@ function openHearth(){
 function closeHearth(){
   const el=document.getElementById('screen-insights');
   if(!el || !hearthSurfaceOpen()) return;
+  /* Walking away from the fire mid-review is a real answer. Let the review close itself
+     first so the plan or gathering behind it is left resolved rather than half-asked;
+     it settles the fire on its way out. */
+  const capture=document.getElementById('hearthCapture');
+  if(capture && capture.classList.contains('show') && typeof window.closeHearthReview==='function'){
+    window.closeHearthReview();
+    return;
+  }
   el.style.display='none';
   el.classList.remove('entering');
   const spark=document.querySelector('.navspark');
@@ -1200,11 +1208,10 @@ function showConfirm(secs){
     enterHearthHome();
     return;
   }
-  // The fire and the review surface share one consent boundary. The complete text,
-  // inferred association, destination, and persistence result are reviewed here.
+  // Speaking and reviewing share one consent boundary, and now one surface. The complete
+  // text, inferred association, destination, and persistence result are reviewed at the
+  // fire the words were spoken to.
   if(typeof window.openHearthReview==='function'&&typeof window.hearthReviewCapture==='function'){
-    // The words have moved on to review, so the fire settles back out of the way.
-    closeHearth();
     window.openHearthReview('day',null);
     window.hearthReviewCapture(text,'voice');
     return;
@@ -2837,15 +2844,7 @@ setInterval(applyTimeOfDay, 60000);
 
 /* ── Hearth: story recording (UI shell; voice→AI is stubbed) ── */
 let storyRecording=false, storyTimer=null, storySeconds=0;
-/* ── Full-screen "front of the hearth" ── */
-const FS_INVITES = [
-  "What's your story today?",
-  "Who'd you spend time with today?",
-  "Anyone on your mind tonight?",
-  "Who made today better?",
-  "What stayed with you today?",
-  "Anyone you've been meaning to reach out to?",
-];
+/* ── Capture and review, both held at the fire ── */
 let fsRecording=false, fsTimer=null, fsSeconds=0;
 
 const HEARTH_STAGES = [
@@ -2877,15 +2876,25 @@ function checkHearthMilestone(){
   }
 }
 let fsMode='day', fsPersonName=null;
+/* While the fire is being typed to or reviewed, its resting invitation stands back so
+   there is one thing to read and one thing to do. */
+function setHearthCaptureStage(stage){
+  const hh=document.getElementById('homeHearth');
+  if(!hh) return;
+  if(stage) hh.setAttribute('data-capture', stage);
+  else hh.removeAttribute('data-capture');
+}
+/* Capture opens on the fire itself. There is no separate surface to travel to: the fire
+   rises if it is not already up, and its own words carry the invitation, so a person or
+   a finished plan is named once rather than repeated by a second heading. */
 function openHearthReview(mode, personName){
   fsMode = mode || 'day';
   fsPersonName = personName || null;
-  const fs=document.getElementById('hearth-review');
-  const prompt=document.getElementById('fsPrompt');
+  openHearth();
+  const capture=document.getElementById('hearthCapture');
   if(fsMode==='person' || fsMode==='followup'){
-    prompt.textContent = `Tell the Hearth about ${fsPersonName}`;
-  } else {
-    prompt.textContent = FS_INVITES[Math.floor(Math.random()*FS_INVITES.length)];
+    const prompt=document.getElementById('hhPrompt');
+    if(prompt) prompt.textContent = `Tell the Hearth about ${fsPersonName}`;
   }
   // The resting line invites; it never measures how the user has been doing.
   const rest=document.getElementById('fsRest');
@@ -2899,14 +2908,20 @@ function openHearthReview(mode, personName){
   const ref=document.getElementById('fsReflect'); ref.classList.remove('show'); ref.innerHTML='';
   fsSeconds=0; fsRecording=false;
   fsResetTell();
-  fs.classList.add('show');
+  setHearthCaptureStage('compose');
+  capture.classList.add('show');
 }
 // Default look of the combined hero button (mic + label)
 const FS_MIC_SVG='<svg class="fs-tell-ico" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11 a6 6 0 0 0 12 0"/><path d="M12 17 v3"/></svg>';
+/* Closing capture settles the fire too. The fire is a surface rather than a place, so
+   finishing here returns the user to the screen they were on, not to an empty room. */
 function closeHearthReview(){
-  document.getElementById('hearth-review').classList.remove('show');
+  const capture=document.getElementById('hearthCapture');
+  if(capture) capture.classList.remove('show');
+  setHearthCaptureStage(null);
   if(fsTimer) clearInterval(fsTimer);
   fsRecording=false;
+  closeHearth();
 }
 // One hero button = Speak + Tell the Hearth.
 // Empty box: first tap starts recording, second tap stops & saves.
@@ -3726,21 +3741,9 @@ go('home');
 /* ── Device QA logic ── */
 // Tell the Hearth button is text-only; the center Hearth icon remains unchanged.
 const FS_MIC_SVG_DEVICE_QA = '';
-const FS_INVITES_DEVICE_QA = [
-  "What's on your mind?",
-  "What would you like to share?",
-  "Who has been on your heart lately?",
-  "What happened that you want Hearth to remember?",
-  "Is there someone you want to bring back to Hearth?"
-];
-function fsSetIdlePrompt(){
-  const p=document.getElementById('fsPrompt');
-  if(p && fsMode!=='person') p.textContent = FS_INVITES_DEVICE_QA[Math.floor(Math.random()*FS_INVITES_DEVICE_QA.length)];
-}
 const _openHearthReviewBase = openHearthReview;
 openHearthReview = function(mode, personName){
   _openHearthReviewBase(mode, personName);
-  fsSetIdlePrompt();
   const rest=document.getElementById('fsRest');
   if(rest && (!mode || mode==='day')) rest.textContent = 'Come close to Hearth. Say one honest thing; Hearth will help you keep what matters.';
 };
@@ -3871,7 +3874,7 @@ handleFormPhoto = function(e){
 function enableSwipeToClose(){
   let startY=0, startX=0, active=null;
   document.addEventListener('touchstart', e=>{
-    const sheet=e.target.closest && (e.target.closest('.sheet.show') || e.target.closest('#hearth-review.show'));
+    const sheet=e.target.closest && e.target.closest('.sheet.show');
     if(!sheet) return;
     const rect=sheet.getBoundingClientRect();
     const touchY=e.touches[0].clientY;
@@ -3884,8 +3887,7 @@ function enableSwipeToClose(){
     const endX=e.changedTouches[0].clientX;
     const dy=endY-startY, dx=Math.abs(endX-startX);
     if(dy>44 && dy>dx*1.5){
-      if(active.id==='hearth-review') closeHearthReview();
-      else if(active.id==='cropSheet') cancelPhotoCrop();
+      if(active.id==='cropSheet') cancelPhotoCrop();
       else closeSheet();
     }
     active=null;
@@ -4009,8 +4011,8 @@ saveMemory = function(){
   if(typeof fsStartRecord === 'function'){
     const _fsStartRecordFinal = fsStartRecord;
     window.fsStartRecord = function(){
-      const fs=document.getElementById('hearth-review');
-      if(fs){ fs.classList.add('recording'); fs.classList.remove('has-reflection'); }
+      const capture=document.getElementById('hearthCapture');
+      if(capture){ capture.classList.add('recording'); capture.classList.remove('has-reflection'); }
       const ref=document.getElementById('fsReflect'); if(ref){ ref.classList.remove('show'); ref.innerHTML=''; }
       _fsStartRecordFinal();
       scrubTellIcons();
@@ -4020,16 +4022,16 @@ saveMemory = function(){
     const _fsStopRecordFinal = fsStopRecord;
     window.fsStopRecord = function(){
       _fsStopRecordFinal();
-      const fs=document.getElementById('hearth-review');
-      if(fs) fs.classList.remove('recording');
+      const capture=document.getElementById('hearthCapture');
+      if(capture) capture.classList.remove('recording');
     };
   }
   if(typeof fsSave === 'function'){
     const _fsSaveFinal = fsSave;
     window.fsSave = function(){
       _fsSaveFinal();
-      const fs=document.getElementById('hearth-review');
-      if(fs){ fs.classList.remove('recording'); fs.classList.add('has-reflection'); }
+      const capture=document.getElementById('hearthCapture');
+      if(capture){ capture.classList.remove('recording'); capture.classList.add('has-reflection'); }
       scrubTellIcons();
     };
   }
@@ -4037,9 +4039,9 @@ saveMemory = function(){
     const _openHearthReviewFinal = openHearthReview;
     window.openHearthReview = function(mode, personName){
       _openHearthReviewFinal(mode, personName);
-      const fs=document.getElementById('hearth-review');
-      if(fs) fs.classList.remove('recording','has-reflection');
-      const prompt=document.getElementById('fsPrompt');
+      const capture=document.getElementById('hearthCapture');
+      if(capture) capture.classList.remove('recording','has-reflection');
+      const prompt=document.getElementById('hhPrompt');
       if(prompt && (mode==='person'||mode==='followup')) prompt.textContent=mode==='followup'?`How did it go with ${personName}?`:`Tell the Hearth about ${personName}`;
       scrubTellIcons();
     };
@@ -4048,8 +4050,8 @@ saveMemory = function(){
     const _closeHearthReviewFinal = closeHearthReview;
     window.closeHearthReview = function(){
       _closeHearthReviewFinal();
-      const fs=document.getElementById('hearth-review');
-      if(fs) fs.classList.remove('recording','has-reflection');
+      const capture=document.getElementById('hearthCapture');
+      if(capture) capture.classList.remove('recording','has-reflection');
       scrubTellIcons();
     };
   }
@@ -4468,16 +4470,17 @@ saveMemory = function(){
   window.fsResetTell = function(){
     const btn=q('#fsTell'); if(btn) btn.classList.remove('recording','processing','confirming');
     const label=q('#fsTellLabel'); if(label) label.textContent='Tell the Hearth';
-    const fs=q('#hearth-review'); if(fs) fs.classList.remove('recording','processing','confirming');
+    const capture=q('#hearthCapture'); if(capture) capture.classList.remove('recording','processing','confirming');
   };
   function fsSetRest(text){ const rest=q('#fsRest'); if(rest) rest.textContent=text||''; }
   function fsShowConfirm(text, source){
-    const fs=q('#hearth-review'), ref=q('#fsReflect'), ta=q('#fsText');
+    const capture=q('#hearthCapture'), ref=q('#fsReflect'), ta=q('#fsText');
     const names = (fsMode==='person'||fsMode==='followup') && fsPersonName ? [fsPersonName] : (typeof detectMentioned==='function' ? detectMentioned(text||'') : []);
     const about = names.length ? names[0] : null;
     fsPending = { text: (text||'').trim() || '(voice note)', source: source||'voice', personName: about, mode:fsMode };
     window.__hearthLastPending = fsPending;
-    if(fs){ fs.classList.remove('recording','processing'); fs.classList.add('confirming'); }
+    if(capture){ capture.classList.remove('recording','processing'); capture.classList.add('confirming'); }
+    setHearthCaptureStage('review');
     if(ta) ta.value='';
     fsSetRest('');
     if(ref){
@@ -4524,7 +4527,7 @@ saveMemory = function(){
 
   window.fsStartRecord = function(){
     fsPending=null;
-    const btn=q('#fsTell'), label=q('#fsTellLabel'), fs=q('#hearth-review'), ref=q('#fsReflect'), prompt=q('#fsPrompt');
+    const btn=q('#fsTell'), label=q('#fsTellLabel'), capture=q('#hearthCapture'), ref=q('#fsReflect');
     if(!window.hearthSpeech.supported()){
       const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Voice isn\u2019t available here — type your story below instead.';}
       const ta=q('#fsText'); if(ta) ta.focus();
@@ -4532,8 +4535,7 @@ saveMemory = function(){
     }
     fsRecording=true; fsSeconds=0;
     if(btn) btn.classList.add('recording');
-    if(fs){ fs.classList.add('recording'); fs.classList.remove('confirming','processing'); }
-    if(prompt) prompt.style.opacity='0';
+    if(capture){ capture.classList.add('recording'); capture.classList.remove('confirming','processing'); }
     if(ref){ ref.classList.remove('show'); ref.innerHTML=''; }
     if(label) label.innerHTML='<span class="fs-rec-dot"></span>Listening... tap again to finish';
     if(fsTimer) clearInterval(fsTimer);
@@ -4568,7 +4570,7 @@ saveMemory = function(){
   window.fsStopRecordUI = function(){
     if(fsTimer) clearInterval(fsTimer);
     fsRecording=false;
-    const fs=q('#hearth-review'); if(fs) fs.classList.remove('recording','processing');
+    const capture=q('#hearthCapture'); if(capture) capture.classList.remove('recording','processing');
     const btn=q('#fsTell'); if(btn) btn.classList.remove('recording');
     if(typeof fsResetTell==='function') fsResetTell();
   };
@@ -4576,7 +4578,7 @@ saveMemory = function(){
     if(fsTimer) clearInterval(fsTimer);
     fsRecording=false;
     const spoken=await Promise.resolve(window.hearthSpeech.stop());
-    const fs=q('#hearth-review'); if(fs){ fs.classList.remove('recording'); fs.classList.add('processing'); }
+    const capture=q('#hearthCapture'); if(capture){ capture.classList.remove('recording'); capture.classList.add('processing'); }
     const label=q('#fsTellLabel'); if(label) label.textContent='Holding that for a moment...';
     const typed=(q('#fsText')?.value||'').trim();
     const captured=typed || spoken;
@@ -4599,7 +4601,7 @@ saveMemory = function(){
   window.fsKeepPending = function(){
     if(!fsPending){ fsResetTell(); return; }
     const text=fsPending.text || '(voice note)';
-    const fs=q('#hearth-review'), ref=q('#fsReflect'), prompt=q('#fsPrompt');
+    const capture=q('#hearthCapture'), ref=q('#fsReflect');
     let person = null;
     if(fsPending.personName){ person=PEOPLE.find(p=>p.name===fsPending.personName || p.name.split(' ')[0]===fsPending.personName); }
     if(person){
@@ -4613,23 +4615,23 @@ saveMemory = function(){
       if(typeof renderHearth==='function') renderHearth(); if(typeof renderTalesLibrary==='function') renderTalesLibrary();
     }
     fsPending=null;
-    if(fs){ fs.classList.remove('recording','processing'); fs.classList.add('confirming','has-reflection'); }
-    if(prompt) prompt.style.opacity='';
+    if(capture){ capture.classList.remove('recording','processing'); capture.classList.add('confirming','has-reflection'); }
     fsResetTell();
   };
   window.fsLetGoPending = function(){
     fsPending=null;
-    const ref=q('#fsReflect'), prompt=q('#fsPrompt');
+    const ref=q('#fsReflect');
     if(ref){ ref.innerHTML=`<div class="fs-confirm-card"><div class="fs-confirm-kicker">Let go</div><div class="fs-confirm-title">Nothing was saved.</div><div class="fs-confirm-copy">You can always tell Hearth again when something feels worth keeping.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeHearthReview()">Close</button><button class="fs-letgo" onclick="fsStartRecord()">Tell Hearth again</button></div></div>`; ref.classList.add('show'); }
-    if(prompt) prompt.style.opacity='';
     fsResetTell();
   };
   const _openHearthReviewStable = window.openHearthReview;
   window.openHearthReview = function(mode, personName){
     _openHearthReviewStable(mode, personName);
     fsPending=null; fsResetTell();
-    const prompt=q('#fsPrompt'), rest=q('#fsRest'), ref=q('#fsReflect');
-    if(prompt){ prompt.textContent = mode==='followup' && personName ? `How did it go with ${personName}?` : mode==='person' && personName ? `Tell the Hearth about ${personName}` : `What's on your mind?`; prompt.style.opacity=''; }
+    const prompt=q('#hhPrompt'), rest=q('#fsRest'), ref=q('#fsReflect');
+    /* Day-mode capture leaves the fire's own invitation standing; only a named person or
+       a finished plan changes what the fire is asking about. */
+    if(prompt && personName && (mode==='followup'||mode==='person')){ prompt.textContent = mode==='followup' ? `How did it go with ${personName}?` : `Tell the Hearth about ${personName}`; prompt.style.opacity=''; }
     if(rest){ rest.textContent = (mode==='person'||mode==='followup') && personName ? `Share only what feels worth remembering.` : `What would you like to share?`; }
     if(ref){ ref.classList.remove('show'); ref.innerHTML=''; }
     window.scrubTellIconsFinal && window.scrubTellIconsFinal(); window.syncHiddenStates && window.syncHiddenStates();
@@ -4638,25 +4640,24 @@ saveMemory = function(){
   window.closeHearthReview = function(){
     fsPending=null; fsResetTell();
     _closeHearthReviewStable();
-    const prompt=q('#fsPrompt'); if(prompt) prompt.style.opacity='';
     window.syncHiddenStates && window.syncHiddenStates();
   };
 
   // Accessibility and hidden overlay integrity.
   window.syncHiddenStates = function(){
-    qa('.sheet, .crop-sheet, .hearth-review, #overlay').forEach(el=>{
+    qa('.sheet, .crop-sheet, .hh-capture, #overlay').forEach(el=>{
       const open = el.classList.contains('show');
       if(open){ el.removeAttribute('aria-hidden'); try{ el.inert=false; }catch(e){} }
       else { el.setAttribute('aria-hidden','true'); try{ el.inert=true; }catch(e){} }
     });
     window.healShellInteractivity && window.healShellInteractivity();
   };
-  // Several independent flows (Show Up, remove-person, hearth-review, calendar export,
+  // Several independent flows (Show Up, remove-person, capture at the fire, calendar export,
   // quick capture) each disable the app shell while their modal is up and restore it
   // on their own close path. If those flows ever nest or close out of order, the nav
   // and screens can be left inert/aria-hidden with nothing visible on top — dead taps.
   // Whenever no modal is actually open, force the shell back to interactive.
-  const MODAL_OPEN_SELECTOR='.sheet.show, .crop-sheet.show, .hearth-review.show, #overlay.show, .reach-prompt.show, .he-calendar-export.show, .onboarding-shell.show, .hearth-gathering-layer.show';
+  const MODAL_OPEN_SELECTOR='.sheet.show, .crop-sheet.show, .hh-capture.show, #overlay.show, .reach-prompt.show, .he-calendar-export.show, .onboarding-shell.show, .hearth-gathering-layer.show';
   window.healShellInteractivity = function(){
     if(document.querySelector(MODAL_OPEN_SELECTOR)) return;
     qa('.phone, .screen, nav.navbar').forEach(el=>{
@@ -4672,7 +4673,7 @@ saveMemory = function(){
   const observer=new MutationObserver(()=>{ window.syncHiddenStates && window.syncHiddenStates(); });
   window.addEventListener('DOMContentLoaded',()=>{
     window.syncHiddenStates && window.syncHiddenStates();
-    qa('.sheet, .crop-sheet, .hearth-review, #overlay, .reach-prompt, .he-calendar-export, .onboarding-shell').forEach(el=>observer.observe(el,{attributes:true,attributeFilter:['class','style']}));
+    qa('.sheet, .crop-sheet, .hh-capture, #overlay, .reach-prompt, .he-calendar-export, .onboarding-shell').forEach(el=>observer.observe(el,{attributes:true,attributeFilter:['class','style']}));
   });
 
   // Remove visible micro-icons and retired labels after every render pass.
@@ -7004,7 +7005,7 @@ saveMemory = function(){
     }
     setTimeout(function(){
       if(typeof openHearthReview==='function') openHearthReview('person', (getPerson(personId)||{}).name);
-      const prompt=document.getElementById('fsPrompt'); if(prompt) prompt.textContent=`Tell Hearth what you want to remember about ${firstName(getPerson(personId))}`;
+      const prompt=document.getElementById('hhPrompt'); if(prompt) prompt.textContent=`Tell Hearth what you want to remember about ${firstName(getPerson(personId))}`;
       const rest=document.getElementById('fsRest'); if(rest) rest.textContent='Capture happens here. The memory can land in Tales after you approve it.';
       const ta=document.getElementById('fsText'); if(ta){ta.placeholder=`One sentence about ${firstName(getPerson(personId))}…`;}
     },160);
@@ -7241,7 +7242,7 @@ saveMemory = function(){
   }
   function rememberOrigin(){
     const el=activeElement();
-    if(el && !el.closest('.sheet,.crop-sheet,.hearth-review')) presentationOrigin=el;
+    if(el && !el.closest('.sheet,.crop-sheet,.hh-capture')) presentationOrigin=el;
   }
   function dismissKeyboard(){
     const el=activeElement();
@@ -7264,7 +7265,7 @@ saveMemory = function(){
     }
   }
   function syncPresentationState(){
-    const open=!!document.querySelector(SHEET_SELECTOR+', .hearth-review.show, .reach-prompt.show');
+    const open=!!document.querySelector(SHEET_SELECTOR+', .hh-capture.show, .reach-prompt.show');
     document.body.classList.toggle('hearth-presentation-active',open);
   }
   function preparePresentation(el){
@@ -7361,7 +7362,7 @@ saveMemory = function(){
       rememberOrigin();
       dismissKeyboard();
       const result=originalOpenHearthReview.apply(this,arguments);
-      preparePresentation(document.getElementById('hearth-review'));
+      preparePresentation(document.getElementById('hearthCapture'));
       return result;
     };
   }
@@ -7378,14 +7379,14 @@ saveMemory = function(){
   /* Escape is a web-prototype equivalent of an iOS dismiss gesture; it does not change app navigation. */
   document.addEventListener('keydown',function(event){
     if(event.key!=='Escape') return;
-    if(document.getElementById('hearth-review')?.classList.contains('show')){ event.preventDefault(); window.closeHearthReview&&window.closeHearthReview(); return; }
+    if(document.getElementById('hearthCapture')?.classList.contains('show')){ event.preventDefault(); window.closeHearthReview&&window.closeHearthReview(); return; }
     if(document.querySelector(SHEET_SELECTOR)){ event.preventDefault(); window.closeSheet&&window.closeSheet(); return; }
     if(document.getElementById('hearthGatheringLayer')?.classList.contains('show')){ event.preventDefault(); window.closeHearthEvening&&window.closeHearthEvening(); }
   });
 
   const presentationObserver=new MutationObserver(syncPresentationState);
   window.addEventListener('DOMContentLoaded',function(){
-    document.querySelectorAll('.sheet,.crop-sheet,.hearth-review,.reach-prompt').forEach(el=>presentationObserver.observe(el,{attributes:true,attributeFilter:['class']}));
+    document.querySelectorAll('.sheet,.crop-sheet,.hh-capture,.reach-prompt').forEach(el=>presentationObserver.observe(el,{attributes:true,attributeFilter:['class']}));
     const visible=[...document.querySelectorAll('.screen')].find(el=>el.style.display!=='none');
     lastScreen=visible?.id?.replace('screen-','')||'home';
     syncPresentationState();
@@ -8732,19 +8733,33 @@ saveMemory = function(){
     });
   }
   function focusHeading(){requestAnimationFrame(()=>q('#fsConfirmHeading')?.focus());}
+  /* Capture now lives inside the fire, which lives inside the app shell, so everything the
+     user must not reach while consenting sits on three levels: the sheets and layers beside
+     the shell, the screens and navbar beside the fire, and the fire's own resting words. */
+  function captureBackgroundSiblings(){
+    const capture=q('#hearthCapture');
+    const groups=[];
+    for(let el=capture; el&&el!==document.body; el=el.parentElement){
+      if(!el.parentElement) break;
+      groups.push([...el.parentElement.children].filter(sibling=>sibling!==el&&sibling.tagName!=='SCRIPT'));
+    }
+    return groups.flat();
+  }
   function setBackgroundInert(open){
-    const fire=q('#hearth-review');if(!fire?.parentElement)return;
+    const capture=q('#hearthCapture');if(!capture?.parentElement)return;
     if(open){
-      backgroundState=[...fire.parentElement.children].filter(el=>el!==fire&&el.tagName!=='SCRIPT').map(el=>({el,inert:!!el.inert,aria:el.getAttribute('aria-hidden')}));
+      backgroundState=captureBackgroundSiblings().map(el=>({el,inert:!!el.inert,aria:el.getAttribute('aria-hidden')}));
       backgroundState.forEach(item=>{item.el.inert=true;item.el.setAttribute('aria-hidden','true');});
-      fire.setAttribute('aria-hidden','false');
+      capture.setAttribute('aria-hidden','false');
+      document.body.classList.add('hearth-capture-open');
     }else{
       backgroundState.forEach(item=>{item.el.inert=item.inert;if(item.aria===null)item.el.removeAttribute('aria-hidden');else item.el.setAttribute('aria-hidden',item.aria);});
-      backgroundState=[];fire.setAttribute('aria-hidden','true');
+      backgroundState=[];capture.setAttribute('aria-hidden','true');
+      document.body.classList.remove('hearth-capture-open');
     }
   }
   function trapHearthReviewFocus(event){
-    const fire=q('#hearth-review');if(event.key!=='Tab'||!fire?.classList.contains('show'))return;
+    const fire=q('#hearthCapture');if(event.key!=='Tab'||!fire?.classList.contains('show'))return;
     /* Rendered, not merely un-hidden. Asking each element for its own display misses a
        hidden ancestor — the composer's own fields kept counting as focusable while the
        block containing them was closed, so Tab handed focus to something invisible and
@@ -8811,8 +8826,8 @@ saveMemory = function(){
     }
     pending={raw:String(raw||''),suggestion:interpretation.suggestion,source:source||'text',context,interpretation};
     window.__hearthLastPending=pending;
-    const fire=q('#hearth-review');if(fire){fire.classList.remove('recording','processing');fire.classList.add('confirming');}
-    const prompt=q('#fsPrompt');if(prompt)prompt.style.opacity='';
+    const fire=q('#hearthCapture');if(fire){fire.classList.remove('recording','processing');fire.classList.add('confirming');}
+    setHearthCaptureStage('review');
     const rest=q('#fsRest');if(rest)rest.textContent='';
     const tell=q('#fsTell');if(tell)tell.classList.remove('recording');
     const label=q('#fsTellLabel');if(label)label.textContent='Tell the Hearth';
@@ -8964,7 +8979,7 @@ saveMemory = function(){
 
   const baseOpen=window.openHearthReview;
   window.openHearthReview=function(mode,personName){
-    const current=document.activeElement,fire=q('#hearth-review');
+    const current=document.activeElement,fire=q('#hearthCapture');
     if(current&&current!==document.body&&!fire?.contains(current))returnFocus=current;
     const context=nextOpenContext||contextFor(mode||'day',personName||null);
     nextOpenContext=null;activeContext=context;
@@ -8979,9 +8994,13 @@ saveMemory = function(){
     if(fsTimer)clearInterval(fsTimer);fsRecording=false;
     try{if(window.hearthSpeech?.cancel)window.hearthSpeech.cancel();else window.hearthSpeech?.stop?.();}catch(e){}
     if(activeContext?.sourceType&&!pending?.persistedMemory)dismissSource(activeContext,'dismissed');
-    const fire=q('#hearth-review');if(fire)fire.classList.remove('show','recording','processing','confirming','has-reflection');
+    const fire=q('#hearthCapture');if(fire)fire.classList.remove('show','recording','processing','confirming','has-reflection');
+    setHearthCaptureStage(null);
     activeContext=null;nextOpenContext=null;pending=null;proposalQueue=[];activeProposal=null;window.__hearthLastPending=null;
     setBackgroundInert(false);
+    /* The fire is a surface, not a place: finishing here returns the user to the screen
+       they came from rather than leaving them standing in an empty room. */
+    if(typeof window.closeHearth==='function')window.closeHearth();
     const origin=returnFocus;returnFocus=null;
     if(!suppressFocusRestore&&origin&&document.contains(origin))requestAnimationFrame(()=>origin.focus());
     window.syncHiddenStates?.();
@@ -8997,7 +9016,7 @@ saveMemory = function(){
   window.fsStopRecord=async function(){
     if(fsTimer)clearInterval(fsTimer);fsRecording=false;
     const tell=q('#fsTell');if(tell)tell.classList.remove('recording');const label=q('#fsTellLabel');if(label)label.textContent='Tell the Hearth';
-    const fire=q('#hearth-review');if(fire){fire.classList.remove('recording');fire.classList.add('processing');}
+    const fire=q('#hearthCapture');if(fire){fire.classList.remove('recording');fire.classList.add('processing');}
     const spoken=await Promise.resolve(window.hearthSpeech?.stop?.()||'');const typed=(q('#fsText')?.value||'').trim();const captured=typed||spoken;
     if(!captured){if(fire)fire.classList.remove('processing');const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Hearth didn’t catch any words — try again, or type below.';}q('#fsText')?.focus();return;}
     showConfirm(captured,'voice');

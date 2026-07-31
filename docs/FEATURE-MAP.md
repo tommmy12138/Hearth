@@ -34,7 +34,7 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Capability | State | Lives at | Taps | Verdict |
 |---|---|---|---|---|
 | Voice capture, from any tab, in one tap | built | `js/app.js` › `hearthTap()`, via `.navspark` in `index.html` | 1 | keep |
-| Typed capture (the Hearth review) | built | `index.html` › `.hh-type-instead`, and `openTalesAddMemory()` → `openHearthReview('day', null)` | 2 | keep |
+| Typed capture (on the fire) | built | `index.html` › `.hh-type-instead` → `#hearthCapture`, and `openTalesAddMemory()` → `openHearthReview('day', null)` | 2 | keep |
 | Person-scoped capture | built | `js/app.js` › `openTalesAddMemory(personId)` → `openHearthReview('person', …)` | 3 | keep |
 | Follow-up-scoped capture (tap the fire while a follow-up is live) | built | `js/app.js` › `captureFromFollowUp()` | 2 | keep |
 | Source-scoped capture (reflect on a finished plan) | built | `js/app.js` › `openHearthReviewForSource(context)` | 2 | keep |

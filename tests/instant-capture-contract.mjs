@@ -20,7 +20,7 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
   const documentListeners = new Map();
   const globalListeners = new Map();
   for (const id of [
-    'hearth-review', 'fsConfirmHeading', 'overlay', 'quickCaptureSheet', 'quickCaptureTitle',
+    'hearthCapture', 'fsConfirmHeading', 'overlay', 'quickCaptureSheet', 'quickCaptureTitle',
     'quickCaptureStatus', 'quickCaptureIntro', 'quickCaptureDenied', 'quickCaptureAllow',
     'quickCaptureUnavailable', 'quickCaptureOpenSettings', 'quickCaptureLiveStatus', 'fsText', 'addPersonSheet',
     'hearthOnboarding', 'hearthOnboardingCard',
@@ -32,7 +32,7 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
       hidden: false,
       textContent: '',
       value: '',
-      classList: classList((id === 'hearth-review' && reviewOpen) || id === blockingId ? ['show'] : []),
+      classList: classList((id === 'hearthCapture' && reviewOpen) || id === blockingId ? ['show'] : []),
       inert: false,
       getAttribute() { return null; },
       removeAttribute() {},
@@ -171,8 +171,11 @@ test('unavailable voice skips the explanation sheet and offers the typed surface
   await coordinator.processInvocation(invocation);
   flush();
   assert.equal(elements.get('quickCaptureSheet').classList.contains('show'), false);
-  // A fire that cannot hear is not a destination: the thought lands somewhere writable.
+  // A fire that cannot hear still has a typed way in, and it is on the fire itself, so
+  // the quick action never leaves the hearth for a surface of its own.
+  assert.equal(calls.includes('openHearth'), true);
   assert.equal(calls.includes('openHearthReview'), true);
+  assert.equal(calls.includes('closeHearth'), false);
   assert.equal(calls.some(call => call.startsWith('go:')), false);
 });
 

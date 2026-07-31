@@ -793,29 +793,30 @@ body.on-hearth .navitem.active{background:rgba(255,240,220,.14); color:#fff}
 .tales-tab{flex:1; font-family:"Figtree",sans-serif; font-size:14px; font-weight:600; color:var(--muted); cursor:pointer;
     background:var(--tint-4); border:1px solid var(--line); border-radius:12px; padding:11px; transition:.15s}
 .tales-tab.active{color:var(--cream); background:linear-gradient(160deg, rgba(232,116,59,.22), rgba(224,178,82,.11) 55%, rgba(232,116,59,.07)); border-color:rgba(232,116,59,.4); box-shadow:inset 0 1px 0 rgba(255,221,170,.15)}
-.hearth-review{position:fixed; inset:0; z-index:300; display:flex; flex-direction:column; align-items:center;
-    background:radial-gradient(140% 100% at 50% 118%, #3a1a0a 0%, #1c0f08 46%, #0c0806 78%, #080503 100%);
-    opacity:0; visibility:hidden;
-    transition:opacity .4s ease, visibility .4s;
-    padding:14px 22px 26px;}
-.hearth-review.show{opacity:1; visibility:visible}
-@media (prefers-reduced-motion: reduce){.hearth-review{transition:opacity .25s ease, visibility .25s}}
-.fs-close{align-self:flex-end; background:rgba(255,255,255,.08); color:var(--cream); border:none;
-    width:38px;height:38px;border-radius:50%;font-size:18px;cursor:pointer;flex-shrink:0;}
-/* The compose block sits under the close button and lets the reflection card grow
-   beneath it. There is no second fire here any more — see index.html.
-   This surface keeps its night sky in both themes, so its ink is stated here rather
-   than taken from the theme: in Light Mode the shared --cream is a dark brown, and the
-   heading, the typing field, and the button label all but vanished against it. The
-   confirmation card below brings its own light background and keeps the theme's ink. */
-.fs-compose, .fs-close{--cream:#fff2df;}
-.fs-compose{flex:1; display:flex; flex-direction:column; justify-content:flex-end; width:100%; min-height:0; padding:0 4px 4px;}
-.fs-prompt{font-family:"EB Garamond","Georgia",serif; font-size:27px; font-weight:600; letter-spacing:-.01em; color:var(--cream);
-    text-align:center; transition:opacity .4s; text-shadow:0 2px 16px rgba(0,0,0,.55); margin:0;}
+/* Typing and reviewing happen on the fire itself, so this layer brings no background of
+   its own — the firelit room stays visible behind it. It sits above the fire's resting
+   words and below the navbar, and lifts from the bottom the way the words arrive.
+   The compose block keeps its own light ink because the fire stays dark in both themes:
+   with the shared --cream, Light Mode turned the field and the button label to a dark
+   brown that all but vanished. The confirmation card below brings its own background
+   and keeps the theme's ink. */
+.hh-capture{position:absolute; inset:0; z-index:12; display:flex; flex-direction:column; justify-content:flex-end;
+    padding:0 22px calc(104px + env(safe-area-inset-bottom));
+    opacity:0; visibility:hidden; transform:translateY(10px);
+    /* Only the fade and the lift are timed. Visibility flips at once so the field and the
+       review actions are reachable — including by keyboard and VoiceOver — the moment they
+       are on screen, rather than after the animation has finished. */
+    transition:opacity .4s ease, transform .4s cubic-bezier(.22,1,.36,1);}
+.hh-capture.show{opacity:1; visibility:visible; transform:none}
+@media (prefers-reduced-motion: reduce){.hh-capture{transform:none; transition:opacity .25s ease}}
+.fs-compose{--cream:#fff2df; display:flex; flex-direction:column; width:100%; min-height:0;}
 .fs-rest{font-family:"Figtree",sans-serif; font-size:13px; color:var(--ember-soft); text-align:center;
-    margin-top:8px; min-height:18px; opacity:.95; text-shadow:0 1px 10px rgba(0,0,0,.5);}
-.fs-input-wrap{width:100%; margin-top:20px}
-.fs-text{width:100%; font-family:"Figtree",sans-serif; font-size:14px; color:var(--cream); line-height:1.5;
+    margin-bottom:10px; min-height:18px; opacity:.95; text-shadow:0 1px 10px rgba(0,0,0,.5);}
+.fs-stand-down{margin-top:12px; align-self:center; background:none; border:none; cursor:pointer;
+    font-family:"Figtree",sans-serif; font-size:13.5px; font-weight:600; color:var(--ember-soft);
+    padding:11px 18px; min-height:44px; border-radius:999px;}
+.fs-stand-down:active{background:rgba(243,217,166,.14)}
+.fs-text{width:100%; box-sizing:border-box; font-family:"Figtree",sans-serif; font-size:14px; color:var(--cream); line-height:1.5;
     background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.12); border-radius:13px;
     padding:11px 14px; resize:none; outline:none;}
 .fs-text:focus{border-color:var(--ember)}
@@ -833,8 +834,12 @@ body.on-hearth .navitem.active{background:rgba(255,240,220,.14); color:#fff}
     animation:recPulse 1.2s ease-in-out infinite;}
 .fs-rec-dot{width:9px;height:9px;border-radius:50%;background:#fff;flex-shrink:0;animation:recBlink 1s steps(2) infinite}
 @keyframes recBlink{0%,100%{opacity:1}50%{opacity:.3}}
+/* Named properties rather than `all`: `all` also animated the visibility the card inherits
+   from the capture layer, which left the review's own buttons unfocusable for as long as
+   the animation ran. */
 .fs-reflect{font-family:"Figtree",sans-serif; font-size:15px; color:var(--cream); text-align:center; line-height:1.55;
-    margin-top:14px; min-height:0; max-height:0; overflow:hidden; opacity:0; transition:all .5s ease;}
+    margin-top:14px; min-height:0; max-height:0; overflow:hidden; opacity:0;
+    transition:max-height .5s ease, opacity .5s ease, margin-top .5s ease;}
 .fs-reflect.show{max-height:200px; opacity:1; margin-top:16px}
 @media (hover: none){.navspark:hover{transform:none}
 .person:hover{transform:none;border-color:var(--line);box-shadow:inset 0 1px 0 rgba(243,217,166,.07)}
@@ -1056,7 +1061,6 @@ header{padding-top:calc(38px + env(safe-area-inset-top));padding-bottom:18px;}
 .scroll::-webkit-scrollbar, .sheet::-webkit-scrollbar, .person-book-sheet::-webkit-scrollbar{display:none;width:0;height:0;}
 .navbar{bottom:calc(6px + env(safe-area-inset-bottom));height:66px;z-index:31;}
 .sheet{max-height:88svh;max-height:88dvh;overscroll-behavior:contain;scrollbar-width:none;}
-.fs-close{touch-action:none;}
 .t-plan-row{max-width:calc(100% - 36px);margin-left:18px;margin-right:18px;min-width:0;overflow:hidden;}
 .t-plan-row .avatar{flex:0 0 auto}
 .t-plan-row .t-row-main{min-width:0;flex:1 1 auto;}
@@ -1081,7 +1085,6 @@ header{padding-top:calc(38px + env(safe-area-inset-top));padding-bottom:18px;}
 #cropImage{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(var(--crop-zoom,1));transition:transform .12s ease;display:block;}
 .crop-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
 .crop-actions .save, .crop-actions .story-save{width:100%;}
-.fs-prompt{letter-spacing:-.015em;}
 .checkin-q{line-height:1.45;}
 .phone::after{height:calc(170px + env(safe-area-inset-bottom)) !important;
   bottom:0 !important;
@@ -1128,7 +1131,7 @@ body.on-hearth .phone::after, body.on-hearth[data-theme="day"] .phone::after{bac
 .detail-voice svg, .fs-tell-ico{display:none!important;}
 .detail-voice{gap:6px!important;}
 body.recording #hhQuote, .home-hearth[data-state="listening"] #hhQuote{opacity:0!important;visibility:hidden!important;}
-.hearth-review.recording .fs-prompt, .hearth-review.recording .fs-rest, .hearth-review.has-reflection .fs-prompt, .hearth-review.has-reflection .fs-rest{opacity:0!important; transform:translateY(-8px); pointer-events:none; transition:opacity .28s ease, transform .28s ease;}
+.hh-capture.recording .fs-rest, .hh-capture.has-reflection .fs-rest{opacity:0!important; transform:translateY(-8px); pointer-events:none; transition:opacity .28s ease, transform .28s ease;}
 .he-group-card{margin-top:14px;border:1px solid rgba(224,113,62,.22);border-radius:24px;padding:15px;
   background:linear-gradient(145deg,rgba(224,113,62,.07),var(--tint-4) 58%,rgba(152,172,145,.035));
   box-shadow:0 16px 38px rgba(0,0,0,.12);}
@@ -1438,12 +1441,11 @@ body[data-theme="day"] .tales-hero-wrap{margin-top:6px;}
   .he-group-card{margin:12px 18px 0;border:1px solid rgba(210,167,97,.22);background:linear-gradient(145deg,rgba(152,172,145,.055),rgba(255,244,219,.025));border-radius:24px;padding:15px;box-shadow:var(--soft-shadow)}
   .he-group-head{display:flex;align-items:flex-start;gap:11px;margin-bottom:12px}.he-group-dot{width:36px;height:36px;border-radius:50%;background:radial-gradient(circle,rgba(255,215,154,.78),rgba(224,113,62,.22) 50%,transparent 72%);box-shadow:0 0 24px rgba(224,113,62,.16);flex:none}.he-group-title{font-family:'EB Garamond','Georgia',serif;color:var(--cream);font-size:22px;line-height:1.05}.he-group-sub{font-family:'Figtree',sans-serif;color:var(--muted);font-size:12.5px;line-height:1.45;margin-top:3px}.he-group-grid{display:grid;gap:9px}.he-group-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.he-group-row select,.he-group-action{width:100%;border:1px solid var(--line);background:var(--tint-4);border-radius:15px;padding:12px 11px;color:var(--cream);font-family:'Figtree',sans-serif;font-size:13px;outline:none}.he-group-add{border:1px solid rgba(224,113,62,.32);background:rgba(224,113,62,.11);color:var(--ember-soft);border-radius:999px;padding:12px 14px;font-family:'Figtree',sans-serif;font-size:12.5px;font-weight:850}.group-avatar{font-family:'Figtree',sans-serif;font-weight:850;letter-spacing:.02em}.group-plan .he-plan-row,.he-plan-row.group-plan{border-color:color-mix(in srgb,var(--person-accent) 26%,var(--line))}
   /* Clearer Tell the Hearth confirmation card */
-  .hearth-review.recording .fs-prompt{opacity:0!important;transition:opacity .18s ease}.hearth-review.processing .fs-prompt{opacity:0!important}
   .fs-tell.confirming{background:linear-gradient(135deg,rgba(224,113,62,.20),rgba(210,167,97,.12));border-color:rgba(224,113,62,.32)}
   .fs-confirm-card{width:min(88vw,390px);margin:0 auto;border:1px solid rgba(210,167,97,.23);border-radius:26px;background:linear-gradient(155deg,rgba(35,26,20,.92),rgba(26,20,16,.95));box-shadow:0 26px 80px rgba(0,0,0,.34);padding:18px;text-align:left;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
   .fs-confirm-kicker{font-family:'Figtree',sans-serif;font-size:10.5px;font-weight:850;letter-spacing:.13em;text-transform:uppercase;color:var(--brass);margin-bottom:7px}.fs-confirm-title{font-family:'EB Garamond','Georgia',serif;font-size:27px;line-height:1.05;letter-spacing:-.02em;color:var(--cream);margin-bottom:8px}.fs-confirm-copy{font-family:'Figtree',sans-serif;font-size:13px;line-height:1.55;color:var(--muted)}.fs-confirm-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:14px}.fs-confirm-actions button{border-radius:999px;padding:12px 13px;font-family:'Figtree',sans-serif;font-size:12.5px;font-weight:850}.fs-keep{border:1px solid rgba(224,113,62,.34);background:rgba(224,113,62,.14);color:var(--ember-soft)}.fs-letgo{border:1px solid var(--line);background:var(--tint-4);color:var(--muted)}.fs-confirm-card.saved{border-color:rgba(152,172,145,.25);background:linear-gradient(155deg,rgba(32,31,24,.94),rgba(26,20,16,.95))}
   /* Hidden overlays should not capture taps or appear to assistive tech while closed. */
-  .sheet:not(.show), .crop-sheet:not(.show), .hearth-review:not(.show), #overlay:not(.show), [aria-hidden="true"]{pointer-events:none!important;}
+  .sheet:not(.show), .crop-sheet:not(.show), .hh-capture:not(.show), #overlay:not(.show), [aria-hidden="true"]{pointer-events:none!important;}
 
   /* Canonical memory confirmation keeps the established card while supporting review and ownership. */
   .fs-confirm-provenance,.fs-confirm-help,.fs-confirm-privacy{font-family:'Figtree',sans-serif;font-size:12px;line-height:1.5;color:var(--muted);margin-top:8px}
@@ -1907,11 +1909,6 @@ body[data-theme="day"] .circle-action{
   gap:10px !important;
   margin-top:16px !important;
 }
-.hearth-review.recording .fs-prompt,
-.hearth-review.processing .fs-prompt{
-  opacity:0 !important;
-}
-
 /* 11) Settings/You: calmer control panel. */
 .connected-note{
   font-family:'Figtree',sans-serif !important;
@@ -6377,8 +6374,11 @@ body[data-theme="day"] #screen-profile .appearance-row .theme-toggle{
 
   /* A presented sheet or Hearth owns the interaction, like a native iOS presentation. */
   body.hearth-presentation-active .screen .scroll{overflow:hidden!important;touch-action:none;}
+  /* Capture is presented under the navbar rather than over it. While it is open the bar is
+     held back with the rest of the app, so it reads as waiting rather than as broken. */
+  body.hearth-capture-open .navbar{opacity:.32;transition:opacity .32s ease}
   /* Containers receive accessibility focus without drawing a web-style focus ring. */
-  .sheet[tabindex="-1"]:focus,.hearth-review[tabindex="-1"]:focus{outline:none;}
+  .sheet[tabindex="-1"]:focus,.hh-capture[tabindex="-1"]:focus{outline:none;}
 
 /* ===== source: <style id="hearth-motion-audit"> (originally line 12733) ===== */
 
@@ -6398,7 +6398,7 @@ body[data-theme="day"] #screen-profile .appearance-row .theme-toggle{
   .sheet,.crop-sheet{transition:transform var(--motion-sheet) var(--motion-present)!important;}
   .reach-overlay{transition:opacity var(--motion-sheet) ease!important;}
   .reach-prompt{transition:transform var(--motion-sheet) var(--motion-present)!important;}
-  .hearth-review{transition:opacity var(--motion-hearth) ease,transform var(--motion-hearth) var(--motion-present),visibility var(--motion-hearth)!important;}
+  .hh-capture{transition:opacity var(--motion-hearth) ease,transform var(--motion-hearth) var(--motion-present)!important;}
   .toast{transition:transform var(--motion-confirm) var(--motion-present),opacity var(--motion-confirm) ease!important;}
   .screen.entering{animation-duration:var(--motion-page)!important;animation-timing-function:var(--motion-present)!important;}
 
@@ -6431,11 +6431,11 @@ body[data-theme="day"] #screen-profile .appearance-row .theme-toggle{
       animation-iteration-count:1!important;
       scroll-behavior:auto!important;
     }
-    .overlay,.sheet,.crop-sheet,.reach-overlay,.reach-prompt,.hearth-review,.toast,.screen.entering{
+    .overlay,.sheet,.crop-sheet,.reach-overlay,.reach-prompt,.hh-capture,.toast,.screen.entering{
       transition-duration:.12s!important;
       transition-timing-function:linear!important;
     }
-    .sheet.show,.crop-sheet.show,.reach-prompt.show,.hearth-review.show,.toast.show{
+    .sheet.show,.crop-sheet.show,.reach-prompt.show,.hh-capture.show,.toast.show{
       transform:none!important;
     }
   }
@@ -6549,11 +6549,12 @@ select:focus-visible,
   cursor:pointer;
 }
 
-/* The Hearth review owns the full presentation once consent is requested. Keep
-   long memories and destination controls reachable above the iPhone safe area. */
-.fs-close{min-width:44px!important;min-height:44px!important;width:44px!important;height:44px!important}
-.hearth-review.confirming .fs-compose{display:none!important}
-.hearth-review.confirming .fs-reflect.show{
+/* The review owns the fire once consent is requested: the resting words step back and
+   the card takes the room. Keep long memories and destination controls reachable above
+   the iPhone safe area. */
+.hh-capture.confirming{justify-content:flex-start; padding-top:calc(28px + env(safe-area-inset-top))}
+.hh-capture.confirming .fs-compose{display:none!important}
+.hh-capture.confirming .fs-reflect.show{
   display:flex!important;
   flex:1 1 auto!important;
   align-items:flex-start!important;
@@ -6568,14 +6569,29 @@ select:focus-visible,
   -webkit-overflow-scrolling:touch;
   overscroll-behavior:contain;
 }
-.hearth-review.confirming .fs-confirm-card{
+.hh-capture.confirming .fs-confirm-card{
   flex:0 0 auto!important;
   max-height:none!important;
   overflow:visible!important;
 }
 @media (max-width:480px){
-  .hearth-review.confirming .fs-confirm-actions{grid-template-columns:1fr!important}
+  .hh-capture.confirming .fs-confirm-actions{grid-template-columns:1fr!important}
 }
+/* While the fire is being typed to or reviewed, its resting invitation stands down so
+   there is one thing to read and one thing to do. Typing keeps the question in view but
+   lifts it to the top of the room, where it clears the field on a short screen; the
+   greeting steps aside, having already done its work. */
+.home-hearth[data-capture] .hh-quote,
+.home-hearth[data-capture] .hh-rest-stack{opacity:0; pointer-events:none}
+#screen-insights .home-hearth[data-capture="compose"] .hh-words{top:max(9%, calc(26px + env(safe-area-inset-top))) !important}
+.home-hearth[data-capture="compose"] .hh-greet{opacity:0}
+.home-hearth[data-capture="compose"] .hh-prompt{font-size:30px !important}
+/* A short screen and a long name are the case where the question and the field meet. */
+@media (max-height:760px){
+  .home-hearth[data-capture="compose"] .hh-prompt{font-size:24px !important}
+}
+.home-hearth[data-capture="review"] .hh-words,
+.home-hearth[data-capture="review"] .hh-noticed{opacity:0; pointer-events:none}
 
 /* Quick Capture extends the existing Hearth presentation without changing its resting state.
    Recording has no on-screen controls of its own: the hearth itself is the control, and

@@ -19,7 +19,7 @@ function createCaptureCoordinator({
   let listenersInstalled = false;
 
   const byId = id => documentObject?.getElementById(id);
-  const fireReviewOpen = () => !!byId('hearth-review')?.classList.contains('show');
+  const fireReviewOpen = () => !!byId('hearthCapture')?.classList.contains('show');
   const captureActive = () => globalObject.hearthIsCaptureListening?.() || documentObject?.body?.classList.contains('recording');
 
   const isForegroundVisible = () => !documentObject?.visibilityState || documentObject.visibilityState === 'visible';
@@ -147,8 +147,8 @@ function createCaptureCoordinator({
   }
 
   /* Hearth has no tab to land on. The fire is presented over whatever the user was
-     looking at, and the typed surface is a separate way in for when speaking is not
-     available or not wanted. */
+     looking at. Typing is a way in on that same fire for when speaking is not available
+     or not wanted, so the quick action never lands anywhere but the hearth. */
   function presentHearth() {
     globalObject.openHearth?.();
   }
@@ -193,10 +193,9 @@ function createCaptureCoordinator({
     }
     if (permission.status !== 'denied' && permission.status !== 'notDetermined') {
       // Voice genuinely isn't available here — there's no permission to ask for, so skip
-      // the explanation sheet. A fire that cannot be spoken to is no use, so the thought
-      // gets the typed surface instead of being left at a silent one.
+      // the explanation sheet. The thought still needs somewhere to go, so the fire opens
+      // its typed way in. The user stays at the hearth either way.
       globalObject.__hearthQuickCaptureLocalOnly = false;
-      globalObject.closeHearth?.();
       presentTypedSurface();
       return { status: 'unavailable' };
     }
@@ -242,7 +241,6 @@ function createCaptureCoordinator({
   function typeInstead() {
     globalObject.__hearthQuickCaptureLocalOnly = false;
     closeSetup();
-    globalObject.closeHearth?.();
     presentTypedSurface();
   }
 

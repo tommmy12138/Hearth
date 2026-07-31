@@ -499,7 +499,7 @@ const centralConsent = await evaluate(`(async () => {
   const beforeChoice = {
     memoryDelta: HearthMemories.forPerson(1).length - memoriesBefore,
     storyDelta: STORIES.length - storiesBefore,
-    reviewVisible: document.querySelector('#hearth-review')?.classList.contains('show') && document.querySelector('#fsReflect')?.classList.contains('show'),
+    reviewVisible: document.querySelector('#hearthCapture')?.classList.contains('show') && document.querySelector('#fsReflect')?.classList.contains('show'),
     fullText: document.querySelector('#fsSuggestedMemory')?.textContent || '',
     disabled: document.querySelector('#fsKeepButton')?.disabled,
   };
@@ -563,15 +563,16 @@ const onboardingGroupOwnership = await evaluate(`(async () => {
   fsPrimary();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   const ref=document.querySelector('#fsReflect');
-  const fire=document.querySelector('#hearth-review');
+  const fire=document.querySelector('#hearthCapture');
   const modal={
     groupChoice:Boolean(document.querySelector('input[name="fsDestination"][value="group"]')),
     attendeeChoices:document.querySelectorAll('input[name="fsAttendee"]').length,
     inputHidden:getComputedStyle(document.querySelector('.fs-compose')).display==='none',
     scrollable:getComputedStyle(ref).overflowY==='auto' && ref.clientHeight>200,
     cardOverflow:getComputedStyle(document.querySelector('.fs-confirm-card')).overflow,
-    closeSize:[document.querySelector('.fs-close').getBoundingClientRect().width,document.querySelector('.fs-close').getBoundingClientRect().height],
-    backgroundInert:document.querySelector('.phone')?.inert===true,
+    actionSize:[...document.querySelectorAll('#fsReflect .fs-confirm-actions button')].map(button=>button.getBoundingClientRect().height),
+    backgroundInert:document.querySelector('.navbar')?.inert===true&&document.getElementById('screen-home')?.inert===true,
+    restingWordsStandBack:document.getElementById('homeHearth').getAttribute('data-capture')==='review',
   };
   const focusables=[...fire.querySelectorAll('button,input,textarea,select,[tabindex]')].filter(el=>!el.disabled&&el.getAttribute('tabindex')!=='-1'&&!el.closest('[hidden]')&&el.getClientRects().length>0);
   focusables.at(-1)?.focus();
@@ -581,7 +582,7 @@ const onboardingGroupOwnership = await evaluate(`(async () => {
   return {tended,modal,sourceState:plan.state};
 })()`);
 check('Onboarding group participants remain available for truthful Group Memory ownership', onboardingGroupOwnership.tended && onboardingGroupOwnership.modal.groupChoice && onboardingGroupOwnership.modal.attendeeChoices === 2 && onboardingGroupOwnership.sourceState === 'completed', onboardingGroupOwnership);
-check('Hearth review is reachable, contained, and uses accessible touch sizing', onboardingGroupOwnership.modal.inputHidden && onboardingGroupOwnership.modal.scrollable && onboardingGroupOwnership.modal.cardOverflow === 'visible' && onboardingGroupOwnership.modal.closeSize.every(size=>size>=44) && onboardingGroupOwnership.modal.backgroundInert && onboardingGroupOwnership.modal.focusContained, onboardingGroupOwnership.modal);
+check('Hearth review is reachable, contained, and uses accessible touch sizing', onboardingGroupOwnership.modal.inputHidden && onboardingGroupOwnership.modal.scrollable && onboardingGroupOwnership.modal.cardOverflow === 'visible' && onboardingGroupOwnership.modal.actionSize.length > 0 && onboardingGroupOwnership.modal.actionSize.every(size=>size>=44) && onboardingGroupOwnership.modal.backgroundInert && onboardingGroupOwnership.modal.restingWordsStandBack && onboardingGroupOwnership.modal.focusContained, onboardingGroupOwnership.modal);
 
 const staleContext = await evaluate(`(() => {
   const source={id:'smoke-stale-context',groupActivity:true,groupName:'Old group',peopleIds:[1,2],what:'Old group plan',when:'Today',planned:Date.now(),done:false,state:'confirmed'};
@@ -1095,15 +1096,22 @@ const typedCapture = await evaluate(`(() => {
   window.hearthCancelCapture();
   const button = document.querySelector('.hh-type-instead');
   button.click();
+  const openedOnFire = document.getElementById('screen-insights').style.display !== 'none'
+    && document.getElementById('homeHearth').getAttribute('data-capture') === 'compose';
   document.getElementById('fsText').value = 'coffee with Ali on Sunday';
   fsPrimary();
   return {
     hasButton: Boolean(button),
-    hearthReviewOpen: document.getElementById('hearth-review').classList.contains('show'),
+    openedOnFire,
+    noSeparateSurface: document.getElementById('hearth-review') === null,
+    captureOpen: document.getElementById('hearthCapture').classList.contains('show'),
+    reviewStage: document.getElementById('homeHearth').getAttribute('data-capture'),
     reviewShown: /Keep this memory/.test(document.getElementById('fsReflect').textContent || ''),
   };
 })()`);
-check('Typed capture has its own visible entry point', typedCapture.hasButton && typedCapture.hearthReviewOpen && typedCapture.reviewShown, typedCapture);
+check('Typed capture opens on the fire itself, with no surface of its own',
+  typedCapture.hasButton && typedCapture.openedOnFire && typedCapture.noSeparateSurface
+  && typedCapture.captureOpen && typedCapture.reviewStage === 'review' && typedCapture.reviewShown, typedCapture);
 
 await evaluate(`(() => { fsLetGoPending(); closeHearthReview(); go('home'); return true; })()`);
 await sleep(200);

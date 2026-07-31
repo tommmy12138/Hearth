@@ -103,6 +103,22 @@
         <div class="hh-rest" id="hhRest">Hold the hearth to talk</div>
         <button type="button" class="hh-type-instead ui" onclick="openHearthReview('day', null)">Type it instead</button>
       </div>
+
+      <!-- Typing and reviewing both happen here, at the fire. Words spoken or typed to
+           Hearth never move to a screen of their own to be kept. -->
+      <div class="hh-capture" id="hearthCapture" role="dialog" aria-modal="true" aria-labelledby="hhPrompt" aria-hidden="true" tabindex="-1">
+        <div class="fs-compose">
+          <div class="fs-rest" id="fsRest" role="status" aria-live="polite"></div>
+          <textarea id="fsText" class="fs-text" rows="4" aria-label="What you'd like Hearth to remember" placeholder="Type a line, whenever you're ready…"></textarea>
+          <button class="fs-tell" id="fsTell" onclick="fsPrimary()">
+            <span id="fsTellLabel">Tell the Hearth</span>
+          </button>
+          <button type="button" class="fs-stand-down ui" onclick="closeHearthReview()">Not now</button>
+        </div>
+
+        <!-- what Hearth heard, and what you choose to keep -->
+        <div class="fs-reflect" id="fsReflect" role="region"></div>
+      </div>
     </div>
   </div>
 
@@ -494,28 +510,6 @@
   <div class="sheet-meta ui">It sounds like you mentioned someone new in your story: <b id="detectName" style="color:var(--ember-soft)"></b>. Want to add them to your people?</div>
   <button class="save ui" onclick="addDetectedSpark()">Add <span id="detectName2"></span> to Hearth</button>
   <button class="story-save" style="margin-top:10px" onclick="dismissDetectedSpark()">Not now</button>
-</div>
-
-<!-- Full-screen "front of the hearth" -->
-<div class="hearth-review" id="hearth-review" role="dialog" aria-modal="true" aria-labelledby="fsPrompt" aria-hidden="true" tabindex="-1">
-  <button class="fs-close" onclick="closeHearthReview()" aria-label="Close">↓</button>
-
-  <!-- Words only. There is one fire in Hearth and it lives on the Hearth surface;
-       a second one here was the old Fireside screen, which had begun surfacing on
-       its own between speaking and saving. -->
-  <div class="fs-compose">
-    <h2 class="fs-prompt" id="fsPrompt">What's on your mind?</h2>
-    <div class="fs-rest" id="fsRest" role="status" aria-live="polite"></div>
-    <div class="fs-input-wrap">
-      <textarea id="fsText" class="fs-text" rows="5" aria-label="What you'd like Hearth to remember" placeholder="Type a line, whenever you're ready…"></textarea>
-      <button class="fs-tell" id="fsTell" onclick="fsPrimary()">
-        <span id="fsTellLabel">Tell the Hearth</span>
-      </button>
-    </div>
-  </div>
-
-  <!-- reflection shown after saving -->
-  <div class="fs-reflect" id="fsReflect" role="region"></div>
 </div>
 
 
