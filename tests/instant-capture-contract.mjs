@@ -14,7 +14,7 @@ function classList(initial = []) {
   };
 }
 
-function fixture({ permission = 'authorized', reviewOpen = false, recording = false, visibility = 'visible', blockingId = null } = {}) {
+function fixture({ permission = 'authorized', reviewOpen = false, recording = false, visibility = 'visible', blockingId = null, agent = false } = {}) {
   const calls = [];
   const elements = new Map();
   const documentListeners = new Map();
@@ -24,7 +24,7 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
     'quickCaptureStatus', 'quickCaptureIntro', 'quickCaptureDenied', 'quickCaptureAllow',
     'quickCaptureUnavailable', 'quickCaptureOpenSettings', 'quickCaptureLiveStatus', 'fsText', 'addPersonSheet',
     'hearthOnboarding', 'hearthOnboardingCard',
-    'heCalendarExport', 'heCalendarExportTitle', 'sheet', 'detailSheet', 'memorySheet', 'addSheet',
+    'heCalendarExport', 'heCalendarExportTitle', 'sheet', 'detailSheet', 'memorySheet', 'addSheet', 'editPersonSheet',
     'groupSheet', 'chooseSheet', 'eventSheet', 'detectSheet', 'cropSheet', 'reachPromptSheet', 'showUpSheet'
   ]) {
     elements.set(id, {
@@ -57,6 +57,15 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
     openAddPerson(initial) { calls.push('openAddPerson:' + JSON.stringify(initial || {})); },
     addEventListener(name, handler) { globalListeners.set(name, handler); }
   };
+  if (agent) {
+    let active = false;
+    globalObject.HearthAgent = {
+      isAvailable() { return true; },
+      isActive() { return active; },
+      async start(options) { active = true; calls.push('agentStart:' + JSON.stringify(options)); },
+      async stop(options) { active = false; calls.push('agentStop:' + JSON.stringify(options)); }
+    };
+  }
   const documentObject = {
     body: { classList: classList(recording ? ['recording'] : []), children: [] },
     activeElement: null,
@@ -105,6 +114,7 @@ test('only a trusted internal App Intent token may auto-start capture', async ()
   await trusted.coordinator.processInvocation(invocation);
   trusted.flush();
   assert.equal(trusted.calls.filter(call => call === 'hearthTap').length, 1);
+  assert.equal(trusted.calls.includes('go:home'), true);
 });
 
 test('a repeated native delivery is idempotent and acknowledged once', async () => {
@@ -164,7 +174,7 @@ test('cold-launch invocation waits until Hearth is foreground-visible', async ()
   assert.deepEqual(setup.quickPlugin.acknowledged, ['cold-token']);
 });
 
-test('unavailable voice skips the explanation sheet and offers the typed surface instead', async () => {
+test('unavailable voice routes external entry home and offers the typed surface instead', async () => {
   const { coordinator, elements, flush, quickPlugin, calls } = fixture({ permission: 'unavailable' });
   const invocation = { source: 'appIntent', token: 'unavailable-token', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
@@ -176,7 +186,19 @@ test('unavailable voice skips the explanation sheet and offers the typed surface
   assert.equal(calls.includes('openHearth'), true);
   assert.equal(calls.includes('openHearthReview'), true);
   assert.equal(calls.includes('closeHearth'), false);
-  assert.equal(calls.some(call => call.startsWith('go:')), false);
+  assert.equal(calls.includes('go:home'), true);
+});
+
+test('a configured realtime agent starts contextually without opening the full fire', async () => {
+  const setup = fixture({ agent: true });
+  const invocation = { source: 'appIntent', token: 'agent-token', requestedAt: Date.now() };
+  setup.quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
+  await setup.coordinator.processInvocation(invocation);
+  setup.flush();
+  assert.equal(setup.calls.includes('go:home'), true);
+  assert.equal(setup.calls.includes('openHearth'), false);
+  assert.equal(setup.calls.some(call => call === 'agentStart:{"origin":"external_quick_action"}'), true);
+  assert.equal(setup.calls.includes('hearthTap'), false);
 });
 
 test('a forged page token cannot autostart when the bridge reports no matching pending invocation', async () => {
@@ -189,7 +211,7 @@ test('a forged page token cannot autostart when the bridge reports no matching p
 });
 
 test('an App Intent does not disturb onboarding, Calendar review, or another blocking sheet', async () => {
-  for (const blockingId of ['hearthOnboarding', 'heCalendarExport', 'detailSheet']) {
+  for (const blockingId of ['hearthOnboarding', 'heCalendarExport', 'detailSheet', 'editPersonSheet']) {
     const setup = fixture({ blockingId });
     const invocation = { source: 'appIntent', token: `token-${blockingId}`, requestedAt: Date.now() };
     setup.quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };

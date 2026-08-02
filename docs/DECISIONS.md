@@ -1003,3 +1003,31 @@ Element ids and CSS classes for capture read `hearthCapture` / `hh-capture` rath
 ### Status
 
 Accepted
+
+---
+
+## 2026-08-01 — The realtime agent operates the existing Hearth through a gated harness
+
+### Context
+
+Hearth's agent-native direction requires live conversation to understand the current screen and operate existing workflows. The approved interface is frozen for this phase, while the repository has no approved realtime transport, ephemeral-credential broker, or consent covering remote audio and relationship-context processing.
+
+### Decision
+
+Keep Tending (`screen-home`) as the foundational Hearth home and keep the center spark as the existing contextual Quick Action. Add a transport-neutral harness with compact screen-context providers, allowlisted typed actions, serialized execution, verified persistence, shared UI refresh, and application-enforced confirmation. The session is never a source of truth and may not write DOM, global state, or storage directly.
+
+In-app Quick Action preserves the current screen and object. A trusted external App Intent first opens Tending, then summons Hearth. The full fire remains an expanded presentation rather than a navigation destination. The bottom navigation, layouts, components, styling, motion, and manual workflows do not change.
+
+A live remote session remains disabled until Hearth has an approved provider and ephemeral-credential boundary plus explicit, versioned consent for the audio and relationship context that would leave the device. Calendar tools may return locally derived availability only; raw event titles and unrelated records are not model context. Consequential external actions, deletion, sharing, and sensitive saved meaning remain behind application-controlled review or confirmation and cannot be authorized by model instructions or spoken assent alone.
+
+### Rationale
+
+This gives the realtime model a narrow, testable way to understand and operate Hearth without creating a second state system, an unrestricted mutation surface, or a redesign. Keeping transport and consent injected prevents a structural integration from silently widening Hearth's privacy promise.
+
+### Consequences
+
+The harness can be verified with a fake transport before any remote data is sent. Existing local voice capture remains the fallback while the transport is unavailable. New agent actions must correspond to current manual capability, validate object identity and context revision, persist through Hearth's existing stores, update existing components, and fail without partial state when persistence does not succeed.
+
+### Status
+
+Accepted

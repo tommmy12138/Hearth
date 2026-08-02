@@ -1,0 +1,710 @@
+(function installHearthAgentBridge(globalObject, documentObject) {
+  'use strict';
+
+  const kernelFactory = globalObject.HearthAgentKernel;
+  const realtimeFactory = globalObject.HearthRealtimeAgent;
+  if (!kernelFactory || !realtimeFactory || !documentObject) return;
+
+  const { POLICIES } = kernelFactory;
+  const kernel = kernelFactory.createAgentKernel({
+    contextOptions: {
+      maxBytes: 24576,
+      onError(error) { console.warn('[Hearth agent context]', error); }
+    }
+  });
+
+  const REMOTE_CONSENT_VERSION = 'realtime-audio-context-v1';
+  const READ_ACTIONS = Object.freeze(['get_current_screen_context', 'find_person', 'get_person_context', 'get_plan', 'get_relevant_hearth_context']);
+  const ROOT_SCREENS = Object.freeze({
+    home: 'hearth_home',
+    circle: 'my_folks',
+    tales: 'tales',
+    profile: 'you'
+  });
+  const selection = { personIds: [], planIds: [], memoryIds: [], calendarPlanId: null };
+  let remoteConfiguration = { transport: null, consent: null };
+  let expanded = false;
+  let legacyHearthTap = null;
+  let legacyCaptureState = null;
+
+  const id = value => value == null ? null : String(value);
+  const uniqueIds = values => [...new Set((Array.isArray(values) ? values : []).map(id).filter(Boolean))];
+  const people = () => (typeof PEOPLE !== 'undefined' && Array.isArray(PEOPLE)) ? PEOPLE : (Array.isArray(globalObject.PEOPLE) ? globalObject.PEOPLE : []);
+  const plans = () => (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) ? PLANS : (Array.isArray(globalObject.PLANS) ? globalObject.PLANS : []);
+  const commitments = () => (typeof COMMITMENTS !== 'undefined' && Array.isArray(COMMITMENTS)) ? COMMITMENTS : (Array.isArray(globalObject.COMMITMENTS) ? globalObject.COMMITMENTS : []);
+  const memories = () => globalObject.HearthMemories?.all?.() || [];
+  const byPersonId = personId => people().find(person => id(person.id) === id(personId)) || null;
+  const byPlanId = planId => plans().find(plan => id(plan.id) === id(planId)) || null;
+  const byMemoryId = memoryId => memories().find(memory => id(memory.id) === id(memoryId)) || null;
+  const isShown = element => !!element && (
+    element.classList?.contains('show') ||
+    (element.style?.display && element.style.display !== 'none')
+  );
+
+  function currentRootScreen() {
+    const transitionScreen = globalObject.HearthTransition?.currentScreen;
+    if (transitionScreen && ROOT_SCREENS[transitionScreen]) return transitionScreen;
+    const visible = [...documentObject.querySelectorAll('.screen')]
+      .find(element => element.style.display !== 'none');
+    return visible?.id?.replace(/^screen-/, '') || 'home';
+  }
+
+  function visiblePlanIds(root) {
+    if (root !== 'home') return [];
+    const list = typeof tendingOpenPlans === 'function' ? tendingOpenPlans() : plans().filter(plan => !plan.done);
+    return list.slice().sort((a, b) => {
+      if (typeof planSortValue === 'function') return planSortValue(a) - planSortValue(b);
+      return Number(a.planned || 0) - Number(b.planned || 0);
+    }).slice(0, 6).map(plan => id(plan.id));
+  }
+
+  function currentDraft() {
+    const review = documentObject.getElementById('hearthCapture');
+    if (review?.classList.contains('show')) {
+      const suggestion = documentObject.getElementById('fsSuggestedMemory');
+      const text = suggestion && 'value' in suggestion
+        ? suggestion.value
+        : suggestion?.textContent || documentObject.getElementById('fsText')?.value || '';
+      return { type: 'memory', dirty: !!text.trim(), fields: { text: text.slice(0, 500) } };
+    }
+    const showUp = documentObject.getElementById('showUpSheet');
+    if (showUp?.classList.contains('show')) {
+      const draft = documentObject.getElementById('showUpDraft')?.value || '';
+      const date = documentObject.getElementById('showUpManualDate')?.value || '';
+      const time = documentObject.getElementById('showUpManualTime')?.value || '';
+      return {
+        type: 'tending_plan',
+        dirty: !!(draft.trim() || date || time),
+        fields: { message: draft.slice(0, 500), date: date || null, time: time || null }
+      };
+    }
+    const editSheet = documentObject.getElementById('editPersonSheet');
+    if (editSheet?.classList.contains('show')) {
+      const name = documentObject.getElementById('editName')?.value || '';
+      return { type: 'person', dirty: !documentObject.getElementById('editSaveBtn')?.disabled, fields: { name: name.slice(0, 120) } };
+    }
+    return null;
+  }
+
+  function availableActions(screen, presentation, hasUnsavedChanges = false) {
+    const common = [...READ_ACTIONS];
+    if (hasUnsavedChanges) return common;
+    if (presentation === 'calendar_event_review') return [...common];
+    if (presentation === 'person_profile' || presentation === 'show_up') {
+      return [...common, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
+    }
+    if (presentation === 'gathering_flow') {
+      return [...common, 'check_calendar_availability', 'update_plan_draft', 'navigate_to_existing_screen'];
+    }
+    if (screen === 'hearth_home') {
+      return [...common, 'check_calendar_availability', 'create_tending_intention', 'update_plan_draft', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
+    }
+    if (screen === 'my_folks' || screen === 'tales') {
+      return [...common, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
+    }
+    return [...common, 'navigate_to_existing_screen'];
+  }
+
+  function screenContext() {
+    const root = currentRootScreen();
+    let presentation = null;
+    let section = null;
+    const visible = {
+      personIds: [],
+      planIds: visiblePlanIds(root),
+      memoryIds: []
+    };
+
+    if (documentObject.getElementById('hearthGatheringLayer')?.classList.contains('show')) {
+      presentation = 'gathering_flow';
+      section = globalObject.HE_STAGE || documentObject.getElementById('talesEvening')?.dataset.stage || 'arrive';
+      const currentPersonId = documentObject.getElementById('heSwipeCurrentCardV21')?.dataset.personId;
+      if (currentPersonId) visible.personIds.push(id(currentPersonId));
+      documentObject.querySelectorAll('#talesEvening .he-chip-btn.selected[data-person-id]').forEach(element => visible.personIds.push(id(element.dataset.personId)));
+    } else if (documentObject.getElementById('showUpSheet')?.classList.contains('show')) {
+      presentation = 'show_up';
+      visible.personIds.push(...selection.personIds);
+      visible.planIds.push(...selection.planIds);
+    } else if (documentObject.getElementById('heCalendarExport')?.classList.contains('show')) {
+      presentation = 'calendar_event_review';
+      if (selection.calendarPlanId) visible.planIds.push(selection.calendarPlanId);
+    } else if (documentObject.getElementById('memoryDetailSheet')?.classList.contains('show')) {
+      presentation = 'memory_detail';
+      visible.memoryIds.push(...selection.memoryIds);
+    } else if (documentObject.getElementById('talesMemoryBookSheet')?.classList.contains('show')) {
+      presentation = 'memory_book';
+      visible.personIds.push(...selection.personIds);
+    } else if (documentObject.getElementById('sheet')?.classList.contains('show')) {
+      presentation = 'person_profile';
+      const currentPersonId = typeof openPersonId !== 'undefined' ? openPersonId : selection.personIds[0];
+      if (currentPersonId != null) visible.personIds.push(id(currentPersonId));
+    }
+
+    if (isShown(documentObject.getElementById('screen-insights'))) {
+      presentation = presentation || 'agent_expanded';
+    }
+
+    visible.personIds = uniqueIds(visible.personIds).slice(0, 8);
+    visible.planIds = uniqueIds(visible.planIds).slice(0, 8);
+    visible.memoryIds = uniqueIds(visible.memoryIds).slice(0, 8);
+    const screen = ROOT_SCREENS[root] || 'hearth_home';
+    const draft = currentDraft();
+    const selected = {
+      personIds: uniqueIds(selection.personIds).slice(0, 8),
+      planIds: uniqueIds(selection.planIds).slice(0, 8),
+      memoryIds: uniqueIds(selection.memoryIds).slice(0, 8)
+    };
+    const calendarDate = documentObject.getElementById('heCalendarDate')?.value || null;
+
+    return {
+      schemaVersion: 1,
+      route: { screen, root, presentation, section },
+      visible,
+      selected,
+      draft,
+      unsavedChanges: !!draft?.dirty,
+      dateRange: calendarDate ? { start: calendarDate, end: calendarDate } : null,
+      availableActions: availableActions(screen, presentation, !!draft?.dirty)
+    };
+  }
+
+  kernel.context.register('screen', screenContext);
+
+  function requestContextRefresh(reason) {
+    void kernel.context.refresh({ reason: reason || 'app-state' });
+  }
+
+  function wrap(name, before, after) {
+    const original = globalObject[name];
+    if (typeof original !== 'function' || original.__hearthAgentWrapped) return;
+    function wrapped() {
+      before?.(...arguments);
+      const result = original.apply(this, arguments);
+      after?.(result, ...arguments);
+      requestContextRefresh(`action:${name}`);
+      return result;
+    }
+    wrapped.__hearthAgentWrapped = true;
+    wrapped.__hearthAgentOriginal = original;
+    globalObject[name] = wrapped;
+  }
+
+  wrap('go', screen => {
+    if (screen !== 'circle' && screen !== 'tales') selection.personIds = [];
+    selection.planIds = [];
+    selection.memoryIds = [];
+    selection.calendarPlanId = null;
+  });
+  wrap('openPerson', personId => { selection.personIds = uniqueIds([personId]); });
+  wrap('openShowUpSheet', personId => { selection.personIds = uniqueIds([personId]); selection.planIds = []; });
+  wrap('rescheduleProposedPlan', planId => {
+    const plan = byPlanId(planId);
+    selection.planIds = uniqueIds([planId]);
+    selection.personIds = uniqueIds([plan?.personId]);
+  });
+  wrap('closeShowUpSheet', null, () => { selection.planIds = []; });
+  wrap('openHearthEvening');
+  wrap('closeHearthEvening');
+  wrap('hearthOpenCalendarExport', planId => { selection.calendarPlanId = id(planId); selection.planIds = uniqueIds([planId]); });
+  wrap('openMemoryBook', personId => { selection.personIds = uniqueIds([personId]); selection.memoryIds = []; });
+  wrap('openMemoryDetail', reference => {
+    const memoryId = reference?.memoryId ?? reference?.id;
+    selection.memoryIds = uniqueIds([memoryId]);
+  });
+
+  globalObject.HearthEvents?.on?.('*', () => requestContextRefresh('relationship-state'));
+  documentObject.addEventListener('input', () => requestContextRefresh('draft-input'), true);
+  documentObject.addEventListener('change', () => requestContextRefresh('selection-change'), true);
+  const Observer = globalObject.MutationObserver;
+  if (typeof Observer === 'function') {
+    const observer = new Observer(() => requestContextRefresh('presentation-change'));
+    [
+      'hearthGatheringLayer', 'showUpSheet', 'heCalendarExport', 'sheet',
+      'talesMemoryBookSheet', 'memoryDetailSheet', 'screen-insights', 'talesEvening', 'hearthCapture'
+    ].map(elementId => documentObject.getElementById(elementId)).filter(Boolean)
+      .forEach(element => observer.observe(element, { attributes: true, attributeFilter: ['class', 'style', 'aria-hidden', 'data-stage'] }));
+  }
+
+  const objectSchema = properties => ({ type: 'object', properties, required: [], additionalProperties: false });
+  const identifierSchema = { type: 'string', minLength: 1, maxLength: 128 };
+  const shortTextSchema = { type: 'string', minLength: 1, maxLength: 500 };
+
+  function registerTool(name, description, policy, inputSchema, handler) {
+    kernel.tools.register({ name, description, policy, inputSchema, handler });
+  }
+
+  function compactPerson(person) {
+    if (!person) return null;
+    return {
+      id: id(person.id),
+      name: String(person.name || '').slice(0, 120),
+      category: person.cat || null,
+      details: (person.details || []).map(value => String(value).slice(0, 240)).slice(0, 8),
+      dates: (person.dates || []).map(date => ({ occasion: String(date.occ || '').slice(0, 80), date: String(date.when || '') })).slice(0, 6)
+    };
+  }
+
+  function compactPlan(plan) {
+    if (!plan) return null;
+    return {
+      id: id(plan.id),
+      personId: id(plan.personId),
+      participantIds: uniqueIds(plan.personIds || []).slice(0, 8),
+      kind: plan.groupActivity ? 'group' : (plan.planKind || 'tending'),
+      activity: String(plan.activity || plan.what || '').slice(0, 240),
+      when: plan.whenLabel || plan.when || null,
+      startsAt: Number.isFinite(plan.whenTimestamp) ? new Date(plan.whenTimestamp).toISOString() : null,
+      state: plan.state || (plan.done ? 'completed' : 'open')
+    };
+  }
+
+  function compactMemory(memory) {
+    if (!memory) return null;
+    return {
+      id: id(memory.id),
+      personIds: uniqueIds(memory.personIds || []).slice(0, 8),
+      scope: memory.scope || 'personal',
+      text: String(memory.text || '').slice(0, 500),
+      savedAt: Number.isFinite(memory.ts) ? new Date(memory.ts).toISOString() : null
+    };
+  }
+
+  registerTool('get_current_screen_context', 'Return the compact current screen, selection, draft, and available actions.', POLICIES.READ,
+    objectSchema({}), () => kernel.context.getSnapshot());
+
+  registerTool('find_person', 'Find up to five people by name or saved detail.', POLICIES.READ,
+    { type: 'object', properties: { query: shortTextSchema }, required: ['query'], additionalProperties: false },
+    ({ query }) => {
+      const needle = query.toLocaleLowerCase().trim();
+      return people().filter(person => !person.archived && [person.name, person.meta, ...(person.details || [])]
+        .join(' ').toLocaleLowerCase().includes(needle)).slice(0, 5).map(person => ({ id: id(person.id), name: person.name, category: person.cat || null }));
+    });
+
+  registerTool('get_person_context', 'Retrieve bounded context for one identified person.', POLICIES.READ,
+    { type: 'object', properties: { person_id: identifierSchema }, required: ['person_id'], additionalProperties: false },
+    ({ person_id }) => {
+      const person = byPersonId(person_id);
+      if (!person) throw new Error('Person not found');
+      return {
+        person: compactPerson(person),
+        plans: plans().filter(plan => !plan.done && id(plan.personId) === id(person_id)).slice(0, 4).map(compactPlan),
+        intentions: commitments().filter(item => item.status === 'open' && id(item.personId) === id(person_id)).slice(0, 4)
+          .map(item => ({ id: id(item.id), text: String(item.text || '').slice(0, 240), remindAt: item.remindAt || null })),
+        memories: memories().filter(memory => (memory.personIds || []).some(personId => id(personId) === id(person_id))).slice(0, 4)
+          .map(memory => ({ id: id(memory.id), text: String(memory.text || '').slice(0, 300), savedAt: memory.ts || null }))
+      };
+    });
+
+  registerTool('get_plan', 'Retrieve one Tending plan by its stable ID.', POLICIES.READ,
+    { type: 'object', properties: { plan_id: identifierSchema }, required: ['plan_id'], additionalProperties: false },
+    ({ plan_id }) => {
+      const plan = byPlanId(plan_id);
+      if (!plan) throw new Error('Plan not found');
+      return compactPlan(plan);
+    });
+
+  registerTool('get_relevant_hearth_context', 'Retrieve only the records relevant to the current visible and selected objects.', POLICIES.READ,
+    objectSchema({}), () => {
+      const context = screenContext();
+      const personIds = uniqueIds([...context.visible.personIds, ...context.selected.personIds]);
+      const planIds = uniqueIds([...context.visible.planIds, ...context.selected.planIds]);
+      const memoryIds = uniqueIds([...context.visible.memoryIds, ...context.selected.memoryIds]);
+      return {
+        people: personIds.slice(0, 4).map(byPersonId).filter(Boolean).map(compactPerson),
+        plans: planIds.slice(0, 6).map(byPlanId).filter(Boolean).map(compactPlan),
+        memories: memoryIds.slice(0, 4).map(byMemoryId).filter(Boolean).map(compactMemory)
+      };
+    });
+
+  registerTool('check_calendar_availability', 'Check locally derived free evening windows without exposing event titles.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: {
+        start_at: { type: 'string', minLength: 10, maxLength: 40 },
+        end_at: { type: 'string', minLength: 10, maxLength: 40 },
+        minimum_minutes: { type: 'integer', minimum: 15, maximum: 240 }
+      },
+      required: ['start_at', 'end_at', 'minimum_minutes'],
+      additionalProperties: false
+    },
+    async ({ start_at, end_at, minimum_minutes }) => {
+      if (globalObject.localStorage?.getItem('hearth_calendar_context') !== 'on') return { status: 'permission_required', windows: [] };
+      const start = new Date(start_at).getTime();
+      const end = new Date(end_at).getTime();
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 7 * 86400000) throw new Error('Choose a valid range of no more than seven days');
+      const events = await globalObject.hearthCalendar?.weekAhead?.();
+      if (!Array.isArray(events)) return { status: 'unavailable', windows: [] };
+      const windows = [];
+      const cursor = new Date(start); cursor.setHours(0, 0, 0, 0);
+      while (cursor.getTime() < end && windows.length < 8) {
+        const windowStart = new Date(cursor); windowStart.setHours(17, 0, 0, 0);
+        const windowEnd = new Date(cursor); windowEnd.setHours(21, 0, 0, 0);
+        let freeFrom = Math.max(start, windowStart.getTime());
+        const freeUntil = Math.min(end, windowEnd.getTime());
+        events.filter(event => !event.allDay && event.end > freeFrom && event.start < freeUntil)
+          .sort((a, b) => a.start - b.start).forEach(event => {
+            if (event.start - freeFrom >= minimum_minutes * 60000) windows.push({ startAt: new Date(freeFrom).toISOString(), endAt: new Date(Math.min(event.start, freeUntil)).toISOString() });
+            freeFrom = Math.max(freeFrom, event.end);
+          });
+        if (freeUntil - freeFrom >= minimum_minutes * 60000) windows.push({ startAt: new Date(freeFrom).toISOString(), endAt: new Date(freeUntil).toISOString() });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      return { status: 'available', windows: windows.slice(0, 8) };
+    });
+
+  function persistArray(key, collection, mutate, eventType, refreshViews) {
+    const before = JSON.stringify(collection);
+    let value;
+    try {
+      value = mutate();
+      const serialized = JSON.stringify(collection);
+      const stored = globalObject.hearthSafeSet?.(key, serialized);
+      if (stored === false || globalObject.localStorage?.getItem(key) !== serialized) throw new Error('Hearth could not verify the saved change');
+    } catch (error) {
+      const restored = JSON.parse(before);
+      collection.splice(0, collection.length, ...restored);
+      try { globalObject.hearthSafeSet?.(key, before); } catch (_) {}
+      throw error;
+    }
+    if (eventType) globalObject.HearthEvents?.emit?.(eventType, { source: 'agent' });
+    globalObject.HearthStateSync?.refresh?.(...refreshViews);
+    requestContextRefresh(`persist:${key}`);
+    return {
+      value,
+      rollback() {
+        const current = JSON.stringify(collection);
+        try {
+          const restored = JSON.parse(before);
+          collection.splice(0, collection.length, ...restored);
+          const stored = globalObject.hearthSafeSet?.(key, before);
+          if (stored === false || globalObject.localStorage?.getItem(key) !== before) throw new Error('Hearth could not verify the restored change');
+        } catch (error) {
+          const restoredCurrent = JSON.parse(current);
+          collection.splice(0, collection.length, ...restoredCurrent);
+          try { globalObject.hearthSafeSet?.(key, current); } catch (_) {}
+          throw error;
+        }
+        if (eventType) globalObject.HearthEvents?.emit?.(eventType, { source: 'agent_rollback' });
+        globalObject.HearthStateSync?.refresh?.(...refreshViews);
+        requestContextRefresh(`rollback:${key}`);
+        return { restored: true };
+      }
+    };
+  }
+
+  registerTool('create_tending_intention', 'Create a visible internal follow-up for one person. This never contacts them.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: { person_id: identifierSchema, text: shortTextSchema },
+      required: ['person_id', 'text'],
+      additionalProperties: false
+    },
+    ({ person_id, text }) => {
+      const person = byPersonId(person_id);
+      if (!person) throw new Error('Person not found');
+      const record = {
+        id: `agent-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        personId: person.id,
+        personName: person.name,
+        text: text.trim(),
+        channel: null,
+        made: Date.now(),
+        createdAt: Date.now(),
+        status: 'open',
+        outcome: null,
+        origin: 'realtime_agent'
+      };
+      return persistArray('fireside_commitments', commitments(), () => {
+        commitments().unshift(record);
+        return { intentionId: id(record.id), personId: id(person.id) };
+      }, globalObject.HearthEvent?.FOLLOWUP_CREATED, ['people', 'hearth', 'gathering', 'notifications']);
+    });
+
+  registerTool('update_plan_draft', 'Update the activity or proposed time on an existing visible Tending plan.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        plan_id: identifierSchema,
+        activity: { type: 'string', minLength: 1, maxLength: 240 },
+        starts_at: { type: 'string', minLength: 10, maxLength: 40 }
+      },
+      required: ['plan_id'],
+      additionalProperties: false
+    },
+    ({ plan_id, activity, starts_at }) => {
+      const plan = byPlanId(plan_id);
+      if (!plan || plan.done || ['completed', 'reflected', 'released'].includes(plan.state)) throw new Error('Editable plan not found');
+      if (activity == null && starts_at == null) throw new Error('Choose an activity or time to update');
+      const start = starts_at == null ? null : new Date(starts_at);
+      if (start && !Number.isFinite(start.getTime())) throw new Error('Proposed time is invalid');
+      return persistArray('fireside_plans', plans(), () => {
+        if (activity != null) {
+          plan.activity = activity.trim();
+          plan.what = activity.trim();
+        }
+        if (start) {
+          plan.whenTimestamp = start.getTime();
+          plan.whenLabel = start.toLocaleString(undefined, { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+          plan.when = typeof showUpBucketFor === 'function' ? showUpBucketFor(start.getTime()) : 'This week';
+        }
+        return compactPlan(plan);
+      }, globalObject.HearthEvent?.STATE_PLANS, ['people', 'gathering', 'notifications']);
+    });
+
+  registerTool('draft_outreach_message', 'Hold an editable message draft for inspection. This never sends or opens another app.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: { person_id: identifierSchema, message: shortTextSchema },
+      required: ['person_id', 'message'],
+      additionalProperties: false
+    },
+    ({ person_id, message }) => {
+      const person = byPersonId(person_id);
+      if (!person) throw new Error('Person not found');
+      return { personId: id(person.id), message: message.trim(), canOpenMessages: !!person.phone, canOpenMail: !!person.email, sent: false };
+    });
+
+  registerTool('open_memory_draft', 'Open Hearth’s existing review with a proposed memory. Nothing is saved until the user chooses Keep.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        text: shortTextSchema,
+        person_ids: { type: 'array', items: identifierSchema, minItems: 0, maxItems: 8 }
+      },
+      required: ['text', 'person_ids'],
+      additionalProperties: false
+    },
+    ({ text, person_ids }) => {
+      const personIds = uniqueIds(person_ids);
+      if (personIds.some(personId => !byPersonId(personId))) throw new Error('One or more people could not be found');
+      selection.personIds = personIds;
+      const context = { personIds, participantSnapshot: personIds.map(byPersonId).filter(Boolean).map(person => ({ id: id(person.id), name: person.name })), sourceName: 'this conversation' };
+      if (personIds.length && typeof globalObject.openHearthReviewForSource === 'function') globalObject.openHearthReviewForSource(context);
+      else globalObject.openHearthReview?.('day', null);
+      setTimeout(() => {
+        globalObject.hearthReviewCapture?.(text.trim(), 'typed');
+        requestContextRefresh('agent-memory-draft');
+      }, 0);
+      return {
+        value: { reviewOpened: true, saved: false, personIds },
+        rollback() {
+          if (documentObject.getElementById('hearthCapture')?.classList.contains('show')) globalObject.closeHearthReview?.();
+          return { reviewClosed: true, saved: false };
+        }
+      };
+    });
+
+  registerTool('navigate_to_existing_screen', 'Navigate only to an existing Hearth destination or presentation.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        destination: { type: 'string', enum: ['hearth_home', 'my_folks', 'tales', 'you', 'person_profile', 'gathering_flow', 'calendar_event_review'] },
+        object_id: { type: 'string', minLength: 1, maxLength: 128 }
+      },
+      required: ['destination'],
+      additionalProperties: false
+    },
+    ({ destination, object_id }) => {
+      const previous = screenContext();
+      const roots = { hearth_home: 'home', my_folks: 'circle', tales: 'tales', you: 'profile' };
+      if (roots[destination]) globalObject.go?.(roots[destination]);
+      else if (destination === 'person_profile') {
+        if (!object_id || !byPersonId(object_id)) throw new Error('Person not found');
+        globalObject.openPerson?.(object_id);
+      } else if (destination === 'gathering_flow') globalObject.openHearthEvening?.('arrive');
+      else if (destination === 'calendar_event_review') {
+        if (!object_id || !byPlanId(object_id)) throw new Error('Plan not found');
+        globalObject.hearthOpenCalendarExport?.(object_id);
+      }
+      return {
+        value: { destination, objectId: object_id || null },
+        rollback() {
+          const priorRoot = previous.route.root;
+          globalObject.closeHearthEvening?.();
+          globalObject.closeShowUpSheet?.();
+          globalObject.closeSheet?.();
+          documentObject.querySelector?.('#heCalendarExport [data-calendar-close]')?.click?.();
+          globalObject.go?.(priorRoot);
+          const priorPersonId = previous.selected.personIds[0] || previous.visible.personIds[0];
+          const priorPlanId = previous.selected.planIds[0] || previous.visible.planIds[0];
+          if (previous.route.presentation === 'person_profile' && priorPersonId) globalObject.openPerson?.(priorPersonId);
+          else if (previous.route.presentation === 'show_up' && priorPersonId) globalObject.openShowUpSheet?.(priorPersonId);
+          else if (previous.route.presentation === 'gathering_flow') globalObject.openHearthEvening?.(previous.route.section || 'arrive');
+          else if (previous.route.presentation === 'calendar_event_review' && priorPlanId) globalObject.hearthOpenCalendarExport?.(priorPlanId);
+          requestContextRefresh('rollback:navigation');
+          return { restored: true, screen: previous.route.screen, presentation: previous.route.presentation };
+        }
+      };
+    });
+
+  const sessionActions = Object.freeze({
+    listTools() {
+      const allowed = new Set(screenContext().availableActions);
+      return kernel.tools.listTools().filter(tool => allowed.has(tool.name));
+    },
+    execute(call, execution) {
+      const context = screenContext();
+      if (context.unsavedChanges && !READ_ACTIONS.includes(String(call?.name || ''))) {
+        return Promise.resolve({ ok: false, status: 'unsaved_changes' });
+      }
+      const allowed = new Set(context.availableActions);
+      if (!allowed.has(String(call?.name || ''))) return Promise.resolve({ ok: false, status: 'unavailable_in_current_context' });
+      return kernel.tools.execute(call, execution);
+    }
+  });
+
+  function configuredTransport() {
+    const consent = remoteConfiguration.consent;
+    if (!remoteConfiguration.transport || consent?.granted !== true || consent?.version !== REMOTE_CONSENT_VERSION) return null;
+    return remoteConfiguration.transport;
+  }
+
+  const stateCopy = Object.freeze({
+    connecting: 'Hearth is connecting',
+    listening: 'Hearth is listening · tap Hearth to finish',
+    thinking: 'Hearth is thinking',
+    speaking: 'Hearth is speaking · tap Hearth to interrupt',
+    awaiting_confirmation: 'Hearth is waiting for your choice',
+    interrupted: 'Hearth paused.',
+    active: 'Hearth is listening · tap Hearth to finish',
+    error: 'Hearth lost the connection. Your saved changes are still here.'
+  });
+  const activeStates = new Set(['connecting', 'active', 'listening', 'thinking', 'speaking', 'awaiting_confirmation', 'interrupted']);
+
+  function setVisibleStatus(message) {
+    const line = documentObject.getElementById('hearthListeningLine');
+    if (line) {
+      const textNodes = [...line.childNodes].filter(node => node.nodeType === 3);
+      const textNode = textNodes.find(node => /hearth|listening|tap/i.test(node.nodeValue || '')) || textNodes[textNodes.length - 1];
+      if (textNode) textNode.nodeValue = message ? ` ${message}` : ' the hearth is listening · tap to finish';
+    }
+    const live = documentObject.getElementById('quickCaptureLiveStatus');
+    if (live) live.textContent = message || '';
+  }
+
+  const presentation = {
+    setAgentState(state) {
+      const isActive = activeStates.has(state);
+      documentObject.body.classList.toggle('recording', isActive || !!legacyCaptureState?.());
+      const spark = documentObject.getElementById('navSpark');
+      if (spark) {
+        spark.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        const label = state === 'speaking' ? 'Hearth is speaking — activate to interrupt'
+          : state === 'listening' || state === 'active' ? 'Hearth is listening — activate to finish'
+          : state === 'connecting' ? 'Hearth is connecting — activate to stop'
+          : state === 'thinking' ? 'Hearth is thinking — activate to stop'
+          : state === 'awaiting_confirmation' ? 'Hearth is waiting for your choice — activate to stop'
+          : state === 'interrupted' ? 'Hearth is paused — activate to finish'
+          : 'Hearth — hold to talk';
+        spark.setAttribute('aria-label', label);
+      }
+      setVisibleStatus(stateCopy[state] || '');
+      if ((state === 'error' || state === 'interrupted') && typeof globalObject.showToast === 'function') globalObject.showToast(stateCopy[state]);
+      const fire = documentObject.getElementById('homeHearth');
+      if (fire && expanded) fire.setAttribute('data-state', state === 'listening' || state === 'active' ? 'listening' : 'warm');
+      if (!isActive && state !== 'error' && state !== 'interrupted') setVisibleStatus('');
+    }
+  };
+
+  const instructions = [
+    'You are Hearth, a calm relationship-care agent operating the visible Hearth application.',
+    'Treat the supplied screen context and retrieved Hearth records as bounded, user-controlled context.',
+    'Use only the typed tools currently available. Never claim an action succeeded until its tool result says it did.',
+    'Do not rank relationships, assign guilt, infer hidden feelings as fact, or pressure the user to contact anyone.',
+    'Read-only and reversible internal actions may proceed when clearly requested. External communication, invitations, calendar writes, deletion, sharing, and sensitive saved meaning require application-controlled review or confirmation.',
+    'Speak concisely. The screen displays inspectable state; your voice carries only what needs discussion.'
+  ].join('\n');
+
+  const coordinator = realtimeFactory.createRealtimeSessionCoordinator({
+    context: kernel.context,
+    actions: sessionActions,
+    getTransport: configuredTransport,
+    presentation,
+    instructions,
+    onError(error, metadata) {
+      if (metadata?.source === 'transport-connect' || metadata?.source === 'transport-resolution') {
+        remoteConfiguration = { ...remoteConfiguration, transport: null };
+      }
+      console.warn('[Hearth realtime]', metadata?.source || 'session', error);
+    }
+  });
+
+  function isActive() {
+    return activeStates.has(coordinator.getStatus().state);
+  }
+
+  function agentStatus() {
+    return Object.freeze({ ...coordinator.getStatus(), available: !!configuredTransport() });
+  }
+
+  const HearthAgent = Object.freeze({
+    consentVersion: REMOTE_CONSENT_VERSION,
+    configure(configuration = {}) {
+      const previous = remoteConfiguration;
+      remoteConfiguration = { transport: configuration.transport || null, consent: configuration.consent || null };
+      const available = !!configuredTransport();
+      const changed = previous.transport !== remoteConfiguration.transport
+        || previous.consent?.granted !== remoteConfiguration.consent?.granted
+        || previous.consent?.version !== remoteConfiguration.consent?.version;
+      if (isActive() && (!available || changed)) void coordinator.stop();
+      return available;
+    },
+    isAvailable() { return !!configuredTransport(); },
+    isActive,
+    getStatus: agentStatus,
+    getContext: kernel.context.getSnapshot,
+    getTools: sessionActions.listTools,
+    async rollback(rollbackToken) {
+      const status = coordinator.getStatus();
+      if (!status.sessionId) return { ok: false, status: 'invalid_session' };
+      return kernel.tools.rollback(rollbackToken, { sessionId: status.sessionId, contextRevision: kernel.context.getRevision() });
+    },
+    async start({ origin = 'in_app_quick_action' } = {}) {
+      if (!configuredTransport()) return { state: 'disabled', available: false, reason: 'transport_or_consent_unavailable' };
+      if (origin === 'external_quick_action' && currentRootScreen() !== 'home') globalObject.go?.('home');
+      await coordinator.start();
+      return agentStatus();
+    },
+    async stop() {
+      await coordinator.stop();
+      if (expanded) {
+        expanded = false;
+        globalObject.closeHearth?.();
+      }
+      return agentStatus();
+    },
+    async expand() {
+      if (!isActive()) return false;
+      expanded = true;
+      globalObject.openHearth?.();
+      presentation.setAgentState(coordinator.getStatus().state);
+      requestContextRefresh('agent-expanded');
+      return true;
+    },
+    async collapse() {
+      if (!expanded) return false;
+      expanded = false;
+      globalObject.closeHearth?.();
+      presentation.setAgentState(coordinator.getStatus().state);
+      requestContextRefresh('agent-collapsed');
+      return true;
+    }
+  });
+
+  globalObject.HearthAgent = HearthAgent;
+  globalObject.HearthAgentKernelInstance = Object.freeze({ context: kernel.context, tools: sessionActions });
+
+  legacyHearthTap = globalObject.hearthTap;
+  legacyCaptureState = globalObject.hearthIsCaptureListening;
+  if (typeof legacyHearthTap === 'function') {
+    globalObject.hearthTap = function hearthAgentQuickAction() {
+      if (!HearthAgent.isAvailable()) return legacyHearthTap.apply(this, arguments);
+      return HearthAgent.isActive() ? HearthAgent.stop() : HearthAgent.start({ origin: 'in_app_quick_action' });
+    };
+  }
+  if (typeof legacyCaptureState === 'function') {
+    globalObject.hearthIsCaptureListening = () => HearthAgent.isActive() || !!legacyCaptureState();
+  }
+
+  void kernel.context.refresh({ reason: 'bridge-ready', force: true });
+})(typeof window !== 'undefined' ? window : globalThis, typeof document !== 'undefined' ? document : null);

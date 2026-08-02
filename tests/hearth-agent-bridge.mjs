@@ -1,0 +1,327 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const classList = (initial = []) => {
+  const values = new Set(initial);
+  return {
+    add: (...names) => names.forEach(name => values.add(name)),
+    remove: (...names) => names.forEach(name => values.delete(name)),
+    contains: name => values.has(name),
+    toggle(name, force) {
+      const next = force === undefined ? !values.has(name) : !!force;
+      next ? values.add(name) : values.delete(name);
+      return next;
+    }
+  };
+};
+
+function element(id, { shown = false, screen = false } = {}) {
+  const attributes = new Map();
+  return {
+    id,
+    classList: classList(shown ? ['show'] : screen ? ['screen'] : []),
+    style: { display: screen ? (shown ? 'flex' : 'none') : (shown ? 'flex' : 'none') },
+    dataset: {},
+    value: '',
+    disabled: true,
+    childNodes: [],
+    setAttribute(name, value) { attributes.set(name, String(value)); },
+    getAttribute(name) { return attributes.get(name) ?? null; },
+    removeAttribute(name) { attributes.delete(name); }
+  };
+}
+
+function fixture() {
+  const elements = new Map();
+  const add = (id, options) => { const value = element(id, options); elements.set(id, value); return value; };
+  const screens = [
+    add('screen-home', { shown: true, screen: true }),
+    add('screen-circle', { screen: true }),
+    add('screen-tales', { screen: true }),
+    add('screen-profile', { screen: true })
+  ];
+  for (const id of [
+    'hearthGatheringLayer', 'showUpSheet', 'heCalendarExport', 'sheet', 'talesMemoryBookSheet',
+    'memoryDetailSheet', 'screen-insights', 'talesEvening', 'hearthCapture', 'editPersonSheet',
+    'editSaveBtn', 'navSpark', 'quickCaptureLiveStatus', 'homeHearth'
+  ]) add(id);
+  add('fsText');
+  const suggestedMemory = add('fsSuggestedMemory');
+  delete suggestedMemory.value;
+  const listeningLine = add('hearthListeningLine');
+  listeningLine.childNodes = [{ nodeType: 1 }, { nodeType: 3, nodeValue: ' the hearth is listening · tap to finish' }];
+
+  const storage = new Map([
+    ['hearth_calendar_context', 'off'],
+    ['fireside_people', '[]'],
+    ['fireside_plans', '[]'],
+    ['fireside_commitments', '[]']
+  ]);
+  const localStorage = {
+    getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+    setItem(key, value) { storage.set(key, String(value)); },
+    removeItem(key) { storage.delete(key); }
+  };
+  const document = {
+    body: { classList: classList() },
+    getElementById(id) { return elements.get(id) || null; },
+    querySelectorAll(selector) {
+      if (selector === '.screen') return screens;
+      return [];
+    },
+    addEventListener() {}
+  };
+  const refreshes = [];
+  const testConsole = { ...console, warn() {} };
+  const globalObject = {
+    console: testConsole,
+    document,
+    localStorage,
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Date,
+    Math,
+    JSON,
+    Error,
+    TypeError,
+    RangeError,
+    RegExp,
+    String,
+    Number,
+    Boolean,
+    Uint8Array,
+    MutationObserver: class { observe() {} },
+    HearthEvent: { STATE_PLANS: 'state:plans', FOLLOWUP_CREATED: 'followup:created' },
+    HearthEvents: { on() {}, emit(type) { refreshes.push(`event:${type}`); } },
+    HearthStateSync: { refresh(...views) { refreshes.push(`views:${views.join(',')}`); } },
+    HearthMemories: {
+      all() {
+        return [{ id: 'memory-1', personIds: ['1'], scope: 'personal', text: 'Maya laughed about the burnt pie.', ts: 1754000000000 }];
+      }
+    },
+    hearthSafeSet(key, value) { localStorage.setItem(key, value); return true; },
+    hearthIsCaptureListening() { return false; },
+    hearthTap() { refreshes.push('legacy-capture'); },
+    openHearth() { elements.get('screen-insights').style.display = 'flex'; },
+    closeHearth() { elements.get('screen-insights').style.display = 'none'; },
+    openHearthReview() { elements.get('hearthCapture').classList.add('show'); },
+    openHearthReviewForSource() { elements.get('hearthCapture').classList.add('show'); },
+    hearthReviewCapture(text) {
+      elements.get('fsSuggestedMemory').textContent = text;
+      elements.get('hearthCapture').classList.add('confirming');
+    },
+    closeHearthReview() { elements.get('hearthCapture').classList.remove('show', 'confirming'); },
+    go(root) {
+      screens.forEach(screen => { screen.style.display = screen.id === `screen-${root}` ? 'flex' : 'none'; });
+    },
+    openPerson() {},
+    openShowUpSheet() {},
+    closeShowUpSheet() {},
+    rescheduleProposedPlan() {},
+    openHearthEvening() {},
+    closeHearthEvening() {},
+    hearthOpenCalendarExport() {},
+    openMemoryBook() {},
+    openMemoryDetail() {}
+  };
+  globalObject.window = globalObject;
+  globalObject.globalThis = globalObject;
+  const context = vm.createContext(globalObject);
+  vm.runInContext(fs.readFileSync(new URL('../js/agent/agent-kernel.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(new URL('../js/integrations/realtime-agent.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(`
+    let PEOPLE = [{id:1,name:'Maya Chen',cat:'friends',details:['Interview this week'],phone:'5551234',email:'maya@example.test',photo:'private-photo'}];
+    let PLANS = [{id:'plan-1',personId:1,what:'Call Maya',when:'Sunday',planned:1,done:false,state:'reach_out_later'}];
+    let COMMITMENTS = [];
+    let openPersonId = null;
+    function tendingOpenPlans(){ return PLANS.filter(plan => !plan.done); }
+    function planSortValue(plan){ return plan.planned; }
+  `, context);
+  vm.runInContext(fs.readFileSync(new URL('../js/integrations/hearth-agent-bridge.js', import.meta.url), 'utf8'), context);
+  return { context, globalObject, elements, storage, refreshes };
+}
+
+test('bridge exposes compact home context and stays disabled without transport plus matching consent', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  const snapshot = setup.globalObject.HearthAgent.getContext();
+  assert.equal(snapshot.providers.screen.route.screen, 'hearth_home');
+  assert.deepEqual(snapshot.providers.screen.visible.planIds, ['plan-1']);
+  assert.equal(JSON.stringify(snapshot).includes('5551234'), false);
+  assert.equal(JSON.stringify(snapshot).includes('private-photo'), false);
+  assert.equal(setup.globalObject.HearthAgent.isAvailable(), false);
+  assert.equal(setup.elements.get('screen-insights').style.display, 'none');
+  assert.equal(setup.globalObject.HearthAgent.configure({ transport: {}, consent: { granted: true, version: 'wrong' } }), false);
+});
+
+test('configured agent remains contextual and a typed plan update persists and can be rolled back', async () => {
+  const setup = fixture();
+  let connectOptions;
+  const sent = [];
+  const transport = {
+    async connect(options) {
+      connectOptions = options;
+      return { async send(message) { sent.push(message); }, async close() {} };
+    }
+  };
+  assert.equal(setup.globalObject.HearthAgent.configure({
+    transport,
+    consent: { granted: true, version: setup.globalObject.HearthAgent.consentVersion }
+  }), true);
+  const started = await setup.globalObject.HearthAgent.start();
+  assert.equal(started.state, 'listening');
+  assert.equal(setup.elements.get('screen-insights').style.display, 'none');
+  assert.equal(setup.globalObject.document.body.classList.contains('recording'), true);
+  assert.equal(connectOptions.context.providers.screen.route.screen, 'hearth_home');
+  assert.equal(connectOptions.tools.some(tool => tool.name === 'update_plan_draft'), true);
+
+  connectOptions.onEvent({ type: 'interrupted' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(setup.globalObject.document.body.classList.contains('recording'), true);
+  assert.equal(setup.elements.get('navSpark').getAttribute('aria-label'), 'Hearth is paused — activate to finish');
+  connectOptions.onEvent({ type: 'listening' });
+  await new Promise(resolve => setImmediate(resolve));
+
+  await connectOptions.onEvent({
+    type: 'tool.call',
+    callId: 'tool-1',
+    name: 'update_plan_draft',
+    arguments: { plan_id: 'plan-1', activity: 'Dinner with Maya' },
+    contextRevision: connectOptions.context.revision
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const storedPlans = JSON.parse(setup.storage.get('fireside_plans'));
+  assert.equal(storedPlans[0].what, 'Dinner with Maya');
+  const toolResult = sent.find(message => message.type === 'tool.result' && message.result.ok);
+  assert.equal(typeof toolResult.result.rollbackToken, 'string');
+  assert.equal(setup.refreshes.some(value => value.startsWith('views:people,gathering')), true);
+
+  const rollback = await setup.globalObject.HearthAgent.rollback(toolResult.result.rollbackToken);
+  assert.equal(rollback.ok, true);
+  assert.equal(JSON.parse(setup.storage.get('fireside_plans'))[0].what, 'Call Maya');
+
+  await setup.globalObject.HearthAgent.stop();
+  assert.equal(setup.globalObject.document.body.classList.contains('recording'), false);
+});
+
+test('person retrieval is bounded and omits contact, photo, and unrelated records', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  const revision = setup.globalObject.HearthAgent.getContext().revision;
+  const result = await setup.globalObject.HearthAgentKernelInstance.tools.execute({
+    id: 'read-1',
+    name: 'get_person_context',
+    arguments: { person_id: '1' },
+    contextRevision: revision
+  }, { sessionId: 'test-session' });
+  assert.equal(result.ok, true);
+  assert.equal(result.value.person.name, 'Maya Chen');
+  const encoded = JSON.stringify(result.value);
+  assert.equal(encoded.includes('5551234'), false);
+  assert.equal(encoded.includes('maya@example.test'), false);
+  assert.equal(encoded.includes('private-photo'), false);
+});
+
+test('relevant retrieval includes only the selected bounded memory', async () => {
+  const setup = fixture();
+  setup.elements.get('memoryDetailSheet').classList.add('show');
+  setup.globalObject.openMemoryDetail({ memoryId: 'memory-1' });
+  await new Promise(resolve => setImmediate(resolve));
+  const revision = setup.globalObject.HearthAgent.getContext().revision;
+  const result = await setup.globalObject.HearthAgentKernelInstance.tools.execute({
+    id: 'relevant-memory',
+    name: 'get_relevant_hearth_context',
+    arguments: {},
+    contextRevision: revision
+  }, { sessionId: 'test-session' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.value.memories.map(memory => memory.id), ['memory-1']);
+  assert.equal(result.value.memories[0].text, 'Maya laughed about the burnt pie.');
+});
+
+test('a proposed memory uses the existing review and becomes current unsaved context', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  const revision = setup.globalObject.HearthAgent.getContext().revision;
+  const result = await setup.globalObject.HearthAgentKernelInstance.tools.execute({
+    id: 'memory-draft',
+    name: 'open_memory_draft',
+    arguments: { text: 'Maya laughed about the burnt pie.', person_ids: ['1'] },
+    contextRevision: revision
+  }, { sessionId: 'test-session' });
+  assert.equal(result.ok, true);
+  assert.equal(result.value.saved, false);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const screen = setup.globalObject.HearthAgent.getContext().providers.screen;
+  assert.equal(screen.unsavedChanges, true);
+  assert.equal(screen.draft.fields.text, 'Maya laughed about the burnt pie.');
+  assert.equal(setup.globalObject.HearthAgent.getTools().some(tool => tool.name === 'navigate_to_existing_screen'), false);
+  const blocked = await setup.globalObject.HearthAgentKernelInstance.tools.execute({
+    id: 'replace-unsaved',
+    name: 'navigate_to_existing_screen',
+    arguments: { destination: 'tales' },
+    contextRevision: setup.globalObject.HearthAgent.getContext().revision
+  }, { sessionId: 'test-session' });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.status, 'unsaved_changes');
+});
+
+test('revoking remote consent closes an active session immediately', async () => {
+  const setup = fixture();
+  let closes = 0;
+  const transport = {
+    async connect() { return { async send() {}, async close() { closes += 1; } }; }
+  };
+  setup.globalObject.HearthAgent.configure({
+    transport,
+    consent: { granted: true, version: setup.globalObject.HearthAgent.consentVersion }
+  });
+  await setup.globalObject.HearthAgent.start();
+  assert.equal(setup.globalObject.HearthAgent.isActive(), true);
+  assert.equal(setup.globalObject.HearthAgent.configure({}), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(setup.globalObject.HearthAgent.isActive(), false);
+  assert.equal(setup.globalObject.HearthAgent.getStatus().available, false);
+  assert.equal(setup.globalObject.document.body.classList.contains('recording'), false);
+  assert.equal(closes, 1);
+});
+
+test('a failed realtime connection disables that transport so the next spark uses local capture', async () => {
+  const setup = fixture();
+  setup.globalObject.HearthAgent.configure({
+    transport: { async connect() { throw new Error('offline'); } },
+    consent: { granted: true, version: setup.globalObject.HearthAgent.consentVersion }
+  });
+  const result = await setup.globalObject.HearthAgent.start();
+  assert.equal(result.state, 'error');
+  assert.equal(result.available, false);
+  assert.equal(setup.globalObject.HearthAgent.isAvailable(), false);
+  setup.globalObject.hearthTap();
+  assert.equal(setup.refreshes.includes('legacy-capture'), true);
+});
+
+test('a failed shared-state write rolls the in-memory plan back', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  setup.globalObject.hearthSafeSet = () => false;
+  const revision = setup.globalObject.HearthAgent.getContext().revision;
+  const failed = await setup.globalObject.HearthAgentKernelInstance.tools.execute({
+    id: 'write-failure',
+    name: 'update_plan_draft',
+    arguments: { plan_id: 'plan-1', activity: 'This should not remain' },
+    contextRevision: revision
+  }, { sessionId: 'test-session' });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.status, 'tool_error');
+  const plan = await setup.globalObject.HearthAgentKernelInstance.tools.execute({
+    id: 'read-after-failure',
+    name: 'get_plan',
+    arguments: { plan_id: 'plan-1' },
+    contextRevision: revision
+  }, { sessionId: 'test-session' });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.value.activity, 'Call Maya');
+});

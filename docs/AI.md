@@ -30,6 +30,8 @@ Everything the user experiences as intelligence is **deterministic local logic**
 
 The only model-backed capability is an **optional, self-hosted endpoint the user configures themselves**, used solely to soften wording on an already-saved card. Nothing in the core loop depends on it, and with no endpoint configured everything falls back silently.
 
+The application also contains a **transport-neutral realtime-agent harness**. It can describe the current screen, expose allowlisted typed actions, enforce confirmation policy, and synchronize successful actions through Hearth's existing state. It is disabled unless an approved realtime transport and matching remote-processing consent are injected. The repository does not currently contain a live realtime provider, client credential broker, or approval to transmit audio or relationship context, so this harness does not change the user-visible capability described above.
+
 Two consequences:
 
 - **Do not describe Hearth's recommendations as AI** in product copy, positioning, or documentation. Say what is true: Hearth uses what the user told it.

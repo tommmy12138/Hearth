@@ -20,7 +20,9 @@ function createCaptureCoordinator({
 
   const byId = id => documentObject?.getElementById(id);
   const fireReviewOpen = () => !!byId('hearthCapture')?.classList.contains('show');
-  const captureActive = () => globalObject.hearthIsCaptureListening?.() || documentObject?.body?.classList.contains('recording');
+  const agentAvailable = () => !!globalObject.HearthAgent?.isAvailable?.();
+  const agentActive = () => !!globalObject.HearthAgent?.isActive?.();
+  const captureActive = () => agentActive() || globalObject.hearthIsCaptureListening?.() || documentObject?.body?.classList.contains('recording');
 
   const isForegroundVisible = () => !documentObject?.visibilityState || documentObject.visibilityState === 'visible';
 
@@ -56,7 +58,7 @@ function createCaptureCoordinator({
     if (visible(byId('heCalendarExport'))) return { status: 'blocked-calendar-review', focus: byId('heCalendarExportTitle') };
     if (visible(byId('quickCaptureSheet'))) return { status: 'blocked-quick-capture-setup', focus: byId('quickCaptureTitle') };
     if (fireReviewOpen()) return { status: 'review-visible', focus: byId('fsConfirmHeading') };
-    const candidates = ['sheet', 'detailSheet', 'memorySheet', 'addSheet', 'groupSheet', 'sparkSheet', 'chooseSheet', 'eventSheet', 'detectSheet', 'cropSheet', 'reachPromptSheet', 'showUpSheet'];
+    const candidates = ['sheet', 'detailSheet', 'memorySheet', 'addSheet', 'editPersonSheet', 'groupSheet', 'sparkSheet', 'chooseSheet', 'eventSheet', 'detectSheet', 'cropSheet', 'reachPromptSheet', 'showUpSheet'];
     const blocking = candidates.map(byId).find(visible);
     return blocking ? { status: 'blocked-presentation', focus: blocking.querySelector?.('[tabindex="-1"], button, input') } : null;
   }
@@ -150,7 +152,10 @@ function createCaptureCoordinator({
      looking at. Typing is a way in on that same fire for when speaking is not available
      or not wanted, so the quick action never lands anywhere but the hearth. */
   function presentHearth() {
-    globalObject.openHearth?.();
+    // A configured realtime session uses the existing compact spark/status presentation
+    // over the current screen. The full fire remains the explicit expanded state. Until
+    // that transport and its separate consent are configured, preserve local capture.
+    if (!agentAvailable()) globalObject.openHearth?.();
   }
   function presentTypedSurface() {
     globalObject.openHearthReview?.('day', null);
@@ -162,6 +167,10 @@ function createCaptureCoordinator({
     if (navigate) presentHearth();
     schedule(() => {
       if (stopForPresentation()) return;
+      if (agentAvailable()) {
+        void globalObject.HearthAgent.start?.({ origin: localOnly ? 'external_quick_action' : 'quick_action' });
+        return;
+      }
       if (localOnly) globalObject.__hearthQuickCaptureLocalOnly = true;
       globalObject.hearthTap?.();
     }, 120);
@@ -173,16 +182,25 @@ function createCaptureCoordinator({
     return speechFacade.permissionStatus();
   }
 
-  async function open({ startWhenReady = false, authority = null } = {}) {
+  async function open({ startWhenReady = false, authority = null, origin = 'in_app' } = {}) {
     if (startWhenReady && !isForegroundVisible()) return { status: 'waiting-for-foreground' };
     const blocker = stopForPresentation();
     if (blocker) return { status: blocker.status };
+    if (origin === 'external') globalObject.go?.('home');
     presentHearth();
     if (!startWhenReady) return { status: 'opened' };
     if (authority !== trustedInvocation) return { status: 'opened-without-autostart' };
+    if (agentActive()) {
+      await globalObject.HearthAgent.stop?.({ reason: 'external_toggle' });
+      return { status: 'agent-stopped' };
+    }
     if (captureActive()) {
       globalObject.hearthReviewCaptureNow?.();
       return { status: 'reviewing' };
+    }
+
+    if (agentAvailable()) {
+      return startVisibleCapture({ navigate: false, localOnly: origin === 'external' });
     }
 
     const permission = await permissionState();
@@ -212,7 +230,7 @@ function createCaptureCoordinator({
     const pending = await quickPlugin?.getPendingInvocation?.().catch(() => null);
     if (!invocationIsCurrent(invocation, pending) || !rememberToken(token)) return false;
     try {
-      await open({ startWhenReady: true, authority: trustedInvocation });
+      await open({ startWhenReady: true, authority: trustedInvocation, origin: 'external' });
     } finally {
       await quickPlugin?.acknowledge?.({ token }).catch(() => {});
     }
