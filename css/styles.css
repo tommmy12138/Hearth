@@ -6870,27 +6870,34 @@ body[data-theme="day"].on-hearth .navbar .navitem.active .ni-ico{
 }
 
 /* --- Sheet dismissal --------------------------------------------------------
-   Sits in the sheet's own top-right, above the cover, clear of the grab handle. */
+   Sits in the sheet's own top-right, clear of the grab handle. No filled circle: the
+   disc collided with the cover card's rounded corner and read as a second surface.
+   The glyph alone keeps its full 44pt target. */
 .sheet-close{
-  position:absolute; top:12px; right:14px; z-index:6;
+  position:absolute; top:6px; right:8px; z-index:6;
   width:44px; height:44px; display:flex; align-items:center; justify-content:center;
-  border:0; border-radius:50%; cursor:pointer;
-  background:var(--tint-7); color:var(--muted);
+  border:0; background:transparent; color:var(--muted); cursor:pointer;
   -webkit-tap-highlight-color:transparent;
 }
-.sheet-close:active{ background:var(--tint-10); color:var(--cream) }
+.sheet-close:active{ color:var(--cream); transform:scale(.92) }
 
 /* --- Person cover header -----------------------------------------------------
    A 32px serif name had nothing telling it to wrap, so it overflowed its box and ran
    under the state pill. The pill now sits under the name (see renderBookCover), which
    gives the name the full width and leaves only Edit beside it. */
-.cover-top{ align-items:flex-start !important }
+.cover-top{ align-items:center !important }
 .cover-who{ flex:1 1 auto; min-width:0 }
-.cover-name{ overflow-wrap:break-word; hyphens:auto }
-.cover-state{
-  display:inline-block; margin-left:0 !important; margin-top:8px;
-  align-self:flex-start !important;
+/* hyphens:auto broke "Anderson" across a line. A person's name is the last text in the
+   app that should be hyphenated; it wraps between words, or the size steps down. */
+.cover-name{ overflow-wrap:break-word; hyphens:none !important; -webkit-hyphens:none }
+.cover-statusrow{
+  display:flex; align-items:center; justify-content:space-between;
+  gap:12px; margin-top:12px;
 }
+.cover-state{ margin-left:0 !important; flex:0 1 auto; min-width:0 }
+.cover-statusrow .mb-add{ flex:0 0 auto; margin-left:auto }
+/* One action now, so it takes the row rather than leaving a gap where the second was. */
+.cover-actions{ grid-template-columns:1fr !important }
 .cover-name.long{ font-size:1.4375rem !important; line-height:1.06 !important }
 
 /* "Hearth noticed" was the one sage-green heading in an all-warm system, which read
@@ -6936,3 +6943,14 @@ html{ font-size:16px; }
 /* A toast is a passing remark, never a lid. It sat over the summary panel's copy and
    its button, so a tap aimed at the control underneath hit the message instead. */
 .toast{ pointer-events:none; }
+
+/* --- A sheet presented over another sheet ------------------------------------
+   Edit rises over the person profile. The profile underneath stayed at full
+   brightness and stayed tappable, so two live surfaces competed for the same tap.
+   The covered one recedes; `inert` (set alongside this class) makes it unreachable
+   by touch, keyboard and VoiceOver alike. */
+.sheet.sheet-covered{ transition:filter .25s ease, opacity .25s ease }
+.sheet.sheet-covered::after{
+  content:""; position:absolute; inset:0; z-index:50;
+  background:var(--scrim); border-radius:inherit; pointer-events:none;
+}

@@ -773,6 +773,12 @@ function go(screen){
       el.style.display='none';
     }
   });
+  // Arriving at a screen puts it at its top. Coming back to My Folks half-way down a
+  // list you scrolled ten minutes ago is disorienting, and the header that names where
+  // you are has scrolled away with it.
+  const arrived=document.getElementById('screen-'+screen);
+  const arrivedScroll=arrived && arrived.querySelector('.scroll');
+  if(arrivedScroll) arrivedScroll.scrollTop=0;
   document.querySelectorAll('.navitem').forEach(n=>{
     const on=n.dataset.screen===screen;
     n.classList.toggle('active', on);
@@ -1719,23 +1725,29 @@ function renderBookCover(p, mems){
     : '';
 
   cover.innerHTML=`
+    <!-- The name gets the whole row. Sharing it with Edit left "Jayla Anderson" about
+         140pt to live in, which broke it across a hyphen — the one piece of text on this
+         screen that should never be broken. Edit moved down beside the state pill. -->
     <div class="cover-top">
       <button class="cover-avatar" ${photoStyle} onclick="document.getElementById('photoInput').click()" aria-label="Change photo for ${escapeHtml(p.name)}">${avatarText}</button>
       <div class="cover-who">
-        <div class="cover-name${longestWordLen(p.name)>11?' long':''}">${escapeHtml(p.name)}</div>
+        <div class="cover-name${longestWordLen(p.name)>10?' long':''}">${escapeHtml(p.name)}</div>
         <div class="cover-meta">${escapeHtml(p.meta||'Someone important')} · <span style="color:${intent.color}">${escapeHtml(intent.name)}</span></div>
-        <!-- Below the name rather than beside it: on a 390pt sheet the pill and Edit
-             left a long name about 140pt to live in, and it broke mid-word. -->
-        <div class="cover-state ${state.cls}">${state.label}</div>
       </div>
+    </div>
+
+    <div class="cover-statusrow">
+      <div class="cover-state ${state.cls}">${state.label}</div>
       <button class="mb-add" onclick="openEditPerson(openPersonId)" aria-label="Edit ${escapeHtml(p.name)}">Edit</button>
     </div>
 
     <div class="cover-subtitle">What Hearth is holding for you about ${escapeHtml(first)}.</div>
 
+    <!-- One action. "Save memory" opened a blank memory sheet from a profile that has no
+         memory to attach it to yet; keeping a moment belongs to Tales, which "Open full
+         book" below already reaches. -->
     <div class="cover-actions">
       <button class="cover-action primary" onclick="openShowUpSheet(openPersonId)">Show up</button>
-      <button class="cover-action secondary" onclick="openAddMemory()">Save memory</button>
     </div>
 
     <div class="cover-section">
@@ -4743,7 +4755,11 @@ saveMemory = function(){
   window.syncHiddenStates = function(){
     qa('.sheet, .crop-sheet, .hh-capture, #overlay').forEach(el=>{
       const open = el.classList.contains('show');
-      if(open){ el.removeAttribute('aria-hidden'); try{ el.inert=false; }catch(e){} }
+      /* A sheet can be open and still not be the one in front — Edit presents over the
+         person profile. Treating "open" as "reachable" here handed interaction back to
+         the layer underneath the moment anything called this. */
+      const covered = el.classList.contains('sheet-covered');
+      if(open){ el.removeAttribute('aria-hidden'); try{ el.inert=covered; }catch(e){} }
       else { el.setAttribute('aria-hidden','true'); try{ el.inert=true; }catch(e){} }
     });
     window.healShellInteractivity && window.healShellInteractivity();
@@ -9346,12 +9362,36 @@ saveMemory = function(){
   }
   const anyOpen=()=>document.querySelectorAll('.sheet.show').length>0;
 
-  function sync(sheet){
+  /* Sheets stack — Edit presents over the person profile — so "the layer behind" is not
+     always the app. Whatever is underneath is dimmed and made unresponsive, the way a
+     presented sheet leaves the view it came from. */
+  const stack=[];
+  function restack(){
+    const top=stack[stack.length-1]||null;
+    stack.forEach(el=>{
+      const covered = el!==top;
+      el.classList.toggle('sheet-covered', covered);
+      try{ el.inert=covered; }catch(e){}
+    });
+  }
+
+  /* The observer watches `class`, and restack() writes a class — so a cover/uncover
+     re-entered sync() as though the sheet had just opened, re-running its scroll reset
+     and pulling focus back off the sheet on top. Only a real show/hide transition counts. */
+  function sync(sheet, force){
     const open=sheet.classList.contains('show');
+    if(!force && sheet.__sheetWasOpen === open) return;
+    sheet.__sheetWasOpen = open;
     if(open){
       prepare(sheet);
       sheet.removeAttribute('aria-hidden');
       try{ sheet.inert=false; }catch(e){}
+      // Returning to a sheet should return to its beginning, not to wherever it was
+      // left scrolled — coming back to a profile part-way down its own name reads as
+      // the app having lost its place.
+      sheet.scrollTop=0;
+      if(!stack.includes(sheet)) stack.push(sheet);
+      restack();
       const app=APP();
       if(app && !app.inert){
         restoreFocusTo=document.activeElement;
@@ -9375,6 +9415,10 @@ saveMemory = function(){
       }
     } else {
       sheet.setAttribute('aria-hidden','true');
+      sheet.classList.remove('sheet-covered');
+      const at=stack.indexOf(sheet);
+      if(at>-1) stack.splice(at,1);
+      restack();
       if(!anyOpen()){
         const app=APP();
         if(app){ try{ app.inert=false; }catch(e){} }
@@ -9392,7 +9436,7 @@ saveMemory = function(){
     sheets.forEach(sheet=>{
       if(sheet.id==='quickCaptureSheet') return;   // manages its own focus trap
       prepare(sheet);   // semantics up front, not only once a sheet has been opened
-      sync(sheet);
+      sync(sheet, true);
       new MutationObserver(()=>sync(sheet))
         .observe(sheet,{attributes:true, attributeFilter:['class']});
     });
