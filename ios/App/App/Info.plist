@@ -42,11 +42,12 @@
 	<array>
 		<string>armv7</string>
 	</array>
+	<!-- Portrait only. The layout is a single fixed-width column; rotating letterboxed it
+	     into black bars with the tab bar overlapping content. Declaring only what the app
+	     actually supports is the honest half of the fix. -->
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>

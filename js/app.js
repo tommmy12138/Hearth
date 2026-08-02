@@ -23,6 +23,10 @@ let CAT_COLORS = {
 };
 const HEARTH_MAX_IMAGE_DATA_URL=8*1024*1024;
 const HEARTH_MAX_VIDEO_DATA_URL=24*1024*1024;
+/* Declared here rather than beside hearthSafeSet: that function is hoisted and runs
+   during boot (loadState -> save), which is before a `let` further down the file has
+   left its temporal dead zone. */
+let hearthQuotaWarned=false;
 function hearthSafeMediaURL(value,{allowVideo=false}={}){
   const source=typeof value==='string'?value.trim():'';
   if(!source)return '';
@@ -98,6 +102,44 @@ function nameHash(n){
   return (h%1000)/1000;
 }
 // Returns inline style + inner HTML for a person's avatar (photo if present, else colored initials)
+/* Avatar initials were always white, which vanished on the lighter accents — the golds
+   measured near 2:1. Two steps keep the per-person colour and the initials legible:
+   pick whichever ink the swatch suits, then, only where a stop still falls short, ease
+   that stop toward the ink's opposite until it clears 4.5:1. The hue is untouched; only
+   its lightness moves, and only as far as it has to. Photos keep white — they are
+   already scrimmed — and this never runs for them. */
+const AVATAR_INK_DARK='#2a1c12', AVATAR_INK_LIGHT='#ffffff', AVATAR_MIN_CONTRAST=4.5;
+function hexToRGB(hex){
+  const m=String(hex||'').trim().match(/^#?([0-9a-f]{6})$/i);
+  if(!m) return [0,0,0];
+  const n=parseInt(m[1],16);
+  return [(n>>16)&255,(n>>8)&255,n&255];
+}
+function rgbToHex(rgb){ return '#'+rgb.map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join(''); }
+function relLuminance(rgb){
+  const ch=rgb.map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);});
+  return 0.2126*ch[0]+0.7152*ch[1]+0.0722*ch[2];
+}
+function contrastOf(a,b){
+  const L1=relLuminance(a), L2=relLuminance(b);
+  return (Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05);
+}
+// Whichever ink reads better against the worst stop this avatar actually paints.
+function avatarInkFor(stops){
+  const worst=ink=>Math.min(...stops.map(s=>contrastOf(hexToRGB(ink), hexToRGB(s))));
+  return worst(AVATAR_INK_DARK) >= worst(AVATAR_INK_LIGHT) ? AVATAR_INK_DARK : AVATAR_INK_LIGHT;
+}
+function avatarStopFor(stop, ink){
+  const inkRGB=hexToRGB(ink), stopRGB=hexToRGB(stop);
+  if(contrastOf(inkRGB, stopRGB)>=AVATAR_MIN_CONTRAST) return stop;
+  // Move away from the ink: toward black under white initials, toward white under dark.
+  const toward = ink===AVATAR_INK_LIGHT ? [0,0,0] : [255,255,255];
+  for(let amount=0.05; amount<=0.6; amount+=0.05){
+    const mixed=stopRGB.map((v,i)=>v+(toward[i]-v)*amount);
+    if(contrastOf(inkRGB, mixed)>=AVATAR_MIN_CONTRAST) return rgbToHex(mixed);
+  }
+  return rgbToHex(stopRGB.map((v,i)=>v+(toward[i]-v)*0.6));
+}
 function avatarBG(p, cc){
   const safePhoto=hearthSafeMediaURL(p&&p.photo);
   if(safePhoto) return `background-image:url('${safePhoto}');background-size:cover;background-position:center;`;
@@ -105,7 +147,9 @@ function avatarBG(p, cc){
   const angle = Math.round(105 + t*70);                 // 105deg..175deg — light direction varies per person
   const mid = t < .5 ? cc.soft : cc.light;              // some lean lighter, some deeper
   const stop = Math.round(58 + t*22);                   // where the two tones meet
-  return `background:linear-gradient(${angle}deg, ${cc.solid} 0%, ${mid} ${stop}%, ${cc.soft} 100%);`;
+  const ink = avatarInkFor([cc.solid, mid, cc.soft]);
+  const [c0,c1,c2] = [cc.solid, mid, cc.soft].map(s=>avatarStopFor(s, ink));
+  return `--avatar-ink:${ink};background:linear-gradient(${angle}deg, ${c0} 0%, ${c1} ${stop}%, ${c2} 100%);`;
 }
 function avatarInner(p){ return hearthSafeMediaURL(p&&p.photo) ? '' : escapeHtml(initials(String(p?.name||''))); }
 
@@ -143,8 +187,13 @@ function loadState(){
   PEOPLE = JSON.parse(JSON.stringify(DEFAULT_PEOPLE));
   nextId = (PEOPLE||[]).reduce((m,p)=>Math.max(m,Number(p.id)||0),0) + 1;
 }
+/* Returns whether the write actually landed. It used to swallow the result, so a
+   storage failure left the new person on screen and in memory while nothing reached
+   disk — they simply vanished at next launch, with one transient toast as the only
+   warning. Callers can now tell, and hearthSafeSet warns again on a later failure
+   rather than staying quiet forever after the first one. */
 function save(){
-  hearthSafeSet('fireside_people', JSON.stringify(PEOPLE));
+  return hearthSafeSet('fireside_people', JSON.stringify(PEOPLE));
 }
 function resetState(){
   if(!confirm('Reset Hearth?\n\nThis clears your people, plans, memories, reminders, and first-run setup on this device.')) return;
@@ -465,6 +514,14 @@ let openPersonId = null;
 
 function initials(n){return n.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join("").toUpperCase();}
 
+/* "1 people" read as a bug in the one sentence meant to feel like a friend talking.
+   Everywhere a count of people is shown, it comes from here. Archived people have
+   been stepped back from, so they are not among the people being kept close. */
+function peopleCountLabel(n){ return `${n} ${n===1?'person':'people'}`; }
+function activePeopleCount(){ return (window.PEOPLE||[]).filter(p=>!p.archived).length; }
+window.peopleCountLabel=peopleCountLabel;
+window.activePeopleCount=activePeopleCount;
+
 function renderPeople(){
   const c = document.getElementById('people');
   const restC = document.getElementById('peopleRest');
@@ -539,9 +596,9 @@ function renderPeople(){
   renderCircle();
   renderHearth();
   const activeCount = PEOPLE.filter(p=>!p.archived).length;
-  const pc=document.getElementById('profCount'); if(pc) pc.textContent=activeCount;
+  const pc=document.getElementById('profCount'); if(pc) pc.textContent=peopleCountLabel(activeCount);
   const ht=document.getElementById('hearthText');
-  if(ht){ ht.innerHTML=`You're keeping <b>${activeCount} people</b> close. That's the quiet work of a real friend.`; }
+  if(ht){ ht.innerHTML=`You're keeping <b>${peopleCountLabel(activeCount)}</b> close. That's the quiet work of a real friend.`; }
 }
 // Soften the time so it reads as an intention, not a deadline.
 function softWhen(b){
@@ -659,7 +716,7 @@ function circleItem(p){
   const memHint = memCount ? ` · ${memCount} memor${memCount>1?'ies':'y'}` : '';
   el.innerHTML=`
     <div class="folk-head">
-      <div class="avatar" style="width:46px;height:46px;border-radius:16px;font-size:16px;${avatarBG(p,cc)}">${avatarInner(p)}</div>
+      <div class="avatar" style="width:46px;height:46px;border-radius:16px;font-size:1rem;${avatarBG(p,cc)}">${avatarInner(p)}</div>
       <div style="flex:1;min-width:0">
         <div class="folk-name">${escapeHtml(p.name)}</div>
         <div class="folk-meta">${escapeHtml(p.meta||'')}</div>
@@ -717,7 +774,10 @@ function go(screen){
     }
   });
   document.querySelectorAll('.navitem').forEach(n=>{
-    n.classList.toggle('active', n.dataset.screen===screen);
+    const on=n.dataset.screen===screen;
+    n.classList.toggle('active', on);
+    // The selected tab was colour-only, so assistive tech had no way to hear it.
+    if(on) n.setAttribute('aria-current','page'); else n.removeAttribute('aria-current');
   });
   // refresh dynamic screens on entry
   if(screen==='home') renderFollowUp();
@@ -875,13 +935,16 @@ const HH_QUOTES=[
   "No one ever regretted the message they sent to say 'I was thinking of you.'",
   "Love is mostly just paying attention.",
   "The people we hold close are the home we carry everywhere.",
-  "A quiet check-in can mean more than you'll ever know.",
+  "A quiet hello can mean more than you'll ever know.",
   "Tend the few. The rest is noise.",
   "Warmth given away is the only kind that grows.",
-  "Every relationship is a fire — it dies not from storms, but from neglect.",
+  /* Not "it dies from neglect" and not "the best time was years ago" — both located the
+     problem in the user and measured them against a debt. Hearth names the load, never
+     the failing. See AGENTS.md, "Naming the load is not assigning blame". */
+  "Every relationship is a fire — and a fire only ever needs tending, never blame.",
   "You are remembered for how you made people feel, not how busy you were.",
   "Reaching out first is a small brave thing, and it's almost always worth it.",
-  "The best time to reconnect was years ago. The second best is tonight."
+  "However long it's been, tonight is a good time to begin again."
 ];
 function hhTodayQuote(){
   const day=Math.floor(Date.now()/86400000);   // days since epoch — stable per day
@@ -898,12 +961,22 @@ function hhSetQuote(){
    already are. It previously lived on the fire, which stopped being a place anyone
    could arrive at — so it was never asked. One question, never a backlog. */
 const tendingFollowUpCard=()=>document.getElementById('tendingFollowUp');
+// After six weeks unanswered, an intention is released rather than asked about again.
+const FOLLOWUP_LET_GO_MS = 42*86400000;
 let hhFollowedUp=false;
 function maybeFollowUp(preferPersonId){
   const card=tendingFollowUpCard();
   if(!card) return;
   // Never ask over a live recording: the answer belongs to the words being spoken.
   if(hearthListening) return;
+  /* An intention that has sat unanswered for months is no longer a question worth
+     asking — coming back after a long absence to "how did it go?" about something
+     from another season is the one thing Hearth must never do. It quietly lets go. */
+  const stale=(COMMITMENTS||[]).filter(c=>c.status==='open' && (Date.now()-(c.made||0))>FOLLOWUP_LET_GO_MS);
+  if(stale.length){
+    stale.forEach(c=>{ c.status='released'; c.outcome='released_by_fire'; c.releasedAt=Date.now(); });
+    saveExtras();
+  }
   const open = (COMMITMENTS||[]).filter(c=>c.status==='open');
   if(!open.length){ card.innerHTML=''; return; }
   // A reminder tap names its person; otherwise the oldest open intention is asked about.
@@ -916,6 +989,9 @@ function maybeFollowUp(preferPersonId){
   hhFollowedUp=true;
   hhActiveIntention = c;
   const first = c.personName ? escapeHtml(c.personName.split(' ')[0]) : 'them';
+  /* A third answer, because the first two both assume it happened. Without it the only
+     way past this card is to claim an outcome for something the user may never have got
+     to — which is both untrue and the exact shape of the guilt Hearth exists to remove. */
   card.innerHTML=`
     <div class="tf-card">
       <p class="tf-q">How did it go with <b>${first}</b>?</p>
@@ -923,6 +999,7 @@ function maybeFollowUp(preferPersonId){
       <div class="tf-opts">
         <button type="button" class="tf-btn" onclick="answerIntention('good')">It went well</button>
         <button type="button" class="tf-btn ghost" onclick="answerIntention('hard')">It was hard</button>
+        <button type="button" class="tf-btn ghost" onclick="intentionNotYet('${escapeHtml(String(c.id))}')">Not yet</button>
       </div>
     </div>`;
 }
@@ -1014,7 +1091,8 @@ function intentionNotYet(id){
   if(c.asks>=3){ c.status='released'; c.outcome='released_by_fire'; c.releasedAt=Date.now(); }
   saveExtras();
   const card=tendingFollowUpCard();
-  const who=escapeHtml(c.personName||'');
+  // First name only, as everywhere else Hearth speaks about someone.
+  const who=escapeHtml(String(c.personName||'').split(' ')[0]);
   const msg = c.status==='released'
     ? `I'll stop asking about ${who||'that'} — reach out whenever feels right.`
     : `No rush.${who?` ${who} will be glad whenever you do.`:''}`;
@@ -1381,13 +1459,18 @@ function lastWeekReflectionItems(){
   items.sort((a,b)=>b.ts-a.ts);
   return items.slice(0,4);
 }
+/* Counted in calendar days, not elapsed hours. Math.ceil on the raw difference called
+   tomorrow evening "in 2 days" for the whole 24–48h window — so an 8pm Sunday gathering
+   set on Saturday evening was announced as two days away when it was the next night. */
 function daysUntilHearthEveningLabel(next){
   const diff=next-Date.now();
   const hours=Math.max(0,Math.round(diff/36e5));
-  const days=Math.ceil(diff/86400000);
+  const midnight=d=>new Date(d).setHours(0,0,0,0);
+  const days=Math.round((midnight(next)-midnight(Date.now()))/86400000);
   if(hours<=1) return 'Hearth Gathering is now';
+  if(days<=0) return 'Hearth Gathering tonight';
   if(hours<12) return `Hearth Gathering in ${hours} hours`;
-  if(days<=1) return 'Hearth Gathering tonight';
+  if(days===1) return 'Hearth Gathering tomorrow';
   return `Hearth Gathering in ${days} days`;
 }
 /* Who the past week actually involved, by name. Names, not counts: "three memories
@@ -1468,9 +1551,8 @@ function renderHearthReward(){
 }
 
 /* Quota-safe localStorage write: surfaces failures instead of losing data silently. */
-let hearthQuotaWarned=false;
 function hearthSafeSet(key, value){
-  try{ localStorage.setItem(key, value); return true; }
+  try{ localStorage.setItem(key, value); hearthQuotaWarned=false; return true; }
   catch(e){
     const isQuota = e && (e.name==='QuotaExceededError' || e.name==='NS_ERROR_DOM_QUOTA_REACHED' || e.code===22);
     if(!hearthQuotaWarned && typeof showToast==='function'){
@@ -1580,6 +1662,11 @@ function sharedChaptersFor(p,m){
   if(m.kind==='event') chapters.push('Event chapter');
   return [...new Set(chapters.filter(Boolean))];
 }
+// A name whose longest single word can't fit the cover at display size gets a smaller
+// one, so it wraps between words instead of breaking through the middle of one.
+function longestWordLen(name){
+  return String(name||'').split(/[\s]+/).reduce((n,w)=>Math.max(n,w.length),0);
+}
 function bookInsight(p, mems){
   const first=p.name.split(' ')[0];
   if(mems.length>=2){
@@ -1589,7 +1676,7 @@ function bookInsight(p, mems){
     if(hasCall) return `Calls seem to create the richest memories with ${first}. When Hearth suggests a reach-out, a real conversation may land better than a quick text.`;
     return `This book is starting to show your pattern with ${first}: small, specific moments matter more than grand gestures.`;
   }
-  if(p.details && p.details.length) return `Hearth remembers: ${escapeHtml(p.details[0])}. Use details like this to make your next reach-out feel personal, not generic.`;
+  if(p.details && p.details.length) return `You told Hearth: ${escapeHtml(p.details[0])}. It'll be here when you need it.`;
   return `The first memory will teach Hearth how you care for ${first} — timing, tone, and what tends to matter.`;
 }
 function renderBookCover(p, mems){
@@ -1605,37 +1692,46 @@ function renderBookCover(p, mems){
   const avatarText = p.photo ? '' : initials(p.name);
 
   const rememberRows=[];
-  rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Relationship intention</b><br>${escapeHtml(p.why || 'Keep this relationship warm and present.')}</span></div>`);
+  // "Relationship intention" read as something the user wrote. These are Hearth's own
+  // words, so the label says so rather than putting them in the user's mouth.
+  rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Why they're here</b><br>${escapeHtml(p.why || 'Someone you chose to keep close.')}</span></div>`);
   if(up){
     rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>${escapeHtml(up.occ)}</b><br>${escapeHtml(up.label)} — a thoughtful note or call may land beautifully.</span></div>`);
   }
   (p.details||[]).slice(0,2).forEach(d=>{
     rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Remember</b><br>${escapeHtml(d)}</span></div>`);
   });
-  (p.dates||[]).slice(0,1).forEach(dt=>{
+  /* The upcoming-date row above is derived from this same list, so showing both
+     printed "Birthday" twice — once as "in 13 days", once as "Aug 14" — with no way
+     to tell which one was the saved fact. */
+  (p.dates||[]).filter(dt=>!(up && String(dt.occ||'').toLowerCase()===String(up.occ||'').toLowerCase())).slice(0,1).forEach(dt=>{
     rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>${escapeHtml(dt.occ)}</b><br>${escapeHtml(formatDate(dt.when))}</span></div>`);
   });
   if(rememberRows.length===1){
     rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Still learning</b><br>Add a small detail Hearth should remember about ${escapeHtml(first)}.</span></div>`);
   }
 
-  const latestLine = latest
-    ? `“${escapeHtml(shortText(latest.text||'You showed up.',138))}”`
-    : `This book is waiting for the first moment you save with ${escapeHtml(first)}.`;
+  /* When there is no latest page there is nothing to show, and the book below already
+     says so once. Three separate "nothing here yet" messages on one sheet made an empty
+     profile feel like a reproach rather than a beginning. */
+  const latestBlock = latest
+    ? `<div class="cover-latest"><span>Latest page</span>“${escapeHtml(shortText(latest.text||'You showed up.',138))}”</div>`
+    : '';
 
   cover.innerHTML=`
     <div class="cover-top">
       <button class="cover-avatar" ${photoStyle} onclick="document.getElementById('photoInput').click()" aria-label="Change photo for ${escapeHtml(p.name)}">${avatarText}</button>
-      <div style="min-width:0">
-        <div class="cover-kicker">Cover</div>
-        <div class="cover-name">${escapeHtml(p.name)}</div>
+      <div class="cover-who">
+        <div class="cover-name${longestWordLen(p.name)>11?' long':''}">${escapeHtml(p.name)}</div>
         <div class="cover-meta">${escapeHtml(p.meta||'Someone important')} · <span style="color:${intent.color}">${escapeHtml(intent.name)}</span></div>
+        <!-- Below the name rather than beside it: on a 390pt sheet the pill and Edit
+             left a long name about 140pt to live in, and it broke mid-word. -->
+        <div class="cover-state ${state.cls}">${state.label}</div>
       </div>
-      <div class="cover-state ${state.cls}">${state.label}</div>
       <button class="mb-add" onclick="openEditPerson(openPersonId)" aria-label="Edit ${escapeHtml(p.name)}">Edit</button>
     </div>
 
-    <div class="cover-subtitle"><b>A living history of caring.</b> This is where Hearth keeps what matters about ${escapeHtml(first)} — not as a score, but as context for showing up with more thought.</div>
+    <div class="cover-subtitle">What Hearth is holding for you about ${escapeHtml(first)}.</div>
 
     <div class="cover-actions">
       <button class="cover-action primary" onclick="openShowUpSheet(openPersonId)">Show up</button>
@@ -1651,7 +1747,7 @@ function renderBookCover(p, mems){
       </div>
     </div>
 
-    <div class="cover-latest"><span>Latest page</span>${latestLine}</div>`;
+    ${latestBlock}`;
 }
 
 function careFrameFor(m,p){
@@ -1677,7 +1773,7 @@ function renderMemoryBook(p){
   if(insight) insight.innerHTML = `<b>Hearth noticed</b><br>${escapeHtml(bookInsight(p, mems))}`;
   const first = p.name.split(' ')[0];
   if(!mems.length){
-    el.innerHTML = `<div class="mb-empty"><b>This book is waiting for its first page.</b>The next time you show up for ${escapeHtml(first)}, Hearth can save a sentence, a photo, or a voice note here — not as a score, but as a keepsake.</div>`;
+    el.innerHTML = `<div class="mb-empty"><b>This book is waiting for its first page.</b>The next time you show up for ${escapeHtml(first)}, Hearth can keep a sentence, a photo, or a voice note here.</div>`;
     return;
   }
   const nowYear=new Date().getFullYear();
@@ -2591,7 +2687,7 @@ function renderPersonCaptureForm(container, opts={}){
       <button type="button" class="photo-pick${personFormPhoto?' has-photo':''}" id="personFormPhotoPick" aria-label="Add a photo"${photoStyle}>
         <span class="pp-plus">+</span>
       </button>
-      <div style="font-family:'Figtree',sans-serif;font-size:11px;color:var(--faint);margin-top:6px">Add a photo (optional)</div>
+      <div style="font-family:'Figtree',sans-serif;font-size:0.6875rem;color:var(--faint);margin-top:6px">Add a photo (optional)</div>
     </div>
     <div class="field ui">
       <label>Their name</label>
@@ -3122,8 +3218,8 @@ function renderTalesLibrary(q){
           <div class="tales-photo-card"><div class="tales-photo-fallback" style="--pc:var(--ember)">Your first story</div></div>
           <div class="tales-feature-copy">
             <div class="tales-feature-quote">Books live with people.</div>
-            <div class="tales-feature-body">After you tend someone and tell the Hearth what happened, this shelf starts filling with the history of caring — not just a timeline.</div>
-            <div class="tales-feature-meta"><span>${PEOPLE.length} people</span><span>${activePlans().length} planned</span><span>private by default</span></div>
+            <div class="tales-feature-body">Tell Hearth how it went after you show up, and this shelf begins to fill.</div>
+            <div class="tales-feature-meta"><span>${peopleCountLabel(activePeopleCount())}</span><span>${activePlans().length} planned</span><span>private by default</span></div>
             <div class="tales-feature-cta">Open My Folks →</div>
           </div>
         </div>
@@ -4171,8 +4267,8 @@ saveMemory = function(){
     renderHearth();
     // The Gathering's entrance lives above the plan list, so it refreshes with it.
     if(typeof window.renderHearthEveningLegend === 'function') window.renderHearthEveningLegend();
-    const pc=document.getElementById('profCount'); if(pc) pc.textContent=PEOPLE.length;
-    const ht=document.getElementById('hearthText'); if(ht) ht.innerHTML=`You're keeping <b>${PEOPLE.length} people</b> close. That's the quiet work of a real friend.`;
+    const pc=document.getElementById('profCount'); if(pc) pc.textContent=peopleCountLabel(activePeopleCount());
+    const ht=document.getElementById('hearthText'); if(ht) ht.innerHTML=`You're keeping <b>${peopleCountLabel(activePeopleCount())}</b> close. That's the quiet work of a real friend.`;
     scrubTellIcons();
   };
 
@@ -4735,7 +4831,11 @@ saveMemory = function(){
     teachSwipeOnce(){
       if(!this.pending() || read(TAUGHT_KEY)==='true') return;
       write(TAUGHT_KEY,'true');
-      if(typeof window.showToast==='function') window.showToast('Next time you can also swipe — right to show up, left to pass.');
+      /* Not "right to show up": a right swipe does not show up for anyone, it says
+         this person is on your mind this week. How to show up is chosen afterwards,
+         over the whole pile. Teaching the gesture as the action made the step that
+         follows look like the app had ignored the swipe. */
+      if(typeof window.showToast==='function') window.showToast('Next time you can also swipe — right for this week, left for not this week.');
     }
   };
 })();
@@ -4769,7 +4869,7 @@ saveMemory = function(){
     safe(()=>window.renderTalesLibrary&&window.renderTalesLibrary());
     safe(()=>window.renderHearthEvening&&window.renderHearthEvening());
     safe(()=>window.renderHearth&&window.renderHearth());
-    const pc=q('#profCount'); if(pc) pc.textContent=(window.PEOPLE||[]).length;
+    const pc=q('#profCount'); if(pc && window.peopleCountLabel) pc.textContent=window.peopleCountLabel(window.activePeopleCount());
   };
 
   /* Draft state is deliberately small: which step we're on, whether the name
@@ -5065,7 +5165,7 @@ saveMemory = function(){
     localStorage.setItem('hearth_calendar_context', next);
     const copy=q('#heCalendarContextCopy'); if(copy) copy.textContent=planCalendarCopy();
     const btn=q('#heCalendarContextBtn'); if(btn) btn.textContent=next==='on'?'Calendar on':'Use calendar';
-    if(typeof showToast==='function') showToast(next==='on'?'Calendar context is on for this prototype.':'Calendar context is off.');
+    if(typeof showToast==='function') showToast(next==='on'?'Calendar context is on.':'Calendar context is off.');
   };
   window.heChooseCareStyle=function(personId,style){
     const p=(window.PEOPLE||[]).find(x=>String(x.id)===String(personId)); if(!p) return;
@@ -5632,6 +5732,15 @@ saveMemory = function(){
 
   function triageDoneMarkup(kept,undoBtn){
     if(!kept.length){
+      /* Nobody in Hearth at all is a different situation from having passed on
+         everyone, and it needs a way out. Saying "Hearth will bring these people
+         back" when there are no people, over a step offering three things none of
+         which are possible, left the user staring at a question with no answer. */
+      const hasPeople=(window.PEOPLE||[]).some(p=>!p.archived);
+      if(!hasPeople){
+        return `<div class="he-empty ritual-empty">There's no one here yet. Add one person you'd like to stay close to, and Hearth will start bringing them forward.</div>
+          <div class="he-swipe-controls solo"><button class="he-swipe-control plan" type="button" onclick="closeHearthEvening();openAddPerson()">Add someone</button></div>`;
+      }
       return `<div class="he-empty ritual-empty">You left this week open. That is a real answer — Hearth will bring these people back next time.</div>
         ${undoBtn?`<div class="he-swipe-controls solo">${undoBtn}</div>`:''}`;
     }
@@ -6166,14 +6275,43 @@ saveMemory = function(){
   function applyForwardSummary(){
     const eve=q('#talesEvening[data-stage="forward"]'); if(!eve) return;
     const old=q('.wrapped-calendar',eve); if(old) old.remove();
-    if(q('.he-forward-summary',eve)) return;
+    /* Reuse the panel if it is already there rather than bailing out. Bailing meant the
+       summary was written once, when the week was still empty, and never spoke again —
+       so it went on saying "nothing carried forward" over a pile the user had just built. */
+    const existing=q('.he-forward-summary',eve);
     const count=plans().length;
-    const wrap=document.createElement('section');
+    const wrap=existing || document.createElement('section');
     wrap.className='he-forward-summary ui '+(count?'':'empty');
-    wrap.innerHTML=`<div class="he-forward-summary-main"><div class="he-forward-summary-label">This Week's Warmth</div><div class="he-forward-summary-title">${count?`${count} small promise${count===1?'':'s'} added to your week`:'Nothing carried forward yet'}</div><div class="he-forward-summary-sub">${count?'Review and adjust everything before you finish.':'Plan for one person, gather a group, or finish with a quiet week.'}</div></div><button class="he-forward-summary-btn" type="button" onclick="finishHearthEvening()">${count?'Review before finishing →':'Finish quietly →'}</button>`;
-    const planner=q('#hearthPlanner',eve);
-    if(planner) planner.insertAdjacentElement('afterend',wrap);
+    // With nobody in Hearth, none of "one person, a group, a quiet week" is available.
+    const anyPeople=(window.PEOPLE||[]).some(p=>!p.archived);
+    /* People given a yes but not yet planned live in the pile directly above this panel.
+       Counting only plans made it announce "Nothing carried forward yet" while the person
+       the user had just chosen sat a few pixels higher up the same screen. */
+    const kept=(typeof window.hearthKeptCandidates==='function')
+      ? (function(){ try{ return window.hearthKeptCandidates().length; }catch(e){ return 0; } })() : 0;
+    const emptySub=!anyPeople
+      ? 'Once someone is in your Hearth, whatever you choose for them will be held here.'
+      : kept
+        ? `Choose a way to show up above, whenever you're ready. Anyone you leave stays on your mind, with nothing owed.`
+        : 'Plan for one person, gather a group, or finish with a quiet week.';
+    const emptyTitle = kept
+      ? `${kept===1?'One person is':`${kept} people are`} on your mind`
+      : 'Nothing carried forward yet';
+    wrap.innerHTML=`<div class="he-forward-summary-main"><div class="he-forward-summary-label">This Week's Warmth</div><div class="he-forward-summary-title">${count?`${count} small promise${count===1?'':'s'} added to your week`:emptyTitle}</div><div class="he-forward-summary-sub">${count?'Review and adjust everything before you finish.':emptySub}</div></div><button class="he-forward-summary-btn" type="button" onclick="finishHearthEvening()">${count?'Review before finishing →':'Finish quietly →'}</button>`;
+    if(!existing){
+      const planner=q('#hearthPlanner',eve);
+      if(planner) planner.insertAdjacentElement('afterend',wrap);
+    }
   }
+  // The pile changes on every triage decision, so the summary is refreshed with it.
+  ['heSwipePlanCurrentV21','heSwipeSkipCurrentV21','heUndoLastSwipe','renderHearthPlanner']
+    .forEach(name=>{
+      const prev=window[name];
+      if(typeof prev!=='function' || prev.__summarySynced) return;
+      const fn=function(){ const r=prev.apply(this,arguments); setTimeout(applyForwardSummary,220); return r; };
+      fn.__summarySynced=true;
+      window[name]=fn;
+    });
   /* After a first Gathering — and only then — Hearth asks for a weekly time.
      By now the user has seen exactly what they would be scheduling. */
   const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
@@ -6664,7 +6802,19 @@ saveMemory = function(){
 
   window.renderGentleToggles=function(){
     const settings=loadSettings();
-    setToggle('gentleToggleAll',settings.enabled);
+    // Show the effective state, not just the stored preference: "on" with no system
+    // permission is a promise Hearth cannot keep.
+    const effective = settings.enabled && (!notifSupported() || notifGranted());
+    setToggle('gentleToggleAll',effective);
+    const row=document.getElementById('gentleToggleAll')?.closest('.prow');
+    const sub=row&&row.querySelector('.prow-sub');
+    if(sub){
+      sub.textContent = (settings.enabled && notifSupported() && !notifGranted())
+        ? (Notification.permission==='denied'
+            ? 'Notifications are turned off for Hearth in iOS Settings. Reminders will still appear while Hearth is open.'
+            : 'Tap to let Hearth send these. Until then they only appear while Hearth is open.')
+        : 'Hearth nudges you only for intentions you chose — promises, follow-ups, and your weekly gathering.';
+    }
     setToggle('gentleTogglePromise',settings.promise);
     setToggle('gentleToggleFollowup',settings.followup);
     setToggle('gentleToggleGathering',settings.gathering);
@@ -6672,6 +6822,16 @@ saveMemory = function(){
 
   window.toggleGentleReminder=function(key){
     const settings=loadSettings();
+    /* The preference defaults to on, so turning it on — the only thing that ever asked
+       the system for permission — could never happen. The switch read "on" while iOS had
+       never been asked, and no reminder could arrive. Tapping a switch that is on but
+       ungranted now asks, instead of quietly switching off a feature that was never
+       working in the first place. */
+    if(key==='enabled' && settings.enabled && !notifGranted() && notifSupported()
+       && Notification.permission!=='denied'){
+      window.requestGentleNotificationPermission().then(()=>window.renderGentleToggles());
+      return;
+    }
     settings[key]=!settings[key];
     saveSettings(settings);
     window.renderGentleToggles();
@@ -7023,7 +7183,7 @@ saveMemory = function(){
     if(hero){
       if(latest && latest.p){ const p=latest.p, m=latest.m, cc=catColor(p), count=mems(p).length; const photo=m&&m.photo?`<img src="${m.photo}" alt="Memory photo">`:(p.photo?`<img src="${p.photo}" alt="${h(p.name)}">`:`<div class="tales-photo-fallback" style="--pc:${cc.solid}">A moment kept warm</div>`);
         hero.innerHTML=`<div class="tales-feature-card" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-kicker">From Tales</div><div class="tales-feature-grid"><div class="tales-photo-card">${photo}</div><div class="tales-feature-copy"><div class="tales-feature-quote">${h(firstName(p))}'s Memory Book is glowing.</div><div class="tales-feature-body">“${h(short((m&&m.text)||'You showed up.',132))}”</div><div class="tales-feature-meta"><span>Memory archive</span><span>${count} saved moment${count===1?'':'s'}</span><span>opens in Tales</span></div><div class="tales-feature-cta">Open Memory Book →</div></div></div></div>`;
-      } else { hero.innerHTML=`<div class="tales-feature-card" onclick="openTalesAddMemory()"><div class="tales-kicker">From Tales</div><div class="tales-feature-grid"><div class="tales-photo-card"><div class="tales-photo-fallback" style="--pc:var(--ember)">Your first story</div></div><div class="tales-feature-copy"><div class="tales-feature-quote">Books begin when something is worth keeping.</div><div class="tales-feature-body">Tell Hearth about a moment. Memories you choose to keep will live here, separate from My Folks profiles.</div><div class="tales-feature-meta"><span>${people().length} people</span><span>private by default</span></div><div class="tales-feature-cta">Tell Hearth →</div></div></div></div>`; }
+      } else { hero.innerHTML=`<div class="tales-feature-card" onclick="openTalesAddMemory()"><div class="tales-kicker">From Tales</div><div class="tales-feature-grid"><div class="tales-photo-card"><div class="tales-photo-fallback" style="--pc:var(--ember)">Your first story</div></div><div class="tales-feature-copy"><div class="tales-feature-quote">Books begin when something is worth keeping.</div><div class="tales-feature-body">Tell Hearth about a moment worth keeping. Whatever you choose to keep lives here.</div><div class="tales-feature-meta"><span>${peopleCountLabel(activePeopleCount())}</span><span>private by default</span></div><div class="tales-feature-cta">Tell Hearth →</div></div></div></div>`; }
     }
     if(bookList){
       const ps=people().filter(p=>{ if(!q) return true; const hay=[p.name,p.meta,p.why,cats()[p.cat],...(p.details||[]),...mems(p).map(m=>m.text)].join(' ').toLowerCase(); return hay.includes(q); });
@@ -7052,12 +7212,13 @@ saveMemory = function(){
 
   function normalizePersonProfile(){
     const sheet=document.getElementById('sheet'); if(!sheet) return;
-    const kicker=sheet.querySelector('.history-kicker'); if(kicker){kicker.textContent='Profile context'; kicker.classList.add('profile-mode');}
-    const title=sheet.querySelector('.history-title'); if(title){title.textContent='Recent threads'; title.classList.add('profile-mode-title');}
-    const sub=sheet.querySelector('.history-sub'); if(sub){sub.textContent='A light preview for showing up. The full archive lives in Tales.';}
-    const add=sheet.querySelector('.mb-add'); if(add){add.textContent='Open full book'; add.onclick=function(e){e.preventDefault(); if(typeof openPersonId!=='undefined' && openPersonId!=null) window.openMemoryBookFromProfile(openPersonId);};}
-    const insight=document.getElementById('memoryInsight');
-    if(insight && typeof openPersonId!=='undefined' && openPersonId!=null){ const p=getPerson(openPersonId); if(p && !document.getElementById('profileContextNote')) insight.insertAdjacentHTML('beforebegin',`<div id="profileContextNote" class="profile-context-note">This is the My Folks profile: context for showing up. Memories themselves are owned by Tales.</div>`); }
+    const kicker=sheet.querySelector('.history-kicker'); if(kicker){kicker.textContent='From Tales'; kicker.classList.add('profile-mode');}
+    const title=sheet.querySelector('.history-title'); if(title){title.textContent='Your book together'; title.classList.add('profile-mode-title');}
+    const sub=sheet.querySelector('.history-sub'); if(sub){sub.textContent='The last few things you kept. Everything is in Tales.';}
+    /* Scoped to the Recent threads header. An unscoped `.mb-add` also matched the
+       Cover's Edit button — the only way into a person's profile — and relabelled it,
+       leaving no route to fix a name, a category, or a saved detail. */
+    const add=sheet.querySelector('.history-head .mb-add'); if(add){add.textContent='Open full book'; add.onclick=function(e){e.preventDefault(); if(typeof openPersonId!=='undefined' && openPersonId!=null) window.openMemoryBookFromProfile(openPersonId);};}
   }
   const oldOpenPerson=window.openPerson;
   if(typeof oldOpenPerson==='function'){
@@ -7490,12 +7651,12 @@ saveMemory = function(){
     const sub=document.getElementById('hearthAIStatus');
     const val=document.getElementById('hearthAIStatusVal');
     const on=window.hearthAI.configured();
-    if(sub) sub.textContent = on ? 'Connected for optional prototype features. Memory review stays on this device.' : 'Optional prototype connection. Memory review stays on this device.';
+    if(sub) sub.textContent = on ? 'Connected. Reflections are optional, and your memories stay on this device.' : 'Optional. Your memories stay on this device either way.';
     if(val) val.textContent = on ? 'On' : 'Configure';
   }
   window.hearthConfigureAI=function(){
     const cur=window.hearthAI.endpoint();
-    const url=prompt('Paste your Hearth intelligence endpoint URL.\n\n(This is the Cloudflare Worker address from setup — your API key stays on the server, never in the app.)', cur||'https://');
+    const url=prompt('Hearth can offer optional written reflections.\n\nThis needs a web address set up by whoever configured Hearth for you. If you do not have one, you can leave this alone — Hearth works fully without it.', cur||'https://');
     if(url===null) return;
     const clean=url.trim();
     if(clean && !/^https:\/\/.+/.test(clean)){ showToast('That doesn\u2019t look like a valid https:// address.'); return; }
@@ -9146,4 +9307,155 @@ saveMemory = function(){
     if(Date.now() - pointerRun < 700) return;
     window.hearthTap && window.hearthTap();
   });
+})();
+
+/* ===== source: sheet dialog semantics (accessibility pass) ===== */
+
+/* Ten of the eleven bottom sheets were plain <div>s: no role, no aria-modal, no label,
+   and nothing stopping focus from walking straight out of an open sheet into the screen
+   behind it (41 reachable controls behind the person sheet alone). VoiceOver announced
+   no dialog and offered no boundary.
+
+   This is deliberately additive. Every sheet keeps its own open/close code; a single
+   observer watches for the `show` class and supplies the semantics, the boundary, and
+   focus handling. Sheets that already manage their own dialog state — Quick Capture, and
+   the .reach-prompt confirms — declare role="dialog" in the markup and are left alone. */
+(function(){
+  const APP=()=>document.querySelector('.phone');
+  let restoreFocusTo=null;
+
+  // Skip the compatibility block that is kept in the DOM but hidden from view —
+  // labelling or focusing a hidden node announces a title nobody can see.
+  function titleOf(sheet){
+    const candidates=[...sheet.querySelectorAll('.cover-name, .sheet-name, .reach-prompt-name, h2, h3')];
+    return candidates.find(el=>!el.closest('.sheet-compat-hidden') && el.offsetParent!==null)
+        || candidates.find(el=>!el.closest('.sheet-compat-hidden'))
+        || candidates[0] || null;
+  }
+  function prepare(sheet){
+    if(sheet.dataset.dialogReady==='1') return;
+    sheet.dataset.dialogReady='1';
+    sheet.setAttribute('role','dialog');
+    sheet.setAttribute('aria-modal','true');
+    const title=titleOf(sheet);
+    if(title){
+      if(!title.id) title.id='sheetTitle-'+(sheet.id||Math.random().toString(36).slice(2));
+      sheet.setAttribute('aria-labelledby',title.id);
+      if(!title.hasAttribute('tabindex')) title.setAttribute('tabindex','-1');
+    }
+  }
+  const anyOpen=()=>document.querySelectorAll('.sheet.show').length>0;
+
+  function sync(sheet){
+    const open=sheet.classList.contains('show');
+    if(open){
+      prepare(sheet);
+      sheet.removeAttribute('aria-hidden');
+      try{ sheet.inert=false; }catch(e){}
+      const app=APP();
+      if(app && !app.inert){
+        restoreFocusTo=document.activeElement;
+        try{ app.inert=true; }catch(e){}
+      }
+      // Announce the sheet by moving focus into it, the way a presented view
+      // controller does. Focus the container rather than a heading: the container
+      // carries the label, and a sheet whose title renders asynchronously (the
+      // person Cover) would otherwise get no focus at all. Never steal focus from
+      // a field the user is already typing in.
+      if(!sheet.hasAttribute('tabindex')) sheet.setAttribute('tabindex','-1');
+      const ae=document.activeElement;
+      if(!sheet.contains(ae)){
+        setTimeout(()=>{
+          // Re-label now that any async content has rendered.
+          const t=titleOf(sheet);
+          if(t){ if(!t.id) t.id='sheetTitle-'+(sheet.id||Math.random().toString(36).slice(2));
+                 sheet.setAttribute('aria-labelledby',t.id); }
+          try{ sheet.focus({preventScroll:true}); }catch(e){}
+        }, 60);
+      }
+    } else {
+      sheet.setAttribute('aria-hidden','true');
+      if(!anyOpen()){
+        const app=APP();
+        if(app){ try{ app.inert=false; }catch(e){} }
+        if(restoreFocusTo && document.contains(restoreFocusTo)){
+          try{ restoreFocusTo.focus({preventScroll:true}); }catch(e){}
+        }
+        restoreFocusTo=null;
+      }
+    }
+  }
+
+  function boot(){
+    const sheets=[...document.querySelectorAll('.sheet')]
+      .filter(s=>s.getAttribute('role')!=='dialog' || s.dataset.dialogReady==='1');
+    sheets.forEach(sheet=>{
+      if(sheet.id==='quickCaptureSheet') return;   // manages its own focus trap
+      prepare(sheet);   // semantics up front, not only once a sheet has been opened
+      sync(sheet);
+      new MutationObserver(()=>sync(sheet))
+        .observe(sheet,{attributes:true, attributeFilter:['class']});
+    });
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot);
+  else boot();
+})();
+
+/* ===== source: Dynamic Type ===== */
+
+/* iOS Dynamic Type does not reach a WKWebView on its own — there is no media query for
+   it and no automatic root scaling, which is why every size in this app was previously
+   frozen at whatever it was authored as. `-apple-system-body` is the one thing that does
+   track the user's setting inside a web view: it resolves to the point size iOS is
+   currently using for body text (17 by default). Measuring it gives a ratio, and the ratio
+   drives the rem root that the whole type scale is now built on.
+
+   Clamped at both ends: the layout is a fixed-width column with fixed gutters, so past a
+   point growing text stops being readable and starts overlapping. 1.6 covers iOS's normal
+   range through xxxLarge; the accessibility sizes above that land on the clamp and stay
+   legible rather than breaking apart. */
+(function(){
+  const BASE_PT = 17;      // -apple-system-body at the default setting
+  const DESIGN_PX = 16;    // what the rem scale is authored against
+  const MIN = 0.85, MAX = 1.6;
+  let probe = null;
+
+  function measureScale(){
+    try{
+      if(!probe){
+        probe = document.createElement('span');
+        probe.setAttribute('aria-hidden','true');
+        probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;left:-9999px;top:0';
+        probe.textContent = 'H';
+      }
+      probe.style.font = '';
+      probe.style.font = '-apple-system-body';
+      // A browser that does not know the keyword leaves font empty: no reading, no scaling.
+      if(!probe.style.font) return null;
+      document.documentElement.appendChild(probe);
+      const px = parseFloat(getComputedStyle(probe).fontSize);
+      probe.remove();
+      if(!isFinite(px) || px <= 0) return null;
+      return px / BASE_PT;
+    }catch(e){ return null; }
+  }
+
+  // rawOverride exists so the mapping can be exercised off-device, where the
+  // -apple-system-body reading is unavailable.
+  function apply(rawOverride){
+    const raw = (typeof rawOverride === 'number') ? rawOverride : measureScale();
+    if(raw == null) return;                       // keep the CSS default
+    const scale = Math.min(MAX, Math.max(MIN, raw));
+    document.documentElement.style.fontSize = (DESIGN_PX * scale).toFixed(2) + 'px';
+    document.documentElement.dataset.typeScale = scale.toFixed(2);
+    return scale;
+  }
+
+  window.hearthDynamicType = { apply, measureScale };
+
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ()=>apply());
+  else apply();
+  // The setting can change while Hearth is backgrounded, so re-read on return.
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) apply(); });
+  window.addEventListener('pageshow', ()=>apply());
 })();
