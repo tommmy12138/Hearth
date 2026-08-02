@@ -14,7 +14,7 @@ function classList(initial = []) {
   };
 }
 
-function fixture({ permission = 'authorized', reviewOpen = false, recording = false, visibility = 'visible', blockingId = null, agent = false } = {}) {
+function fixture({ reviewOpen = false, visibility = 'visible', blockingId = null, agent = false, agentActive = false } = {}) {
   const calls = [];
   const elements = new Map();
   const documentListeners = new Map();
@@ -47,27 +47,28 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
     Event: class {},
     go(page) { calls.push(`go:${page}`); },
     hearthTap() { calls.push('hearthTap'); },
-    hearthIsCaptureListening() { return recording; },
-    hearthReviewCaptureNow() { calls.push('review'); },
-    hearthCancelCapture() { calls.push('cancel'); },
     openHearthReview() { calls.push('openHearthReview'); },
     closeHearthReview() { calls.push('closeHearthReview'); },
     openHearth() { calls.push('openHearth'); },
     closeHearth() { calls.push('closeHearth'); },
+    showToast(message) { calls.push(`toast:${message}`); },
     openAddPerson(initial) { calls.push('openAddPerson:' + JSON.stringify(initial || {})); },
     addEventListener(name, handler) { globalListeners.set(name, handler); }
   };
   if (agent) {
-    let active = false;
+    let active = agentActive;
     globalObject.HearthAgent = {
       isAvailable() { return true; },
       isActive() { return active; },
-      async start(options) { active = true; calls.push('agentStart:' + JSON.stringify(options)); },
-      async stop(options) { active = false; calls.push('agentStop:' + JSON.stringify(options)); }
+      async toggle(options) {
+        active = !active;
+        calls.push('agentToggle:' + JSON.stringify(options));
+        return { state: active ? 'listening' : 'idle', available: true };
+      }
     };
   }
   const documentObject = {
-    body: { classList: classList(recording ? ['recording'] : []), children: [] },
+    body: { classList: classList(), children: [] },
     activeElement: null,
     visibilityState: visibility,
     getElementById(id) { return elements.get(id) || null; },
@@ -81,16 +82,11 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
     pendingInvocation: { pending: false, foreground: true },
     async getPendingInvocation() { return this.pendingInvocation; }
   };
-  const speechFacade = {
-    async permissionStatus() { return { status: permission }; },
-    async requestPermissions() { return { status: permission }; }
-  };
   const scheduled = [];
   const coordinator = createCaptureCoordinator({
     globalObject,
     documentObject,
     quickPlugin,
-    speechFacade,
     schedule(fn) { scheduled.push(fn); }
   });
   const flush = () => { while (scheduled.length) scheduled.shift()(); };
@@ -101,24 +97,26 @@ function fixture({ permission = 'authorized', reviewOpen = false, recording = fa
   };
 }
 
-test('only a trusted internal App Intent token may auto-start capture', async () => {
-  const untrusted = fixture();
+test('only a trusted internal App Intent token may toggle the realtime agent', async () => {
+  const untrusted = fixture({ agent: true });
   const result = await untrusted.coordinator.open({ source: 'url', startWhenReady: true });
   untrusted.flush();
-  assert.equal(result.status, 'opened-without-autostart');
-  assert.equal(untrusted.calls.includes('hearthTap'), false);
+  assert.equal(result.status, 'ignored-untrusted-autostart');
+  assert.equal(untrusted.calls.some(call => call.startsWith('agentToggle:')), false);
+  assert.equal(untrusted.calls.some(call => call.startsWith('go:')), false);
 
-  const trusted = fixture();
+  const trusted = fixture({ agent: true });
   const invocation = { source: 'appIntent', token: 'token-1', requestedAt: Date.now() };
   trusted.quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   await trusted.coordinator.processInvocation(invocation);
   trusted.flush();
-  assert.equal(trusted.calls.filter(call => call === 'hearthTap').length, 1);
+  assert.equal(trusted.calls.filter(call => call === 'agentToggle:{"origin":"external_quick_action"}').length, 1);
   assert.equal(trusted.calls.includes('go:home'), true);
+  assert.equal(trusted.calls.includes('hearthTap'), false);
 });
 
 test('a repeated native delivery is idempotent and acknowledged once', async () => {
-  const { coordinator, quickPlugin, flush } = fixture();
+  const { coordinator, quickPlugin, flush } = fixture({ agent: true });
   const invocation = { source: 'appIntent', token: 'same-token', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   assert.equal(await coordinator.processInvocation(invocation), true);
@@ -127,13 +125,13 @@ test('a repeated native delivery is idempotent and acknowledged once', async () 
   assert.deepEqual(quickPlugin.acknowledged, ['same-token']);
 });
 
-test('a second trusted invocation stops for review instead of starting another recorder', async () => {
-  const { coordinator, calls, flush, quickPlugin } = fixture({ recording: true });
+test('a second trusted invocation toggles an active realtime session off', async () => {
+  const { coordinator, calls, flush, quickPlugin } = fixture({ agent: true, agentActive: true });
   const invocation = { source: 'appIntent', token: 'token-2', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   await coordinator.processInvocation(invocation);
   flush();
-  assert.equal(calls.filter(call => call === 'review').length, 1);
+  assert.equal(calls.filter(call => call === 'agentToggle:{"origin":"external_quick_action"}').length, 1);
   assert.equal(calls.includes('hearthTap'), false);
 });
 
@@ -147,19 +145,23 @@ test('an existing Hearth review remains authoritative', async () => {
   assert.equal(calls.includes('focus:fsConfirmHeading'), true);
 });
 
-test('first use explains voice access before requesting it', async () => {
-  const { coordinator, calls, elements, flush, quickPlugin } = fixture({ permission: 'notDetermined' });
+test('unavailable realtime access gives truthful feedback without opening a page or setup sheet', async () => {
+  const { coordinator, calls, elements, flush, quickPlugin } = fixture();
   const invocation = { source: 'appIntent', token: 'token-4', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   const accepted = await coordinator.processInvocation(invocation);
   flush();
   assert.equal(accepted, true);
-  assert.equal(elements.get('quickCaptureSheet').classList.contains('show'), true);
+  assert.equal(elements.get('quickCaptureSheet').classList.contains('show'), false);
+  assert.match(elements.get('quickCaptureLiveStatus').textContent, /realtime voice isn’t available/);
+  assert.equal(calls.some(call => call.startsWith('toast:Hearth’s realtime voice')), true);
+  assert.equal(calls.includes('openHearth'), false);
+  assert.equal(calls.includes('openHearthReview'), false);
   assert.equal(calls.includes('hearthTap'), false);
 });
 
 test('cold-launch invocation waits until Hearth is foreground-visible', async () => {
-  const setup = fixture({ visibility: 'hidden' });
+  const setup = fixture({ visibility: 'hidden', agent: true });
   setup.quickPlugin.pendingInvocation = { pending: true, foreground: true, source: 'appIntent', token: 'cold-token', requestedAt: Date.now() };
   await setup.coordinator.initialize();
   setup.flush();
@@ -170,23 +172,22 @@ test('cold-launch invocation waits until Hearth is foreground-visible', async ()
   setup.emitDocument('visibilitychange');
   await new Promise(resolve => setImmediate(resolve));
   setup.flush();
-  assert.equal(setup.calls.filter(call => call === 'hearthTap').length, 1);
+  assert.equal(setup.calls.filter(call => call.startsWith('agentToggle:')).length, 1);
   assert.deepEqual(setup.quickPlugin.acknowledged, ['cold-token']);
 });
 
-test('unavailable voice routes external entry home and offers the typed surface instead', async () => {
-  const { coordinator, elements, flush, quickPlugin, calls } = fixture({ permission: 'unavailable' });
+test('unavailable external entry routes home but never opens legacy voice or typed surfaces', async () => {
+  const { coordinator, elements, flush, quickPlugin, calls } = fixture();
   const invocation = { source: 'appIntent', token: 'unavailable-token', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   await coordinator.processInvocation(invocation);
   flush();
   assert.equal(elements.get('quickCaptureSheet').classList.contains('show'), false);
-  // A fire that cannot hear still has a typed way in, and it is on the fire itself, so
-  // the quick action never leaves the hearth for a surface of its own.
-  assert.equal(calls.includes('openHearth'), true);
-  assert.equal(calls.includes('openHearthReview'), true);
+  assert.equal(calls.includes('openHearth'), false);
+  assert.equal(calls.includes('openHearthReview'), false);
   assert.equal(calls.includes('closeHearth'), false);
   assert.equal(calls.includes('go:home'), true);
+  assert.match(elements.get('quickCaptureLiveStatus').textContent, /realtime voice isn’t available/);
 });
 
 test('a configured realtime agent starts contextually without opening the full fire', async () => {
@@ -197,7 +198,7 @@ test('a configured realtime agent starts contextually without opening the full f
   setup.flush();
   assert.equal(setup.calls.includes('go:home'), true);
   assert.equal(setup.calls.includes('openHearth'), false);
-  assert.equal(setup.calls.some(call => call === 'agentStart:{"origin":"external_quick_action"}'), true);
+  assert.equal(setup.calls.some(call => call === 'agentToggle:{"origin":"external_quick_action"}'), true);
   assert.equal(setup.calls.includes('hearthTap'), false);
 });
 
@@ -232,35 +233,11 @@ test('expired and implausibly future native invocations are rejected', async () 
   }
 });
 
-test('setup dialog traps focus and restores background state when closed', async () => {
-  const setup = fixture({ permission: 'notDetermined' });
-  const background = {
-    tagName: 'MAIN', inert: false, aria: null,
-    getAttribute() { return this.aria; },
-    setAttribute(name, value) { if (name === 'aria-hidden') this.aria = value; },
-    removeAttribute(name) { if (name === 'aria-hidden') this.aria = null; }
-  };
-  const first = { hidden: false, focus() { setup.calls.push('focus:first'); } };
-  const last = { hidden: false, focus() { setup.calls.push('focus:last'); } };
-  setup.elements.get('quickCaptureSheet').querySelectorAll = () => [first, last];
-  setup.documentObject.body.children = [background, setup.elements.get('overlay'), setup.elements.get('quickCaptureSheet')];
-  await setup.coordinator.initialize();
-  setup.coordinator.showPermissionSheet();
-  setup.flush();
-  assert.equal(background.inert, true);
-  assert.equal(background.aria, 'true');
-
-  setup.documentObject.activeElement = setup.elements.get('quickCaptureTitle');
-  setup.emitDocument('keydown', { key: 'Tab', shiftKey: true, preventDefault() {} });
-  assert.equal(setup.calls.includes('focus:last'), true);
-
-  setup.documentObject.activeElement = last;
-  setup.emitDocument('keydown', { key: 'Tab', shiftKey: false, preventDefault() {} });
-  assert.equal(setup.calls.includes('focus:first'), true);
-  setup.coordinator.closeSetup();
-  setup.flush();
-  assert.equal(background.inert, false);
-  assert.equal(background.aria, null);
+test('coordinator has no legacy permission, local speech, typed fallback, or review controls', () => {
+  const setup = fixture();
+  for (const name of ['showPermissionSheet', 'closeSetup', 'enableVoice', 'typeInstead', 'openSettings', 'review', 'cancel']) {
+    assert.equal(setup.coordinator[name], undefined);
+  }
 });
 
 test('a new-person proposal prefills the real add-person form, without saving', () => {

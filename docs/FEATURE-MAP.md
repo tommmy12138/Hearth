@@ -33,20 +33,18 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 
 | Capability | State | Lives at | Taps | Verdict |
 |---|---|---|---|---|
-| Voice capture, from any tab, in one tap | built | `js/app.js` › `hearthTap()`, via `.navspark` in `index.html` | 1 | keep |
-| Typed capture (on the fire) | built | `index.html` › `.hh-type-instead` → `#hearthCapture`, and `openTalesAddMemory()` → `openHearthReview('day', null)` | 2 | keep |
-| Person-scoped capture | built | `js/app.js` › `openTalesAddMemory(personId)` → `openHearthReview('person', …)` | 3 | keep |
-| Follow-up-scoped capture (tap the fire while a follow-up is live) | built | `js/app.js` › `captureFromFollowUp()` | 2 | keep |
-| Source-scoped capture (reflect on a finished plan) | built | `js/app.js` › `openHearthReviewForSource(context)` | 2 | keep |
-| Capture from outside the app (Action Button / Siri / Shortcuts) | built — unverified on a physical device | `js/integrations/instant-capture.js` › `processInvocation` | 0 | keep |
-| Recording controls (stop and review, cancel) | built — hidden until `body.recording` | `index.html` › `.quick-capture-controls` | 2 | keep |
-| Live status announcements while recording | built | `js/app.js` › `HearthCapture.announceStatus` → `#quickCaptureLiveStatus` | — | keep |
+| Realtime Hearth, from any tab, without navigation | structural harness built; live transport unconfigured | `js/app.js` › center control → `HearthAgent.toggle()` | 1 hold | keep |
+| Manual typed memory entry | built | `openTalesAddMemory()` → `#hearthCapture` review sheet | 2 | keep |
+| Person-scoped manual memory | built | `js/app.js` › `openTalesAddMemory(personId)` → `openHearthReview('person', …)` | 3 | keep |
+| Follow-up-scoped manual memory | built | `js/app.js` › `captureFromFollowUp()` | 2 | keep |
+| Source-scoped manual reflection | built | `js/app.js` › `openHearthReviewForSource(context)` | 2 | keep |
+| Realtime entry from outside the app (Action Button / Siri / Shortcuts) | structural harness built; live transport unconfigured | `js/integrations/instant-capture.js` › `processInvocation` | 0 | keep |
+| Agent state announcements | built | `js/integrations/hearth-agent-bridge.js` → `#hearthListeningLine` / `#quickCaptureLiveStatus` | — | keep |
 | Local interpretation of a capture | built — local, typed, synchronous | `js/integrations/capture-interpreter.js` › `hearthInterpretMemory` | — | keep |
 | Keep / Edit / Let go review boundary | built | `js/app.js` › `fsKeepPending` · `fsEditPending` · `fsLetGoPending` | 3 | keep |
 | Destination choice (person / group / this week) | built | `js/app.js` › `destination()`, `fsDestinationChanged` | 4 | keep |
 | Secondary proposal — add a person | built | `js/app.js` › `renderProposal()` type `person` | 4 | keep |
 | Secondary proposal — keep a Tending follow-up | built | `js/app.js` › `renderProposal()` type `followup` | 4 | keep |
-| Voice permission education sheet | built | `index.html` › `#quickCaptureSheet` | 2 (You) | keep |
 | Add a detail Hearth should remember | built | `index.html` › `#detailSheet`, via `openAddDetail('note')` | 4 | keep |
 | Add an important date | built | `index.html` › `#detailSheet`, via `openAddDetail('date')` | 4 | keep |
 | Detail capture by voice | built | `js/app.js` › `toggleDetailVoice()` | 5 | keep |

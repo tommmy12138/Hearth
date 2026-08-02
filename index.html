@@ -35,6 +35,11 @@
 
   <!-- TENDING -->
   <div class="screen" id="screen-home">
+    <div class="tending-fire-backdrop" aria-hidden="true">
+      <div class="tending-fire-glow"></div>
+      <div class="tending-fire-vignette"></div>
+      <div class="tending-ember-field" id="tendingEmberField"></div>
+    </div>
     <div class="scroll" style="padding-top:20px">
       <div id="hearthEveningLegend" class="hearth-evening-legend ui"></div>
       <!-- One open intention, asked as a warm question. Empty unless something is waiting. -->
@@ -70,53 +75,6 @@
         <input id="folksSearch" type="search" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Search your people by name, group, or detail" placeholder="Search names, groups, or details" oninput="filterFolks(this.value)">
       </div>
       <div id="circleList"></div>
-    </div>
-  </div>
-
-  <!-- HEARTH — the fire. Not a page: it rises over whatever screen the user is on,
-       for as long as they are speaking to it. Opened by openHearth(), never by go(). -->
-  <div class="hearth-surface" id="screen-insights" style="display:none">
-    <div class="home-hearth" id="homeHearth" data-state="warm">
-      <!-- firelight filling the room from below -->
-      <div class="hh-room"></div>
-      <div class="hh-vignette"></div>
-
-      <!-- embers drifting up from the hearth below (the fire is just off-screen) -->
-      <div class="hh-embers-field" id="hhEmberField"></div>
-
-      <!-- the fire's words, centered in the calm dark -->
-      <div class="hh-words">
-        <div class="hh-greet" id="hhGreet">Good evening.</div>
-        <div class="hh-prompt" id="hhPrompt">Anyone on your heart?</div>
-        <div class="hh-listen" id="hhListen"></div>
-        <div class="hh-timer" id="hhTimer"></div>
-        <div class="hh-quote" id="hhQuote"></div>
-      </div>
-
-      <!-- what the fire noticed / asks, shown after you finish or on return -->
-      <div class="hh-noticed" id="hhNoticed"></div>
-
-      <!-- resting hint, and the typed way in — speaking is never the only way -->
-      <div class="hh-rest-stack">
-        <div class="hh-rest" id="hhRest">Hold the hearth to talk</div>
-        <button type="button" class="hh-type-instead ui" onclick="openHearthReview('day', null)">Type it instead</button>
-      </div>
-
-      <!-- Typing and reviewing both happen here, at the fire. Words spoken or typed to
-           Hearth never move to a screen of their own to be kept. -->
-      <div class="hh-capture" id="hearthCapture" role="dialog" aria-modal="true" aria-labelledby="hhPrompt" aria-hidden="true" tabindex="-1">
-        <div class="fs-compose">
-          <div class="fs-rest" id="fsRest" role="status" aria-live="polite"></div>
-          <textarea id="fsText" class="fs-text" rows="4" aria-label="What you'd like Hearth to remember" placeholder="Type a line, whenever you're ready…"></textarea>
-          <button class="fs-tell" id="fsTell" onclick="fsPrimary()">
-            <span id="fsTellLabel">Tell the Hearth</span>
-          </button>
-          <button type="button" class="fs-stand-down ui" onclick="closeHearthReview()">Not now</button>
-        </div>
-
-        <!-- what Hearth heard, and what you choose to keep -->
-        <div class="fs-reflect" id="fsReflect" role="region"></div>
-      </div>
     </div>
   </div>
 
@@ -178,9 +136,6 @@
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
       <div class="prow ui" ><span>Calendar<span class="prow-sub">Hearth reads the times and names of events on your coming week, so it can find open evenings and offer to bring someone into something already planned. It never adds, edits, or shares anything, and nothing from your calendar leaves this device.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
       <div class="prow ui" style="border:none"><span>Contacts<span class="prow-sub">Pick someone from Contacts when you add them; otherwise add people by hand</span></span><button type="button" id="permToggleContacts" class="ptog" role="switch" aria-label="Contacts access" aria-checked="false" onclick="hearthToggleContacts()"><i></i></button></div>
-
-      <div class="settings-group-label ui">Quick capture</div>
-      <button type="button" class="prow ui prow-action" onclick="HearthCapture.showPermissionSheet()"><span>Tell Hearth faster<span class="prow-sub">Set up voice access, then assign Tell Hearth in Action Button or Shortcuts settings.</span></span><span class="pval">Set up</span></button>
 
       <div class="settings-group-label ui">Your weekly Gathering</div>
       <div class="connected-note ui">The quiet hour when Hearth brings your week back to you. Move it whenever your weeks change.</div>
@@ -248,10 +203,8 @@
     </div>
   </div>
 
-  <!-- Recording lives outside any one screen, so its state is reported here rather than
-       on the Hearth screen. The visible line is decoration; the live region below it is
-       what assistive tech actually announces, and it sits outside the screens so it keeps
-       working wherever the user happens to be. -->
+  <!-- Realtime Hearth lives over the current screen. Its visible and announced state
+       therefore sits outside every individual destination. -->
   <div class="hearth-listening-line ui" id="hearthListeningLine" aria-hidden="true">
     <span class="hll-dot"></span>the hearth is listening &middot; tap to finish
   </div>
@@ -265,7 +218,7 @@
     <button class="navitem" data-screen="circle" onclick="go('circle')">
       <span class="ni-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 C12 4 8.5 7 8.5 10.3 A3.5 3.5 0 0 0 15.5 10.3 C15.5 8.9 14.7 7.7 14 6.9 14 8.1 13.4 8.8 12.7 8.8 12 8.8 12.9 6.2 12 4Z"/><path d="M5.5 11 C5.5 11 3 13.2 3 15.5 A2.5 2.5 0 0 0 8 15.5 C8 14.5 7.4 13.7 6.9 13.1 6.9 14 6.5 14.5 6 14.5 5.5 14.5 6.1 12.6 5.5 11Z" opacity="0.75"/><path d="M18.5 11 C18.5 11 16 13.2 16 15.5 A2.5 2.5 0 0 0 21 15.5 C21 14.5 20.4 13.7 19.9 13.1 19.9 14 19.5 14.5 19 14.5 18.5 14.5 19.1 12.6 18.5 11Z" opacity="0.75"/></svg></span><span class="ni-label">My Folks</span>
     </button>
-    <button class="navspark" id="navSpark" aria-label="Hearth — hold to talk">
+    <button class="navspark" id="navSpark" aria-label="Hearth — hold to talk" aria-pressed="false">
       <svg class="spark-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">
         <!-- the hearth arch (our logo), framing the fire -->
         <g class="spark-arch" stroke="url(#sparkArchG)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none">
@@ -300,23 +253,20 @@
 
 <div class="overlay" id="overlay" onclick="closeSheet()"></div>
 
-<div class="sheet quick-capture-sheet" id="quickCaptureSheet" role="dialog" aria-modal="true" aria-labelledby="quickCaptureTitle" aria-describedby="quickCaptureIntro quickCaptureDenied quickCaptureUnavailable quickCaptureStatus" aria-hidden="true">
+<!-- Manual memory entry and agent-proposed memories share this existing review boundary.
+     It is a normal sheet, not a conversational destination and never starts the microphone. -->
+<div class="sheet memory-review-sheet" id="hearthCapture" role="dialog" aria-modal="true" aria-labelledby="memoryReviewTitle" aria-hidden="true" tabindex="-1">
   <div class="grab"></div>
-  <div class="sheet-name" id="quickCaptureTitle" tabindex="-1">Tell Hearth faster</div>
-  <div class="sheet-meta ui" id="quickCaptureIntro">On a supported iPhone, assign <b>Tell Hearth</b> to the Action Button—or use it from Siri, Spotlight, or Shortcuts. Hearth opens visibly and listens only after you choose to speak.</div>
-  <div class="sheet-meta ui" id="quickCaptureDenied" hidden>Voice access is currently off. Hearth still works by typing, and you can change access later in iOS Settings.</div>
-  <div class="sheet-meta ui" id="quickCaptureUnavailable" hidden>Voice capture is unavailable on this device. You can still open Hearth and type your thought.</div>
-  <ol class="quick-capture-steps ui">
-    <li>Allow microphone and speech recognition after reviewing this explanation.</li>
-    <li>Open iPhone Settings → Action Button → Shortcut.</li>
-    <li>Choose <b>Tell Hearth</b>.</li>
-  </ol>
-  <div class="quick-capture-privacy ui">Your words become an editable transcript. Nothing is saved until you review it and choose Keep. Hearth doesn’t retain raw audio.</div>
-  <div class="quick-capture-status ui" id="quickCaptureStatus" role="status" aria-live="polite"></div>
-  <button type="button" class="save ui" id="quickCaptureAllow" onclick="HearthCapture.enableVoice()">Allow voice capture</button>
-  <button type="button" class="story-save quick-capture-secondary ui" onclick="HearthCapture.typeInstead()">Type instead</button>
-  <button type="button" class="story-save quick-capture-secondary ui" id="quickCaptureOpenSettings" onclick="HearthCapture.openSettings()" hidden>Open Settings</button>
-  <button type="button" class="story-save quick-capture-secondary ui" onclick="HearthCapture.closeSetup()">Not now</button>
+  <div class="sheet-name" id="memoryReviewTitle" tabindex="-1">Add a memory</div>
+  <div class="fs-compose">
+    <div class="fs-rest" id="fsRest" role="status" aria-live="polite"></div>
+    <textarea id="fsText" class="fs-text" rows="4" aria-label="What you'd like Hearth to remember" placeholder="Type a line, whenever you're ready…"></textarea>
+    <button type="button" class="save ui" id="fsTell" onclick="fsPrimary()">
+      <span id="fsTellLabel">Review memory</span>
+    </button>
+    <button type="button" class="story-save ui" onclick="closeHearthReview()">Not now</button>
+  </div>
+  <div class="fs-reflect" id="fsReflect"></div>
 </div>
 
 <!-- Person detail sheet -->

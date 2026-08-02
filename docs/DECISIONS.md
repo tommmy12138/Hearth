@@ -1031,3 +1031,31 @@ The harness can be verified with a fake transport before any remote data is sent
 ### Status
 
 Accepted
+
+---
+
+## 2026-08-01 — Hearth conversation has no standalone surface or local-capture fallback
+
+### Context
+
+The transport-neutral agent harness had been wired around the old full-screen fire presentation and retained local speech transcription as its unavailable-state fallback. That preserved an obsolete conversational destination and two competing speech paths after Hearth's realtime identity moved into the contextual center control.
+
+### Decision
+
+Delete the standalone Hearth/fire surface and the center control's legacy local-capture path. Holding the center Hearth control starts or stops the realtime agent over the current screen and never navigates. A trusted App Intent opens Tending and invokes the same realtime-only control. When the approved transport or matching consent is unavailable, Hearth says so through the existing visible/live status and opens no substitute conversational UI.
+
+Move the established firelight backdrop into Tending as a restrained, noninteractive, theme-aware decorative layer behind the existing layout. Do not move the fire's greetings, quotations, prompts, ambient animation, capture controls, or cards.
+
+Keep manual memory entry and the Keep/Let go consent boundary as an ordinary existing sheet. It is not a conversational destination, never starts a microphone, and remains available to Tales, follow-up reflection, source completion, and agent-proposed drafts. Local speech support used by unrelated person/detail fields remains outside this decision.
+
+### Rationale
+
+Hearth is the agent operating through the foundational Tending experience, not a place the user is sent. One realtime entry point prevents the retired recognizer from being mistaken for the new agent, while retaining explicit memory review protects accessibility, manual workflows, data ownership, and confirmation policy.
+
+### Consequences
+
+The earlier 2026-08-01 decision's expanded-fire presentation and local-capture fallback are superseded. The realtime control will remain unavailable in this repository until an approved provider, ephemeral-credential boundary, and versioned remote-processing consent are injected. Tests must verify that center and external invocation preserve context, never open a page or fallback capture, and announce unavailable state truthfully.
+
+### Status
+
+Accepted

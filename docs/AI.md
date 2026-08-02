@@ -16,7 +16,7 @@ Hearth's promise is to carry the mental load. AI is one way to do that, and it i
 
 ## What Is Actually AI Today
 
-**Current implementation status, as of 2026-07-27.** Keep this section accurate; it exists so that no one — including a tester or a future agent — mistakes a rule for a model.
+**Current implementation status, as of 2026-08-01.** Keep this section accurate; it exists so that no one — including a tester or a future agent — mistakes a rule for a model.
 
 Everything the user experiences as intelligence is **deterministic local logic**, not a language model:
 
@@ -24,13 +24,13 @@ Everything the user experiences as intelligence is **deterministic local logic**
 |---|---|
 | Why someone surfaced in the Gathering | A scoring function over dates, elapsed time, and category cadence |
 | The "Why now" sentence | Templated text selected by that score's inputs |
-| Suggested memories from a voice capture | Local regex rules (`processor:'local_rules_v1'`) — name matching, date detection, follow-up trigger words |
+| Suggested destinations in manual memory review | Local regex rules (`processor:'local_rules_v1'`) — name matching, date detection, follow-up trigger words |
 | "Hearth noticed" lines on a person's page | Template heuristics |
 | Suggested times | Calendar free/busy windows, when permitted |
 
 The only model-backed capability is an **optional, self-hosted endpoint the user configures themselves**, used solely to soften wording on an already-saved card. Nothing in the core loop depends on it, and with no endpoint configured everything falls back silently.
 
-The application also contains a **transport-neutral realtime-agent harness**. It can describe the current screen, expose allowlisted typed actions, enforce confirmation policy, and synchronize successful actions through Hearth's existing state. It is disabled unless an approved realtime transport and matching remote-processing consent are injected. The repository does not currently contain a live realtime provider, client credential broker, or approval to transmit audio or relationship context, so this harness does not change the user-visible capability described above.
+The application also contains a **transport-neutral realtime-agent harness**. It can describe the current screen, expose allowlisted typed actions, enforce confirmation policy, and synchronize successful actions through Hearth's existing state. The center Hearth control and trusted App Intent address only this harness; they never open a standalone AI page or fall back to the retired local speech-capture flow. It is disabled unless an approved realtime transport and matching remote-processing consent are injected. The repository does not currently contain a live realtime provider, client credential broker, or approval to transmit audio or relationship context, so unavailable realtime access is reported truthfully and opens nothing.
 
 Two consequences:
 

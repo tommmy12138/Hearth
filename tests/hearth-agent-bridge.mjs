@@ -44,8 +44,8 @@ function fixture() {
   ];
   for (const id of [
     'hearthGatheringLayer', 'showUpSheet', 'heCalendarExport', 'sheet', 'talesMemoryBookSheet',
-    'memoryDetailSheet', 'screen-insights', 'talesEvening', 'hearthCapture', 'editPersonSheet',
-    'editSaveBtn', 'navSpark', 'quickCaptureLiveStatus', 'homeHearth'
+    'memoryDetailSheet', 'talesEvening', 'hearthCapture', 'editPersonSheet',
+    'editSaveBtn', 'navSpark', 'quickCaptureLiveStatus'
   ]) add(id);
   add('fsText');
   const suggestedMemory = add('fsSuggestedMemory');
@@ -74,6 +74,7 @@ function fixture() {
     addEventListener() {}
   };
   const refreshes = [];
+  const surfaceCalls = [];
   const testConsole = { ...console, warn() {} };
   const globalObject = {
     console: testConsole,
@@ -103,10 +104,7 @@ function fixture() {
       }
     },
     hearthSafeSet(key, value) { localStorage.setItem(key, value); return true; },
-    hearthIsCaptureListening() { return false; },
-    hearthTap() { refreshes.push('legacy-capture'); },
-    openHearth() { elements.get('screen-insights').style.display = 'flex'; },
-    closeHearth() { elements.get('screen-insights').style.display = 'none'; },
+    showToast(message) { surfaceCalls.push(`toast:${message}`); },
     openHearthReview() { elements.get('hearthCapture').classList.add('show'); },
     openHearthReviewForSource() { elements.get('hearthCapture').classList.add('show'); },
     hearthReviewCapture(text) {
@@ -141,7 +139,7 @@ function fixture() {
     function planSortValue(plan){ return plan.planned; }
   `, context);
   vm.runInContext(fs.readFileSync(new URL('../js/integrations/hearth-agent-bridge.js', import.meta.url), 'utf8'), context);
-  return { context, globalObject, elements, storage, refreshes };
+  return { context, globalObject, elements, storage, refreshes, surfaceCalls };
 }
 
 test('bridge exposes compact home context and stays disabled without transport plus matching consent', async () => {
@@ -153,8 +151,15 @@ test('bridge exposes compact home context and stays disabled without transport p
   assert.equal(JSON.stringify(snapshot).includes('5551234'), false);
   assert.equal(JSON.stringify(snapshot).includes('private-photo'), false);
   assert.equal(setup.globalObject.HearthAgent.isAvailable(), false);
-  assert.equal(setup.elements.get('screen-insights').style.display, 'none');
   assert.equal(setup.globalObject.HearthAgent.configure({ transport: {}, consent: { granted: true, version: 'wrong' } }), false);
+  const unavailable = await setup.globalObject.HearthAgent.start();
+  assert.equal(unavailable.reason, 'transport_or_consent_unavailable');
+  assert.match(setup.elements.get('quickCaptureLiveStatus').textContent, /realtime voice isn’t available/);
+  assert.equal(setup.surfaceCalls.some(call => call.startsWith('toast:Hearth’s realtime voice')), true);
+  assert.equal(setup.globalObject.openHearth, undefined);
+  assert.equal(setup.globalObject.closeHearth, undefined);
+  assert.equal(setup.globalObject.HearthAgent.expand, undefined);
+  assert.equal(setup.globalObject.HearthAgent.collapse, undefined);
 });
 
 test('configured agent remains contextual and a typed plan update persists and can be rolled back', async () => {
@@ -173,7 +178,6 @@ test('configured agent remains contextual and a typed plan update persists and c
   }), true);
   const started = await setup.globalObject.HearthAgent.start();
   assert.equal(started.state, 'listening');
-  assert.equal(setup.elements.get('screen-insights').style.display, 'none');
   assert.equal(setup.globalObject.document.body.classList.contains('recording'), true);
   assert.equal(connectOptions.context.providers.screen.route.screen, 'hearth_home');
   assert.equal(connectOptions.tools.some(tool => tool.name === 'update_plan_draft'), true);
@@ -205,6 +209,22 @@ test('configured agent remains contextual and a typed plan update persists and c
 
   await setup.globalObject.HearthAgent.stop();
   assert.equal(setup.globalObject.document.body.classList.contains('recording'), false);
+  assert.deepEqual(setup.surfaceCalls.filter(call => call === 'openHearth' || call === 'closeHearth'), []);
+});
+
+test('direct agent toggle starts and stops in place without a legacy hearthTap compatibility hook', async () => {
+  const setup = fixture();
+  const originalHearthTap = setup.globalObject.hearthTap;
+  setup.globalObject.HearthAgent.configure({
+    transport: { async connect() { return { async send() {}, async close() {} }; } },
+    consent: { granted: true, version: setup.globalObject.HearthAgent.consentVersion }
+  });
+  assert.equal(setup.globalObject.hearthTap, originalHearthTap);
+  assert.equal((await setup.globalObject.HearthAgent.toggle({ origin: 'center_control' })).state, 'listening');
+  assert.equal(setup.globalObject.HearthAgent.isActive(), true);
+  assert.equal((await setup.globalObject.HearthAgent.toggle({ origin: 'center_control' })).state, 'idle');
+  assert.equal(setup.globalObject.HearthAgent.isActive(), false);
+  assert.deepEqual(setup.surfaceCalls.filter(call => call === 'openHearth' || call === 'closeHearth'), []);
 });
 
 test('person retrieval is bounded and omits contact, photo, and unrelated records', async () => {
@@ -289,8 +309,9 @@ test('revoking remote consent closes an active session immediately', async () =>
   assert.equal(closes, 1);
 });
 
-test('a failed realtime connection disables that transport so the next spark uses local capture', async () => {
+test('a failed realtime connection disables that transport without falling back to local capture', async () => {
   const setup = fixture();
+  const originalHearthTap = setup.globalObject.hearthTap;
   setup.globalObject.HearthAgent.configure({
     transport: { async connect() { throw new Error('offline'); } },
     consent: { granted: true, version: setup.globalObject.HearthAgent.consentVersion }
@@ -299,8 +320,11 @@ test('a failed realtime connection disables that transport so the next spark use
   assert.equal(result.state, 'error');
   assert.equal(result.available, false);
   assert.equal(setup.globalObject.HearthAgent.isAvailable(), false);
-  setup.globalObject.hearthTap();
-  assert.equal(setup.refreshes.includes('legacy-capture'), true);
+  assert.equal(setup.globalObject.hearthTap, originalHearthTap);
+  const retried = await setup.globalObject.HearthAgent.toggle();
+  assert.equal(retried.reason, 'transport_or_consent_unavailable');
+  assert.equal(setup.refreshes.includes('legacy-capture'), false);
+  assert.deepEqual(setup.surfaceCalls.filter(call => call === 'openHearth' || call === 'closeHearth'), []);
 });
 
 test('a failed shared-state write rolls the in-memory plan back', async () => {

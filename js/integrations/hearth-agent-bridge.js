@@ -23,9 +23,6 @@
   });
   const selection = { personIds: [], planIds: [], memoryIds: [], calendarPlanId: null };
   let remoteConfiguration = { transport: null, consent: null };
-  let expanded = false;
-  let legacyHearthTap = null;
-  let legacyCaptureState = null;
 
   const id = value => value == null ? null : String(value);
   const uniqueIds = values => [...new Set((Array.isArray(values) ? values : []).map(id).filter(Boolean))];
@@ -36,11 +33,6 @@
   const byPersonId = personId => people().find(person => id(person.id) === id(personId)) || null;
   const byPlanId = planId => plans().find(plan => id(plan.id) === id(planId)) || null;
   const byMemoryId = memoryId => memories().find(memory => id(memory.id) === id(memoryId)) || null;
-  const isShown = element => !!element && (
-    element.classList?.contains('show') ||
-    (element.style?.display && element.style.display !== 'none')
-  );
-
   function currentRootScreen() {
     const transitionScreen = globalObject.HearthTransition?.currentScreen;
     if (transitionScreen && ROOT_SCREENS[transitionScreen]) return transitionScreen;
@@ -140,10 +132,6 @@
       if (currentPersonId != null) visible.personIds.push(id(currentPersonId));
     }
 
-    if (isShown(documentObject.getElementById('screen-insights'))) {
-      presentation = presentation || 'agent_expanded';
-    }
-
     visible.personIds = uniqueIds(visible.personIds).slice(0, 8);
     visible.planIds = uniqueIds(visible.planIds).slice(0, 8);
     visible.memoryIds = uniqueIds(visible.memoryIds).slice(0, 8);
@@ -220,7 +208,7 @@
     const observer = new Observer(() => requestContextRefresh('presentation-change'));
     [
       'hearthGatheringLayer', 'showUpSheet', 'heCalendarExport', 'sheet',
-      'talesMemoryBookSheet', 'memoryDetailSheet', 'screen-insights', 'talesEvening', 'hearthCapture'
+      'talesMemoryBookSheet', 'memoryDetailSheet', 'talesEvening', 'hearthCapture'
     ].map(elementId => documentObject.getElementById(elementId)).filter(Boolean)
       .forEach(element => observer.observe(element, { attributes: true, attributeFilter: ['class', 'style', 'aria-hidden', 'data-stage'] }));
   }
@@ -566,10 +554,10 @@
     speaking: 'Hearth is speaking · tap Hearth to interrupt',
     awaiting_confirmation: 'Hearth is waiting for your choice',
     interrupted: 'Hearth paused.',
-    active: 'Hearth is listening · tap Hearth to finish',
     error: 'Hearth lost the connection. Your saved changes are still here.'
   });
-  const activeStates = new Set(['connecting', 'active', 'listening', 'thinking', 'speaking', 'awaiting_confirmation', 'interrupted']);
+  const activeStates = new Set(['connecting', 'listening', 'thinking', 'speaking', 'awaiting_confirmation', 'interrupted']);
+  const unavailableCopy = 'Hearth’s realtime voice isn’t available right now. Nothing was sent.';
 
   function setVisibleStatus(message) {
     const line = documentObject.getElementById('hearthListeningLine');
@@ -582,15 +570,20 @@
     if (live) live.textContent = message || '';
   }
 
+  function announceUnavailable() {
+    setVisibleStatus(unavailableCopy);
+    if (typeof globalObject.showToast === 'function') globalObject.showToast(unavailableCopy);
+  }
+
   const presentation = {
     setAgentState(state) {
       const isActive = activeStates.has(state);
-      documentObject.body.classList.toggle('recording', isActive || !!legacyCaptureState?.());
+      documentObject.body.classList.toggle('recording', isActive);
       const spark = documentObject.getElementById('navSpark');
       if (spark) {
         spark.setAttribute('aria-pressed', isActive ? 'true' : 'false');
         const label = state === 'speaking' ? 'Hearth is speaking — activate to interrupt'
-          : state === 'listening' || state === 'active' ? 'Hearth is listening — activate to finish'
+          : state === 'listening' ? 'Hearth is listening — activate to finish'
           : state === 'connecting' ? 'Hearth is connecting — activate to stop'
           : state === 'thinking' ? 'Hearth is thinking — activate to stop'
           : state === 'awaiting_confirmation' ? 'Hearth is waiting for your choice — activate to stop'
@@ -600,8 +593,6 @@
       }
       setVisibleStatus(stateCopy[state] || '');
       if ((state === 'error' || state === 'interrupted') && typeof globalObject.showToast === 'function') globalObject.showToast(stateCopy[state]);
-      const fire = documentObject.getElementById('homeHearth');
-      if (fire && expanded) fire.setAttribute('data-state', state === 'listening' || state === 'active' ? 'listening' : 'warm');
       if (!isActive && state !== 'error' && state !== 'interrupted') setVisibleStatus('');
     }
   };
@@ -660,51 +651,26 @@
       return kernel.tools.rollback(rollbackToken, { sessionId: status.sessionId, contextRevision: kernel.context.getRevision() });
     },
     async start({ origin = 'in_app_quick_action' } = {}) {
-      if (!configuredTransport()) return { state: 'disabled', available: false, reason: 'transport_or_consent_unavailable' };
+      if (!configuredTransport()) {
+        announceUnavailable();
+        return { state: 'disabled', available: false, reason: 'transport_or_consent_unavailable' };
+      }
       if (origin === 'external_quick_action' && currentRootScreen() !== 'home') globalObject.go?.('home');
       await coordinator.start();
       return agentStatus();
     },
     async stop() {
       await coordinator.stop();
-      if (expanded) {
-        expanded = false;
-        globalObject.closeHearth?.();
-      }
       return agentStatus();
     },
-    async expand() {
-      if (!isActive()) return false;
-      expanded = true;
-      globalObject.openHearth?.();
-      presentation.setAgentState(coordinator.getStatus().state);
-      requestContextRefresh('agent-expanded');
-      return true;
-    },
-    async collapse() {
-      if (!expanded) return false;
-      expanded = false;
-      globalObject.closeHearth?.();
-      presentation.setAgentState(coordinator.getStatus().state);
-      requestContextRefresh('agent-collapsed');
-      return true;
+    async toggle({ origin = 'in_app_quick_action' } = {}) {
+      if (isActive()) return HearthAgent.stop();
+      return HearthAgent.start({ origin });
     }
   });
 
   globalObject.HearthAgent = HearthAgent;
   globalObject.HearthAgentKernelInstance = Object.freeze({ context: kernel.context, tools: sessionActions });
-
-  legacyHearthTap = globalObject.hearthTap;
-  legacyCaptureState = globalObject.hearthIsCaptureListening;
-  if (typeof legacyHearthTap === 'function') {
-    globalObject.hearthTap = function hearthAgentQuickAction() {
-      if (!HearthAgent.isAvailable()) return legacyHearthTap.apply(this, arguments);
-      return HearthAgent.isActive() ? HearthAgent.stop() : HearthAgent.start({ origin: 'in_app_quick_action' });
-    };
-  }
-  if (typeof legacyCaptureState === 'function') {
-    globalObject.hearthIsCaptureListening = () => HearthAgent.isActive() || !!legacyCaptureState();
-  }
 
   void kernel.context.refresh({ reason: 'bridge-ready', force: true });
 })(typeof window !== 'undefined' ? window : globalThis, typeof document !== 'undefined' ? document : null);

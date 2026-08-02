@@ -87,7 +87,7 @@ final class HearthQuickCaptureCoordinator {
 @available(iOS 16.0, *)
 struct TellHearthIntent: AppIntent {
     static let title: LocalizedStringResource = "Tell Hearth"
-    static let description = IntentDescription("Open Hearth so you can speak a thought and review it before saving.")
+    static let description = IntentDescription("Open Tending and talk with Hearth when realtime voice is available.")
     static let openAppWhenRun = true
 
     @MainActor
@@ -104,8 +104,8 @@ struct HearthAppShortcuts: AppShortcutsProvider {
             intent: TellHearthIntent(),
             phrases: [
                 "Tell \(.applicationName)",
-                "Tell something to \(.applicationName)",
-                "Open \(.applicationName) to listen"
+                "Talk with \(.applicationName)",
+                "Start a conversation with \(.applicationName)"
             ],
             shortTitle: "Tell Hearth",
             systemImageName: "flame.fill"

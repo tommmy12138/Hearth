@@ -370,7 +370,7 @@ const inferredAssociation = await evaluate(`(async () => {
   };
 })()`);
 check('A locally inferred person starts unselected and the user controls the association', inferredAssociation.initial.choices === 2 && !inferredAssociation.initial.checked && inferredAssociation.initial.disabled && inferredAssociation.delta === 1 && inferredAssociation.scope === 'weekly' && inferredAssociation.personIds.length === 0, inferredAssociation);
-check('Keeping a voice or text reflection makes no remote AI request', inferredAssociation.remoteCalls === 0, inferredAssociation);
+check('Keeping a typed reflection makes no remote AI request', inferredAssociation.remoteCalls === 0, inferredAssociation);
 
 const oneTapFeedback = await evaluate(`(() => {
   const commitment = {id:'smoke-feedback',personId:1,personName:'Maya Chen',text:'Send a note',made:Date.now(),status:'open',outcome:null};
@@ -494,8 +494,8 @@ check('Edit never saves and Let go announces nothing saved', editLetGo.afterEdit
 const centralConsent = await evaluate(`(async () => {
   const memoriesBefore = HearthMemories.forPerson(1).length;
   const storiesBefore = STORIES.length;
-  window.__hhTranscript = 'I saw Maya today.';
-  showConfirm(5);
+  openHearthReview('day');
+  hearthReviewCapture('I saw Maya today.', 'typed');
   const beforeChoice = {
     memoryDelta: HearthMemories.forPerson(1).length - memoriesBefore,
     storyDelta: STORIES.length - storiesBefore,
@@ -513,14 +513,14 @@ const centralConsent = await evaluate(`(async () => {
     storyDeltaAfterKeep: STORIES.length - storiesBefore,
   };
 })()`);
-check('Central Hearth enters the full-text Hearth review consent boundary', centralConsent.beforeChoice.reviewVisible && centralConsent.beforeChoice.fullText === 'I saw Maya today.' && centralConsent.beforeChoice.disabled && centralConsent.beforeChoice.memoryDelta === 0 && centralConsent.beforeChoice.storyDelta === 0, centralConsent.beforeChoice);
-check('Central Hearth Keep writes one authoritative memory', centralConsent.memoryDeltaAfterKeep === 1 && centralConsent.storyDeltaAfterKeep === 0, centralConsent);
+check('Manual memory entry reaches the full-text Hearth review consent boundary', centralConsent.beforeChoice.reviewVisible && centralConsent.beforeChoice.fullText === 'I saw Maya today.' && centralConsent.beforeChoice.disabled && centralConsent.beforeChoice.memoryDelta === 0 && centralConsent.beforeChoice.storyDelta === 0, centralConsent.beforeChoice);
+check('Manual memory Keep writes one authoritative memory', centralConsent.memoryDeltaAfterKeep === 1 && centralConsent.storyDeltaAfterKeep === 0, centralConsent);
 
 const repeatedCapture = await evaluate(`(async () => {
   const memoriesBefore = HearthMemories.forPerson(1).length;
   const storiesBefore = STORIES.length;
-  window.__hhTranscript = '${'A long Hearth reflection. '.repeat(12)}';
-  showConfirm(8);
+  openHearthReview('day');
+  hearthReviewCapture('${'A long Hearth reflection. '.repeat(12)}', 'typed');
   const visibleText = document.querySelector('#fsSuggestedMemory')?.textContent || '';
   fsLetGoPending();
   closeHearthReview();
@@ -530,7 +530,7 @@ const repeatedCapture = await evaluate(`(async () => {
     storyDelta: STORIES.length - storiesBefore,
   };
 })()`);
-check('Long central Hearth capture shows the complete text and Let go saves nothing', repeatedCapture.visibleLength === 311 && repeatedCapture.memoryDelta === 0 && repeatedCapture.storyDelta === 0, repeatedCapture);
+check('Long manual memory review shows the complete text and Let go saves nothing', repeatedCapture.visibleLength === 311 && repeatedCapture.memoryDelta === 0 && repeatedCapture.storyDelta === 0, repeatedCapture);
 
 const groupDuplicate = await evaluate(`(async () => {
   go('tales');
@@ -571,8 +571,8 @@ const onboardingGroupOwnership = await evaluate(`(async () => {
     scrollable:getComputedStyle(ref).overflowY==='auto' && ref.clientHeight>200,
     cardOverflow:getComputedStyle(document.querySelector('.fs-confirm-card')).overflow,
     actionSize:[...document.querySelectorAll('#fsReflect .fs-confirm-actions button')].map(button=>button.getBoundingClientRect().height),
-    backgroundInert:document.querySelector('.navbar')?.inert===true&&document.getElementById('screen-home')?.inert===true,
-    restingWordsStandBack:document.getElementById('homeHearth').getAttribute('data-capture')==='review',
+    backgroundInert:document.querySelector('.phone')?.inert===true,
+    reviewOnly:fire.classList.contains('confirming') && !document.getElementById('screen-insights'),
   };
   const focusables=[...fire.querySelectorAll('button,input,textarea,select,[tabindex]')].filter(el=>!el.disabled&&el.getAttribute('tabindex')!=='-1'&&!el.closest('[hidden]')&&el.getClientRects().length>0);
   focusables.at(-1)?.focus();
@@ -582,7 +582,7 @@ const onboardingGroupOwnership = await evaluate(`(async () => {
   return {tended,modal,sourceState:plan.state};
 })()`);
 check('Onboarding group participants remain available for truthful Group Memory ownership', onboardingGroupOwnership.tended && onboardingGroupOwnership.modal.groupChoice && onboardingGroupOwnership.modal.attendeeChoices === 2 && onboardingGroupOwnership.sourceState === 'completed', onboardingGroupOwnership);
-check('Hearth review is reachable, contained, and uses accessible touch sizing', onboardingGroupOwnership.modal.inputHidden && onboardingGroupOwnership.modal.scrollable && onboardingGroupOwnership.modal.cardOverflow === 'visible' && onboardingGroupOwnership.modal.actionSize.length > 0 && onboardingGroupOwnership.modal.actionSize.every(size=>size>=44) && onboardingGroupOwnership.modal.backgroundInert && onboardingGroupOwnership.modal.restingWordsStandBack && onboardingGroupOwnership.modal.focusContained, onboardingGroupOwnership.modal);
+check('Hearth review is reachable, contained, and uses accessible touch sizing', onboardingGroupOwnership.modal.inputHidden && onboardingGroupOwnership.modal.scrollable && onboardingGroupOwnership.modal.cardOverflow === 'visible' && onboardingGroupOwnership.modal.actionSize.length > 0 && onboardingGroupOwnership.modal.actionSize.every(size=>size>=44) && onboardingGroupOwnership.modal.backgroundInert && onboardingGroupOwnership.modal.reviewOnly && onboardingGroupOwnership.modal.focusContained, onboardingGroupOwnership.modal);
 
 const staleContext = await evaluate(`(() => {
   const source={id:'smoke-stale-context',groupActivity:true,groupName:'Old group',peopleIds:[1,2],what:'Old group plan',when:'Today',planned:Date.now(),done:false,state:'confirmed'};
@@ -1059,59 +1059,57 @@ const gatheringReturn = await evaluate(`(() => {
 })()`);
 check('Leaving the Gathering returns to the entry screen', gatheringReturn.closed && gatheringReturn.restored && gatheringReturn.screen === 'screen-home', gatheringReturn);
 
-/* Capture is global: it begins where the user already is and does not move them.
-   Activating the spark (the path assistive tech and keyboards take) toggles it directly;
-   pointer users hold. Recording carries no on-screen controls of its own. */
-const globalCapture = await evaluate(`(() => {
-  window.hearthSpeech = { supported: () => true, start(cb){ this._cb = cb; }, stop: () => 'a walk with Ali', cancel(){} };
+/* Realtime Hearth operates in place. It never opens the retired surface or falls back
+   to the old local transcript capture. */
+const globalCapture = await evaluate(`(async () => {
+  const listeners={};
+  const transport={async connect(){return {on(name,handler){listeners[name]=handler;},async send(){},async close(){}};}};
+  HearthAgent.configure({transport,consent:{granted:true,version:HearthAgent.consentVersion}});
   go('circle');
   document.querySelector('.navspark').click();
+  await new Promise(resolve=>setTimeout(resolve,20));
   return {
     screen: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0],
+    active: HearthAgent.isActive(),
     recording: document.body.classList.contains('recording'),
-    controlsGone: !document.querySelector('.quick-capture-controls'),
+    oldSurfaceGone: !document.getElementById('screen-insights') && !document.getElementById('homeHearth'),
     listeningLineVisible: getComputedStyle(document.getElementById('hearthListeningLine')).display !== 'none',
-    fireState: document.getElementById('homeHearth').dataset.state,
+    tendingBackdrop: Boolean(document.querySelector('#screen-home .tending-fire-backdrop')),
   };
 })()`);
-check('Activating the spark begins capture without leaving the current screen', globalCapture.screen === 'screen-circle' && globalCapture.recording && globalCapture.controlsGone && globalCapture.listeningLineVisible && globalCapture.fireState === 'listening', globalCapture);
+check('Activating Hearth starts the realtime agent without leaving the current screen', globalCapture.screen === 'screen-circle' && globalCapture.active && globalCapture.recording && globalCapture.oldSurfaceGone && globalCapture.listeningLineVisible && globalCapture.tendingBackdrop, globalCapture);
 
 const captureSurvivesNav = await evaluate(`(() => {
   go('tales');
   return { screen: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0], stillRecording: document.body.classList.contains('recording') };
 })()`);
-check('Walking to another tab mid-thought does not end the recording', captureSurvivesNav.screen === 'screen-tales' && captureSurvivesNav.stillRecording, captureSurvivesNav);
+check('Walking to another tab during a conversation does not end the agent', captureSurvivesNav.screen === 'screen-tales' && captureSurvivesNav.stillRecording, captureSurvivesNav);
 
-const quickTap = await evaluate(`(() => {
-  window.hearthCancelCapture();
+const quickTap = await evaluate(`(async () => {
+  await HearthAgent.stop();
   const spark = document.querySelector('.navspark');
   const opts = { bubbles: true, pointerType: 'touch', button: 0 };
   spark.dispatchEvent(new PointerEvent('pointerdown', opts));
   spark.dispatchEvent(new PointerEvent('pointerup', opts));
-  return { recording: document.body.classList.contains('recording'), holding: spark.classList.contains('holding') };
+  return { active:HearthAgent.isActive(), recording: document.body.classList.contains('recording'), holding: spark.classList.contains('holding') };
 })()`);
-check('A brush against the spark does not open a microphone', !quickTap.recording && !quickTap.holding, quickTap);
+check('A brush against the spark does not start the agent', !quickTap.active && !quickTap.recording && !quickTap.holding, quickTap);
 
 const typedCapture = await evaluate(`(() => {
-  window.hearthCancelCapture();
-  const button = document.querySelector('.hh-type-instead');
-  button.click();
-  const openedOnFire = document.getElementById('screen-insights').style.display !== 'none'
-    && document.getElementById('homeHearth').getAttribute('data-capture') === 'compose';
+  openHearthReview('day');
   document.getElementById('fsText').value = 'coffee with Ali on Sunday';
   fsPrimary();
   return {
-    hasButton: Boolean(button),
-    openedOnFire,
-    noSeparateSurface: document.getElementById('hearth-review') === null,
+    oldCaptureEntryGone: !document.querySelector('.hh-type-instead'),
+    oldSurfaceGone: document.getElementById('screen-insights') === null,
     captureOpen: document.getElementById('hearthCapture').classList.contains('show'),
-    reviewStage: document.getElementById('homeHearth').getAttribute('data-capture'),
+    reviewStage: document.getElementById('hearthCapture').classList.contains('confirming'),
     reviewShown: /Keep this memory/.test(document.getElementById('fsReflect').textContent || ''),
   };
 })()`);
-check('Typed capture opens on the fire itself, with no surface of its own',
-  typedCapture.hasButton && typedCapture.openedOnFire && typedCapture.noSeparateSurface
-  && typedCapture.captureOpen && typedCapture.reviewStage === 'review' && typedCapture.reviewShown, typedCapture);
+check('Manual memory entry uses a review sheet with no conversational surface',
+  typedCapture.oldCaptureEntryGone && typedCapture.oldSurfaceGone
+  && typedCapture.captureOpen && typedCapture.reviewStage && typedCapture.reviewShown, typedCapture);
 
 await evaluate(`(() => { fsLetGoPending(); closeHearthReview(); go('home'); return true; })()`);
 await sleep(200);

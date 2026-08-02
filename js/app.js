@@ -740,7 +740,7 @@ function doActionFor(id, channel){
 }
 // A warm, numberless glow — the reward for the intention. No count, no rank.
 function glowMoment(p){
-  for(let i=0;i<22;i++) setTimeout(()=>{ try{spawnEmber();}catch(e){} }, i*40);
+  for(let i=0;i<22;i++) setTimeout(()=>{ try{spawnTendingEmber();}catch(e){} }, i*40);
   const first = p ? p.name.split(' ')[0] : '';
   const g=document.createElement('div');
   g.className='glow-moment';
@@ -757,10 +757,11 @@ function glowMoment(p){
 }
 /* Navigation */
 function go(screen){
-  /* The fire is a surface, not a place. Walking anywhere closes it, but never stops a
-     recording in progress: capture is global, so moving to My Folks mid-thought must not
-     throw the words away. Only hearthTap and hearthCancelCapture end a recording. */
-  closeHearth();
+  /* A manual memory review is a modal decision, not a destination. Navigating away
+     dismisses it through its own review boundary before the next tab is shown. */
+  if(document.getElementById('hearthCapture')?.classList.contains('show') && typeof window.closeHearthReview==='function'){
+    window.closeHearthReview();
+  }
   ['home','circle','tales','profile'].forEach(s=>{
     const el=document.getElementById('screen-'+s);
     if(!el) return;
@@ -792,130 +793,12 @@ function go(screen){
   if(screen==='profile') renderGatheringSetting();
 }
 
-/* ── The fire as a presented surface ──
-   Hearth has no page of its own. The fire rises over whatever the user was already
-   looking at, for exactly as long as it is being spoken to, and settles away when the
-   words move on to review. The navbar stays above it so the spark that opened it is
-   always the spark that closes it. */
-function hearthSurfaceOpen(){
-  const el=document.getElementById('screen-insights');
-  return !!el && el.style.display!=='none';
-}
-function openHearth(){
-  const el=document.getElementById('screen-insights');
-  if(!el || hearthSurfaceOpen()) return;
-  el.style.display='flex';
-  el.classList.remove('entering');
-  void el.offsetWidth;
-  el.classList.add('entering');
-  const spark=document.querySelector('.navspark');
-  if(spark) spark.classList.add('active');
-  document.body.classList.add('on-hearth');
-  const hdr=document.getElementById('appHeader');
-  if(hdr) hdr.style.display='none';
-  enterHearthHome();
-}
-function closeHearth(){
-  const el=document.getElementById('screen-insights');
-  if(!el || !hearthSurfaceOpen()) return;
-  /* Walking away from the fire mid-review is a real answer. Let the review close itself
-     first so the plan or gathering behind it is left resolved rather than half-asked;
-     it settles the fire on its way out. */
-  const capture=document.getElementById('hearthCapture');
-  if(capture && capture.classList.contains('show') && typeof window.closeHearthReview==='function'){
-    window.closeHearthReview();
-    return;
-  }
-  el.style.display='none';
-  el.classList.remove('entering');
-  const spark=document.querySelector('.navspark');
-  if(spark) spark.classList.remove('active');
-  document.body.classList.remove('on-hearth');
-  const hdr=document.getElementById('appHeader');
-  if(hdr) hdr.style.display='flex';
-  stopEmbers&&stopEmbers();
-  if(!hearthListening){
-    if(typeof hhTimer!=='undefined'){clearInterval(hhTimer);}
-    if(typeof hhLineTimer!=='undefined'){clearInterval(hhLineTimer);}
-  }
-}
-window.openHearth=openHearth;
-window.closeHearth=closeHearth;
-
-// Entering the fire home: greet, and reignite the embers into a warm fire.
-// How long the fire keeps saying "thank you for what you shared earlier"
-// after a story — kept short so it feels fresh (same sitting/evening), not stale.
-const HH_THANKS_HOURS = 5;
-function enterHearthHome(){
-  const hh=document.getElementById('homeHearth');
-  if(!hh) return;
-  const h=new Date().getHours();
-  const greet = h<5?'Still awake':h<12?'Good morning':h<17?'Good afternoon':h<22?'Good evening':'Late night';
-  hearthListening=false;
-  document.body.classList.remove('recording');
-  clearInterval(hhLineTimer);
-  document.getElementById('hhTimer').textContent='';
-  const nc=document.getElementById('hhNoticed'); if(nc) nc.classList.remove('show');
-  const ln=document.getElementById('hhListen'); if(ln) ln.classList.remove('show');
-  document.getElementById('hhGreet').style.opacity='';
-  document.getElementById('hhRest').textContent='Hold the hearth to talk';
-
-  // ── Context-aware greeting: the fire says ONE thing, by priority ──
-  const openIntention = (COMMITMENTS||[]).some(c=>c.status==='open');
-  const savedRecords=savedMemoryRecords();
-  const lastStory = savedRecords.length ? savedRecords[0] : null;
-  const lastTs = lastStory ? (lastStory.ts || Date.parse(lastStory.date) || 0) : 0;
-  const hoursSince = lastTs ? (Date.now()-lastTs)/3600000 : 999;
-  const justShared = lastStory && hoursSince < HH_THANKS_HOURS;   // still fresh
-  const quote=document.getElementById('hhQuote');
-  if(quote){ quote.classList.remove('show'); }
-  hhSetQuote();
-
-  document.getElementById('hhGreet').textContent = `${greet}.`;
-
-  if(justShared && !openIntention){
-    // continuity — the fire remembers you were just here
-    document.getElementById('hhPrompt').textContent = 'Thank you for what you shared earlier.';
-    document.getElementById('hhRest').textContent = 'Anything you feel prompted to add? Tap to talk.';
-    // no quote in continuity mode — keep it focused
-  } else {
-    const timeWord = h<5?'tonight':h<12?'this morning':h<17?'this afternoon':h<22?'this evening':'tonight';
-    document.getElementById('hhPrompt').textContent = `Anyone on your heart ${timeWord}?`;
-    // the day's heart-warming line fades in gently beneath
-    if(quote){ setTimeout(()=>{ if(!hearthListening) quote.classList.add('show'); }, 420); }
-  }
-
-  // reignite: glow blooms up as you arrive
-  hh.setAttribute('data-state','ember');
-  // Arriving can now begin capture in the same tap, so the reignite must not
-  // settle the fire back to resting on top of a recording that just started.
-  requestAnimationFrame(()=>{ if(!hearthListening) hh.setAttribute('data-state','warm'); });
-  startEmbers('idle');
-  /* The follow-up question is asked on Tending, not here. The fire is opened to be
-     spoken to, and a question arriving on top of that would re-scope the recording to
-     a person the user never chose. */
-}
-
-// ── Ember particle field: drifts up from the bottom bar. Two intensities. ──
-let emberTimer=null, emberMode='idle';
-function startEmbers(mode){
-  emberMode=mode||'idle';
-  if(emberTimer) return;                 // already running
-  const tick=()=>{
-    const onHome = document.getElementById('screen-insights') && document.getElementById('screen-insights').style.display!=='none';
-    if(!onHome){ stopEmbers(); return; }
-    const n = emberMode==='listening' ? 3 : 1;
-    for(let i=0;i<n;i++) spawnEmber();
-    emberTimer=setTimeout(tick, emberMode==='listening' ? 180 : 520);
-  };
-  tick();
-}
-function setEmberMode(mode){ emberMode=mode; }
-function stopEmbers(){ if(emberTimer){ clearTimeout(emberTimer); emberTimer=null; } }
-function spawnEmber(){
+// Existing completion feedback can still lift a few embers through Tending's moved
+// firelight. The backdrop itself remains static and does not run an ambient timer.
+function spawnTendingEmber(){
   if(window.HearthMotion?.reduced || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
-  const field=document.getElementById('hhEmberField'); if(!field) return;
-  const e=document.createElement('span'); e.className='hh-ember';
+  const field=document.getElementById('tendingEmberField'); if(!field) return;
+  const e=document.createElement('span'); e.className='tending-ember';
   const size=(2+Math.random()*3).toFixed(1);
   const startX=10+Math.random()*80;                 // % across
   const drift=(Math.random()*60-30).toFixed(0);     // px sideways
@@ -931,35 +814,6 @@ function spawnEmber(){
   ], {duration:dur, easing:'ease-out'});
   setTimeout(()=>e.remove(), dur+100);
 }
-// A heart-warming line, one per day — a small gift on opening the app.
-const HH_QUOTES=[
-  "The people who matter aren't the ones you see most — they're the ones you'd miss most.",
-  "A friendship kept warm is worth a hundred you meant to rekindle.",
-  "You don't have to be close by to be close.",
-  "Small gestures, often, outlast grand ones, rarely.",
-  "The fire you tend is the one that keeps you warm.",
-  "No one ever regretted the message they sent to say 'I was thinking of you.'",
-  "Love is mostly just paying attention.",
-  "The people we hold close are the home we carry everywhere.",
-  "A quiet hello can mean more than you'll ever know.",
-  "Tend the few. The rest is noise.",
-  "Warmth given away is the only kind that grows.",
-  /* Not "it dies from neglect" and not "the best time was years ago" — both located the
-     problem in the user and measured them against a debt. Hearth names the load, never
-     the failing. See AGENTS.md, "Naming the load is not assigning blame". */
-  "Every relationship is a fire — and a fire only ever needs tending, never blame.",
-  "You are remembered for how you made people feel, not how busy you were.",
-  "Reaching out first is a small brave thing, and it's almost always worth it.",
-  "However long it's been, tonight is a good time to begin again."
-];
-function hhTodayQuote(){
-  const day=Math.floor(Date.now()/86400000);   // days since epoch — stable per day
-  return HH_QUOTES[day % HH_QUOTES.length];
-}
-function hhSetQuote(){
-  const el=document.getElementById('hhQuote'); if(!el) return;
-  el.textContent = hhTodayQuote();
-}
 
 
 /* ── The follow-up question ──
@@ -973,8 +827,8 @@ let hhFollowedUp=false;
 function maybeFollowUp(preferPersonId){
   const card=tendingFollowUpCard();
   if(!card) return;
-  // Never ask over a live recording: the answer belongs to the words being spoken.
-  if(hearthListening) return;
+  // Never raise a follow-up while the realtime conversation is active.
+  if(window.HearthAgent?.isActive?.()) return;
   /* An intention that has sat unanswered for months is no longer a question worth
      asking — coming back after a long absence to "how did it go?" about something
      from another season is the one thing Hearth must never do. It quietly lets go. */
@@ -1117,193 +971,6 @@ function intentionLetGo(id){
   c.status='released'; c.outcome='let_go'; c.releasedAt=Date.now(); saveExtras();
   closeFollowUp();
 }
-
-let hearthListening=false, hearthStopInProgress=false, hhTimer=null, hhSeconds=0, hhSparkTimer=null, hhLineTimer=null;
-
-/* Resuming from review ("Keep recording") starts a genuinely new speech session — the
-   native facade clears its buffer on every start — so the words already reviewed are held
-   here and joined onto whatever the new session hears. The base is whatever was on screen,
-   so edits made before resuming are what the new audio continues from, not the original. */
-window.__hhTranscriptBase='';
-function hhJoinCapture(text){
-  return [String(window.__hhTranscriptBase||'').trim(), String(text||'').trim()].filter(Boolean).join(' ');
-}
-
-// Lines the fire offers while you're telling your story — a calm blend of
-// presence and gentle curiosity. Universal, so they're honest over any story.
-const HH_LINES=[
-  "I'm listening.","Mm.","I feel that.","Go on.","Tell me more.",
-  "How did that sit with you?","And how did that feel?","I'm here.",
-  "Take your time.","What stayed with you?","That matters.","I hear you."
-];
-function hhStartLines(){
-  const el=document.getElementById('hhListen'); if(!el) return;
-  let last=-1;
-  const showLine=()=>{
-    if(!hearthListening){ el.classList.remove('show'); return; }
-    let i; do{ i=Math.floor(Math.random()*HH_LINES.length); }while(i===last && HH_LINES.length>1);
-    last=i;
-    el.classList.remove('show');
-    setTimeout(()=>{ if(!hearthListening) return; el.textContent=HH_LINES[i]; el.classList.add('show'); }, 700);
-  };
-  // first line after a beat, then cycle slowly (calm, not chatty)
-  setTimeout(showLine, 1600);
-  hhLineTimer=setInterval(showLine, 5200);
-}
-function hhStopLines(){
-  clearInterval(hhLineTimer);
-  const el=document.getElementById('hhListen'); if(el) el.classList.remove('show');
-}
-
-// Begin or finish telling, from anywhere. This never navigates: a thought worth
-// capturing arrives while you are looking at something else, and making the user
-// leave that place first is how the thought gets lost. The Hearth screen's own
-// elements are still updated — they are simply not visible until you go there.
-async function hearthTap(){
-  // If a follow-up is active, tapping the fire = tell more about THAT person
-  // (scoped — the fire already knows who; it's just listening for the how).
-  if(hhActiveIntention){
-    const pid = hhActiveIntention.personId;
-    captureFromFollowUp(pid);
-    return;
-  }
-  const hh=document.getElementById('homeHearth');
-  if(!hearthListening){
-    // begin telling — with real ears now
-    if(!window.hearthSpeech || !window.hearthSpeech.supported()){
-      if(typeof showToast==='function') showToast('Voice isn’t available right now — try again in a moment.');
-      return;
-    }
-    /* The fire rises to meet the words. This runs before hearthListening is set so
-       enterHearthHome's reset lands on a resting fire, not on a live recording. */
-    openHearth();
-    hearthListening=true;
-    hearthStopInProgress=false;
-    window.__hhTranscript=hhJoinCapture('');
-    document.body.classList.add('recording');
-    hh.setAttribute('data-state','listening');
-    document.getElementById('hhNoticed').classList.remove('show');
-    setEmberMode('listening');
-    hhSeconds=0;
-    const t=document.getElementById('hhTimer');
-    t.textContent='the hearth is listening';
-    hhTimer=setInterval(()=>{ hhSeconds++; }, 1000);   // tracked quietly, not shown
-    hhStartLines();
-    window.HearthCapture?.announceStatus?.('Recording started. Hearth is listening.');
-    if(window.hearthSpeech && window.hearthSpeech.supported()){
-      window.hearthSpeech.start(function(text, err){
-        if(err){
-          const preserved=hhJoinCapture(text) || String(window.__hhTranscript||'').trim();
-          if(preserved) window.__hhTranscript=preserved;
-          if(hearthStopInProgress) return;
-          hearthListening=false;
-          document.body.classList.remove('recording');
-          clearInterval(hhTimer); hhStopLines();
-          hh.setAttribute('data-state','warm');
-          setEmberMode('idle');
-          document.getElementById('hhTimer').textContent='';
-          if((err==='interrupted'||err==='ended'||err==='limit')&&preserved){
-            window.HearthCapture?.announceStatus?.(err==='limit'?'Recording stopped after two minutes. Your draft was preserved for review.':'Recording interrupted. Your draft was preserved for review.');
-            hhLastSecs=hhSeconds;
-            setTimeout(()=>showConfirm(hhSeconds),120);
-            return;
-          }
-          if(err==='limit'){
-            window.HearthCapture?.announceStatus?.('Recording stopped after two minutes, but Hearth didn’t catch any words. Tap the hearth to try again.');
-            return;
-          }
-          if(String(err).startsWith('permission-')){
-            window.HearthCapture?.showPermissionSheet({state:err==='permission-denied'||err==='permission-restricted'?'denied':'intro',startWhenReady:true});
-            return;
-          }
-          showToast(err==='not-allowed' ? 'Hearth needs microphone access \u2014 you can allow it in iOS Settings.' : 'The microphone isn\u2019t available right now.');
-          return;
-        }
-        window.__hhTranscript=hhJoinCapture(text);
-      });
-    }
-  } else {
-    // finish telling → warm settle + confirmation
-    hearthListening=false;
-    hearthStopInProgress=true;
-    document.body.classList.remove('recording');
-    clearInterval(hhTimer); hhStopLines();
-    window.HearthCapture?.announceStatus?.('Recording stopped. Preparing your transcript for review.');
-    if(window.hearthSpeech){
-      const finalText=await Promise.resolve(window.hearthSpeech.stop());
-      if(finalText) window.__hhTranscript=hhJoinCapture(finalText);
-    }
-    hearthStopInProgress=false;
-    hh.setAttribute('data-state','warm');
-    setEmberMode('idle');
-    const secs=hhSeconds;
-    document.getElementById('hhTimer').textContent='';
-    // a soft flurry of embers carrying the words up
-    for(let i=0;i<12;i++) setTimeout(spawnEmber, i*70);
-    // (story is saved once the person is confirmed, in the confirmation step)
-    document.getElementById('hhPrompt').textContent='Thank you for telling me that.';
-    document.getElementById('hhRest').textContent='';
-    hhLastSecs=secs;
-    window.HearthCapture?.announceStatus?.('Recording stopped. Your transcript is ready to review.');
-    setTimeout(()=>{ if(!hearthListening) showConfirm(secs); }, 700);
-  }
-}
-
-window.hearthIsCaptureListening=function(){ return hearthListening; };
-window.hearthReviewCaptureNow=function(){
-  if(hearthListening) return window.hearthTap();
-};
-window.hearthCancelCapture=function(){
-  if(!hearthListening) return;
-  hearthListening=false;
-  document.body.classList.remove('recording');
-  clearInterval(hhTimer); hhStopLines();
-  if(window.hearthSpeech?.cancel) window.hearthSpeech.cancel();
-  else window.hearthSpeech?.stop?.();
-  window.__hhTranscript='';
-  window.__hhTranscriptBase='';
-  const hh=document.getElementById('homeHearth'); if(hh) hh.setAttribute('data-state','warm');
-  setEmberMode('idle');
-  const timer=document.getElementById('hhTimer'); if(timer) timer.textContent='';
-  const prompt=document.getElementById('hhPrompt'); if(prompt) prompt.textContent='Anyone on your heart?';
-  const rest=document.getElementById('hhRest'); if(rest) rest.textContent='Hold the hearth to talk';
-  window.HearthCapture?.announceStatus?.('Recording cancelled. Nothing was saved.');
-  showToast('Recording cancelled. Nothing was saved.');
-  closeHearth();
-};
-
-// ══ Post-story flow: pre-AI capture without pretending to understand ══
-// Until the AI layer is connected, Hearth saves the moment as a simple story
-// and invites the user back to Tending. AI extraction will later replace this
-// with memory + follow-up suggestions for user approval.
-let hhLastSecs=0;
-
-// Entry point after finishing a story.
-function showConfirm(secs){
-  const text=(window.__hhTranscript||'').trim();
-  window.__hhTranscript='';
-  // The joined text has arrived at review; a later recording starts fresh unless the
-  // user explicitly resumes this one again from there.
-  window.__hhTranscriptBase='';
-  document.getElementById('hhPrompt').style.opacity='';
-  document.getElementById('hhGreet').style.opacity='';
-  if(!text){
-    if(typeof showToast==='function') showToast('Hearth didn’t catch any words — try again, or type instead.');
-    enterHearthHome();
-    return;
-  }
-  // Speaking and reviewing share one consent boundary, and now one surface. The complete
-  // text, inferred association, destination, and persistence result are reviewed at the
-  // fire the words were spoken to.
-  if(typeof window.openHearthReview==='function'&&typeof window.hearthReviewCapture==='function'){
-    window.openHearthReview('day',null);
-    window.hearthReviewCapture(text,'voice');
-    return;
-  }
-  if(typeof showToast==='function') showToast('Hearth couldn’t open the review. Nothing was saved.');
-  enterHearthHome();
-}
-
 
 function ritualFadeTo(stage){
   const root=document.querySelector('#screen-tales .tales-scroll');
@@ -2267,8 +1934,8 @@ function upcomingDate(p){
 }
 
 function closeSheet(){
-  const quickCapture=document.getElementById('quickCaptureSheet');
-  if(quickCapture?.classList.contains('show')&&window.HearthCapture){ window.HearthCapture.closeSetup(); return; }
+  const memoryReview=document.getElementById('hearthCapture');
+  if(memoryReview?.classList.contains('show')&&typeof window.closeHearthReview==='function'){ window.closeHearthReview(); return; }
   document.getElementById('overlay').classList.remove('show');
   document.getElementById('sheet').classList.remove('show');
   const aps=document.getElementById('addPersonSheet'); if(aps) aps.classList.remove('show');
@@ -2950,11 +2617,6 @@ function syncThemeToggle(activeTheme){
 applyTimeOfDay();
 setInterval(applyTimeOfDay, 60000);
 
-/* ── Hearth: story recording (UI shell; voice→AI is stubbed) ── */
-let storyRecording=false, storyTimer=null, storySeconds=0;
-/* ── Capture and review, both held at the fire ── */
-let fsRecording=false, fsTimer=null, fsSeconds=0;
-
 const HEARTH_STAGES = [
   { key:0, name:"A new hearth", line:"Your hearth is just getting started. Tell it your days, and watch it grow." },
   { key:1, name:"A warm hearth", line:"Your hearth is warm — you've been showing up for your people." },
@@ -2984,56 +2646,43 @@ function checkHearthMilestone(){
   }
 }
 let fsMode='day', fsPersonName=null;
-/* While the fire is being typed to or reviewed, its resting invitation stands back so
-   there is one thing to read and one thing to do. */
 function setHearthCaptureStage(stage){
-  const hh=document.getElementById('homeHearth');
-  if(!hh) return;
-  if(stage) hh.setAttribute('data-capture', stage);
-  else hh.removeAttribute('data-capture');
+  const review=document.getElementById('hearthCapture');
+  if(!review) return;
+  review.classList.toggle('confirming', stage==='review');
 }
-/* Capture opens on the fire itself. There is no separate surface to travel to: the fire
-   rises if it is not already up, and its own words carry the invitation, so a person or
-   a finished plan is named once rather than repeated by a second heading. */
+/* Manual typing and consequential agent drafts use the existing review boundary. This
+   sheet never starts speech and is not a Hearth destination. */
 function openHearthReview(mode, personName){
   fsMode = mode || 'day';
   fsPersonName = personName || null;
-  openHearth();
   const capture=document.getElementById('hearthCapture');
-  if(fsMode==='person' || fsMode==='followup'){
-    const prompt=document.getElementById('hhPrompt');
-    if(prompt) prompt.textContent = `Tell the Hearth about ${fsPersonName}`;
-  }
-  // The resting line invites; it never measures how the user has been doing.
+  if(!capture) return;
+  const title=document.getElementById('memoryReviewTitle');
+  if(title) title.textContent=(fsMode==='person'||fsMode==='followup')&&fsPersonName
+    ? `Remember something about ${fsPersonName}`
+    : 'Add a memory';
   const rest=document.getElementById('fsRest');
-  rest.textContent = (fsMode==='person' || fsMode==='followup')
+  if(rest) rest.textContent = (fsMode==='person' || fsMode==='followup')
     ? "Whatever you'd want to remember about them."
     : "Whatever you'd want Hearth to hold onto.";
-  // reset input + reflection
   const text=document.getElementById('fsText');
-  text.value='';
-  text.setAttribute('placeholder', (fsMode==='person'||fsMode==='followup') ? `Type about ${fsPersonName}, whenever you're ready…` : 'Type a line, whenever you\'re ready…');
-  const ref=document.getElementById('fsReflect'); ref.classList.remove('show'); ref.innerHTML='';
-  fsSeconds=0; fsRecording=false;
-  fsResetTell();
+  if(text){
+    text.value='';
+    text.setAttribute('placeholder', (fsMode==='person'||fsMode==='followup') ? `Type about ${fsPersonName}, whenever you're ready…` : 'Type a line, whenever you\'re ready…');
+  }
+  const ref=document.getElementById('fsReflect'); if(ref){ref.classList.remove('show'); ref.innerHTML='';}
   setHearthCaptureStage('compose');
+  document.getElementById('overlay')?.classList.add('show');
   capture.classList.add('show');
+  capture.setAttribute('aria-hidden','false');
 }
-// Default look of the combined hero button (mic + label)
-const FS_MIC_SVG='<svg class="fs-tell-ico" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11 a6 6 0 0 0 12 0"/><path d="M12 17 v3"/></svg>';
-/* Closing capture settles the fire too. The fire is a surface rather than a place, so
-   finishing here returns the user to the screen they were on, not to an empty room. */
 function closeHearthReview(){
   const capture=document.getElementById('hearthCapture');
-  if(capture) capture.classList.remove('show');
+  if(capture){capture.classList.remove('show','confirming'); capture.setAttribute('aria-hidden','true');}
+  document.getElementById('overlay')?.classList.remove('show');
   setHearthCaptureStage(null);
-  if(fsTimer) clearInterval(fsTimer);
-  fsRecording=false;
-  closeHearth();
 }
-// One hero button = Speak + Tell the Hearth.
-// Empty box: first tap starts recording, second tap stops & saves.
-// Text typed: saves the story.
 function fsReflection(text){
   const names = detectMentioned(text);
   const storyCount = savedMemoryRecords().length;
@@ -3847,13 +3496,11 @@ go('home');
 })();
 
 /* ── Device QA logic ── */
-// Tell the Hearth button is text-only; the center Hearth icon remains unchanged.
-const FS_MIC_SVG_DEVICE_QA = '';
 const _openHearthReviewBase = openHearthReview;
 openHearthReview = function(mode, personName){
   _openHearthReviewBase(mode, personName);
   const rest=document.getElementById('fsRest');
-  if(rest && (!mode || mode==='day')) rest.textContent = 'Come close to Hearth. Say one honest thing; Hearth will help you keep what matters.';
+  if(rest && (!mode || mode==='day')) rest.textContent = 'Write one thing worth keeping.';
 };
 // Color-code all category pills, built-in and custom.
 const _renderCatPillsBase = renderCatPills;
@@ -4100,7 +3747,8 @@ saveMemory = function(){
       return el;
     };
   }
-  // Remove visible micro-icons beside every Tell the Hearth label while preserving the center Hearth icon.
+  // Keep local dictation icons outside memory review unchanged. The review itself is
+  // typed and explicit; conversational speech belongs only to the realtime agent.
   function scrubTellIcons(){
     ['detailVoiceBtn','memoryVoiceBtn'].forEach(id=>{
       const btn=document.getElementById(id);
@@ -4108,32 +3756,12 @@ saveMemory = function(){
     });
     const d=document.getElementById('detailVoiceLabel'); if(d) d.textContent='Tell the Hearth';
     const m=document.getElementById('memoryVoiceLabel'); if(m) m.textContent='Tell the Hearth';
-    const f=document.getElementById('fsTellLabel'); if(f) f.textContent='Tell the Hearth';
+    const f=document.getElementById('fsTellLabel'); if(f) f.textContent='Review memory';
     const hint=document.getElementById('detailHint'); if(hint) hint.textContent='Share only what feels useful. Hearth can use it to make future reminders more thoughtful.';
   }
   window.addEventListener('DOMContentLoaded', scrubTellIcons);
   setTimeout(scrubTellIcons, 50);
 
-  if(typeof fsResetTell === 'function'){
-  }
-  if(typeof fsStartRecord === 'function'){
-    const _fsStartRecordFinal = fsStartRecord;
-    window.fsStartRecord = function(){
-      const capture=document.getElementById('hearthCapture');
-      if(capture){ capture.classList.add('recording'); capture.classList.remove('has-reflection'); }
-      const ref=document.getElementById('fsReflect'); if(ref){ ref.classList.remove('show'); ref.innerHTML=''; }
-      _fsStartRecordFinal();
-      scrubTellIcons();
-    };
-  }
-  if(typeof fsStopRecord === 'function'){
-    const _fsStopRecordFinal = fsStopRecord;
-    window.fsStopRecord = function(){
-      _fsStopRecordFinal();
-      const capture=document.getElementById('hearthCapture');
-      if(capture) capture.classList.remove('recording');
-    };
-  }
   if(typeof fsSave === 'function'){
     const _fsSaveFinal = fsSave;
     window.fsSave = function(){
@@ -4149,8 +3777,6 @@ saveMemory = function(){
       _openHearthReviewFinal(mode, personName);
       const capture=document.getElementById('hearthCapture');
       if(capture) capture.classList.remove('recording','has-reflection');
-      const prompt=document.getElementById('hhPrompt');
-      if(prompt && (mode==='person'||mode==='followup')) prompt.textContent=mode==='followup'?`How did it go with ${personName}?`:`Tell the Hearth about ${personName}`;
       scrubTellIcons();
     };
   }
@@ -4163,20 +3789,6 @@ saveMemory = function(){
       scrubTellIcons();
     };
   }
-
-  // Home Hearth quote should vanish immediately while recording, not linger.
-  if(typeof hearthTap === 'function'){
-    const _hearthTapFinal = hearthTap;
-    window.hearthTap = function(){
-      const was=!!window.hearthListening;
-      const q=document.getElementById('hhQuote');
-      if(!was && q) q.classList.remove('show');
-      _hearthTapFinal();
-      if(document.body.classList.contains('recording') && q){ q.classList.remove('show'); q.style.opacity='0'; }
-      else if(q){ q.style.opacity=''; }
-    };
-  }
-
   // Remove visible relationship status chips. Keep internal compatibility only.
   window.cadenceFor = function(p){ return (CADENCE && (CADENCE[p?.cat] || CADENCE._default)) || 21; };
   if(typeof hearthCandidateAction === 'function'){
@@ -4573,11 +4185,11 @@ saveMemory = function(){
     heSetHearthEveningStage('reward');
   };
 
-  // Clearer Tell the Hearth recording/confirmation loop.
+  // Typed manual entry and confirmation. Realtime speech is owned by HearthAgent.
   let fsPending = null;
   window.fsResetTell = function(){
     const btn=q('#fsTell'); if(btn) btn.classList.remove('recording','processing','confirming');
-    const label=q('#fsTellLabel'); if(label) label.textContent='Tell the Hearth';
+    const label=q('#fsTellLabel'); if(label) label.textContent='Review memory';
     const capture=q('#hearthCapture'); if(capture) capture.classList.remove('recording','processing','confirming');
   };
   function fsSetRest(text){ const rest=q('#fsRest'); if(rest) rest.textContent=text||''; }
@@ -4585,14 +4197,14 @@ saveMemory = function(){
     const capture=q('#hearthCapture'), ref=q('#fsReflect'), ta=q('#fsText');
     const names = (fsMode==='person'||fsMode==='followup') && fsPersonName ? [fsPersonName] : (typeof detectMentioned==='function' ? detectMentioned(text||'') : []);
     const about = names.length ? names[0] : null;
-    fsPending = { text: (text||'').trim() || '(voice note)', source: source||'voice', personName: about, mode:fsMode };
+    fsPending = { text: (text||'').trim(), source: source||'typed', personName: about, mode:fsMode };
     window.__hearthLastPending = fsPending;
     if(capture){ capture.classList.remove('recording','processing'); capture.classList.add('confirming'); }
     setHearthCaptureStage('review');
     if(ta) ta.value='';
     fsSetRest('');
     if(ref){
-      ref.innerHTML = `<div class="fs-confirm-card"><div class="fs-confirm-kicker">Hearth heard you</div><div class="fs-confirm-title">${about?`Something about ${escapeHtml(about)} stood out.`:'Something from your day stood out.'}</div><div class="fs-confirm-copy">${about?`Save this to ${escapeHtml(about)}'s Memory Book?`:'Keep this as a memory from the week?'}</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="fsKeepPending()">Keep this</button><button class="fs-letgo" onclick="fsLetGoPending()">Let it go</button></div></div>`;
+      ref.innerHTML = `<div class="fs-confirm-card"><div class="fs-confirm-kicker">Ready to review</div><div class="fs-confirm-title">${about?`Something about ${escapeHtml(about)} stood out.`:'Something from your day stood out.'}</div><div class="fs-confirm-copy">${about?`Save this to ${escapeHtml(about)}'s Memory Book?`:'Keep this as a memory from the week?'}</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="fsKeepPending()">Keep this</button><button class="fs-letgo" onclick="fsLetGoPending()">Let it go</button></div></div>`;
       ref.classList.add('show');
     }
     const label=q('#fsTellLabel'); if(label) label.textContent='Save this memory?';
@@ -4633,78 +4245,12 @@ saveMemory = function(){
   })();
   /* ------------------------------------------------------------------------ */
 
-  window.fsStartRecord = function(){
-    fsPending=null;
-    const btn=q('#fsTell'), label=q('#fsTellLabel'), capture=q('#hearthCapture'), ref=q('#fsReflect');
-    if(!window.hearthSpeech.supported()){
-      const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Voice isn\u2019t available here — type your story below instead.';}
-      const ta=q('#fsText'); if(ta) ta.focus();
-      return;
-    }
-    fsRecording=true; fsSeconds=0;
-    if(btn) btn.classList.add('recording');
-    if(capture){ capture.classList.add('recording'); capture.classList.remove('confirming','processing'); }
-    if(ref){ ref.classList.remove('show'); ref.innerHTML=''; }
-    if(label) label.innerHTML='<span class="fs-rec-dot"></span>Listening... tap again to finish';
-    if(fsTimer) clearInterval(fsTimer);
-    fsTimer=setInterval(()=>{ fsSeconds++; const m=Math.floor(fsSeconds/60), sec=String(fsSeconds%60).padStart(2,'0'); const l=q('#fsTellLabel'); if(l) l.innerHTML=`<span class="fs-rec-dot"></span>Listening · ${m}:${sec} — tap to finish`; },1000);
-    window.hearthSpeech.start(function(text, err){
-      if(err){
-        window.fsStopRecordUI && window.fsStopRecordUI();
-        if((err==='interrupted'||err==='ended'||err==='limit')&&String(text||'').trim()){
-          const captured=String(text).trim();
-          const ta=q('#fsText'); if(ta) ta.value=captured;
-          window.hearthReviewCapture?.(captured,'voice');
-          return;
-        }
-        if(err==='limit'){
-          const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Recording stopped after two minutes, but Hearth didn’t catch any words. Try again or type below.';}
-          q('#fsText')?.focus();return;
-        }
-        if(String(err).startsWith('permission-')){
-          window.closeHearthReview?.();
-          window.HearthCapture?.showPermissionSheet({state:err==='permission-denied'||err==='permission-restricted'?'denied':'intro',startWhenReady:true});
-          return;
-        }
-        const message=err==='not-allowed' ? 'Hearth needs microphone access — you can allow it in Settings, or type below.' : 'The microphone isn’t available right now — type below instead.';
-        const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent=message;}
-        const ta=q('#fsText'); if(ta) ta.focus();
-        return;
-      }
-      const ta=q('#fsText'); if(ta) ta.value=text;
-    });
-  };
-  // Resets recording visuals without triggering the confirm card (used on mic errors)
-  window.fsStopRecordUI = function(){
-    if(fsTimer) clearInterval(fsTimer);
-    fsRecording=false;
-    const capture=q('#hearthCapture'); if(capture) capture.classList.remove('recording','processing');
-    const btn=q('#fsTell'); if(btn) btn.classList.remove('recording');
-    if(typeof fsResetTell==='function') fsResetTell();
-  };
-  window.fsStopRecord = async function(){
-    if(fsTimer) clearInterval(fsTimer);
-    fsRecording=false;
-    const spoken=await Promise.resolve(window.hearthSpeech.stop());
-    const capture=q('#hearthCapture'); if(capture){ capture.classList.remove('recording'); capture.classList.add('processing'); }
-    const label=q('#fsTellLabel'); if(label) label.textContent='Holding that for a moment...';
-    const typed=(q('#fsText')?.value||'').trim();
-    const captured=typed || spoken;
-    if(!captured){
-      setTimeout(()=>{
-        window.fsStopRecordUI && window.fsStopRecordUI();
-        if(typeof showToast==='function') showToast('Hearth didn\u2019t catch any words \u2014 try again, or type below.');
-      }, 380);
-      return;
-    }
-    setTimeout(()=>fsShowConfirm(captured, 'voice'), 380);
-  };
   window.fsPrimary = function(){
     const ta=q('#fsText'); const text=(ta?.value||'').trim();
     if(fsPending){ return; }
-    if(fsRecording){ fsStopRecord(); return; }
     if(text){ fsShowConfirm(text,'text'); return; }
-    fsStartRecord();
+    const rest=q('#fsRest'); if(rest) rest.textContent='Add a few words before reviewing this memory.';
+    ta?.focus();
   };
   window.fsKeepPending = function(){
     if(!fsPending){ fsResetTell(); return; }
@@ -4714,12 +4260,12 @@ saveMemory = function(){
     if(fsPending.personName){ person=PEOPLE.find(p=>p.name===fsPending.personName || p.name.split(' ')[0]===fsPending.personName); }
     if(person){
       addMemory(person.id,{text, source:fsPending.source, kind:'memory', tone:'good', detailed:true});
-      if(ref){ ref.innerHTML=`<div class="fs-confirm-card saved"><div class="fs-confirm-kicker">Saved to ${escapeHtml(person.name.split(' ')[0])}'s book</div><div class="fs-confirm-title">What should Hearth remember?</div><div class="fs-confirm-copy">This is now in their Memory Book in Tales. You can add more anytime.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeHearthReview()">Done</button><button class="fs-letgo" onclick="fsStartRecord()">Add more</button></div></div>`; ref.classList.add('show'); }
+      if(ref){ ref.innerHTML=`<div class="fs-confirm-card saved"><div class="fs-confirm-kicker">Saved to ${escapeHtml(person.name.split(' ')[0])}'s book</div><div class="fs-confirm-title">What should Hearth remember?</div><div class="fs-confirm-copy">This is now in their Memory Book in Tales. You can add more anytime.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeHearthReview()">Done</button><button class="fs-letgo" onclick="fsStartNewReflection()">Add more</button></div></div>`; ref.classList.add('show'); }
       if(typeof renderPeople==='function') renderPeople(); if(typeof renderTalesLibrary==='function') renderTalesLibrary();
     } else {
       const today=new Date().toISOString().slice(0,10);
       STORIES.unshift({ date:today, text, ts:Date.now() }); saveExtras();
-      if(ref){ ref.innerHTML=`<div class="fs-confirm-card saved"><div class="fs-confirm-kicker">Kept for this week</div><div class="fs-confirm-title">Hearth will remember this.</div><div class="fs-confirm-copy">This can help shape your next Hearth Gathering and who you choose to tend.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeHearthReview()">Done</button><button class="fs-letgo" onclick="fsStartRecord()">Add more</button></div></div>`; ref.classList.add('show'); }
+      if(ref){ ref.innerHTML=`<div class="fs-confirm-card saved"><div class="fs-confirm-kicker">Kept for this week</div><div class="fs-confirm-title">Hearth will remember this.</div><div class="fs-confirm-copy">This can help shape your next Hearth Gathering and who you choose to tend.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeHearthReview()">Done</button><button class="fs-letgo" onclick="fsStartNewReflection()">Add more</button></div></div>`; ref.classList.add('show'); }
       if(typeof renderHearth==='function') renderHearth(); if(typeof renderTalesLibrary==='function') renderTalesLibrary();
     }
     fsPending=null;
@@ -4729,17 +4275,14 @@ saveMemory = function(){
   window.fsLetGoPending = function(){
     fsPending=null;
     const ref=q('#fsReflect');
-    if(ref){ ref.innerHTML=`<div class="fs-confirm-card"><div class="fs-confirm-kicker">Let go</div><div class="fs-confirm-title">Nothing was saved.</div><div class="fs-confirm-copy">You can always tell Hearth again when something feels worth keeping.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeHearthReview()">Close</button><button class="fs-letgo" onclick="fsStartRecord()">Tell Hearth again</button></div></div>`; ref.classList.add('show'); }
+    if(ref){ ref.innerHTML=`<div class="fs-confirm-card"><div class="fs-confirm-kicker">Let go</div><div class="fs-confirm-title">Nothing was saved.</div><div class="fs-confirm-copy">You can always add a memory later.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeHearthReview()">Close</button><button class="fs-letgo" onclick="fsStartNewReflection()">Write another</button></div></div>`; ref.classList.add('show'); }
     fsResetTell();
   };
   const _openHearthReviewStable = window.openHearthReview;
   window.openHearthReview = function(mode, personName){
     _openHearthReviewStable(mode, personName);
     fsPending=null; fsResetTell();
-    const prompt=q('#hhPrompt'), rest=q('#fsRest'), ref=q('#fsReflect');
-    /* Day-mode capture leaves the fire's own invitation standing; only a named person or
-       a finished plan changes what the fire is asking about. */
-    if(prompt && personName && (mode==='followup'||mode==='person')){ prompt.textContent = mode==='followup' ? `How did it go with ${personName}?` : `Tell the Hearth about ${personName}`; prompt.style.opacity=''; }
+    const rest=q('#fsRest'), ref=q('#fsReflect');
     if(rest){ rest.textContent = (mode==='person'||mode==='followup') && personName ? `Share only what feels worth remembering.` : `What would you like to share?`; }
     if(ref){ ref.classList.remove('show'); ref.innerHTML=''; }
     window.scrubTellIconsFinal && window.scrubTellIconsFinal(); window.syncHiddenStates && window.syncHiddenStates();
@@ -4753,7 +4296,7 @@ saveMemory = function(){
 
   // Accessibility and hidden overlay integrity.
   window.syncHiddenStates = function(){
-    qa('.sheet, .crop-sheet, .hh-capture, #overlay').forEach(el=>{
+    qa('.sheet, .crop-sheet, #overlay').forEach(el=>{
       const open = el.classList.contains('show');
       /* A sheet can be open and still not be the one in front — Edit presents over the
          person profile. Treating "open" as "reachable" here handed interaction back to
@@ -4769,7 +4312,7 @@ saveMemory = function(){
   // on their own close path. If those flows ever nest or close out of order, the nav
   // and screens can be left inert/aria-hidden with nothing visible on top — dead taps.
   // Whenever no modal is actually open, force the shell back to interactive.
-  const MODAL_OPEN_SELECTOR='.sheet.show, .crop-sheet.show, .hh-capture.show, #overlay.show, .reach-prompt.show, .he-calendar-export.show, .onboarding-shell.show, .hearth-gathering-layer.show';
+  const MODAL_OPEN_SELECTOR='.sheet.show, .crop-sheet.show, #overlay.show, .reach-prompt.show, .he-calendar-export.show, .onboarding-shell.show, .hearth-gathering-layer.show';
   window.healShellInteractivity = function(){
     if(document.querySelector(MODAL_OPEN_SELECTOR)) return;
     qa('.phone, .screen, nav.navbar').forEach(el=>{
@@ -4785,7 +4328,7 @@ saveMemory = function(){
   const observer=new MutationObserver(()=>{ window.syncHiddenStates && window.syncHiddenStates(); });
   window.addEventListener('DOMContentLoaded',()=>{
     window.syncHiddenStates && window.syncHiddenStates();
-    qa('.sheet, .crop-sheet, .hh-capture, #overlay, .reach-prompt, .he-calendar-export, .onboarding-shell').forEach(el=>observer.observe(el,{attributes:true,attributeFilter:['class','style']}));
+    qa('.sheet, .crop-sheet, #overlay, .reach-prompt, .he-calendar-export, .onboarding-shell').forEach(el=>observer.observe(el,{attributes:true,attributeFilter:['class','style']}));
   });
 
   // Remove visible micro-icons and retired labels after every render pass.
@@ -7181,8 +6724,7 @@ saveMemory = function(){
     }
     setTimeout(function(){
       if(typeof openHearthReview==='function') openHearthReview('person', (getPerson(personId)||{}).name);
-      const prompt=document.getElementById('hhPrompt'); if(prompt) prompt.textContent=`Tell Hearth what you want to remember about ${firstName(getPerson(personId))}`;
-      const rest=document.getElementById('fsRest'); if(rest) rest.textContent='Capture happens here. The memory can land in Tales after you approve it.';
+      const rest=document.getElementById('fsRest'); if(rest) rest.textContent='Write what you want to keep. It can land in Tales after you approve it.';
       const ta=document.getElementById('fsText'); if(ta){ta.placeholder=`One sentence about ${firstName(getPerson(personId))}…`;}
     },160);
   };
@@ -7419,7 +6961,7 @@ saveMemory = function(){
   }
   function rememberOrigin(){
     const el=activeElement();
-    if(el && !el.closest('.sheet,.crop-sheet,.hh-capture')) presentationOrigin=el;
+    if(el && !el.closest('.sheet,.crop-sheet')) presentationOrigin=el;
   }
   function dismissKeyboard(){
     const el=activeElement();
@@ -7442,7 +6984,7 @@ saveMemory = function(){
     }
   }
   function syncPresentationState(){
-    const open=!!document.querySelector(SHEET_SELECTOR+', .hh-capture.show, .reach-prompt.show');
+    const open=!!document.querySelector(SHEET_SELECTOR+', .reach-prompt.show');
     document.body.classList.toggle('hearth-presentation-active',open);
   }
   function preparePresentation(el){
@@ -7563,7 +7105,7 @@ saveMemory = function(){
 
   const presentationObserver=new MutationObserver(syncPresentationState);
   window.addEventListener('DOMContentLoaded',function(){
-    document.querySelectorAll('.sheet,.crop-sheet,.hh-capture,.reach-prompt').forEach(el=>presentationObserver.observe(el,{attributes:true,attributeFilter:['class']}));
+    document.querySelectorAll('.sheet,.crop-sheet,.reach-prompt').forEach(el=>presentationObserver.observe(el,{attributes:true,attributeFilter:['class']}));
     const visible=[...document.querySelectorAll('.screen')].find(el=>el.style.display!=='none');
     lastScreen=visible?.id?.replace('screen-','')||'home';
     syncPresentationState();
@@ -8700,16 +8242,12 @@ saveMemory = function(){
   }
   function closePlanReflection(){
     if(typeof closeFollowUp==='function') closeFollowUp();
-    const rest=document.getElementById('hhRest'); if(rest) rest.textContent='Hold the hearth to talk';
   }
   function showPlanMemoryQuestion(pl, p){
     const first=personFirst(p);
-    const prompt=document.getElementById('hhPrompt');
-    if(prompt) prompt.textContent=`Anything from your time with ${first} worth remembering?`;
-    const card=document.getElementById('hhNoticed');
+    const card=document.getElementById('tendingFollowUp');
     if(card){
-      card.innerHTML=`<div class="hh-followup-opts"><button class="hh-fu-btn" onclick="reflectOnPlanRemember('${esc(pl.id)}')">Remember something</button><button class="hh-fu-btn ghost" onclick="reflectOnPlanDismiss('${esc(pl.id)}','dismissed')">Not now</button></div>`;
-      requestAnimationFrame(()=>card.classList.add('show'));
+      card.innerHTML=`<div class="tf-card"><p class="tf-q">Anything from your time with <b>${esc(first)}</b> worth remembering?</p><div class="tf-opts"><button class="tf-btn" onclick="reflectOnPlanRemember('${esc(pl.id)}')">Remember something</button><button class="tf-btn ghost" onclick="reflectOnPlanDismiss('${esc(pl.id)}','dismissed')">Not now</button></div></div>`;
     }
   }
   function maybeReflectOnPlan(){
@@ -8725,15 +8263,10 @@ saveMemory = function(){
     savePlans();
     hhFollowedUp=true;
     const first=personFirst(p);
-    const prompt=document.getElementById('hhPrompt'); const quote=document.getElementById('hhQuote');
-    if(quote) quote.classList.remove('show');
-    if(prompt) prompt.textContent=`Did your time with ${first} happen?`;
-    const card=document.getElementById('hhNoticed');
+    const card=document.getElementById('tendingFollowUp');
     if(card){
-      card.innerHTML=`<div class="hh-followup-opts"><button class="hh-fu-btn" onclick="reflectOnPlanHappened('${esc(pl.id)}')">Yes</button><button class="hh-fu-btn ghost" onclick="reflectOnPlanDismiss('${esc(pl.id)}','did_not_happen')">Not this time</button><button class="hh-fu-btn ghost" onclick="reflectOnPlanDismiss('${esc(pl.id)}','dismissed')">Not now</button></div>`;
-      requestAnimationFrame(()=>card.classList.add('show'));
+      card.innerHTML=`<div class="tf-card"><p class="tf-q">Did your time with <b>${esc(first)}</b> happen?</p><div class="tf-sub">Nothing is assumed.</div><div class="tf-opts"><button class="tf-btn" onclick="reflectOnPlanHappened('${esc(pl.id)}')">Yes</button><button class="tf-btn ghost" onclick="reflectOnPlanDismiss('${esc(pl.id)}','did_not_happen')">Not this time</button><button class="tf-btn ghost" onclick="reflectOnPlanDismiss('${esc(pl.id)}','dismissed')">Not now</button></div></div>`;
     }
-    const rest=document.getElementById('hhRest'); if(rest) rest.textContent='A gentle check-in — nothing is assumed';
   }
   window.reflectOnPlanHappened=function(planId){
     const pl=(PLANS||[]).find(x=>String(x.id)===String(planId)); if(!pl) return;
@@ -8910,15 +8443,14 @@ saveMemory = function(){
     });
   }
   function focusHeading(){requestAnimationFrame(()=>q('#fsConfirmHeading')?.focus());}
-  /* Capture now lives inside the fire, which lives inside the app shell, so everything the
-     user must not reach while consenting sits on three levels: the sheets and layers beside
-     the shell, the screens and navbar beside the fire, and the fire's own resting words. */
+  /* The review is a body-level sheet. Everything behind it becomes inert while the
+     scrim remains available as a conventional dismissal target. */
   function captureBackgroundSiblings(){
     const capture=q('#hearthCapture');
     const groups=[];
     for(let el=capture; el&&el!==document.body; el=el.parentElement){
       if(!el.parentElement) break;
-      groups.push([...el.parentElement.children].filter(sibling=>sibling!==el&&sibling.tagName!=='SCRIPT'));
+      groups.push([...el.parentElement.children].filter(sibling=>sibling!==el&&sibling.id!=='overlay'&&sibling.tagName!=='SCRIPT'));
     }
     return groups.flat();
   }
@@ -8989,7 +8521,7 @@ saveMemory = function(){
       ${pending.interpretation.lowConfidence?`<div class="fs-confirm-copy low-confidence">${esc(low)}</div>`:''}
       ${ownershipMarkup(pending.context)}
       <div class="fs-confirm-privacy">${needsChoice?'Choose a private destination before keeping this memory.':'Keep saves this visible memory privately in your Hearth. Nothing is shared with anyone.'}</div>
-      <div class="fs-confirm-actions"><button class="fs-keep" id="fsKeepButton" onclick="fsKeepPending()" ${needsChoice?'disabled aria-disabled="true" aria-describedby="fsKeepHelp"':''}>Keep</button><button class="fs-letgo" onclick="fsEditPending()">Edit</button>${pending.source==='voice'?'<button class="fs-letgo" onclick="fsResumeCapture()">Keep recording</button>':''}<button class="fs-letgo" onclick="fsLetGoPending()">Let go</button></div>
+      <div class="fs-confirm-actions"><button class="fs-keep" id="fsKeepButton" onclick="fsKeepPending()" ${needsChoice?'disabled aria-disabled="true" aria-describedby="fsKeepHelp"':''}>Keep</button><button class="fs-letgo" onclick="fsEditPending()">Edit</button><button class="fs-letgo" onclick="fsLetGoPending()">Let go</button></div>
       <div class="fs-confirm-help" id="fsKeepHelp">${needsChoice?'Choose where this memory should live before keeping it.':''}</div>
       <div class="fs-confirm-status" id="fsConfirmStatus" aria-live="polite"></div>
     </div>`;
@@ -9060,20 +8592,8 @@ saveMemory = function(){
     const visible=q('#fsSuggestedMemory')?.textContent??pending.suggestion;pending.suggestion=visible;
     const card=q('#fsReflect .fs-confirm-card');if(!card)return;
     const current=q('#fsSuggestedMemory');if(current){const ta=document.createElement('textarea');ta.id='fsSuggestedMemory';ta.className='fs-suggestion-textarea';ta.setAttribute('aria-labelledby','fsSuggestedLabel');ta.value=visible;current.replaceWith(ta);}
-    q('.fs-confirm-actions',card).innerHTML=`<button class="fs-keep" id="fsKeepButton" onclick="fsKeepPending()" ${keepReady()?'':'disabled aria-disabled="true" aria-describedby="fsKeepHelp"'}>Keep</button>${pending.source==='voice'?'<button class="fs-letgo" onclick="fsResumeCapture()">Keep recording</button>':''}<button class="fs-letgo" onclick="fsLetGoPending()">Let go</button>`;
+    q('.fs-confirm-actions',card).innerHTML=`<button class="fs-keep" id="fsKeepButton" onclick="fsKeepPending()" ${keepReady()?'':'disabled aria-disabled="true" aria-describedby="fsKeepHelp"'}>Keep</button><button class="fs-letgo" onclick="fsLetGoPending()">Let go</button>`;
     requestAnimationFrame(()=>q('#fsSuggestedMemory')?.focus());
-  };
-  /* "Keep recording": the words currently on screen become the base for a new speech
-     session, so what comes back is the user's edited text plus whatever they add — not
-     the original transcript re-heard. Resuming saves nothing; review still decides. */
-  window.fsResumeCapture=function(){
-    if(!pending||pending.persistedMemory)return;
-    const editor=q('#fsSuggestedMemory');
-    const visible=editor&&'value' in editor?editor.value:editor?.textContent;
-    window.__hhTranscriptBase=String(visible??pending.suggestion??'').trim();
-    pending=null;window.__hearthLastPending=null;
-    if(typeof window.closeHearthReview==='function')window.closeHearthReview();
-    setTimeout(()=>{if(typeof window.hearthTap==='function')window.hearthTap();},180);
   };
   function finishPendingSave(memory,target){
     const inferredWeekly=pending.context.associationSuggested&&target.scope==='weekly';
@@ -9122,7 +8642,7 @@ saveMemory = function(){
     if(pending)dismissSource(pending.context,'let_go');
     activeContext=null;pending=null;proposalQueue=[];activeProposal=null;window.__hearthLastPending=null;
     const input=q('#fsText');if(input)input.value='';
-    const ref=q('#fsReflect');if(ref){ref.innerHTML=`<div class="fs-confirm-card" role="group" aria-labelledby="fsConfirmHeading"><div class="fs-confirm-kicker">Let go</div><div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Nothing was saved.</div><div class="fs-confirm-copy">Your words were cleared from this reflection.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeHearthReview()">Close</button><button class="fs-letgo" onclick="fsStartRecord()">Tell Hearth again</button></div><div class="fs-confirm-status" aria-live="polite">Nothing was saved.</div></div>`;ref.classList.add('show');}
+    const ref=q('#fsReflect');if(ref){ref.innerHTML=`<div class="fs-confirm-card" role="group" aria-labelledby="fsConfirmHeading"><div class="fs-confirm-kicker">Let go</div><div class="fs-confirm-title" id="fsConfirmHeading" tabindex="-1">Nothing was saved.</div><div class="fs-confirm-copy">Your words were cleared from this reflection.</div><div class="fs-confirm-actions"><button class="fs-keep" onclick="closeHearthReview()">Close</button><button class="fs-letgo" onclick="fsStartNewReflection()">Write another</button></div><div class="fs-confirm-status" aria-live="polite">Nothing was saved.</div></div>`;ref.classList.add('show');}
     focusHeading();
   };
   window.fsClosePartialMemory=function(){window.closeHearthReview();};
@@ -9168,16 +8688,13 @@ saveMemory = function(){
   };
   window.openHearthReviewForSource=function(context){nextOpenContext={...context,personIds:unique(context.personIds||[]),participantSnapshot:context.participantSnapshot||snapshotFor(context.personIds||[])};return window.openHearthReview('followup',context.sourceName||context.groupName||null);};
   window.closeHearthReview=function(){
-    if(fsTimer)clearInterval(fsTimer);fsRecording=false;
-    try{if(window.hearthSpeech?.cancel)window.hearthSpeech.cancel();else window.hearthSpeech?.stop?.();}catch(e){}
     if(activeContext?.sourceType&&!pending?.persistedMemory)dismissSource(activeContext,'dismissed');
     const fire=q('#hearthCapture');if(fire)fire.classList.remove('show','recording','processing','confirming','has-reflection');
+    if(fire)fire.setAttribute('aria-hidden','true');
+    q('#overlay')?.classList.remove('show');
     setHearthCaptureStage(null);
     activeContext=null;nextOpenContext=null;pending=null;proposalQueue=[];activeProposal=null;window.__hearthLastPending=null;
     setBackgroundInert(false);
-    /* The fire is a surface, not a place: finishing here returns the user to the screen
-       they came from rather than leaving them standing in an empty room. */
-    if(typeof window.closeHearth==='function')window.closeHearth();
     const origin=returnFocus;returnFocus=null;
     if(!suppressFocusRestore&&origin&&document.contains(origin))requestAnimationFrame(()=>origin.focus());
     window.syncHiddenStates?.();
@@ -9186,17 +8703,9 @@ saveMemory = function(){
   window.fsPrimary=function(){
     if(pending)return;
     const text=(q('#fsText')?.value||'').trim();
-    if(fsRecording)return window.fsStopRecord();
     if(text){showConfirm(text,'text');return;}
-    window.fsStartRecord();
-  };
-  window.fsStopRecord=async function(){
-    if(fsTimer)clearInterval(fsTimer);fsRecording=false;
-    const tell=q('#fsTell');if(tell)tell.classList.remove('recording');const label=q('#fsTellLabel');if(label)label.textContent='Tell the Hearth';
-    const fire=q('#hearthCapture');if(fire){fire.classList.remove('recording');fire.classList.add('processing');}
-    const spoken=await Promise.resolve(window.hearthSpeech?.stop?.()||'');const typed=(q('#fsText')?.value||'').trim();const captured=typed||spoken;
-    if(!captured){if(fire)fire.classList.remove('processing');const rest=q('#fsRest');if(rest){rest.setAttribute('role','status');rest.setAttribute('aria-live','polite');rest.textContent='Hearth didn’t catch any words — try again, or type below.';}q('#fsText')?.focus();return;}
-    showConfirm(captured,'voice');
+    const rest=q('#fsRest');if(rest)rest.textContent='Add a few words before reviewing this memory.';
+    q('#fsText')?.focus();
   };
 
   function groupContext(type,source){
@@ -9245,11 +8754,9 @@ saveMemory = function(){
   if(typeof renderPeople==='function')renderPeople();
 })();
 
-/* ── The hearth as its own recording control ──
-   Hold to begin, tap to finish. Holding keeps an accidental brush against the nav bar
-   from opening a microphone; tapping to finish is the light action because it is the one
-   the user always means. There is deliberately no cancel here — discarding is offered at
-   review, where the words are visible and the choice is informed rather than panicked. */
+/* ── The hearth as the realtime agent control ──
+   Hold to begin, tap to finish. It operates over the current screen and never navigates
+   or falls back to the retired local capture path. */
 (function(){
   const HOLD_MS = 350;
   const spark = document.getElementById('navSpark');
@@ -9259,7 +8766,8 @@ saveMemory = function(){
   let started = false;      // did this press cross the hold threshold?
   let pointerRun = 0;       // when the last pointer gesture resolved
 
-  const listening = () => !!(window.hearthIsCaptureListening && window.hearthIsCaptureListening());
+  const listening = () => !!window.HearthAgent?.isActive?.();
+  const toggleAgent = () => window.HearthAgent?.toggle?.({origin:'in_app_quick_action'});
   const buzz = () => { try{ window.dispatchEvent(new CustomEvent('hearth:native-feedback',{detail:{kind:'light'}})); }catch(e){} };
 
   /* A hold outlasts iOS's own long-press threshold, so WebKit may already have begun
@@ -9289,7 +8797,7 @@ saveMemory = function(){
       holdTimer = null;
       started = true;
       buzz();
-      window.hearthTap && window.hearthTap();
+      void toggleAgent();
     }, HOLD_MS);
   }
 
@@ -9300,7 +8808,7 @@ saveMemory = function(){
     pointerRun = Date.now();
     dropStraySelection();
     if(crossed) return;                  // recording already began on the threshold
-    if(listening()){ window.hearthTap && window.hearthTap(); return; }
+    if(listening()){ void toggleAgent(); return; }
     if(typeof showToast === 'function') showToast('Hold the hearth to talk.');
   }
 
@@ -9321,7 +8829,7 @@ saveMemory = function(){
   spark.addEventListener('click', e => {
     e.preventDefault();
     if(Date.now() - pointerRun < 700) return;
-    window.hearthTap && window.hearthTap();
+    void toggleAgent();
   });
 })();
 
@@ -9434,7 +8942,6 @@ saveMemory = function(){
     const sheets=[...document.querySelectorAll('.sheet')]
       .filter(s=>s.getAttribute('role')!=='dialog' || s.dataset.dialogReady==='1');
     sheets.forEach(sheet=>{
-      if(sheet.id==='quickCaptureSheet') return;   // manages its own focus trap
       prepare(sheet);   // semantics up front, not only once a sheet has been opened
       sync(sheet, true);
       new MutationObserver(()=>sync(sheet))
