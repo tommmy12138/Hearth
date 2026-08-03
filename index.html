@@ -135,7 +135,7 @@
       <div class="settings-group-label ui">Connected</div>
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
       <div class="prow ui" ><span>Calendar<span class="prow-sub">Hearth reads the times and names of events on your coming week, so it can find open evenings and offer to bring someone into something already planned. It never adds, edits, or shares anything, and nothing from your calendar leaves this device.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
-      <div class="prow ui" style="border:none"><span>Contacts<span class="prow-sub">Pick someone from Contacts when you add them; otherwise add people by hand</span></span><button type="button" id="permToggleContacts" class="ptog" role="switch" aria-label="Contacts access" aria-checked="false" onclick="hearthToggleContacts()"><i></i></button></div>
+      <button type="button" class="prow ui prow-action" onclick="hearthOpenContactsImport()"><span>Import contacts<span class="prow-sub">Preview your Contacts before anything is added to My Folks.</span></span><span class="pval">Import</span></button>
 
       <div class="settings-group-label ui">Your weekly Gathering</div>
       <div class="connected-note ui">The quiet hour when Hearth brings your week back to you. Move it whenever your weeks change.</div>
@@ -387,6 +387,14 @@
     </button>
   </div>
   <button type="button" class="reach-prompt-remind" onclick="closeDuplicatePersonSheet()">Go back</button>
+</div>
+
+<div class="reach-overlay" id="contactsImportOverlay"></div>
+<div class="reach-prompt showup-prompt" id="contactsImportSheet" role="dialog" aria-modal="true" aria-labelledby="contactsImportTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <h2 class="reach-prompt-name showup-title" id="contactsImportTitle" tabindex="-1">Import your contacts?</h2>
+  <div class="reach-prompt-text" id="contactsImportBody" role="status" aria-live="polite"></div>
+  <div class="remove-person-choices" id="contactsImportActions"></div>
 </div>
 
 <!-- Add detail mini-sheet -->

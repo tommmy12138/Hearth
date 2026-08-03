@@ -1168,6 +1168,128 @@ check('The weekly Gathering time can be set from You', gatheringSettingInYou.day
 await evaluate(`(() => { go('home'); return true; })()`);
 await sleep(200);
 
+const buttonOnlyGathering = await evaluate(`(() => {
+  localStorage.removeItem('hearth_gathering_progress_v1');
+  PEOPLE=[
+    {id:701,name:'Button One',cat:'friends',meta:'Friend',intent:'maintain',why:'Keep close',warmth:1,details:[],dates:[]},
+    {id:702,name:'Button Two',cat:'family',meta:'Family',intent:'maintain',why:'Keep close',warmth:1,details:[],dates:[]}
+  ]; nextId=703; PLANS=[]; save(); savePlans();
+  openHearthEvening('forward'); heGatherContinueV21();
+  const before=document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId;
+  const keptBefore=[...(window.HE_SWIPE_KEPT||[])];
+  const card=document.querySelector('#heSwipeCurrentCardV21');
+  card?.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:250,clientY:300}));
+  window.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:40,clientY:300}));
+  window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:40,clientY:300}));
+  return {before,after:document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId,keptBefore,keptAfter:[...(window.HE_SWIPE_KEPT||[])],signals:document.querySelectorAll('.he-swipe-signal').length,labels:[...document.querySelectorAll('.he-swipe-controls .he-swipe-control:not(.undo)')].map(x=>x.textContent.trim())};
+})()`);
+check('Gathering cards no longer respond to swipe gestures or show swipe hints', buttonOnlyGathering.before===buttonOnlyGathering.after && JSON.stringify(buttonOnlyGathering.keptBefore)===JSON.stringify(buttonOnlyGathering.keptAfter) && buttonOnlyGathering.signals===0 && buttonOnlyGathering.labels.join('|')==='Not this week|This week', buttonOnlyGathering);
+
+const gatheringResume = await evaluate(`(() => {
+  heSetHearthEveningStage('forward');
+  const person=document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId||null;
+  window.hearthGatheringProgress.save(); closeHearthEvening(); openHearthEvening();
+  const progress=window.hearthGatheringProgress.read();
+  return {stage:window.HE_STAGE,person,resumed:document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId||null,weekKey:progress?.weekKey||null,cta:(document.querySelector('#hearthEveningLegend .he-legend-cta')?.textContent||'').trim()};
+})()`);
+check('An unfinished Gathering resumes the same stable stage and person within the current week', gatheringResume.stage==='forward' && gatheringResume.person===gatheringResume.resumed && Boolean(gatheringResume.weekKey), gatheringResume);
+
+const gatheringFocusAndMotion = await evaluate(`(async () => {
+  closeHearthEvening(); go('home'); renderHearthEveningLegend();
+  const opener=document.getElementById('hearthEveningLegend'); opener.focus(); opener.click();
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const openFocus=document.activeElement?.classList.contains('he-back')===true;
+  heSetHearthEveningStage('lookback');
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const stageFocus=document.getElementById('heStageBody')?.contains(document.activeElement)===true;
+  const bodyAnimation=getComputedStyle(document.getElementById('heStageBody')).animationName;
+  const legacyAnimation=[...document.querySelectorAll('#hearthGatheringLayer .he-stage-row,#hearthGatheringLayer .wrapped-highlight')].every(el=>getComputedStyle(el).animationName==='none');
+  closeHearthEvening(); await new Promise(resolve=>requestAnimationFrame(resolve));
+  return {openFocus,stageFocus,restored:document.activeElement===opener,bodyAnimation,legacyAnimation};
+})()`);
+check('Gathering focuses each presented state, restores its opener, and uses only the requested fade', gatheringFocusAndMotion.openFocus && gatheringFocusAndMotion.stageFocus && gatheringFocusAndMotion.restored && gatheringFocusAndMotion.bodyAnimation==='heGatheringFade' && gatheringFocusAndMotion.legacyAnimation, gatheringFocusAndMotion);
+
+const immediateOutcome = await evaluate(`(() => {
+  closeHearthEvening(); go('home');
+  PLANS=[{id:'reach-test',personId:701,what:'Reach out',when:'This week',planKind:'reach_out_intention',state:'reach_out_later',done:false,planned:Date.now()}]; savePlans(); renderPeople();
+  completePlan('reach-test');
+  const stateAfterTap=PLANS[0].state;
+  const choices=[...document.querySelectorAll('#tendingFollowUp .tf-btn')].map(x=>x.textContent.trim());
+  answerReachOutPlan('reach-test','waiting');
+  const waitingActions=document.querySelector('.t-nudge-card .t-actions');
+  return {stateAfterTap,choices,waitingState:PLANS[0].state,waitingCopy:document.getElementById('tendingFollowUp')?.textContent||'',waitingWrap:waitingActions?getComputedStyle(waitingActions).flexWrap:''};
+})()`);
+check('I reached out immediately asks a truthful linked outcome and can hold a clear waiting response', immediateOutcome.stateAfterTap==='reflection_pending' && immediateOutcome.choices.join('|')==='We connected|I’m waiting to hear back|It felt hard|I didn’t reach out' && immediateOutcome.waitingState==='waiting_for_reply' && /hold the waiting/.test(immediateOutcome.waitingCopy) && immediateOutcome.waitingWrap==='wrap', immediateOutcome);
+
+const scheduledReachOut = await evaluate(`(() => {
+  PLANS=[]; savePlans(); closeFollowUp(); openShowUpSheet(701);
+  document.querySelector('[data-showup="choice-reach"]').click();
+  document.querySelector('[data-showup="reach-when"]').click();
+  const target=new Date(Date.now()+2*86400000); target.setHours(14,30,0,0);
+  const y=target.getFullYear(),m=String(target.getMonth()+1).padStart(2,'0'),d=String(target.getDate()).padStart(2,'0');
+  document.getElementById('showUpReachDate').value=y+'-'+m+'-'+d;
+  document.getElementById('showUpReachTime').value='14:30';
+  document.querySelector('[data-showup="reach-when-save"]').click();
+  const plan=PLANS[0];
+  return {kind:plan?.planKind,state:plan?.state,timestamp:plan?.whenTimestamp,label:plan?.whenLabel};
+})()`);
+check('Reach Out can keep a real future date and time without using Calendar', scheduledReachOut.kind==='reach_out_intention' && scheduledReachOut.state==='reach_out_later' && scheduledReachOut.timestamp>Date.now() && /2:30/.test(scheduledReachOut.label||''), scheduledReachOut);
+
+const contactsImport = await evaluate(`(async () => {
+  PEOPLE=[]; nextId=1; save();
+  window.Capacitor={Plugins:{Contacts:{
+    requestPermissions:async()=>({contacts:'granted'}),
+    getContacts:async()=>({contacts:[{contactId:'native-1',name:{display:'Birthday Contact'},birthday:{month:5,day:3},note:'Loves gardening',phones:[{number:'555-111-2222'}],emails:[{address:'birthday@example.com'}],organization:{company:'Garden Club',jobTitle:'Volunteer',department:''},urls:['https://example.com'],postalAddresses:[],image:{base64String:'iVBORw0KGgo='}}]})
+  }}};
+  hearthOpenContactsImport(); await new Promise(resolve=>requestAnimationFrame(resolve));
+  const titleFocused=document.activeElement===document.getElementById('contactsImportTitle');
+  document.getElementById('contactsImportTitle').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
+  const reverseTabContained=document.getElementById('contactsImportSheet').contains(document.activeElement);
+  await hearthLoadContactsImportPreview();
+  const preview=document.getElementById('contactsImportSheet')?.textContent||'';
+  await hearthConfirmContactsImport();
+  const p=PEOPLE[0];
+  return {preview,count:PEOPLE.length,contactId:p?.contactId,birthday:p?.dates?.[0]?.when,yearKnown:p?.dates?.[0]?.yearKnown,details:p?.details||[],photo:p?.photo,titleFocused,reverseTabContained};
+})()`);
+check('Whole Contacts import is contained and pulls stable identity, birthday, recorded details, and available photos', /1 contact found/.test(contactsImport.preview) && contactsImport.count===1 && contactsImport.contactId==='native-1' && contactsImport.birthday?.endsWith('-05-03') && contactsImport.yearKnown===false && contactsImport.details.some(x=>/gardening/.test(x)) && /^data:image\/png;base64,/.test(contactsImport.photo||'') && contactsImport.titleFocused && contactsImport.reverseTabContained, contactsImport);
+
+const reachOutStateSafety = await evaluate(`(() => {
+  closeHearthReview(); closeFollowUp();
+  const personId=PEOPLE[0]?.id;
+  PLANS=[{id:'reach-state-test',personId,what:'Reach out',when:'This week',planKind:'reach_out_intention',state:'reach_out_later',stateLog:[],done:false,planned:Date.now()}]; savePlans(); renderPeople();
+  completePlan('reach-state-test'); answerReachOutPlan('reach-state-test','connected');
+  const beforeClose=PLANS[0].stateLog.filter(item=>item.state==='completed').length;
+  closeHearthReview();
+  const afterClose=PLANS[0].stateLog.filter(item=>item.state==='completed').length;
+  PLANS=[{id:'reach-wait-test',personId,what:'Reach out',when:'This week',planKind:'reach_out_intention',state:'waiting_for_reply',stateLog:[],done:false,planned:Date.now()}]; savePlans();
+  const queued=buildGentleNotificationQueue().some(item=>item.relatedId==='reach-wait-test');
+  return {beforeClose,afterClose,queued};
+})()`);
+check('Reach-out outcomes are idempotent and waiting states do not schedule another reach-out reminder', reachOutStateSafety.beforeClose===1 && reachOutStateSafety.afterClose===1 && reachOutStateSafety.queued===false, reachOutStateSafety);
+
+const contactsDedupeAndRollback = await evaluate(`(async () => {
+  PEOPLE=[{id:1,name:'Existing Person',cat:'friends',meta:'Friend',intent:'maintain',why:'Already here',warmth:1,phone:'',email:'',contactPhones:[{number:'+1 (555) 333-4444'}],contactEmails:[],details:[],dates:[]}]; nextId=2; save();
+  const imported={contactId:'native-secondary',name:{display:'Duplicate Contact'},phones:[{number:'555-000-0000'},{number:'5553334444'}],emails:[]};
+  window.Capacitor={Plugins:{Contacts:{requestPermissions:async()=>({contacts:'granted'}),getContacts:async()=>({contacts:[imported]})}}};
+  hearthOpenContactsImport(); await hearthLoadContactsImportPreview(); await hearthConfirmContactsImport();
+  const deduped={count:PEOPLE.length,contactId:PEOPLE[0]?.contactId};
+  const before=JSON.stringify(PEOPLE);
+  window.Capacitor={Plugins:{Contacts:{requestPermissions:async()=>({contacts:'granted'}),getContacts:async()=>({contacts:[{contactId:'native-new',name:{display:'New Contact'},phones:[],emails:[]}]})},Preferences:{set:async()=>{throw new Error('mirror unavailable');}}}};
+  hearthOpenContactsImport(); await hearthLoadContactsImportPreview(); await hearthConfirmContactsImport();
+  const rolledBack=JSON.stringify(PEOPLE)===before && localStorage.getItem('fireside_people')===before;
+  hearthCloseContactsImport();
+  let writes=0,releaseWrite;
+  window.Capacitor={Plugins:{Contacts:{requestPermissions:async()=>({contacts:'granted'}),getContacts:async()=>({contacts:[{contactId:'native-single-flight',name:{display:'Single Flight'},phones:[],emails:[]}]})},Preferences:{set:async()=>{writes++;await new Promise(resolve=>{releaseWrite=resolve;});}}}};
+  hearthOpenContactsImport(); await hearthLoadContactsImportPreview();
+  const first=hearthConfirmContactsImport(); const second=hearthConfirmContactsImport();
+  await Promise.resolve(); releaseWrite(); await Promise.all([first,second]);
+  const result={deduped,rolledBack,singleFlight:writes===1&&PEOPLE.filter(person=>person.contactId==='native-single-flight').length===1};
+  hearthCloseContactsImport();
+  delete window.Capacitor;
+  return result;
+})()`);
+check('Contacts import deduplicates, rolls back failed native persistence, and permits only one confirmation at a time', contactsDedupeAndRollback.deduped.count===1 && contactsDedupeAndRollback.deduped.contactId==='native-secondary' && contactsDedupeAndRollback.rolledBack && contactsDedupeAndRollback.singleFlight, contactsDedupeAndRollback);
+
 await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
 const reducedMotion = await evaluate(`(() => {
   const ember = document.querySelector('.spark-svg .sp');

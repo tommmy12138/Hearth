@@ -528,6 +528,10 @@ body[data-theme="day"] .remove-choice{border-color:rgba(48,38,31,.09)}
 .tf-q b{color:var(--gold);font-weight:600}
 .tf-sub{font-size:0.78125rem;color:var(--muted);line-height:1.5;margin-bottom:14px}
 .tf-opts{display:flex;gap:9px;flex-wrap:wrap}
+.tf-opts.reach-outcomes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.tf-opts.reach-outcomes .tf-btn{width:100%}
+@media (max-width:360px){.tf-opts.reach-outcomes{grid-template-columns:1fr}}
+.t-waiting-status{width:100%;flex:1 0 100%;font-size:0.75rem;font-weight:750;color:var(--muted)}
 .tf-btn{flex:1 1 auto;min-height:44px;padding:11px 14px;border-radius:13px;cursor:pointer;
     font-family:"Figtree",sans-serif;font-size:0.875rem;font-weight:600;color:var(--cream);
     border:1px solid var(--line);background:rgba(232,116,59,.10);
@@ -1343,8 +1347,19 @@ body[data-theme="day"] .tales-hero-wrap{margin-top:6px;}
   .he-stage-progress{grid-template-columns:auto 1fr auto 1fr auto 1fr auto;margin-top:6px;margin-bottom:16px}
   .he-stage-progress .wrapped-progress-step{appearance:none;border:0;background:transparent;padding:0;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
   .he-stage-body{min-height:360px;padding-bottom:calc(118px + env(safe-area-inset-bottom));}
-  .he-fade-in{animation:ritualFadeUp .42s cubic-bezier(.22,1,.36,1) both}
-  .he-stage-panel{animation:ritualFadeUp .46s cubic-bezier(.22,1,.36,1) both}
+  @keyframes heGatheringFade{from{opacity:0}to{opacity:1}}
+  .he-fade-in{animation:heGatheringFade .24s ease both}
+  #hearthGatheringLayer .ritual-fade-block,
+  #hearthGatheringLayer .he-reflect-item,
+  #hearthGatheringLayer .he-candidate,
+  #hearthGatheringLayer .he-plan-row,
+  #hearthGatheringLayer .hearth-evening-journey,
+  #hearthGatheringLayer .wrapped-panel,
+  #hearthGatheringLayer .wrapped-highlight,
+  #hearthGatheringLayer .he-reward,
+  #hearthGatheringLayer .he-stage-row{animation:none!important}
+  #screen-home .t-actions.waiting-actions{flex-wrap:wrap}
+  #screen-home .t-actions.waiting-actions .btn{flex:1 1 calc(50% - 5px)!important;white-space:normal}
   .he-settings-inline .he-next-line{grid-column:1/-1;border:1px solid var(--line);background:var(--tint-4);border-radius:16px;padding:10px 11px;font-family:'Figtree',sans-serif;font-size:0.75rem;line-height:1.4;color:var(--muted)}
   .he-stage-row-standalone{margin:2px 18px 18px}
   .reward-row{justify-content:center;text-align:center;gap:12px;flex-direction:column}.reward-row .he-stage-btn{min-width:160px}
@@ -4664,7 +4679,6 @@ body[data-theme="day"] .he-showup-go{color:#b6532c;}
   .he-swipe-card.triage .he-candidate-head{gap:10px;}
   .he-triage-avatar{width:52px;height:52px;border-radius:15px;font-size:1.3125rem;}
   .he-swipe-card .he-care-sentence.v20{font-size:1.3125rem !important;}
-  #talesEvening .he-swipe-card::after{margin-top:11px;padding-top:9px;}
   .he-swipe-progress{margin-top:6px;}
 }
 
@@ -4701,31 +4715,8 @@ body[data-theme="day"] .he-gather-plan-add{color:#b6532c;}
   position:relative;
 }
 .he-swipe-card{
-  touch-action:pan-y;
-  user-select:none;
-  -webkit-user-select:none;
-  will-change:transform, opacity;
-  transition:transform .24s cubic-bezier(.22,1,.36,1), opacity .2s ease, border-color .2s ease;
+  transition:border-color .2s ease;
 }
-.he-swipe-card.dragging{
-  transition:none;
-}
-.he-swipe-card.swipe-left{
-  transform:translateX(-120%) rotate(-8deg) !important;
-  opacity:0;
-}
-.he-swipe-card.swipe-right{
-  transform:translateX(120%) rotate(8deg) !important;
-  opacity:0;
-}
-.he-swipe-signal{
-  position:absolute;top:18px;z-index:4;pointer-events:none;
-  font-family:'Figtree',sans-serif;font-size:0.75rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
-  border-radius:999px;padding:8px 11px;opacity:0;transform:scale(.94);transition:opacity .14s ease, transform .14s ease;
-}
-.he-swipe-signal.left{left:18px;color:var(--muted);background:var(--tint-5);border:1px solid var(--line);}
-.he-swipe-signal.right{right:18px;color:var(--ember);background:var(--tint-8);border:1px solid rgba(224,113,62,.36);}
-.he-swipe-signal.show{opacity:1;transform:scale(1)}
 .he-swipe-controls{
   display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 18px 4px;
 }
@@ -4744,9 +4735,7 @@ body[data-theme="day"] .he-gather-plan-add{color:#b6532c;}
   transition:transform .15s ease,background .15s ease;
 }
 .he-swipe-control.undo:active{transform:scale(.9);background:var(--tint-8)}
-@keyframes heSwipeUndoIn{from{transform:translateX(-30%) rotate(-6deg);opacity:0}to{transform:translateX(0) rotate(0);opacity:1}}
-.he-swipe-card.swipe-undo-in{animation:heSwipeUndoIn .32s cubic-bezier(.22,1,.36,1) both}
-@media (prefers-reduced-motion: reduce){.he-swipe-card.swipe-undo-in{animation:none}}
+.he-swipe-card.swipe-undo-in{animation:none}
 .he-swipe-progress{
   display:flex;gap:5px;align-items:center;justify-content:center;margin:11px 18px 12px;
 }
@@ -4804,7 +4793,7 @@ body[data-theme="day"] .he-swipe-list-row{background:#fffaf2;}
 body[data-theme="day"] .he-group-route-v21{background:linear-gradient(160deg,rgba(217,101,53,.08),rgba(169,128,61,.05) 62%,rgba(255,250,242,.88));}
 body[data-theme="day"] .he-time-recommendation{background:rgba(114,131,110,.10);border-color:rgba(114,131,110,.28);}
 @media (prefers-reduced-motion: reduce){
-  .he-swipe-card,.he-swipe-signal,.he-swipe-dot{transition:none!important;}
+  .he-swipe-card,.he-swipe-dot{transition:none!important;}
 }
 
 /* ===== source: <style id="hearth-change-21b-swipe-button-font-fix"> (originally line 9901) ===== */
@@ -5017,15 +5006,9 @@ body[data-theme="day"] .he-swipe-control.skip{
   perspective:900px!important;
 }
 #talesEvening .he-swipe-card{
-  cursor:grab!important;
-  touch-action:pan-y!important;
-  will-change:transform,opacity!important;
+  cursor:default!important;
 }
-#talesEvening .he-swipe-card.dragging{
-  cursor:grabbing!important;
-}
-/* Buttons first, gestures second: the skip / show-up / undo row is the only
-   visible way to pass on someone or take a choice back, so it stays visible. */
+/* The skip / show-up / undo row is the complete decision path. */
 #talesEvening .he-swipe-controls{
   display:grid!important;
   margin:14px 24px 0!important;
@@ -5061,19 +5044,6 @@ body[data-theme="day"] .he-swipe-control.skip{
 #talesEvening .he-group-route-sub{
   font-size:0.78125rem!important;
   line-height:1.45!important;
-}
-#talesEvening .he-swipe-card::after{
-  content:'Swipe left to pass · right for this week';
-  display:block;
-  margin-top:16px;
-  padding-top:12px;
-  border-top:1px solid var(--line);
-  font-family:'Figtree',system-ui,sans-serif;
-  font-size:0.75rem;
-  font-weight:650;
-  color:var(--muted);
-  text-align:center;
-  letter-spacing:.01em;
 }
 body[data-theme="day"] #talesEvening[data-stage="forward"] .he-calendar-context{
   background:linear-gradient(150deg, rgba(217,101,53,.09), rgba(255,250,242,.72))!important;

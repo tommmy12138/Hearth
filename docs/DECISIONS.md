@@ -1059,3 +1059,59 @@ The earlier 2026-08-01 decision's expanded-fire presentation and local-capture f
 ### Status
 
 Accepted
+
+---
+
+## 2026-08-03 — Gathering decisions use buttons and unfinished progress resumes
+
+### Context
+
+The one-person Gathering step duplicated its visible `Not this week` and `This week` controls with an undisclosed swipe gesture, lateral motion, and a teaching toast. Leaving the Gathering also reset its stage and group-step state, so an interrupted Gathering could not be finished later.
+
+### Decision
+
+The visible buttons and Undo are the complete triage interaction. Remove drag handling, gesture signals, swipe teaching, and lateral card motion. Persist a versioned, week-scoped progress marker containing the stable stage, group-step completion, and current person identity. Closing or changing tabs preserves it; carrying the Gathering into Tending or entering a new week clears it.
+
+### Consequences
+
+The earlier swipe decisions are superseded. Stage changes return the Gathering scroller to its own top without moving the page viewport, and use opacity-only fade-in. In-stage button choices do not animate the card away.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-08-03 — Reach Out records a truthful outcome before completion
+
+### Context
+
+`I reached out` previously completed and removed a plan, created a separate unlinked commitment, and deferred the outcome behind a toast. This made `Not yet` unable to correct the original plan and left the details prompt disconnected from the action just taken.
+
+### Decision
+
+`I reached out` first enters a linked reflection-pending state and immediately asks what happened: connected, waiting for a response, felt hard, or did not reach out. Connected and hard complete the plan and open the existing reviewed, person-scoped memory capture. Waiting remains open without repeat prompting. Did-not-reach restores the intention so it can remain in Tending or be released.
+
+Reach Out may be kept without a time or assigned an exact local date and time. Calendar access and genuine availability suggestions remain only in Make Time.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-08-03 — Whole Contacts import is explicit, previewed, and atomic
+
+### Context
+
+Hearth previously allowed only a single native contact picker. The owner requested an option to import the full address book and to bring over recorded fields including birthdays.
+
+### Decision
+
+Add a separate, explicit whole-Contacts import action. Before requesting iOS access, list the fields Hearth will read. After the native read, show the number found and the number matching existing Hearth people, and require a second confirmation before writing. Import all plugin-supported contact fields locally, including birthday components and the stable native contact ID. Match by native ID, normalized phone, or normalized email, never name alone. Preserve Hearth-authored values when enriching a match, and make the batch atomic: if persistence fails, restore the entire prior people collection.
+
+This supersedes the selected-contact-only scope. No one is contacted and nothing is sent off device by this import.
+
+### Status
+
+Accepted

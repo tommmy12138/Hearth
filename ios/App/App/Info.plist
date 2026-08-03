@@ -33,7 +33,7 @@
 	<key>NSCalendarsUsageDescription</key>
 	<string>Hearth looks at your week to suggest good times to reach out — it never adds, changes, or shares anything on your calendar.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Hearth uses your Contacts only when you choose to pick someone, so you don't have to retype their name or number.</string>
+	<string>Hearth reads Contacts only when you choose to pick someone or import your address book. Contact details stay in your private Hearth on this device.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
