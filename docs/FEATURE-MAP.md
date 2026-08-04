@@ -54,6 +54,7 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Capability | State | Lives at | Taps | Verdict |
 |---|---|---|---|---|
 | My Folks — people grouped by category | built | `js/app.js` › `renderCircle()` → `#circleList` | 1 | keep |
+| Private Groups with explicit membership | built — local versioned store; create during onboarding or My Folks; edit/archive from My Folks; categories remain separate | `js/app.js` › `window.HearthGroups`, `openHearthGroupEditor()` | 2 | keep |
 | Add someone | built — one shared form with onboarding | `js/app.js` › `openAddPerson()`, `renderPersonCaptureForm()` | 2 | keep |
 | Add a category | built | `js/app.js` › `openGroupCreator()` → `#groupSheet` | 2 | keep |
 | Person profile sheet (the book cover) | built | `js/app.js` › `openPerson(id)` → `#sheet` | 2 | keep |
@@ -64,6 +65,7 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Restore an archived person | built | `js/app.js` › `restorePerson(id)` | 2 | keep |
 | Duplicate-person catch and merge | built | `index.html` › `#duplicatePersonSheet` | — | keep |
 | Contacts picker when adding someone | built — permission-gated, unverified on device | `js/integrations/` › contacts adapter, `#permToggleContacts` | 3 | keep |
+| Import all Contacts | built — explicit disclosure, preview, confirmation, deduplication, and atomic rollback; available from You and onboarding step 3; native permission flow unverified on device | `js/app.js` › `hearthOpenContactsImport()`, `hearthConfirmContactsImport()` | 2 from You | keep |
 | Upcoming important-date banner | built | `js/app.js` › `upcomingDate(p)` → `#dateBanner` | 2 | keep |
 | Recency as a phrase, never a count | built | `js/app.js` › `softRecencyPhrase()`, `connectionRecencyPhrase()` | — | keep |
 | Elapsed time as an input, never as output | built — every caller of `daysSinceContact` either scores with it or converts it to a phrase; no surface shows the user a duration | `js/app.js` › `softRecencyPhrase()`, `bookStateFor()` | — | keep |
@@ -112,6 +114,8 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | "Plan someone else" on Tending | built — opens the Gathering's Plan forward stage | `index.html` › `#screen-home .section-row button` → `openHearthEvening('forward')` | 1 | keep |
 | Export a plan as a local calendar file | built — offered only on plans holding an exact time; loose buckets stay drafts | `js/app.js` › `heShowUpActionsMarkup()` and `renderPeople()`, gated by `hearthPlanHasExactTime()` | 2 | keep |
 | Calendar connection toggle | built | `index.html` › `#permToggleCalendar` → `hearthToggleCalendar()` | 2 | keep |
+| Write a reviewed plan into the calendar | built — adapter-verified against a fake EventKit; unverified on a physical device | `js/app.js` › `hearthCalendar.createEvent()`, called from the reviewed-export submit; audit at `plan.calendarWrite` | 2 | keep |
+| What sits either side of a suggested time | built — shows the neighbouring events and their places so an open evening in another state is visible; Hearth does not judge reachability | `js/app.js` › `slotNeighbourLine()`, `showUpFindOpenWindows()`, `hearthCalendar.around()` | 4 | keep |
 | Gentle reminders toggle | built | `index.html` › `#gentleToggleAll` → `toggleGentleReminder()` | 2 | keep |
 | Scheduled gentle notifications | built — unverified on a physical device | `js/app.js` › `scheduleGentleNotifications()` | — | keep |
 | ~~Reach-out prompt sheet~~ | deleted 2026-07-27 — superseded by the Show Up sheet | — | — | done |
@@ -143,11 +147,13 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 |---|---|---|---|---|
 | Five-tab navigation with the central spark | built | `index.html` › `.navbar` → `go(screen)` | — | keep |
 | Launch screen | built — opens on Tending | `js/app.js` › `go('home')` at boot | — | keep |
-| Onboarding: promise, one person, hand-off to a real Gathering | built | `js/app.js` › onboarding controller, `#hearthOnboarding` | — | keep |
+| Onboarding: promise, people, optional whole-Contacts import and private Group, hand-off to a real Gathering | built | `js/app.js` › onboarding controller, `#hearthOnboarding` | — | keep |
 | Light / Dark / Auto theme | built | `js/app.js` › `setTheme()` | 2 | keep |
 | Reduced-motion handling | built | `js/app.js` › `window.HearthMotion`, CSS media query | — | keep |
 | Hearth intelligence (bring-your-own endpoint) | built — unconfigured by default; local path is the shipped one | `js/app.js` › `hearthConfigureAI()` | 2 | keep |
 | Toast messaging | built | `js/app.js` › `showToast()` | — | keep |
+| Drag a sheet down to close it | built — tracks the finger, resists upward, closes on carry or throw; yields to a sheet's own scroll and to nested scrollers. Scoped to `.sheet`: confirmations and the guided Gathering are decisions in progress and are deliberately not dismissible by gesture | `js/app.js` › `enableSwipeToClose()` | — | keep |
+| Feedback, kept locally and shared by a deliberate tap | built — carries the words and a timestamp only; no people, memories, plans, or diagnostics; no collection endpoint | `js/app.js` › `hearthOpenFeedback()`, `hearthSaveFeedback()`, `hearthShareFeedback()`, key `hearth_feedback_v1` | 2 | keep |
 | First-visit empty states that explain each surface | built — Tending, My Folks, and Tales' four panels each say what the surface is for | `js/app.js` › `renderPeople`, `renderCircle`, `renderTalesLibraryOwned` | — | keep |
 | Per-person frequency control | not built | — | — | blocked — see `core-loop.md` §2 |
 | Recommendation reason feedback | not built | — | — | blocked — see `core-loop.md` §2 |

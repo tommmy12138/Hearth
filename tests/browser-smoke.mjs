@@ -125,12 +125,154 @@ check('Interrupted onboarding restores its step and draft', onboardingResume.vis
 // run never loses them — and finishing never clears adjacent state.
 await evaluate(`localStorage.setItem('fireside_commitments', JSON.stringify([{id:'c-smoke',personId:99,personName:'Prior',text:'kept',status:'open',made:Date.now()}])); location.reload(); true`);
 await sleep(1000);
-const onboardingRealPeople = await evaluate(`(async () => {
+const onboardingGroupCreate = await evaluate(`(async () => {
   hearthOnboarding.keepPerson();
   await new Promise(resolve => setTimeout(resolve, 400));
+  const firstPersonId=(JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').peopleIds||[])[0];
+  hearthOnboarding.next();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  const hiddenWithOne=!document.getElementById('obCreateGroup');
+  hearthOnboarding.addAnother();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  hearthOnboarding.typeName();
+  const secondName=document.getElementById('obPersonName');
+  secondName.value='Second Person'; secondName.dispatchEvent(new Event('input',{bubbles:true}));
+  hearthOnboarding.keepPerson();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  hearthOnboarding.next();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  const entry=document.getElementById('obCreateGroup');
+  const entryCopy={label:entry?.querySelector('.ob-choice-title')?.textContent||'',subcopy:entry?.querySelector('.ob-choice-sub')?.textContent||''};
+  entry.focus(); entry.click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const title=document.getElementById('hearthGroupEditorTitle');
+  const boxes=[...document.querySelectorAll('#hearthGroupEditorPeople input[type="checkbox"]')];
+  const initial={title:title?.textContent||'',titleFocused:document.activeElement===title,count:boxes.length,selected:boxes.filter(box=>box.checked).length,disabled:document.getElementById('hearthGroupEditorSave')?.disabled===true,onboardingInert:document.getElementById('hearthOnboarding')?.inert===true,phoneInert:document.querySelector('.phone')?.inert===true};
+  const name=document.getElementById('hearthGroupEditorName');
+  name.value='Book club'; name.dispatchEvent(new Event('input',{bubbles:true}));
+  boxes[0].click();
+  const oneSelectedDisabled=document.getElementById('hearthGroupEditorSave').disabled;
+  boxes[1].click();
+  const ready=!document.getElementById('hearthGroupEditorSave').disabled;
+  const originalSafeSet=window.hearthSafeSet;
+  window.hearthSafeSet=(key,value)=>key==='hearth_groups_v1'?false:originalSafeSet(key,value);
+  document.getElementById('hearthGroupEditorSave').click();
+  const failure={open:document.getElementById('hearthGroupEditor').classList.contains('show'),status:document.getElementById('hearthGroupEditorStatus').textContent,preservedName:name.value,groups:window.HearthGroups.active().length};
+  window.hearthSafeSet=originalSafeSet;
+  document.getElementById('hearthGroupEditorSave').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const stored=JSON.parse(localStorage.getItem('hearth_groups_v1')||'{}');
+  const group=window.HearthGroups.active()[0];
+  return {
+    firstPersonId,hiddenWithOne,entryCopy,initial,oneSelectedDisabled,ready,failure,
+    success:{row:document.querySelector('.ob-group-row')?.textContent.replace(/\\s+/g,' ').trim()||'',status:document.querySelector('.ob-group-status')?.textContent||'',focused:document.activeElement===document.querySelector('.ob-group-edit'),version:stored.version,groups:stored.groups?.length||0,members:window.HearthGroups.activeMemberIds(group).length,categories:Object.keys(window.CATEGORIES||{}).length},
+  };
+})()`);
+check('Onboarding offers a private Group only after two deliberate people', onboardingGroupCreate.hiddenWithOne && onboardingGroupCreate.entryCopy.label==='Create a group' && onboardingGroupCreate.entryCopy.subcopy==='For people who belong together in your life.', onboardingGroupCreate);
+check('Group membership starts explicit and accessible', onboardingGroupCreate.initial.title==='Who belongs together?' && onboardingGroupCreate.initial.titleFocused && onboardingGroupCreate.initial.count===2 && onboardingGroupCreate.initial.selected===0 && onboardingGroupCreate.initial.disabled && onboardingGroupCreate.initial.onboardingInert && onboardingGroupCreate.initial.phoneInert && onboardingGroupCreate.oneSelectedDisabled && onboardingGroupCreate.ready, onboardingGroupCreate.initial);
+check('A failed Group write changes nothing and preserves the editor draft', onboardingGroupCreate.failure.open && /Nothing was changed/.test(onboardingGroupCreate.failure.status) && onboardingGroupCreate.failure.preservedName==='Book club' && onboardingGroupCreate.failure.groups===0, onboardingGroupCreate.failure);
+check('Onboarding creates one durable Group without changing categories', onboardingGroupCreate.success.version===1 && onboardingGroupCreate.success.groups===1 && onboardingGroupCreate.success.members===2 && onboardingGroupCreate.success.categories===5 && /Book club/.test(onboardingGroupCreate.success.row) && /Private in your Hearth/.test(onboardingGroupCreate.success.row) && onboardingGroupCreate.success.status==='Book club is now in your Hearth.' && onboardingGroupCreate.success.focused, onboardingGroupCreate.success);
+
+await evaluate(`location.reload(); true`);
+await sleep(900);
+const onboardingRealPeople = await evaluate(`(async () => {
   const stored = JSON.parse(localStorage.getItem('fireside_people') || '[]');
+  const chosenId = ${JSON.stringify(onboardingGroupCreate.firstPersonId)};
+  const groupAfterReload={rows:document.querySelectorAll('.ob-group-row').length,groups:window.HearthGroups.active().length,draftGroups:(JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').groupIds||[]).length};
+  const importControl = document.getElementById('obImportAllContacts');
+  const importEntry = {
+    label: importControl?.querySelector('.ob-choice-title')?.textContent || '',
+    subcopy: importControl?.querySelector('.ob-choice-sub')?.textContent || '',
+    primary: document.querySelector('#hearthOnboarding .ob-btn.primary')?.textContent || '',
+    primaryCount: document.querySelectorAll('#hearthOnboarding .ob-btn.primary').length,
+  };
+  const draftBefore = JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}');
+  importControl.focus(); importControl.click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  hearthCloseContactsImport();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const cancelExit={
+    focused:document.activeElement===document.getElementById('obImportAllContacts'),
+    step:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').step,
+    peopleIds:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').peopleIds||[],
+    closed:!document.getElementById('contactsImportSheet')?.classList.contains('show'),
+  };
+  window.Capacitor={Plugins:{Contacts:{
+    requestPermissions:async()=>({contacts:'denied'}),
+    getContacts:async()=>({contacts:[]})
+  }}};
+  document.getElementById('obImportAllContacts').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  await hearthLoadContactsImportPreview();
+  const deniedTitle=document.getElementById('contactsImportTitle')?.textContent||'';
+  const deniedTitleFocused=document.activeElement===document.getElementById('contactsImportTitle');
+  hearthCloseContactsImport();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const deniedExit={
+    title:deniedTitle,
+    titleFocused:deniedTitleFocused,
+    openerFocused:document.activeElement===document.getElementById('obImportAllContacts'),
+    step:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').step,
+    peopleIds:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').peopleIds||[],
+  };
+  window.Capacitor={Plugins:{Contacts:{
+    requestPermissions:async()=>({contacts:'granted'}),
+    getContacts:async()=>({contacts:[{contactId:'onboarding-import-1',name:{display:'Imported Person'},phones:[],emails:[]}]})
+  }}};
+  document.getElementById('obImportAllContacts').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const onboardingLayer=Number(getComputedStyle(document.getElementById('hearthOnboarding')).zIndex)||0;
+  const overlayLayer=Number(getComputedStyle(document.getElementById('contactsImportOverlay')).zIndex)||0;
+  const sheetLayer=Number(getComputedStyle(document.getElementById('contactsImportSheet')).zIndex)||0;
+  const importPresentation={
+    title:document.getElementById('contactsImportTitle')?.textContent||'',
+    onboardingInert:document.getElementById('hearthOnboarding')?.inert===true,
+    stacked:sheetLayer>overlayLayer&&overlayLayer>onboardingLayer,
+  };
+  await hearthLoadContactsImportPreview();
+  await hearthConfirmContactsImport();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const draftAfter = JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}');
+  const importResult={
+    step:draftAfter.step,
+    peopleIds:draftAfter.peopleIds||[],
+    status:document.querySelector('.ob-import-status')?.textContent||'',
+    focused:document.activeElement===document.getElementById('obImportAllContacts'),
+    closed:!document.getElementById('contactsImportSheet')?.classList.contains('show'),
+    onboardingRestored:document.getElementById('hearthOnboarding')?.inert===false,
+    importedCount:(window.PEOPLE||[]).filter(person=>person.contactId==='onboarding-import-1').length,
+    stillStepThree:Boolean(document.getElementById('obImportAllContacts')),
+  };
+  document.querySelector('.ob-group-edit').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const onboardingGroupCandidates=[...document.querySelectorAll('#hearthGroupEditorPeople .hearth-group-member-choice span')].map(element=>element.textContent);
+  closeHearthGroupEditor();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  hearthOnboarding.next();
+  await new Promise(resolve => setTimeout(resolve, 400));
   hearthOnboarding.begin();
   await new Promise(resolve => setTimeout(resolve, 600));
+  const firstGatheringPerson=document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId||null;
+  closeHearthEvening(); go('circle'); renderCircle();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const groupCard=document.querySelector('.hearth-group-card');
+  const myFolksBefore={card:groupCard?.textContent.replace(/\\s+/g,' ').trim()||'',actions:[...document.querySelectorAll('#screen-circle .circle-action .ca-label')].map(element=>element.textContent)};
+  groupCard.click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const myFolksCandidates=document.querySelectorAll('#hearthGroupEditorPeople input[type="checkbox"]').length;
+  const groupName=document.getElementById('hearthGroupEditorName');
+  groupName.value='Sunday book club'; groupName.dispatchEvent(new Event('input',{bubbles:true}));
+  document.getElementById('hearthGroupEditorSave').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const myFolksAfter={card:document.querySelector('.hearth-group-card')?.textContent.replace(/\\s+/g,' ').trim()||'',stored:window.HearthGroups.active()[0]?.name||'',editorClosed:!document.getElementById('hearthGroupEditor').classList.contains('show'),focusedCard:document.activeElement===document.querySelector('.hearth-group-card')};
+  document.querySelector('.hearth-group-card').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const archiveVisible=document.getElementById('hearthGroupEditorArchive').hidden===false;
+  document.getElementById('hearthGroupEditorArchive').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const myFolksArchive={visible:archiveVisible,active:window.HearthGroups.active().length,archived:window.HearthGroups.all().filter(group=>group.state==='archived').length,cardGone:!document.querySelector('.hearth-group-card')};
+  go('home'); openHearthEvening('forward');
+  await new Promise(resolve => setTimeout(resolve, 400));
   return {
     storedDuringOnboarding: stored.length,
     storedName: stored[0] && stored[0].name,
@@ -138,11 +280,35 @@ const onboardingRealPeople = await evaluate(`(async () => {
     onboarded: localStorage.getItem('hearth_has_onboarded'),
     firstGathering: localStorage.getItem('hearth_first_gathering_v1'),
     stage: document.querySelector('#talesEvening')?.dataset.stage || '',
+    groupAfterReload,
+    onboardingGroupCandidates,
+    myFolksBefore,
+    myFolksCandidates,
+    myFolksAfter,
+    myFolksArchive,
+    importEntry,
+    importPresentation,
+    cancelExit,
+    deniedExit,
+    importResult,
+    draftPreserved:draftBefore.step===3&&draftAfter.step===3&&draftBefore.peopleIds?.join(',')===draftAfter.peopleIds?.join(','),
+    chosenId,
+    firstGatheringPerson,
   };
 })()`);
-check('A person kept during onboarding is stored immediately', onboardingRealPeople.storedDuringOnboarding === 1 && onboardingRealPeople.storedName === 'Draft Person', onboardingRealPeople);
+check('People kept during onboarding are stored immediately', onboardingRealPeople.storedDuringOnboarding === 2 && onboardingRealPeople.storedName === 'Second Person', onboardingRealPeople);
+check('A saved onboarding Group survives relaunch without duplication', onboardingRealPeople.groupAfterReload.rows===1 && onboardingRealPeople.groupAfterReload.groups===1 && onboardingRealPeople.groupAfterReload.draftGroups===1, onboardingRealPeople.groupAfterReload);
+check('Onboarding step 3 offers whole-Contacts import as a secondary preview action', onboardingRealPeople.importEntry.label === 'Import all Contacts' && onboardingRealPeople.importEntry.subcopy === 'Preview everyone before anything is added.' && onboardingRealPeople.importEntry.primary.trim() === 'Continue with Draft and Second' && onboardingRealPeople.importEntry.primaryCount===1, onboardingRealPeople.importEntry);
+check('Onboarding Contacts import presents above and inerts onboarding', onboardingRealPeople.importPresentation.title === 'Import all Contacts?' && onboardingRealPeople.importPresentation.onboardingInert && onboardingRealPeople.importPresentation.stacked, onboardingRealPeople.importPresentation);
+check('Canceling onboarding Contacts import preserves the step and returns focus', onboardingRealPeople.cancelExit.closed && onboardingRealPeople.cancelExit.focused && onboardingRealPeople.cancelExit.step===3 && onboardingRealPeople.cancelExit.peopleIds.length===2, onboardingRealPeople.cancelExit);
+check('Denied onboarding Contacts access stays put and returns focus after the explanation', onboardingRealPeople.deniedExit.title === 'Contacts were not imported' && onboardingRealPeople.deniedExit.titleFocused && onboardingRealPeople.deniedExit.openerFocused && onboardingRealPeople.deniedExit.step===3 && onboardingRealPeople.deniedExit.peopleIds.length===2, onboardingRealPeople.deniedExit);
+check('Onboarding Contacts import returns to the preserved step and draft with an inline result', onboardingRealPeople.importResult.closed && onboardingRealPeople.importResult.onboardingRestored && onboardingRealPeople.importResult.focused && onboardingRealPeople.importResult.stillStepThree && onboardingRealPeople.importResult.step===3 && onboardingRealPeople.importResult.peopleIds.length===2 && onboardingRealPeople.importResult.importedCount===1 && onboardingRealPeople.draftPreserved && onboardingRealPeople.importResult.status==='Contacts imported. 1 person was added to My Folks, and no one was updated.', onboardingRealPeople.importResult);
+check('Bulk-imported Contacts are not proposed as onboarding Group members', onboardingRealPeople.onboardingGroupCandidates.length===2 && !onboardingRealPeople.onboardingGroupCandidates.includes('Imported Person'), onboardingRealPeople.onboardingGroupCandidates);
+check('My Folks keeps Groups editable and categories visibly separate', /Book club/.test(onboardingRealPeople.myFolksBefore.card) && onboardingRealPeople.myFolksBefore.actions.includes('Add a category') && onboardingRealPeople.myFolksBefore.actions.includes('Create group') && onboardingRealPeople.myFolksCandidates===3 && onboardingRealPeople.myFolksAfter.editorClosed && onboardingRealPeople.myFolksAfter.focusedCard && onboardingRealPeople.myFolksAfter.stored==='Sunday book club' && /Sunday book club/.test(onboardingRealPeople.myFolksAfter.card), onboardingRealPeople);
+check('My Folks archives a Group without deleting its record or people', onboardingRealPeople.myFolksArchive.visible && onboardingRealPeople.myFolksArchive.active===0 && onboardingRealPeople.myFolksArchive.archived===1 && onboardingRealPeople.myFolksArchive.cardGone, onboardingRealPeople.myFolksArchive);
 check('Finishing onboarding preserves adjacent saved state', onboardingRealPeople.commitmentsKept === 1, onboardingRealPeople);
 check('Onboarding hands off into the first Hearth Gathering', onboardingRealPeople.onboarded === 'true' && onboardingRealPeople.firstGathering === 'pending' && onboardingRealPeople.stage === 'forward', onboardingRealPeople);
+check('The deliberately chosen onboarding person remains first after Contacts import', String(onboardingRealPeople.firstGatheringPerson)===String(onboardingRealPeople.chosenId), onboardingRealPeople);
 
 // The Gathering can always be answered without a swipe, and can be undone.
 const gatheringControls = await evaluate(`(() => {
@@ -930,11 +1096,11 @@ check('Light and Dark Mode apply without overflow', themes.day.theme === 'day' &
 const nativeMirrorDeletion = await evaluate(`(async () => {
   const original=window.Capacitor;const removed=[];
   window.Capacitor={Plugins:{Preferences:{remove:async ({key})=>{removed.push(key);}}}};
-  await hearthClearNativeMirrors(['fireside_people','fireside_memories_v1']);
+  await hearthClearNativeMirrors(['fireside_people','fireside_memories_v1','hearth_groups_v1']);
   window.Capacitor=original;
   return removed;
 })()`);
-check('Native reset helper removes mirrored people and canonical Memories', nativeMirrorDeletion.includes('mirror_fireside_people') && nativeMirrorDeletion.includes('mirror_fireside_memories_v1'), nativeMirrorDeletion);
+check('Native reset helper removes mirrored people, Groups, and canonical Memories', nativeMirrorDeletion.includes('mirror_fireside_people') && nativeMirrorDeletion.includes('mirror_hearth_groups_v1') && nativeMirrorDeletion.includes('mirror_fireside_memories_v1'), nativeMirrorDeletion);
 
 const failedNativeImportRollback = await evaluate(`(async () => {
   const originalCapacitor=window.Capacitor;
@@ -987,7 +1153,10 @@ const malformedBackupRejection = await evaluate(`(async () => {
     {_hearth_backup:1,data:[]},
     {_hearth_backup:1,data:{}},
     {_hearth_backup:1,data:{unknown_key:'x'}},
-    {_hearth_backup:1,data:{fireside_people:'{}'}}
+    {_hearth_backup:1,data:{fireside_people:'{}'}},
+    {_hearth_backup:1,data:{fireside_people:'[]',hearth_groups_v1:'{"version":1,"groups":[{"name":"Missing stable id","memberships":[]}]}'}},
+    {_hearth_backup:1,data:{fireside_people:'[]',hearth_groups_v1:'{"version":1,"groups":[{"id":"bad-member","name":"Bad member","state":"active","createdAt":1,"updatedAt":1,"memberships":[{}]}]}'}},
+    {_hearth_backup:1,data:{fireside_people:'[]',hearth_groups_v1:'{"version":1,"groups":[{"id":"missing-person","name":"Missing person","state":"active","createdAt":1,"updatedAt":1,"memberships":[{"personId":99,"addedAt":1,"removedAt":null}]}]}'} }
   ];
   for(let i=0;i<payloads.length;i+=1){
     const file=new File([JSON.stringify(payloads[i])],'malformed-'+i+'.json',{type:'application/json'});
@@ -1290,6 +1459,26 @@ const contactsDedupeAndRollback = await evaluate(`(async () => {
 })()`);
 check('Contacts import deduplicates, rolls back failed native persistence, and permits only one confirmation at a time', contactsDedupeAndRollback.deduped.count===1 && contactsDedupeAndRollback.deduped.contactId==='native-secondary' && contactsDedupeAndRollback.rolledBack && contactsDedupeAndRollback.singleFlight, contactsDedupeAndRollback);
 
+const groupPersonRemoval = await evaluate(`(() => {
+  PEOPLE=[
+    {id:81,name:'Group One',cat:'friends',intent:'maintain',details:[],dates:[]},
+    {id:82,name:'Group Two',cat:'friends',intent:'maintain',details:[],dates:[]}
+  ]; nextId=83; save(); GROUPS=[]; localStorage.removeItem('hearth_groups_v1');
+  const created=HearthGroups.create('Removal test',[81,82]).group;
+  const originalSafeSet=window.hearthSafeSet;
+  window.hearthSafeSet=(key,value)=>key==='hearth_groups_v1'?false:originalSafeSet(key,value);
+  const failed=deletePersonCascade(81);
+  const afterFailure={people:PEOPLE.length,members:HearthGroups.activeMemberIds(HearthGroups.get(created.id)).length};
+  window.hearthSafeSet=(key,value)=>key==='fireside_people'?false:originalSafeSet(key,value);
+  const failedPeopleWrite=deletePersonCascade(81);
+  const afterPeopleFailure={people:PEOPLE.length,members:HearthGroups.activeMemberIds(HearthGroups.get(created.id)).length,storedPeople:JSON.parse(localStorage.getItem('fireside_people')||'[]').length};
+  window.hearthSafeSet=originalSafeSet;
+  const removed=deletePersonCascade(81);
+  const group=HearthGroups.get(created.id);
+  return {failed,afterFailure,failedPeopleWrite,afterPeopleFailure,removed,people:PEOPLE.map(person=>person.id),groupState:group.state,members:HearthGroups.activeMemberIds(group).map(String)};
+})()`);
+check('Person removal is atomic across Group and Person writes without deleting the Group', groupPersonRemoval.failed===false && groupPersonRemoval.afterFailure.people===2 && groupPersonRemoval.afterFailure.members===2 && groupPersonRemoval.failedPeopleWrite===false && groupPersonRemoval.afterPeopleFailure.people===2 && groupPersonRemoval.afterPeopleFailure.storedPeople===2 && groupPersonRemoval.afterPeopleFailure.members===2 && groupPersonRemoval.removed===true && !groupPersonRemoval.people.includes(81) && groupPersonRemoval.groupState==='active' && groupPersonRemoval.members.join('|')==='82', groupPersonRemoval);
+
 await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
 const reducedMotion = await evaluate(`(() => {
   const ember = document.querySelector('.spark-svg .sp');
@@ -1319,6 +1508,7 @@ await evaluate(`(() => {
     exported: '2026-07-17T00:00:00.000Z',
     data: {
       fireside_people: '[]',
+      hearth_groups_v1: JSON.stringify({version:1,groups:[{id:'restored-group',name:'Restored group',state:'active',createdAt:1,updatedAt:1,memberships:[]}]}),
       hearth_has_onboarded: 'true'
     }
   };
@@ -1329,10 +1519,11 @@ await evaluate(`(() => {
 await sleep(1300);
 const restoreReplacement = await evaluate(`(() => ({
   people: JSON.parse(localStorage.getItem('fireside_people') || '[]').length,
+  groups: window.HearthGroups.active().map(group=>group.name),
   staleEvents: localStorage.getItem('fireside_events'),
   onboarded: localStorage.getItem('hearth_has_onboarded'),
 }))()`);
-check('Restore replaces stale Hearth keys', restoreReplacement.people === 0 && restoreReplacement.staleEvents === null && restoreReplacement.onboarded === 'true', restoreReplacement);
+check('Restore replaces stale Hearth keys and restores the Group store', restoreReplacement.people === 0 && restoreReplacement.groups.join('|')==='Restored group' && restoreReplacement.staleEvents === null && restoreReplacement.onboarded === 'true', restoreReplacement);
 
 const report = {
   passed: checks.every(item => item.passed),

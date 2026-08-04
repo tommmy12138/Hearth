@@ -2,9 +2,15 @@
 
 > **Planning reference:** This file does not override approved current-product documents, accepted decisions in `docs/DECISIONS.md`, or verified current behavior.
 
-**Status:** Proposed  
-**Owner approval:** Required  
-**Last reviewed:** 2026-07-17
+**Status:** Partially built in the browser prototype
+**Owner approval:** Current prototype slice approved; broader Group scope still requires approval
+**Last reviewed:** 2026-08-03
+
+## Current prototype boundary
+
+Hearth now has one versioned, local Group source of truth with explicit Person membership. A Group can be created during onboarding, then created, edited, or archived from My Folks. Relationship categories remain separate, and membership never grants access or notifies anyone.
+
+Group-backed planning, Group profiles, covers, and direct Group associations on plans and memories remain proposed. Existing group-plan and Group Memory participant snapshots have not been silently migrated into the Group store.
 
 ## Governing decisions
 

@@ -69,6 +69,10 @@
           <span class="ca-label">Add a category</span>
           
         </button>
+        <button class="circle-action circle-group-action" id="myFolksCreateGroup" onclick="openHearthGroupEditor()">
+          <span class="ca-plus">+</span>
+          <span class="ca-label">Create group</span>
+        </button>
       </div>
       <div class="folks-search ui">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.7-3.7"/></svg>
@@ -134,7 +138,7 @@
 
       <div class="settings-group-label ui">Connected</div>
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
-      <div class="prow ui" ><span>Calendar<span class="prow-sub">Hearth reads the times and names of events on your coming week, so it can find open evenings and offer to bring someone into something already planned. It never adds, edits, or shares anything, and nothing from your calendar leaves this device.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
+      <div class="prow ui" ><span>Calendar<span class="prow-sub">Hearth reads the times, names, and places of events on your coming week, so it can find open evenings, show you what sits either side of one, and offer to bring someone into something already planned. With your say-so it adds a plan you've reviewed to your calendar. It never edits or deletes anything, never adds guests, never sends invitations, and nothing from your calendar leaves this device.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
       <button type="button" class="prow ui prow-action" onclick="hearthOpenContactsImport()"><span>Import contacts<span class="prow-sub">Preview your Contacts before anything is added to My Folks.</span></span><span class="pval">Import</span></button>
 
       <div class="settings-group-label ui">Your weekly Gathering</div>
@@ -151,7 +155,8 @@
       <button type="button" class="prow ui prow-action" onclick="hearthExportBackup()"><span>Back up my Hearth<span class="prow-sub">Save everything — people, memories, plans — to a file you keep.</span></span><span class="pval">Export</span></button>
       <button type="button" class="prow ui prow-action" onclick="document.getElementById('hearthImportInput').click()"><span>Restore from backup<span class="prow-sub">Bring a saved Hearth file back onto this device.</span></span><span class="pval">Import</span></button>
       <input type="file" id="hearthImportInput" accept="application/json,.json" style="display:none" onchange="hearthImportBackup(event)">
-      <button type="button" class="prow ui prow-action" onclick="hearthConfigureAI()"><span>Hearth intelligence<span class="prow-sub" id="hearthAIStatus">Optional. Your memories stay on this device either way.</span></span><span class="pval" id="hearthAIStatusVal">Configure</span></button>
+      <button type="button" class="prow ui prow-action" onclick="hearthConfigureAI()"><span>Hearth intelligence<span class="prow-sub" id="hearthAIStatus">Optional. While this is off, nothing you write leaves your device.</span></span><span class="pval" id="hearthAIStatusVal">Configure</span></button>
+      <button type="button" class="prow ui prow-action" onclick="hearthOpenFeedback()"><span>Tell us how Hearth is going<span class="prow-sub" id="hearthFeedbackSub">Anything that felt wrong, or right. It stays on this device until you choose to send it.</span></span><span class="pval">Write</span></button>
       <div class="settings-group-label ui">Appearance</div>
       <div class="prow ui appearance-row">
         <div class="theme-toggle">
@@ -397,6 +402,30 @@
   <div class="remove-person-choices" id="contactsImportActions"></div>
 </div>
 
+<!-- One private Group editor, shared by onboarding and My Folks. Groups are
+     durable relationship containers and remain separate from custom categories. -->
+<div class="reach-overlay" id="hearthGroupEditorOverlay"></div>
+<section class="reach-prompt showup-prompt hearth-group-editor" id="hearthGroupEditor" role="dialog" aria-modal="true" aria-labelledby="hearthGroupEditorTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="hearth-group-editor-kicker">A group, if it helps</div>
+  <h2 class="reach-prompt-name showup-title" id="hearthGroupEditorTitle" tabindex="-1">Who belongs together?</h2>
+  <p class="hearth-group-editor-copy">Groups are private to your Hearth. No one is notified or given access.</p>
+  <div class="field ui hearth-group-name-field">
+    <label for="hearthGroupEditorName">Group name</label>
+    <input id="hearthGroupEditorName" type="text" autocapitalize="words" autocomplete="off" placeholder="e.g. Book club" maxlength="60">
+  </div>
+  <fieldset class="hearth-group-members ui">
+    <legend>Choose at least two people</legend>
+    <div id="hearthGroupEditorPeople"></div>
+  </fieldset>
+  <div class="hearth-group-editor-status" id="hearthGroupEditorStatus" role="alert" tabindex="-1"></div>
+  <div class="hearth-group-editor-actions ui">
+    <button class="save" id="hearthGroupEditorSave" type="button" disabled>Create group</button>
+    <button class="story-save" id="hearthGroupEditorBack" type="button">Back</button>
+    <button class="hearth-group-archive" id="hearthGroupEditorArchive" type="button" hidden>Archive group</button>
+  </div>
+</section>
+
 <!-- Add detail mini-sheet -->
 <div class="sheet" id="detailSheet">
   <div class="grab"></div>
@@ -489,6 +518,19 @@
     <button class="story-save" onclick="cancelPhotoCrop()">Cancel</button>
     <button class="save" onclick="savePhotoCrop()">Use photo</button>
   </div>
+</div>
+
+<!-- Feedback. Kept on this device; it leaves only through the share sheet, by a tap. -->
+<div class="sheet" id="feedbackSheet" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="sheet-name" id="feedbackTitle" tabindex="-1" style="margin-bottom:4px">How is Hearth going?</div>
+  <div class="sheet-meta ui">Anything that felt wrong, confusing, or right. Written here, kept here — nothing is sent until you choose to send it.</div>
+  <div class="field ui">
+    <textarea id="feedbackText" rows="5" autocapitalize="sentences" placeholder="What happened, and what you expected instead" oninput="hearthFeedbackChanged()"></textarea>
+  </div>
+  <div class="sheet-meta ui" id="feedbackNote" role="status" aria-live="polite"></div>
+  <button class="save ui" id="feedbackSave" disabled onclick="hearthSaveFeedback()">Keep it</button>
+  <button type="button" class="story-save ui" id="feedbackSend" onclick="hearthShareFeedback()">Send what I've kept</button>
 </div>
 
 <div class="toast ui" id="toast"></div>

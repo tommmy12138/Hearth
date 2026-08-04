@@ -1115,3 +1115,171 @@ This supersedes the selected-contact-only scope. No one is contacted and nothing
 ### Status
 
 Accepted
+
+---
+
+## 2026-08-03 — Groups are private, explicit sets of people, not categories
+
+### Context
+
+Hearth already grouped My Folks by relationship categories and stored participant snapshots on ad hoc group plans and Group Memories, but it had no authoritative Group or membership record. Calling a category a Group would falsely imply that everyone in it belongs together, while an onboarding-only label would disappear into an uneditable dead end.
+
+### Decision
+
+Add a locally persisted, versioned Group store with stable Group IDs and explicit membership records referencing existing Person IDs. Categories continue to describe each person's relationship to the user; Groups record only people the user explicitly says belong together.
+
+During onboarding, offer optional Group creation only after the user has deliberately added at least two people. No member is preselected, and bulk-imported Contacts are not proposed as members. The same Group editor remains available afterward from My Folks so names and active membership can be corrected. Groups are private to the user's Hearth: creation never notifies members, grants access, creates a plan or memory, changes a category, or changes the person-first opening of the first Hearth Gathering.
+
+For this bounded slice, Groups support creation, editing, and archival. Existing ad hoc group-plan and Group Memory snapshots are not silently migrated. Permanent deletion semantics beyond deactivating current Person membership remain deferred until the wider Group lifecycle is approved.
+
+### Rationale
+
+The user knows who belongs together; Hearth cannot infer that from a category, an address book, or recommendation data. One durable source of truth preserves that agency and makes onboarding Group creation correctable rather than ornamental.
+
+### Consequences
+
+The Group store participates in local persistence, native mirroring, backup and restore, reset, and relaunch recovery. Removing a Person deactivates their current Group membership without deleting the Group. Groups with fewer than two remaining active members stay visible and editable instead of disappearing or inventing replacements.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-08-03 — Hearth writes planned times to the calendar and reads where events are
+
+### Context
+
+Hearth read event times and titles and never wrote back, handing a plan off as a local calendar file the user saved themselves. Two things broke against real use.
+
+A plan the user made in Hearth did not exist anywhere they would look for it. The file handoff was honest but it asked the user to finish the job, and a plan that lives only in Tending is a plan the week can quietly swallow.
+
+The larger failure was in the timing suggestions. Hearth offers evenings that "look open" by checking whether anything else occupies them, which is a claim about a schedule and not a claim about a life. A user in Los Angeles was offered an evening with a friend in Utah. The evening genuinely was open. It was also unreachable, and Hearth had no way to know, because event locations sat outside the granted scope.
+
+### Decision
+
+Hearth may create calendar events for plans the user has explicitly reviewed, and may read event locations to judge whether a suggested time is physically reachable.
+
+Writes are bounded. Hearth creates events; it does not modify or delete events it did not create, does not add attendees, and does not send invitations. The user reviews the event before it is written, as they already do for the calendar file. Whether the file export remains alongside the write is an implementation question, not a decision this entry settles.
+
+Locations are read for feasibility only. Hearth uses them to notice that a proposed time sits between commitments in places the user cannot travel between, and to show the surrounding day so the user can judge for themselves. Location text is not stored, not attached to a person, and does not leave the device. Guest lists remain unread, unchanged from the 2026-07-28 scope decision.
+
+This widens the calendar scope, so the agreed scope version advances from `event-titles-v2` to a new version. Consent to less is not consent to more: anyone who opted in under the old wording is switched off once and asked again against copy that names locations and writes plainly. This supersedes the read-only scope of the 2026-07-22 EventKit decision and the "nothing is written to the calendar" scope of the 2026-07-28 decision. Both remain accurate for everything else they cover.
+
+### Rationale
+
+The two changes are one change. Writing a plan into the calendar is only worth doing if the time is real, and the time is only knowable as real with location. Shipping the write alone would put more confidently wrong times on the user's calendar than before, which is worse than the file handoff it replaced.
+
+Location is a wider read than title, and it is being taken for a narrow purpose: answering a question the user already asked Hearth to answer. Reading it to judge reachability and then discarding it is a materially smaller step than retaining it, and retaining it buys nothing this feature needs.
+
+### Consequences
+
+Permission copy and the calendar section header in `js/app.js` stated that Hearth never writes, and each became false the moment the write shipped. Both changed in the same commit as the code. The scope constant moved from `event-titles-v2` to `event-locations-and-write-v3`.
+
+Existing calendar users lose access once and are asked again. This is a visible cost and the correct one.
+
+One thing the implementation settled that this decision had left open: Hearth does not judge reachability itself. Deciding whether you can get from Provo to Los Angeles needs distances, distances need geocoding, and geocoding is a network call on exactly the data the local-only guarantee protects. So the planning step shows the events either side of a proposed window with their places and times, and says nothing about whether the gap is enough. The user can already tell. This keeps the feature inside the guarantee and inside "AI carries attention, the user carries intention."
+
+Hearth can now be wrong in a new way: a feasibility judgment that wrongly rules a good time out. Suggestions stay suggestions, the surrounding day stays visible, and manual time entry stays available everywhere it already is, so a wrong judgment is always overridable.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-08-03 — The realtime voice transport is configured by the owner, never bundled
+
+### Context
+
+The realtime agent harness is built and tested — session lifecycle, typed tools, a confirmation boundary, and no retention of audio or transcripts — but it has no transport, so it reports itself disabled and no voice capture reaches it. Connecting one means audio leaves the device, which is the first time anything in Hearth does.
+
+### Decision
+
+The realtime transport is supplied as an endpoint the person deploying Hearth configures, following the pattern the optional written-reflection endpoint already uses. No provider, key, or address is bundled in the app. The transport stays absent by default, and absent means the harness stays disabled rather than degraded.
+
+Consent is separate from configuration and versioned. A configured endpoint alone never starts a session; the user must agree, against copy that says plainly that speech leaves the device and where it goes. The existing gate that requires both a transport and a current-version consent is the enforcement point and stays as written.
+
+### Rationale
+
+An API key shipped inside the app is readable by anyone who wants it, and a hardcoded provider makes a privacy promise Hearth cannot keep on the user's behalf. Configuration and consent are different questions — one is about what is possible, the other about what the user has agreed to — and collapsing them is how apps end up sending audio no one approved.
+
+Defaulting to disabled keeps the local-first guarantee true for every user who never configures anything, which is the honest default for a product whose main promise is that it holds things privately.
+
+### Consequences
+
+Voice capture through the realtime agent is unavailable until an endpoint is configured, and that is the intended resting state. On-device speech recognition and local interpretation continue to work with nothing configured.
+
+Hearth's privacy claim becomes conditional and must be stated that way: everything stays local unless the user has both configured an endpoint and consented to it. Copy that says "nothing leaves your device" without that qualifier is no longer accurate wherever realtime voice is reachable.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-08-03 — Feedback is kept locally and shared only by a deliberate act
+
+### Context
+
+Hearth had no way for a user to say something is wrong, and the owner needs to hear from early users. The obvious implementation posts feedback to a server, which would make Hearth's storage guarantee false for the sake of a feature that is not part of the core loop.
+
+### Decision
+
+Feedback is written to local storage like everything else and leaves the device only through the iOS share sheet, by an explicit user action, reusing the path backup and restore already use. Hearth never transmits feedback on its own and has no collection endpoint.
+
+Feedback carries what the user typed. It does not attach people, memories, plans, or any relationship content, and it does not silently gather diagnostics. If context would help, Hearth asks for it in words the user can read and edit before sharing.
+
+### Rationale
+
+A local guarantee with one exception is not a guarantee, and the exception would be invisible at exactly the moment the user is telling Hearth it did something wrong. Routing through the share sheet costs the owner some volume and keeps the promise intact.
+
+It also keeps the user in the position Hearth puts them in everywhere else: they see what is being sent and they choose to send it.
+
+### Consequences
+
+Feedback arrives only when a user chooses to send it, so the owner sees less of it than a silent pipeline would collect. That is the accepted trade.
+
+Nothing about feedback requires a backend, an account, or a network permission, so this adds no new privacy surface and no new dependency.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-08-03 — The local-only guarantee is audited, and stated with its exceptions
+
+### Context
+
+"Everything stays on your device" is Hearth's central promise and was being made from memory rather than from evidence. Two decisions taken today — an owner-configured realtime voice transport and calendar writes — both put pressure on it, so the claim needed to be established as fact and written where it can be checked, not asserted again.
+
+### Decision
+
+Hearth's storage is local, and the guarantee is stated with the exceptions named rather than as an absolute.
+
+Relationship data lives in `localStorage`, mirrored to Capacitor Preferences so an iOS build survives a WebView storage eviction. Both are on-device. `sessionStorage` holds one flag, `hearth_mirror_restored`, and no relationship content. Hearth uses no IndexedDB, no cookies, no cache storage, and no beacon.
+
+Content leaves the device only in ways the user starts and can see: a backup file written to the app cache and handed to the iOS share sheet, a calendar file, a calendar event they reviewed, and feedback they chose to send. Each is a deliberate act with the content visible first.
+
+The one automatic exception is `hearthAI`, which POSTs to an endpoint the owner configures. It is unset by default, requires `https://`, and stays silent when unconfigured or offline. Where it is reachable, copy must say what it sends. The realtime voice transport follows the same shape under its own entry.
+
+Verified on 2026-08-03 against the current implementation: one `fetch` in the codebase and no WebSocket, XHR, `sendBeacon`, or dynamic import; a full exercised session in a browser harness produced 36 requests, all to the local origin, and left nine storage keys, all of them cleared by Reset Hearth.
+
+### Rationale
+
+A privacy claim that has never been measured is a hope. Stating the exceptions is what makes the rest of the sentence trustworthy: a user who is told "everything is local except X, and here is when X happens" can believe the promise in a way that an absolute quietly contradicted by one code path does not earn.
+
+### Consequences
+
+Two gaps were found by this audit and were closed the same day.
+
+`hearth_ai_endpoint_v1` was written by the AI configuration and appeared in no reset key list, so Reset Hearth left the device still pointed at a configured remote endpoint. It is now in the reset list, and deliberately still absent from `HEARTH_KEYS`: a restored backup must not silently reconnect anyone to an address. The reset confirmation now says "settings" so the copy matches what it clears.
+
+The You screen stated "Your memories stay on this device either way," and when connected, "Connected. Reflections are optional, and your memories stay on this device." `hearthAI.reflect` sends the memory text and the person's first name to the configured endpoint, so both readings were untrue exactly when the feature was on. The row now reads "Optional. While this is off, nothing you write leaves your device." when off, and names what is sent when on. The configuration prompt states what leaves before asking for an address.
+
+Any new persistence must be added to the reset list in the same change that introduces it, and any new outbound call needs its own entry here.
+
+### Status
+
+Accepted

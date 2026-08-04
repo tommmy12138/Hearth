@@ -196,17 +196,22 @@ function save(){
   return hearthSafeSet('fireside_people', JSON.stringify(PEOPLE));
 }
 function resetState(){
-  if(!confirm('Reset Hearth?\n\nThis clears your people, plans, memories, reminders, and first-run setup on this device.')) return;
+  if(!confirm('Reset Hearth?\n\nThis clears your people, plans, memories, reminders, settings, and first-run setup on this device.')) return;
+  /* Every key Hearth writes belongs here. `hearth_ai_endpoint_v1` was missing, so a reset
+     left the device still pointed at a configured remote endpoint — the one piece of state
+     where being left behind actually matters. It is deliberately absent from HEARTH_KEYS:
+     a restored backup should not silently reconnect anyone to an address. */
   const keys=[
-    'fireside_people','fireside_stories','fireside_commitments','fireside_events','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup',
+    'fireside_people','fireside_stories','fireside_commitments','fireside_events','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup','hearth_groups_v1',
     'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
     'hearth_calendar_context','hearth_calendar_scope','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_swipe_kept_v1','hearth_stage_seen',
     'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
-    'hearth_first_gathering_v1','hearth_gathering_swipe_taught_v1','hearth_gathering_progress_v1'
+    'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_gathering_swipe_taught_v1','hearth_gathering_progress_v1',
+    'hearth_ai_endpoint_v1','hearth_feedback_v1'
   ];
   const finish=()=>{
     keys.forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});
-    PEOPLE=[]; STORIES=[]; COMMITMENTS=[]; EVENTS=[]; PLANS=[]; HEARTH_EVENING=null;
+    PEOPLE=[]; GROUPS=[]; STORIES=[]; COMMITMENTS=[]; EVENTS=[]; PLANS=[]; HEARTH_EVENING=null;
     saveExtras&&saveExtras();
     location.reload();
   };
@@ -216,6 +221,137 @@ function resetState(){
 }
 
 loadState();
+
+/* ── Private Groups: one versioned local source of truth, distinct from categories,
+   gathering plans, and Group Memories. Membership removals remain in the record so
+   an edit never rewrites the fact that someone once belonged. ── */
+const HEARTH_GROUPS_KEY='hearth_groups_v1';
+let GROUPS=[];
+function hearthNormalizeGroupName(value){ return String(value||'').trim().replace(/\s+/g,' ').slice(0,60); }
+function hearthNormalizeGroupMembership(raw,index=0,strict=false){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)) return null;
+  const personId=raw.personId;
+  if(personId===null||personId===undefined||String(personId).trim()==='') return null;
+  const addedAt=Number(raw.addedAt);
+  const removedAt=raw.removedAt===null||raw.removedAt===undefined ? null : Number(raw.removedAt);
+  if(strict&&(!Number.isFinite(addedAt)||(removedAt!==null&&!Number.isFinite(removedAt)))) return null;
+  return {personId,addedAt:Number.isFinite(addedAt)?addedAt:Date.now()+index,removedAt:Number.isFinite(removedAt)?removedAt:null};
+}
+function hearthNormalizeGroup(raw,index=0,strict=false){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)) return null;
+  const name=hearthNormalizeGroupName(raw.name); if(!name) return null;
+  const id=String(raw.id||'').trim(); if(!id) return null;
+  const createdAt=Number(raw.createdAt),updatedAt=Number(raw.updatedAt);
+  if(strict&&((raw.state!=='active'&&raw.state!=='archived')||!Number.isFinite(createdAt)||!Number.isFinite(updatedAt)||!Array.isArray(raw.memberships))) return null;
+  const memberships=(Array.isArray(raw.memberships)?raw.memberships:[]).map((membership,membershipIndex)=>hearthNormalizeGroupMembership(membership,membershipIndex,strict)).filter(Boolean);
+  if(strict&&memberships.length!==raw.memberships.length) return null;
+  const activeSeen=new Set();
+  for(const membership of memberships){
+    if(membership.removedAt!==null) continue;
+    const key=String(membership.personId);
+    if(activeSeen.has(key)){
+      if(strict) return null;
+      membership.removedAt=Number.isFinite(updatedAt)?updatedAt:Date.now();
+    }
+    else activeSeen.add(key);
+  }
+  return {id,name,state:raw.state==='archived'?'archived':'active',createdAt:Number.isFinite(createdAt)?createdAt:Date.now()+index,updatedAt:Number.isFinite(updatedAt)?updatedAt:(Number.isFinite(createdAt)?createdAt:Date.now()+index),memberships};
+}
+function hearthNormalizeGroupStore(value,strict=false){
+  if(!value||typeof value!=='object'||Array.isArray(value)||Number(value.version)!==1||!Array.isArray(value.groups)) return strict?null:{version:1,groups:[]};
+  const ids=new Set();
+  const groups=value.groups.map((group,index)=>hearthNormalizeGroup(group,index,strict)).filter(group=>group&&!ids.has(group.id)&&ids.add(group.id));
+  if(strict&&groups.length!==value.groups.length) return null;
+  return {version:1,groups};
+}
+function loadGroups(){
+  try{ GROUPS=hearthNormalizeGroupStore(JSON.parse(localStorage.getItem(HEARTH_GROUPS_KEY)||'{"version":1,"groups":[]}')).groups; }
+  catch(e){ GROUPS=[]; }
+}
+function hearthGroupStoreJSON(){ return JSON.stringify({version:1,groups:GROUPS}); }
+function saveGroups(){
+  const serialized=hearthGroupStoreJSON();
+  return hearthSafeSet(HEARTH_GROUPS_KEY,serialized)!==false && localStorage.getItem(HEARTH_GROUPS_KEY)===serialized;
+}
+function hearthCommitGroups(mutator){
+  const snapshot=JSON.stringify(GROUPS);
+  try{
+    const result=mutator();
+    if(!saveGroups()) throw new Error('Group persistence failed');
+    return {ok:true,group:result||null};
+  }catch(error){
+    try{ GROUPS=JSON.parse(snapshot); }catch(e){ GROUPS=[]; }
+    return {ok:false,error};
+  }
+}
+function hearthGroupActiveMemberIds(group){
+  return (group?.memberships||[]).filter(membership=>membership.removedAt===null).map(membership=>membership.personId);
+}
+function hearthValidActivePersonIds(personIds){
+  const requested=new Set((personIds||[]).map(String));
+  return (PEOPLE||[]).filter(person=>!person.archived&&requested.has(String(person.id))).map(person=>String(person.id));
+}
+function hearthEquivalentGroup(name,personIds,excludingId=null){
+  const normalizedName=hearthNormalizeGroupName(name).toLocaleLowerCase();
+  const wanted=hearthValidActivePersonIds(personIds).sort().join('|');
+  return GROUPS.find(group=>group.state==='active'&&String(group.id)!==String(excludingId||'')&&group.name.toLocaleLowerCase()===normalizedName&&hearthGroupActiveMemberIds(group).map(String).sort().join('|')===wanted)||null;
+}
+function hearthCreateGroup(name,personIds){
+  const normalizedName=hearthNormalizeGroupName(name);
+  const ids=hearthValidActivePersonIds(personIds);
+  if(!normalizedName||ids.length<2) return {ok:false,error:new Error('A Group needs a name and two people.')};
+  const duplicate=hearthEquivalentGroup(normalizedName,ids);
+  if(duplicate) return {ok:false,error:new Error('This Group is already in your Hearth.'),duplicateId:duplicate.id};
+  const now=Date.now();
+  return hearthCommitGroups(()=>{
+    const group={id:`group-${now}-${Math.random().toString(16).slice(2)}`,name:normalizedName,state:'active',createdAt:now,updatedAt:now,memberships:ids.map(personId=>({personId,addedAt:now,removedAt:null}))};
+    GROUPS.push(group); return group;
+  });
+}
+function hearthUpdateGroup(id,name,personIds){
+  const normalizedName=hearthNormalizeGroupName(name);
+  const validIds=hearthValidActivePersonIds(personIds);
+  const selected=new Set(validIds);
+  const group=GROUPS.find(item=>String(item.id)===String(id)&&item.state==='active');
+  if(!group||!normalizedName||validIds.length<2) return {ok:false,error:new Error('A Group needs a name and two people.')};
+  const duplicate=hearthEquivalentGroup(normalizedName,validIds,id);
+  if(duplicate) return {ok:false,error:new Error('This Group is already in your Hearth.'),duplicateId:duplicate.id};
+  const now=Date.now();
+  return hearthCommitGroups(()=>{
+    group.name=normalizedName;
+    (group.memberships||[]).forEach(membership=>{ if(membership.removedAt===null&&!selected.has(String(membership.personId))) membership.removedAt=now; });
+    const active=new Set(hearthGroupActiveMemberIds(group).map(String));
+    selected.forEach(personId=>{ if(!active.has(personId)) group.memberships.push({personId,addedAt:now,removedAt:null}); });
+    group.updatedAt=now; return group;
+  });
+}
+function hearthArchiveGroup(id){
+  const group=GROUPS.find(item=>String(item.id)===String(id)&&item.state==='active');
+  if(!group) return {ok:false,error:new Error('This Group could not be archived.')};
+  return hearthCommitGroups(()=>{ group.state='archived'; group.updatedAt=Date.now(); return group; });
+}
+function hearthDeactivatePersonFromGroups(personId){
+  const affected=GROUPS.some(group=>group.state==='active'&&hearthGroupActiveMemberIds(group).some(id=>String(id)===String(personId)));
+  if(!affected) return {ok:true,group:null};
+  const now=Date.now();
+  return hearthCommitGroups(()=>{
+    GROUPS.forEach(group=>{
+      let changed=false;
+      (group.memberships||[]).forEach(membership=>{ if(membership.removedAt===null&&String(membership.personId)===String(personId)){ membership.removedAt=now; changed=true; } });
+      if(changed) group.updatedAt=now;
+    });
+    return null;
+  });
+}
+loadGroups();
+window.HearthGroups={
+  all:()=>GROUPS.map(group=>JSON.parse(JSON.stringify(group))),
+  active:()=>GROUPS.filter(group=>group.state==='active').map(group=>JSON.parse(JSON.stringify(group))),
+  get:id=>{const group=GROUPS.find(item=>String(item.id)===String(id));return group?JSON.parse(JSON.stringify(group)):null;},
+  activeMemberIds:group=>hearthGroupActiveMemberIds(group),
+  create:hearthCreateGroup,update:hearthUpdateGroup,archive:hearthArchiveGroup,deactivatePerson:hearthDeactivatePersonFromGroups,
+  normalizeStore:hearthNormalizeGroupStore
+};
 
 
 // Stories (hearth journal) + Events + Commitments (the action loop)
@@ -634,12 +770,55 @@ function filterFolks(value){
 }
 window.filterFolks=filterFolks;
 
+function hearthGroupMemberPeople(group){
+  const activeIds=new Set(hearthGroupActiveMemberIds(group).map(String));
+  return (PEOPLE||[]).filter(person=>!person.archived&&activeIds.has(String(person.id)));
+}
+function hearthGroupMemberNames(group){
+  const names=hearthGroupMemberPeople(group).map(person=>person.name);
+  if(!names.length) return 'No one is in this group right now';
+  if(names.length===1) return names[0];
+  if(names.length===2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0,-1).join(', ')}, and ${names[names.length-1]}`;
+}
+function hearthAppendGroupShelf(container,query=''){
+  const normalized=String(query||'').trim().toLocaleLowerCase();
+  const groups=(GROUPS||[]).filter(group=>group.state==='active').filter(group=>{
+    if(!normalized) return true;
+    const people=hearthGroupMemberPeople(group).map(person=>person.name).join(' ');
+    return `${group.name} ${people}`.toLocaleLowerCase().includes(normalized);
+  });
+  if(!groups.length) return 0;
+  const section=document.createElement('section');
+  section.className='hearth-groups-shelf ui';
+  const heading=document.createElement('div');
+  heading.className='hearth-groups-heading';
+  heading.innerHTML='<span>Your groups</span><small>Private to your Hearth</small>';
+  section.appendChild(heading);
+  groups.forEach(group=>{
+    const memberCount=hearthGroupMemberPeople(group).length;
+    const button=document.createElement('button');
+    button.type='button'; button.className='hearth-group-card';
+    button.dataset.hearthGroupId=String(group.id);
+    button.setAttribute('aria-label',`Edit group ${group.name}`);
+    const title=document.createElement('span'); title.className='hearth-group-card-name'; title.textContent=group.name;
+    const members=document.createElement('span'); members.className='hearth-group-card-members'; members.textContent=hearthGroupMemberNames(group);
+    const privacy=document.createElement('span'); privacy.className='hearth-group-card-private'; privacy.textContent=memberCount<2?'Add someone when it feels right':'Private in your Hearth';
+    button.append(title,members,privacy);
+    button.addEventListener('click',()=>window.openHearthGroupEditor?.(group.id));
+    section.appendChild(button);
+  });
+  container.appendChild(section);
+  return groups.length;
+}
+
 function renderCircle(){
   const allActive = PEOPLE.filter(p=>!p.archived);
   const activePeople = allActive.filter(p=>folksMatches(p,folksQuery));
   const cc0=document.getElementById('circleCount'); if(cc0) cc0.textContent = allActive.length + (allActive.length===1?' person':' people');
   const c = document.getElementById('circleList');
   c.innerHTML='';
+  const visibleGroupCount=hearthAppendGroupShelf(c,folksQuery);
 
   // group by category, in defined order; skip empty groups
   Object.keys(CATEGORIES).forEach(catKey=>{
@@ -654,16 +833,16 @@ function renderCircle(){
     uncat.forEach(p=> c.appendChild(circleItem(p)) );
   }
   // A search that finds no one says so plainly, and leaves the way back obvious.
-  if(folksQuery && !activePeople.length && allActive.length){
+  if(folksQuery && !activePeople.length && !visibleGroupCount && allActive.length){
     c.innerHTML=`<div class="folks-empty ui">No one here matches “${escapeHtml(folksQuery)}” yet.<br>Hearth searches names, groups, and the details you've saved.</div>`;
     return;
   }
   if(!allActive.length){
-    c.innerHTML = `<div class="today-empty ui" style="padding-top:32px">
+    c.insertAdjacentHTML('beforeend', `<div class="today-empty ui" style="padding-top:32px">
       <div class="today-empty-title">Who belongs close to your Hearth?</div>
       <div class="today-empty-sub">This is where Hearth keeps what it knows about the people you choose — the details, the dates, the small things — so you don’t have to hold them. Start with one.</div>
       <button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>
-    </div>`;
+    </div>`);
   }
   // A small, collapsed shelf for people kept at a distance — never deleted outright,
   // always one tap from coming back.
@@ -1080,8 +1259,8 @@ function connectionRecencyPhrase(days){
   if(days<=29) return 'A few weeks since you connected';
   return 'A little while since you connected';
 }
-function hearthPriorityCandidates(){
-  return PEOPLE.filter(p=>!p.archived).map(p=>{
+function hearthPriorityCandidates(preferredPersonId=null){
+  const ranked=PEOPLE.filter(p=>!p.archived).map(p=>{
     const ev=personEventSignal(p);
     const rawDays=daysSinceContact(p);
     const days=Number.isFinite(rawDays)?Math.round(rawDays):null;
@@ -1104,7 +1283,14 @@ function hearthPriorityCandidates(){
     chips.push(`Closeness: ${CATEGORIES[p.cat]||'Personal'}`);
     chips.push(connectionRecencyPhrase(days));
     return {p, event:ev, days, score, reason, chips, suggested:hearthCandidateAction(p,{event:ev,days})};
-  }).sort((a,b)=>b.score-a.score).slice(0,5);
+  }).sort((a,b)=>b.score-a.score);
+  // The first guided Gathering delivers the person onboarding just promised,
+  // even if a subsequent Contacts import created several stronger candidates.
+  const preferredIndex=preferredPersonId===null||preferredPersonId===undefined
+    ? -1
+    : ranked.findIndex(candidate=>String(candidate.p.id)===String(preferredPersonId));
+  if(preferredIndex>0) ranked.unshift(ranked.splice(preferredIndex,1)[0]);
+  return ranked.slice(0,5);
 }
 function lastWeekReflectionItems(){
   const weekAgo=Date.now()-7*86400000;
@@ -1692,36 +1878,59 @@ function renderEditPersonDetails(p){
   });
 }
 
-/* ── Full cascade delete: removes a person from every list that references them ── */
+/* ── Full cascade delete: one verified local transaction across every affected store. ── */
 function deletePersonCascade(id){
-  PLANS = (PLANS||[]).filter(pl=>{
-    if(pl.groupActivity) return String(pl.centeredPersonId)!==String(id);
-    return String(pl.personId)!==String(id);
-  });
-  PLANS.forEach(pl=>{
-    if(!pl.groupActivity) return;
-    if(Array.isArray(pl.personIds)) pl.personIds=pl.personIds.filter(pid=>String(pid)!==String(id));
-    if(Array.isArray(pl.participantSnapshot)) pl.participantSnapshot=pl.participantSnapshot.filter(ps=>String(ps.id)!==String(id));
-  });
-  PLANS = PLANS.filter(pl=> !pl.groupActivity || (Array.isArray(pl.personIds) && pl.personIds.length>0));
-
-  COMMITMENTS = (COMMITMENTS||[]).filter(c=>String(c.personId)!==String(id));
-
-  (EVENTS||[]).forEach(ev=>{
-    if(Array.isArray(ev.people)) ev.people=ev.people.filter(pid=>String(pid)!==String(id));
-    if(Array.isArray(ev.participantSnapshot)) ev.participantSnapshot=ev.participantSnapshot.filter(ps=>String(ps.id)!==String(id));
-  });
-  EVENTS = (EVENTS||[]).filter(ev=> !Array.isArray(ev.people) || ev.people.length>0);
-
-  if(window.HearthMemories && typeof window.HearthMemories.removeParticipant==='function'){
-    window.HearthMemories.removeParticipant(id);
+  const keys=['hearth_groups_v1','fireside_people','fireside_plans','fireside_commitments','fireside_events','fireside_memories_v1'];
+  const stored=Object.fromEntries(keys.map(key=>[key,localStorage.getItem(key)]));
+  const snapshot={groups:JSON.stringify(GROUPS),people:JSON.stringify(PEOPLE),plans:JSON.stringify(PLANS||[]),commitments:JSON.stringify(COMMITMENTS||[]),events:JSON.stringify(EVENTS||[])};
+  const restore=()=>{
+    try{GROUPS=JSON.parse(snapshot.groups);PEOPLE=JSON.parse(snapshot.people);PLANS=JSON.parse(snapshot.plans);COMMITMENTS=JSON.parse(snapshot.commitments);EVENTS=JSON.parse(snapshot.events);}catch(e){}
+    keys.forEach(key=>{
+      try{
+        if(stored[key]===null){if(localStorage.getItem(key)!==null)localStorage.removeItem(key);}
+        else if(localStorage.getItem(key)!==stored[key]) hearthSafeSet(key,stored[key]);
+      }catch(e){}
+    });
+    try{window.HearthMemories?.reload?.();}catch(e){}
+  };
+  try{
+    const now=Date.now();
+    GROUPS.forEach(group=>{
+      let changed=false;
+      (group.memberships||[]).forEach(membership=>{if(membership.removedAt===null&&String(membership.personId)===String(id)){membership.removedAt=now;changed=true;}});
+      if(changed) group.updatedAt=now;
+    });
+    PLANS = (PLANS||[]).filter(pl=>pl.groupActivity?String(pl.centeredPersonId)!==String(id):String(pl.personId)!==String(id));
+    PLANS.forEach(pl=>{
+      if(!pl.groupActivity) return;
+      if(Array.isArray(pl.personIds)) pl.personIds=pl.personIds.filter(pid=>String(pid)!==String(id));
+      if(Array.isArray(pl.participantSnapshot)) pl.participantSnapshot=pl.participantSnapshot.filter(ps=>String(ps.id)!==String(id));
+    });
+    PLANS = PLANS.filter(pl=>!pl.groupActivity||(Array.isArray(pl.personIds)&&pl.personIds.length>0));
+    COMMITMENTS=(COMMITMENTS||[]).filter(commitment=>String(commitment.personId)!==String(id));
+    (EVENTS||[]).forEach(event=>{
+      if(Array.isArray(event.people)) event.people=event.people.filter(personId=>String(personId)!==String(id));
+      if(Array.isArray(event.participantSnapshot)) event.participantSnapshot=event.participantSnapshot.filter(person=>String(person.id)!==String(id));
+    });
+    EVENTS=(EVENTS||[]).filter(event=>!Array.isArray(event.people)||event.people.length>0);
+    PEOPLE=PEOPLE.filter(person=>String(person.id)!==String(id));
+    if(window.HearthMemories&&typeof window.HearthMemories.removeParticipant==='function'&&window.HearthMemories.removeParticipant(id)===false) throw new Error('Memory persistence failed');
+    const writes={
+      hearth_groups_v1:hearthGroupStoreJSON(),
+      fireside_people:JSON.stringify(PEOPLE),
+      fireside_plans:JSON.stringify(PLANS),
+      fireside_commitments:JSON.stringify(COMMITMENTS),
+      fireside_events:JSON.stringify(EVENTS)
+    };
+    for(const [key,value] of Object.entries(writes)){
+      if(hearthSafeSet(key,value)===false||localStorage.getItem(key)!==value) throw new Error(`${key} persistence failed`);
+    }
+    return true;
+  }catch(error){
+    restore();
+    if(typeof showToast==='function') showToast('Hearth couldn’t save this change. Nothing was removed.');
+    return false;
   }
-
-  PEOPLE = PEOPLE.filter(p=>String(p.id)!==String(id));
-
-  save();
-  savePlans();
-  saveExtras();
 }
 
 /* ── Remove-person confirm sheet: three real choices, the same focus-trap rigor as Show Up ── */
@@ -1796,7 +2005,7 @@ function confirmDeletePersonCascade(){
   const p = PEOPLE.find(x=>x.id===removePersonId);
   if(!p){ closeRemovePersonSheet(); return; }
   const first = p.name.split(' ')[0];
-  deletePersonCascade(removePersonId);
+  if(deletePersonCascade(removePersonId)===false) return;
   closeRemovePersonSheet();
   closeSheet();
   go('circle');
@@ -1947,6 +2156,7 @@ function closeSheet(){
   const gs=document.getElementById('groupSheet'); if(gs) gs.classList.remove('show');
   const ms=document.getElementById('memorySheet'); if(ms) ms.classList.remove('show');
   const eps=document.getElementById('editPersonSheet'); if(eps) eps.classList.remove('show');
+  const fbs=document.getElementById('feedbackSheet'); if(fbs) fbs.classList.remove('show');
 }
 
 /* Native contact picking: Capacitor Contacts plugin first (real iOS picker),
@@ -2051,6 +2261,9 @@ function hearthFindImportedContactMatch(candidate){
 function hearthContactsImportElements(){
   return {overlay:document.getElementById('contactsImportOverlay'),sheet:document.getElementById('contactsImportSheet'),title:document.getElementById('contactsImportTitle'),body:document.getElementById('contactsImportBody'),actions:document.getElementById('contactsImportActions')};
 }
+function hearthFocusContactsImportTitle(){
+  requestAnimationFrame(()=>document.getElementById('contactsImportTitle')?.focus({preventScroll:true}));
+}
 function hearthContactsImportKeydown(event){
   const {sheet,title}=hearthContactsImportElements(); if(!sheet?.classList.contains('show')) return;
   if(event.key==='Escape'){ event.preventDefault(); hearthCloseContactsImport(); return; }
@@ -2066,10 +2279,14 @@ function hearthSetContactsImportOpen(open){
   overlay?.classList.toggle('show',open); sheet?.classList.toggle('show',open);
   if(sheet){ sheet.setAttribute('aria-hidden',open?'false':'true'); sheet.inert=!open; }
   const phone=document.querySelector('.phone'); if(phone) phone.inert=!!open;
+  // Onboarding is a top-level sibling of the app shell, so inverting only the
+  // phone does not contain this dialog when it is opened from step 3.
+  const onboarding=document.getElementById('hearthOnboarding');
+  if(onboarding) onboarding.inert=open ? true : !onboarding.classList.contains('show');
   if(open){
     document.addEventListener('keydown',hearthContactsImportKeydown,true);
     if(overlay) overlay.onclick=hearthCloseContactsImport;
-    requestAnimationFrame(()=>document.getElementById('contactsImportTitle')?.focus({preventScroll:true}));
+    hearthFocusContactsImportTitle();
   }else{
     document.removeEventListener('keydown',hearthContactsImportKeydown,true);
     if(overlay) overlay.onclick=null;
@@ -2084,7 +2301,7 @@ window.hearthCloseContactsImport=function(){
 window.hearthOpenContactsImport=function(){
   const {title,body,actions}=hearthContactsImportElements(); if(!title||!body||!actions) return;
   hearthContactsImportReturnFocus=document.activeElement;
-  title.textContent='Import your contacts?';
+  title.textContent='Import all Contacts?';
   body.textContent='Hearth will read names, phone numbers, email addresses, birthdays, notes, organizations, addresses, websites, and available photos from Contacts on this device. They stay in your Hearth. No one is contacted, and the import does not send anything off this device.';
   actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthLoadContactsImportPreview()"><b>Continue to Contacts</b><span>iOS will ask what Hearth may access.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b><span>Nothing will be imported.</span></button>';
   hearthSetContactsImportOpen(true);
@@ -2095,9 +2312,11 @@ window.hearthLoadContactsImportPreview=async function(){
   if(!C?.requestPermissions||!C?.getContacts){
     title.textContent='Contacts aren’t available here'; body.textContent='Nothing was imported. You can still add people one at a time.';
     actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>';
+    hearthFocusContactsImportTitle();
     return;
   }
   title.textContent='Reading Contacts…'; body.textContent='Nothing is being added yet.'; actions.innerHTML='';
+  hearthFocusContactsImportTitle();
   try{
     const permission=await C.requestPermissions();
     const status=permission?.contacts;
@@ -2112,10 +2331,12 @@ window.hearthLoadContactsImportPreview=async function(){
     actions.innerHTML=records.length
       ? `<button type="button" class="remove-choice" onclick="hearthConfirmContactsImport()"><b>Import ${records.length} contact${records.length===1?'':'s'}</b><span>Keep their available details privately in Hearth.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Cancel</b><span>Nothing will be imported.</span></button>`
       : '<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b><span>No contacts were available to import.</span></button>';
+    hearthFocusContactsImportTitle();
   }catch(error){
     hearthPendingContactsImport=null;
     title.textContent='Contacts were not imported'; body.textContent='Hearth could not read Contacts. You can allow access in iOS Settings or add people by hand.';
     actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>';
+    hearthFocusContactsImportTitle();
   }
 };
 window.hearthConfirmContactsImport=async function(){
@@ -2154,6 +2375,7 @@ window.hearthConfirmContactsImport=async function(){
     if(importUI.title) importUI.title.textContent='Contacts were not imported';
     if(importUI.body) importUI.body.textContent='Hearth restored everyone who was here before. You can try again later.';
     if(importUI.actions) importUI.actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>';
+    hearthFocusContactsImportTitle();
   };
   window.__hearthSkipNativeMirrorOnce='fireside_people';
   const saved=save();
@@ -2167,6 +2389,7 @@ window.hearthConfirmContactsImport=async function(){
   try{ localStorage.setItem('hearth_perm_contacts','on'); }catch(e){}
   hearthContactsImportSaving=false;
   hearthCloseContactsImport(); renderPeople();
+  window.hearthOnboarding?.contactsImported?.(added,updated);
   showToast(`${added} ${added===1?'person':'people'} added${updated?` and ${updated} updated`:''} from Contacts.`);
 };
 
@@ -3456,6 +3679,32 @@ go('home');
     const audit={v:1,uid:stableUID(plan),lastFingerprint:result.event.fingerprint,sequence:nextSequence,fileExportedAt:new Date().toISOString(),count:nextCount};
     const ics=buildICS(plan,result.event,audit);
     exporting=true;const submit=q('#heCalendarExportSubmit');submit.disabled=true;submit.textContent='Preparing…';q('#heCalendarExportError').textContent='';q('#heCalendarExportStatus').textContent='';
+    /* On a build with a real calendar and consent given, put the event straight into the
+       week — a plan the user has to go and file themselves is a plan the week swallows.
+       Recorded beside the file audit rather than inside it, so the existing export shape
+       and its rollback stay exactly as they were, and the file path below is untouched
+       when the write is unavailable or refused. A write is attempted once per submit;
+       `createEvent` returns null for every failure, so nothing here can half-happen. */
+    try{
+      const already=plan.calendarWrite&&plan.calendarWrite.fingerprint===result.event.fingerprint;
+      if(!already && window.hearthCalendar?.available?.()){
+        window.hearthCalendar.createEvent({
+          title:result.event.title,
+          start:new Date(result.event.startAt).getTime(),
+          durationMinutes:result.event.durationMinutes,
+          location:result.event.location
+          // No description: the calendar is shared surface, and who this is with is
+          // Hearth's to hold, not the lock screen's to announce.
+        }).then(eventId=>{
+          if(!eventId) return;
+          plan.calendarWrite={v:1,eventId,fingerprint:result.event.fingerprint,writtenAt:new Date().toISOString()};
+          persistReadback(plan,'calendarWrite',plan.calendarWrite);
+          const status=q('#heCalendarExportStatus');
+          if(status) status.textContent='Added to your calendar. No one was invited.';
+          if(typeof showToast==='function') showToast('Added to your calendar. No one was invited.');
+        }).catch(()=>{});
+      }
+    }catch(e){ console.warn('[Hearth calendar write]',e); }
     try{handoff(ics);}catch(error){exporting=false;submit.disabled=false;submit.textContent='Try preparing again';q('#heCalendarExportError').textContent='Hearth could not prepare the calendar file. Nothing was exported, and the plan remains in Tending.';return;}
     plan.calendarExport=audit;
     const remembered=persistReadback(plan,'calendarExport',audit);
@@ -3820,30 +4069,119 @@ handleFormPhoto = function(e){
   });
   e.target.value='';
 };
-// Swipe down on the grab handle (the top ~60px of a sheet, near its drag bar) to close it.
-// Deliberately anchored to the handle zone, not the whole sheet — a lower threshold there
-// feels responsive without misfiring during normal scrolling through a sheet's content.
+/* Drag a sheet down to close it.
+
+   This was a touchstart and a touchend with nothing in between: the sheet never moved
+   under the finger, so a drag either did nothing or ended in a sheet abruptly gone, with
+   no way to feel which was coming until it had already happened. Following touchmove is
+   what makes the gesture legible — the sheet tracks the finger, resists upward, and
+   leaves only if it was carried far enough or thrown.
+
+   A sheet is also its own scroller, so the gesture has to yield. A drag that begins while
+   content sits scrolled above the fold belongs to that scroll; the grab handle is the
+   exception and always starts a dismissal, which is what it is there for.
+
+   Deliberately scoped to `.sheet`. The `.reach-prompt` confirmations and the guided
+   Gathering are decisions in progress, and a gesture that can end one by accident is not
+   worth the polish — each of those already offers a plain way out. */
 function enableSwipeToClose(){
-  let startY=0, startX=0, active=null;
+  const CARRY_TO_CLOSE=110;   // px held at release that closes on distance alone
+  const THROW_TO_CLOSE=0.55;  // px/ms downward at release, so a short flick still works
+  const THROW_NEEDS=24;       // a throw still has to have gone somewhere
+  const HANDLE_ZONE=64;       // the grab bar, and the quiet space either side of it
+  const DIRECTION_LOCK=10;    // px before the gesture commits to vertical or horizontal
+  const SETTLE='transform .3s cubic-bezier(.32,.72,0,1)';
+
+  const reduceMotion=()=>{
+    try{ return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+    catch(e){ return false; }
+  };
+  // #cropSheet has a pending photo to unwind, so hiding it is not the same as closing it.
+  const closerFor=(sheet)=> sheet.id==='cropSheet' ? cancelPhotoCrop : closeSheet;
+
+  /* A drag that starts on something the user is already working vertically belongs to
+     that control. Walking up to the sheet catches nested scrollers too, which a single
+     scrollTop check on the sheet itself would miss. */
+  function claimedByControl(target,sheet){
+    for(let el=target; el && el!==sheet; el=el.parentElement){
+      if(el.matches && el.matches('textarea, select, input[type="range"]')) return true;
+      let overflowY='';
+      try{ overflowY=getComputedStyle(el).overflowY; }catch(e){}
+      if(/(auto|scroll)/.test(overflowY) && el.scrollHeight>el.clientHeight && el.scrollTop>0) return true;
+    }
+    return false;
+  }
+
+  let active=null;
+
+  function paint(sheet,y){
+    sheet.style.transition='none';
+    sheet.style.transform='translate(-50%, '+y+'px)';
+  }
+
+  /* Both endings hand the transform back to the stylesheet, so nothing inline outlives
+     the gesture; only the curve and the destination differ. Clearing the transform and
+     closing happen in one task, so the sheet is never painted back at rest on its way out. */
+  function release(sheet,toClose){
+    const close=closerFor(sheet);
+    let finished=false;
+    const settle=()=>{
+      if(finished) return;
+      if(active && active.sheet===sheet) return; // a new drag took it over mid-settle
+      finished=true;
+      sheet.removeEventListener('transitionend',settle);
+      sheet.style.transition='';
+      sheet.style.transform='';
+      if(toClose) close();
+    };
+    if(reduceMotion()){ settle(); return; }
+    sheet.style.transition=SETTLE;
+    sheet.style.transform=toClose?'translate(-50%, 100%)':'translate(-50%, 0)';
+    sheet.addEventListener('transitionend',settle);
+    setTimeout(settle,360); // transitionend never fires when the value did not change
+  }
+
   document.addEventListener('touchstart', e=>{
+    if(e.touches.length!==1) return;
     const sheet=e.target.closest && e.target.closest('.sheet.show');
     if(!sheet) return;
-    const rect=sheet.getBoundingClientRect();
-    const touchY=e.touches[0].clientY;
-    if(touchY-rect.top>60) return; // only the handle zone at the top starts a close-drag
-    active=sheet; startY=touchY; startX=e.touches[0].clientX;
+    const touch=e.touches[0];
+    const fromHandle=touch.clientY-sheet.getBoundingClientRect().top<=HANDLE_ZONE;
+    if(!fromHandle && (sheet.scrollTop>0 || claimedByControl(e.target,sheet))) return;
+    active={sheet, startX:touch.clientX, startY:touch.clientY, lastY:touch.clientY,
+            lastTime:e.timeStamp, velocity:0, offset:0, owned:false};
   }, {passive:true});
-  document.addEventListener('touchend', e=>{
-    if(!active) return;
-    const endY=e.changedTouches[0].clientY;
-    const endX=e.changedTouches[0].clientX;
-    const dy=endY-startY, dx=Math.abs(endX-startX);
-    if(dy>44 && dy>dx*1.5){
-      if(active.id==='cropSheet') cancelPhotoCrop();
-      else closeSheet();
+
+  document.addEventListener('touchmove', e=>{
+    if(!active || e.touches.length!==1) return;
+    const touch=e.touches[0];
+    const dy=touch.clientY-active.startY, dx=touch.clientX-active.startX;
+    if(!active.owned){
+      if(Math.abs(dy)<DIRECTION_LOCK && Math.abs(dx)<DIRECTION_LOCK) return;
+      if(Math.abs(dx)>Math.abs(dy)){ active=null; return; } // reading sideways, not dismissing
+      active.owned=true;
     }
+    if(e.timeStamp>active.lastTime){
+      active.velocity=(touch.clientY-active.lastY)/(e.timeStamp-active.lastTime);
+      active.lastY=touch.clientY;
+      active.lastTime=e.timeStamp;
+    }
+    /* Downward tracks the finger exactly. Upward gives a little and then stops, so the
+       sheet reads as already resting at its top rather than jammed. */
+    active.offset=dy>0 ? dy : -Math.pow(-dy,0.72);
+    paint(active.sheet,active.offset);
+    e.preventDefault();
+  }, {passive:false});
+
+  const finish=()=>{
+    if(!active) return;
+    const {sheet,owned,offset,velocity}=active;
     active=null;
-  }, {passive:true});
+    if(!owned) return; // never became a drag, so nothing was painted and nothing closes
+    release(sheet, offset>=CARRY_TO_CLOSE || (velocity>=THROW_TO_CLOSE && offset>THROW_NEEDS));
+  };
+  document.addEventListener('touchend', finish, {passive:true});
+  document.addEventListener('touchcancel', finish, {passive:true});
 }
 enableSwipeToClose();
 // Remove emoji from memory save toast.
@@ -4678,7 +5016,152 @@ saveMemory = function(){
       });
     } catch(e) {}
   };
-  ['PEOPLE','nextId','STORIES','EVENTS','COMMITMENTS','PLANS','HEARTH_EVENING','CATEGORIES'].forEach(bridge);
+  ['PEOPLE','nextId','GROUPS','STORIES','EVENTS','COMMITMENTS','PLANS','HEARTH_EVENING','CATEGORIES'].forEach(bridge);
+})();
+
+/* One private Group editor serves onboarding and My Folks. The caller supplies
+   the people the user may choose; onboarding intentionally supplies only people
+   deliberately added there, never a whole Contacts import. */
+(function(){
+  const q=id=>document.getElementById(id);
+  let editorState=null;
+  function candidatePeople(){
+    const allowed=new Set((editorState?.candidateIds||[]).map(String));
+    return (window.PEOPLE||[]).filter(person=>!person.archived&&allowed.has(String(person.id)));
+  }
+  function selectedIds(){
+    return Array.from(q('hearthGroupEditorPeople')?.querySelectorAll('input[type="checkbox"]:checked')||[]).map(input=>String(input.value));
+  }
+  function notifyDraft(){
+    if(editorState?.source!=='onboarding') return;
+    window.hearthOnboarding?.groupDraftChanged?.({groupId:editorState.groupId,name:q('hearthGroupEditorName')?.value||'',memberIds:selectedIds()});
+  }
+  function syncSave(){
+    const save=q('hearthGroupEditorSave'); if(!save) return;
+    const enough=selectedIds().length>=2;
+    save.disabled=!hearthNormalizeGroupName(q('hearthGroupEditorName')?.value)||!enough;
+    save.textContent=editorState?.groupId?'Save changes':'Create group';
+    notifyDraft();
+  }
+  function renderPeopleChoices(chosen){
+    const mount=q('hearthGroupEditorPeople'); if(!mount) return;
+    const checked=new Set((chosen||[]).map(String));
+    const people=candidatePeople();
+    mount.innerHTML='';
+    people.forEach(person=>{
+      const label=document.createElement('label'); label.className='hearth-group-member-choice';
+      const input=document.createElement('input'); input.type='checkbox'; input.value=String(person.id); input.checked=checked.has(String(person.id));
+      const text=document.createElement('span'); text.textContent=person.name;
+      input.addEventListener('change',syncSave); label.append(input,text); mount.appendChild(label);
+    });
+    if(!people.length){
+      const empty=document.createElement('p'); empty.className='hearth-group-editor-empty'; empty.textContent='Add people to My Folks before creating a group.'; mount.appendChild(empty);
+    }
+  }
+  function toggleBackground(open){
+    const onboarding=q('hearthOnboarding');
+    const phone=document.querySelector('.phone');
+    if(open){
+      if(onboarding) onboarding.inert=true;
+      if(phone) phone.inert=true;
+      return;
+    }
+    if(onboarding) onboarding.inert=editorState?.priorOnboardingInert===true;
+    if(phone) phone.inert=editorState?.priorPhoneInert===true;
+  }
+  function keydown(event){
+    const sheet=q('hearthGroupEditor'); if(!sheet?.classList.contains('show')) return;
+    if(event.key==='Escape'){event.preventDefault();window.closeHearthGroupEditor();return;}
+    if(event.key!=='Tab') return;
+    const focusable=Array.from(sheet.querySelectorAll('button,input,[tabindex]:not([tabindex="-1"])')).filter(element=>!element.disabled&&!element.hidden&&element.offsetParent!==null);
+    if(!focusable.length) return;
+    const first=focusable[0],last=focusable[focusable.length-1],title=q('hearthGroupEditorTitle');
+    if(event.shiftKey&&(document.activeElement===first||document.activeElement===title)){event.preventDefault();last.focus();}
+    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+  }
+  function setStatus(message){const status=q('hearthGroupEditorStatus');if(status)status.textContent=message||'';}
+  function loadExisting(groupId){
+    const group=groupId?window.HearthGroups?.get(groupId):null;
+    if(!group) return null;
+    editorState.groupId=group.id;
+    q('hearthGroupEditorName').value=group.name;
+    renderPeopleChoices(window.HearthGroups.activeMemberIds(group));
+    q('hearthGroupEditorArchive').hidden=false;
+    syncSave();
+    return group;
+  }
+  window.openHearthGroupEditor=function(groupId=null,options={}){
+    const sheet=q('hearthGroupEditor'),overlay=q('hearthGroupEditorOverlay'); if(!sheet||!overlay) return;
+    const source=options.source||'folks';
+    const group=groupId?window.HearthGroups?.get(groupId):null;
+    const defaultCandidates=(window.PEOPLE||[]).filter(person=>!person.archived).map(person=>String(person.id));
+    const candidateIds=[...new Set((options.personIds||defaultCandidates).map(String))];
+    const draft=options.draft&&typeof options.draft==='object'?options.draft:null;
+    editorState={source,groupId:group?.id||draft?.groupId||null,candidateIds,returnFocus:document.activeElement,priorPhoneInert:document.querySelector('.phone')?.inert===true,priorOnboardingInert:q('hearthOnboarding')?.inert===true};
+    const name=q('hearthGroupEditorName');
+    name.value=group?.name||String(draft?.name||'');
+    const chosen=group?window.HearthGroups.activeMemberIds(group):(Array.isArray(draft?.memberIds)?draft.memberIds:[]);
+    renderPeopleChoices(chosen);
+    q('hearthGroupEditorArchive').hidden=!group;
+    setStatus(''); syncSave();
+    overlay.classList.add('show'); sheet.classList.add('show'); sheet.removeAttribute('aria-hidden'); sheet.inert=false;
+    toggleBackground(true);
+    document.addEventListener('keydown',keydown,true);
+    overlay.onclick=()=>window.closeHearthGroupEditor();
+    q('hearthGroupEditorBack').onclick=()=>window.closeHearthGroupEditor();
+    q('hearthGroupEditorSave').onclick=saveEditor;
+    q('hearthGroupEditorArchive').onclick=archiveEditor;
+    name.oninput=syncSave;
+    requestAnimationFrame(()=>q('hearthGroupEditorTitle')?.focus({preventScroll:true}));
+  };
+  window.closeHearthGroupEditor=function(options={}){
+    const state=editorState;
+    const sheet=q('hearthGroupEditor'),overlay=q('hearthGroupEditorOverlay');
+    overlay?.classList.remove('show'); if(overlay) overlay.onclick=null;
+    if(sheet){sheet.classList.remove('show');sheet.setAttribute('aria-hidden','true');sheet.inert=true;}
+    document.removeEventListener('keydown',keydown,true); toggleBackground(false); editorState=null;
+    if(options.restoreFocus===false) return;
+    const target=state?.returnFocus&&document.contains(state.returnFocus)?state.returnFocus:null;
+    requestAnimationFrame(()=>target?.focus?.({preventScroll:true}));
+  };
+  function saveEditor(){
+    if(!editorState) return;
+    const name=hearthNormalizeGroupName(q('hearthGroupEditorName')?.value);
+    const members=selectedIds();
+    const result=editorState.groupId?window.HearthGroups.update(editorState.groupId,name,members):window.HearthGroups.create(name,members);
+    if(!result.ok&&result.duplicateId){
+      loadExisting(result.duplicateId);
+      setStatus('This group is already in your Hearth. You can edit it here.');
+      q('hearthGroupEditorStatus')?.focus({preventScroll:true});
+      return;
+    }
+    if(!result.ok){
+      setStatus('Hearth couldn’t save this group. Nothing was changed. You can try again.');
+      q('hearthGroupEditorStatus')?.focus({preventScroll:true});
+      return;
+    }
+    const source=editorState.source;
+    window.closeHearthGroupEditor({restoreFocus:false});
+    if(source==='onboarding') window.hearthOnboarding?.groupSaved?.(result.group);
+    else{
+      if(typeof renderCircle==='function') renderCircle();
+      if(typeof showToast==='function') showToast(`${result.group.name} is now in your Hearth.`);
+      requestAnimationFrame(()=>Array.from(document.querySelectorAll('.hearth-group-card')).find(button=>button.dataset.hearthGroupId===String(result.group.id))?.focus({preventScroll:true}));
+    }
+  }
+  function archiveEditor(){
+    if(!editorState?.groupId) return;
+    const source=editorState.source,id=editorState.groupId;
+    const result=window.HearthGroups.archive(id);
+    if(!result.ok){setStatus('Hearth couldn’t archive this group. Nothing was changed.');q('hearthGroupEditorStatus')?.focus({preventScroll:true});return;}
+    window.closeHearthGroupEditor({restoreFocus:false});
+    if(source==='onboarding') window.hearthOnboarding?.groupArchived?.(id);
+    else{
+      if(typeof renderCircle==='function') renderCircle();
+      if(typeof showToast==='function') showToast('The group is archived. Its people and memories are still safe.');
+      requestAnimationFrame(()=>q('myFolksCreateGroup')?.focus({preventScroll:true}));
+    }
+  }
 })();
 
 /* ── The first Hearth Gathering: the guided one, right after onboarding ──
@@ -4687,12 +5170,15 @@ saveMemory = function(){
    a first plan, and ends by finally asking for a weekly time. */
 (function(){
   const PENDING_KEY='hearth_first_gathering_v1';
+  const PERSON_KEY='hearth_first_gathering_person_v1';
   const read=(key)=>{try{return localStorage.getItem(key);}catch(e){return null;}};
   const write=(key,value)=>{try{localStorage.setItem(key,value);}catch(e){}};
+  const remove=(key)=>{try{localStorage.removeItem(key);}catch(e){}};
   window.hearthFirstGathering={
     pending(){ return read(PENDING_KEY)==='pending'; },
-    begin(){ write(PENDING_KEY,'pending'); },
-    finish(){ if(read(PENDING_KEY)==='pending') write(PENDING_KEY,'done'); }
+    personId(){ return read(PERSON_KEY); },
+    begin(personId){ write(PENDING_KEY,'pending'); if(personId!==undefined&&personId!==null) write(PERSON_KEY,String(personId)); },
+    finish(){ if(read(PENDING_KEY)==='pending') write(PENDING_KEY,'done'); remove(PERSON_KEY); }
   };
 })();
 
@@ -4706,6 +5192,7 @@ saveMemory = function(){
   const esc=(s)=>String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]||c));
   const catLabel=(key)=> (window.CATEGORIES&&window.CATEGORIES[key]) || ({family:'Family',friends:'Friends',mentors:'Mentors',professional:'Professional connections',special:'Special someone'}[key]) || 'Someone important';
   const cleanName=(x)=>String(x||'').trim().replace(/\s+/g,' ');
+  const jsString=(value)=>JSON.stringify(String(value??'')).replace(/</g,'\\u003c');
   const firstNameOf=(p)=>String(p&&p.name||'').split(' ')[0]||'them';
   const LAST_STEP=4;
   const MAX_PEOPLE=3;
@@ -4732,7 +5219,7 @@ saveMemory = function(){
      field is open, what's typed, and the ids of the people added so far. The
      people themselves are real from the moment they're kept, so an abandoned
      session never loses them. */
-  const defaultOb={step:0, mode:'choose', draftName:'', peopleIds:[], pendingId:null};
+  const defaultOb={step:0, mode:'choose', draftName:'', peopleIds:[], pendingId:null, importStatus:'', groupIds:[], groupDraft:null, groupStatus:''};
   const savedOb=safe(()=>JSON.parse(localStorage.getItem(ONBOARDING_DRAFT_KEY)||'null'),null);
   const ob=Object.assign({},defaultOb);
   if(savedOb && typeof savedOb==='object' && !Array.isArray(savedOb)){
@@ -4741,7 +5228,11 @@ saveMemory = function(){
   ob.step=Math.min(LAST_STEP, Math.max(0, Number(ob.step)||0));
   ob.mode = ob.mode==='name' ? 'name' : 'choose';
   ob.draftName=String(ob.draftName||'');
+  ob.importStatus=String(ob.importStatus||'');
+  ob.groupStatus=String(ob.groupStatus||'');
   if(!Array.isArray(ob.peopleIds)) ob.peopleIds=[];
+  if(!Array.isArray(ob.groupIds)) ob.groupIds=[];
+  if(!ob.groupDraft||typeof ob.groupDraft!=='object'||Array.isArray(ob.groupDraft)) ob.groupDraft=null;
   const persistDraft=()=>safe(()=>localStorage.setItem(ONBOARDING_DRAFT_KEY,JSON.stringify(ob)));
   const clearDraft=()=>safe(()=>localStorage.removeItem(ONBOARDING_DRAFT_KEY));
 
@@ -4754,6 +5245,9 @@ saveMemory = function(){
   function pendingPerson(){
     const all=window.PEOPLE||[];
     return all.find(p=>String(p.id)===String(ob.pendingId))||null;
+  }
+  function obGroups(){
+    return ob.groupIds.map(id=>window.HearthGroups?.get(id)).filter(group=>group&&group.state==='active');
   }
   function promptFor(index){ return PROMPTS[Math.min(index, PROMPTS.length-1)]; }
   // Likely-duplicate check against everyone already in Hearth.
@@ -4803,6 +5297,14 @@ saveMemory = function(){
     if(first.length===2) return `${first[0]} and ${first[1]}`;
     return `${first.slice(0,-1).join(', ')}, and ${first[first.length-1]}`;
   }
+  function groupRows(){
+    return obGroups().map(group=>{
+      const active=new Set(window.HearthGroups.activeMemberIds(group).map(String));
+      const members=obPeople().filter(person=>active.has(String(person.id))).map(person=>person.name);
+      const names=members.length===0?'No one is in this group right now':members.length===1?members[0]:members.length===2?`${members[0]} and ${members[1]}`:`${members.slice(0,-1).join(', ')}, and ${members[members.length-1]}`;
+      return `<div class="ob-group-row"><div class="ob-person-main"><div class="ob-person-name">${esc(group.name)}</div><div class="ob-person-meta">${esc(names)}</div><div class="ob-group-private">${members.length<2?'Add someone when it feels right':'Private in your Hearth'}</div></div><button class="ob-group-edit" type="button" onclick='hearthOnboarding.editGroup(${jsString(group.id)})'>Edit group</button></div>`;
+    }).join('');
+  }
 
   let lastRenderedStep=-1;
   function renderStep(){
@@ -4842,7 +5344,13 @@ saveMemory = function(){
       const canAdd=people.length<MAX_PEOPLE;
       const nextPrompt=promptFor(people.length);
       const addBtn=canAdd?`<button class="ob-btn" type="button" onclick="hearthOnboarding.addAnother()">${esc(nextPrompt.cta)}</button>`:'';
-      card.innerHTML=`${progress()}<div class="ob-kicker">Your Hearth</div><h1 class="ob-title ob-title-sm">Your Hearth can begin with just ${esc(first)}.</h1><p class="ob-copy">You can add more people any time.</p><div class="ob-people-list">${personChips()}</div><div class="ob-actions">${addBtn}<button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue with ${esc(nameList())}</button></div>`;
+      const importStatus=ob.importStatus?`<div class="ob-import-status" role="status" aria-live="polite">${esc(ob.importStatus)}</div>`:'';
+      const groups=obGroups();
+      const groupArea=groups.length
+        ? `<div class="ob-groups-list">${groupRows()}</div>`
+        : people.length>=2?`<button class="ob-choice ob-create-group" id="obCreateGroup" type="button" onclick="hearthOnboarding.openGroup()"><div class="ob-choice-title">Create a group</div><div class="ob-choice-sub">For people who belong together in your life.</div></button>`:'';
+      const groupStatus=ob.groupStatus?`<div class="ob-group-status" role="status" aria-live="polite">${esc(ob.groupStatus)}</div>`:'';
+      card.innerHTML=`${progress()}<div class="ob-kicker">Your Hearth</div><h1 class="ob-title ob-title-sm">Your Hearth can begin with just ${esc(first)}.</h1><p class="ob-copy">You can add more people any time.</p><div class="ob-people-list">${personChips()}</div>${groupArea}${groupStatus}<button class="ob-choice ob-import-contacts" id="obImportAllContacts" type="button" onclick="hearthOpenContactsImport()"><div class="ob-choice-title">Import all Contacts</div><div class="ob-choice-sub">Preview everyone before anything is added.</div></button>${importStatus}<div class="ob-actions">${addBtn}<button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue with ${esc(nameList())}</button></div>`;
     } else {
       const people=obPeople();
       if(!people.length){ ob.step=1; ob.mode='choose'; renderStep(); return; }
@@ -4949,10 +5457,47 @@ saveMemory = function(){
     },
     addAnother(){stepTransition(()=>{ob.step=1; ob.mode='choose'; ob.draftName='';});},
     removePerson(id){
+      const removed=safe(()=>window.deletePersonCascade&&window.deletePersonCascade(id),false);
+      if(removed===false) return;
       ob.peopleIds=ob.peopleIds.filter(pid=>String(pid)!==String(id));
       if(String(ob.pendingId)===String(id)) ob.pendingId=null;
-      safe(()=>window.deletePersonCascade&&window.deletePersonCascade(id));
+      if(ob.groupDraft&&Array.isArray(ob.groupDraft.memberIds)) ob.groupDraft.memberIds=ob.groupDraft.memberIds.filter(pid=>String(pid)!==String(id));
       renderStep();
+    },
+    openGroup(){
+      if(obPeople().length<2) return;
+      window.openHearthGroupEditor?.(null,{source:'onboarding',personIds:ob.peopleIds,draft:ob.groupDraft});
+    },
+    editGroup(id){
+      window.openHearthGroupEditor?.(id,{source:'onboarding',personIds:ob.peopleIds});
+    },
+    groupDraftChanged(draft){
+      ob.groupDraft={groupId:draft?.groupId||null,name:String(draft?.name||''),memberIds:Array.isArray(draft?.memberIds)?draft.memberIds.map(String):[]};
+      persistDraft();
+    },
+    groupSaved(group){
+      if(!group) return;
+      if(!ob.groupIds.some(id=>String(id)===String(group.id))) ob.groupIds.push(group.id);
+      ob.groupDraft=null;
+      ob.groupStatus=`${group.name} is now in your Hearth.`;
+      renderStep();
+      requestAnimationFrame(()=>q('.ob-group-edit')?.focus({preventScroll:true}));
+    },
+    groupArchived(id){
+      ob.groupIds=ob.groupIds.filter(groupId=>String(groupId)!==String(id));
+      ob.groupDraft=null;
+      ob.groupStatus='The group is archived. Its people and memories are still safe.';
+      renderStep();
+      requestAnimationFrame(()=>q('#obCreateGroup')?.focus({preventScroll:true}));
+    },
+    contactsImported(added,updated){
+      const shell=q('#hearthOnboarding');
+      if(!shell?.classList.contains('show') || ob.step!==3) return;
+      const addedCopy=added===0?'No one was added':added===1?'1 person was added':`${added} people were added`;
+      const updatedCopy=updated===0?'no one was updated':updated===1?'1 person was updated':`${updated} people were updated`;
+      ob.importStatus=`Contacts imported. ${addedCopy} to My Folks, and ${updatedCopy}.`;
+      renderStep();
+      requestAnimationFrame(()=>q('#obImportAllContacts')?.focus({preventScroll:true}));
     },
     /* Hand off to the real Gathering. Onboarding is marked finished first so the
        navigation guard lets the app through — and so an abandoned first
@@ -4960,7 +5505,7 @@ saveMemory = function(){
     begin(){
       if(!obPeople().length){ stepTransition(()=>{ob.step=1; ob.mode='choose';}); return; }
       safe(()=>localStorage.setItem(ONBOARDED_KEY,'true'));
-      safe(()=>window.hearthFirstGathering&&window.hearthFirstGathering.begin());
+      safe(()=>window.hearthFirstGathering&&window.hearthFirstGathering.begin(obPeople()[0]?.id));
       clearDraft();
       hide();
       refreshAll();
@@ -5334,7 +5879,11 @@ saveMemory = function(){
   function plannedPeopleSet(){
     return currentPlans().reduce((set,pl)=>{ if(pl.personId && !pl.groupActivity) set.add(String(pl.personId)); if(pl.centeredPersonId) set.add(String(pl.centeredPersonId)); return set; }, new Set());
   }
-  function candidatesAll(){ return safe(()=>hearthPriorityCandidates(),[]) || []; }
+  function candidatesAll(){
+    let preferredId=null;
+    try{ if(window.hearthFirstGathering?.pending?.()) preferredId=window.hearthFirstGathering.personId?.(); }catch(e){}
+    return safe(()=>hearthPriorityCandidates(preferredId),[]) || [];
+  }
   // Anyone a group plan already carries this week is cared for, so asking about them
   // one at a time would be asking a question the user has answered.
   function groupCoveredPeople(){
@@ -7458,16 +8007,22 @@ saveMemory = function(){
     }
   };
 
+  /* What this row says has to match what `ask` actually sends. Both previous lines
+     promised that memories stay on the device, which held only while this was switched
+     off — the one state where the promise costs nothing to keep. Turned on, a reflection
+     sends the memory text and the person's first name, so the row now says so. */
   function renderAIStatus(){
     const sub=document.getElementById('hearthAIStatus');
     const val=document.getElementById('hearthAIStatusVal');
     const on=window.hearthAI.configured();
-    if(sub) sub.textContent = on ? 'Connected. Reflections are optional, and your memories stay on this device.' : 'Optional. Your memories stay on this device either way.';
+    if(sub) sub.textContent = on
+      ? 'On. A reflection sends what you wrote, and their first name, to the address you set.'
+      : 'Optional. While this is off, nothing you write leaves your device.';
     if(val) val.textContent = on ? 'On' : 'Configure';
   }
   window.hearthConfigureAI=function(){
     const cur=window.hearthAI.endpoint();
-    const url=prompt('Hearth can offer optional written reflections.\n\nThis needs a web address set up by whoever configured Hearth for you. If you do not have one, you can leave this alone — Hearth works fully without it.', cur||'https://');
+    const url=prompt('Hearth can offer optional written reflections.\n\nWhen it is on, a reflection sends what you wrote, and the person’s first name, to the address below. Nothing else is sent.\n\nThis needs a web address set up by whoever configured Hearth for you. If you do not have one, you can leave this alone — Hearth works fully without it.', cur||'https://');
     if(url===null) return;
     const clean=url.trim();
     if(clean && !/^https:\/\/.+/.test(clean)){ showToast('That doesn\u2019t look like a valid https:// address.'); return; }
@@ -7497,11 +8052,11 @@ saveMemory = function(){
   }
 
   /* ═══════════ 2. BACKUP & RESTORE ═══════════ */
-  const HEARTH_KEYS=['fireside_people','fireside_stories','fireside_events','fireside_commitments','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup',
+  const HEARTH_KEYS=['fireside_people','fireside_stories','fireside_events','fireside_commitments','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup','hearth_groups_v1',
     'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
     'hearth_calendar_context','hearth_calendar_scope','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_swipe_kept_v1','hearth_stage_seen',
     'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
-    'hearth_first_gathering_v1','hearth_gathering_swipe_taught_v1'];
+    'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_gathering_swipe_taught_v1'];
 
   async function clearNativeMirrors(keys){
     const P=cap();
@@ -7569,12 +8124,22 @@ saveMemory = function(){
         try{importedPeople=JSON.parse(parsed.data.fireside_people);}catch(parseError){throw new Error('bad');}
         importedPeople=hearthNormalizePeople(importedPeople);
         if(!importedPeople) throw new Error('bad');
+        let importedGroups=null;
+        if(Object.prototype.hasOwnProperty.call(parsed.data,'hearth_groups_v1')){
+          try{ importedGroups=hearthNormalizeGroupStore(JSON.parse(parsed.data.hearth_groups_v1),true); }
+          catch(groupParseError){ throw new Error('bad'); }
+          if(!importedGroups) throw new Error('bad');
+          const importedPersonIds=new Set(importedPeople.map(person=>String(person.id)));
+          const missingActivePerson=importedGroups.groups.some(group=>group.memberships.some(membership=>membership.removedAt===null&&!importedPersonIds.has(String(membership.personId))));
+          if(missingActivePerson) throw new Error('bad');
+        }
         if(!confirm('Restore this Hearth backup?\n\nIt replaces everything currently on this device with the backup from '+(parsed.exported||'').slice(0,10)+'.')) return;
         const previous={};
         HEARTH_KEYS.forEach(k=>{previous[k]=localStorage.getItem(k);});
         const replacement={};
         HEARTH_KEYS.forEach(k=>{replacement[k]=Object.prototype.hasOwnProperty.call(parsed.data,k)?parsed.data[k]:null;});
         replacement.fireside_people=JSON.stringify(importedPeople);
+        if(importedGroups) replacement.hearth_groups_v1=JSON.stringify(importedGroups);
         try{
           await replaceStoredSnapshot(replacement);
         }catch(writeError){
@@ -7679,16 +8244,20 @@ saveMemory = function(){
   });
 
   /* ═══════════ 5. REAL CALENDAR (EventKit via Capacitor) ═══════════
-     Read-only: Hearth looks at the week ahead to time care well. It never
-     writes to the calendar and never stores event details — only a summary. */
-  /* Calendar consent is versioned by *scope*, not just on/off. Hearth used to read only
-     start and end times, and its permission copy promised exactly that. Reading event
-     titles is a wider promise, so a switch someone flipped under the old wording cannot
-     carry over: anyone previously opted in is turned off once and asked again against the
-     new copy. Consent to less is not consent to more. */
+     Hearth reads the week ahead to time care well, and writes an event the user has
+     reviewed. It creates only; it never edits or deletes an event it did not make, never
+     adds attendees, and never sends an invitation. Event text is read on the device and
+     is not stored — only a summary and, for a slot the user is looking at, the couple of
+     events around it. */
+  /* Calendar consent is versioned by *scope*, not just on/off. Each widening turns the
+     switch off once and asks again against copy that describes the new scope, because
+     consent to less is not consent to more. Times only, then titles, and now locations
+     and the ability to write — locations because an evening being empty is not the same
+     as it being reachable, which is the whole reason the suggestion was wrong when the
+     other person was in another state. */
   const CALENDAR_CONSENT_KEY='hearth_calendar_context';
   const CALENDAR_SCOPE_KEY='hearth_calendar_scope';
-  const CALENDAR_SCOPE='event-titles-v2';
+  const CALENDAR_SCOPE='event-locations-and-write-v3';
   try{
     if(localStorage.getItem(CALENDAR_CONSENT_KEY)==='on' && localStorage.getItem(CALENDAR_SCOPE_KEY)!==CALENDAR_SCOPE){
       localStorage.setItem(CALENDAR_CONSENT_KEY,'off');
@@ -7735,11 +8304,10 @@ saveMemory = function(){
       }catch(e){ console.warn('[Hearth calendar perms]',e); }
       return false;
     },
-    /* Hearth reads timing *and* the event's own title, so it can offer to build a
-       gathering around something already on your week. It deliberately does not read
-       guest lists: knowing who is already invited would let Hearth match your calendar
-       against your people, which is a far larger step than this feature needs. Nothing
-       is ever written back to the calendar, and no event text leaves the device. */
+    /* Hearth reads timing, the event's own title, and where it is. It deliberately does
+       not read guest lists: knowing who is already invited would let Hearth match your
+       calendar against your people, which is a far larger step than this feature needs.
+       No event text leaves the device. */
     async weekAhead(){
       const P=this.plugin(); if(!P || typeof P.listEventsInRange!=='function') return null;
       try{
@@ -7750,9 +8318,69 @@ saveMemory = function(){
           start:+e.startDate||+e.start||0,
           end:+e.endDate||+e.end||(+e.startDate||0)+3600000,
           allDay:!!(e.isAllDay||e.allDay),
-          title:String(e.title||e.summary||'').trim()
+          title:String(e.title||e.summary||'').trim(),
+          location:String(e.location||e.eventLocation||'').trim()
         })).filter(e=>e.start);
       }catch(e){ console.warn('[Hearth calendar read]',e); return null; }
+    },
+    /* Write an event the user has already reviewed.
+
+       Creation only. Hearth does not edit or delete anything, including events it made:
+       once a plan is on the calendar it belongs to the calendar, and a Hearth that could
+       quietly rewrite it would be a Hearth the user has to supervise. No attendees and no
+       invitations either — deciding who is told is the user's, and it is the difference
+       between putting a plan in your own week and sending someone a meeting request.
+
+       Returns the created event's id on success, or null. Null always means nothing was
+       written, so every caller can fall back to the local calendar file without guessing. */
+    async createEvent({title, start, durationMinutes, location, description}={}){
+      const P=this.plugin();
+      if(!P || typeof P.createEvent!=='function') return null;
+      if((localStorage.getItem(CALENDAR_CONSENT_KEY)||'off')!=='on') return null;
+      const startMs=Number(start);
+      const minutes=Number(durationMinutes);
+      if(!Number.isFinite(startMs) || !Number.isFinite(minutes) || minutes<=0) return null;
+      const cleanTitle=String(title||'').trim();
+      if(!cleanTitle) return null;
+      try{
+        /* Field names are the plugin's, checked against `CreateEventOptions` in
+           @ebarooni/capacitor-calendar: the long-form text is `description`, not `notes`,
+           and a `notes` key would have been accepted and silently dropped. `attendees` is
+           Android-only there and is not passed on any platform. Omitting `calendarId`
+           puts the event on the user's default calendar, and `commit` defaults to true
+           on iOS, so the event is saved rather than left in a batch. */
+        const r=await P.createEvent({
+          title:cleanTitle,
+          startDate:startMs,
+          endDate:startMs+minutes*60000,
+          location:String(location||'').trim()||undefined,
+          description:String(description||'').trim()||undefined
+        });
+        // The plugin resolves to `{id}`; the other shapes are tolerated defensively.
+        const id=r&&(r.id||r.result||r.eventId);
+        return id?String(id):null;
+      }catch(e){ console.warn('[Hearth calendar write]',e); return null; }
+    },
+    /* What sits either side of a proposed time, so the user can see whether it is
+       actually reachable.
+
+       Hearth does not try to decide that for them. Judging whether you can get from one
+       place to another needs distances, and distances need a geocoding service — a
+       network call, on exactly the data this feature exists to keep local. So Hearth
+       shows the neighbours and their places and says nothing about whether the gap is
+       enough. An evening that is free is not the same as an evening you can be there
+       for, and the calendar already holds everything needed to notice that; it only
+       needed to be put in front of the person deciding. */
+    async around(startMs, endMs){
+      const evs=await this.weekAhead();
+      if(!Array.isArray(evs)) return null;
+      const WINDOW=10*3600000; // same-day neighbours, not the whole week
+      const before=evs.filter(e=>!e.allDay && e.end<=startMs && startMs-e.end<=WINDOW)
+                      .sort((a,b)=>b.end-a.end)[0]||null;
+      const after=evs.filter(e=>!e.allDay && e.start>=endMs && e.start-endMs<=WINDOW)
+                     .sort((a,b)=>a.start-b.start)[0]||null;
+      const overlapping=evs.filter(e=>!e.allDay && e.start<endMs && e.end>startMs);
+      return {before, after, overlapping};
     },
     /* Things on the coming week that a gathering could be built around.
 
@@ -8300,7 +8928,7 @@ saveMemory = function(){
     const available=adapterAvailable&&authorized;
     if(!available){
       const note=adapterAvailable
-        ? 'Calendar can suggest a few openings. iOS asks for full Calendar access; Hearth reads event times and names on this device and does not add, edit, or share events.'
+        ? 'Calendar can suggest a few openings and show you what sits either side of one. iOS asks for full Calendar access; Hearth reads event times, names, and places on this device, and only ever adds a plan you have reviewed.'
         : 'Calendar assistance is available only in supported iOS builds.';
       body.innerHTML=`${adapterAvailable?'<div class="showup-actions"><button type="button" class="showup-option" data-showup="maketime-connect-calendar"><b>Use Calendar</b><span>Look for genuinely open times in the next week.</span></button></div>':''}${showUpManualPickerHTML(note, first)}`;
       showUpFocus(adapterAvailable?'[data-showup="maketime-connect-calendar"]':'#showUpManualDate');
@@ -8324,21 +8952,39 @@ saveMemory = function(){
       }
       ShowUp.slots=slots;
       liveBody.innerHTML=`<div class="showup-body" role="status">A few times look open</div>
-        ${slots.map((s,i)=>`<button type="button" class="showup-slot" data-showup="pick-slot" data-arg="${i}" aria-label="${esc(s.ariaLabel)}">${esc(s.label)}</button>`).join('')}
+        ${slots.map((s,i)=>`<button type="button" class="showup-slot${s.neighbours?' with-context':''}" data-showup="pick-slot" data-arg="${i}" aria-label="${esc(s.ariaLabel)}">${esc(s.label)}${s.neighbours?`<span class="showup-slot-context">${esc(s.neighbours)}</span>`:''}</button>`).join('')}
         <button type="button" class="showup-slot" data-showup="maketime-choose-manual">Choose another time</button>
         <div class="showup-actions" style="margin-top:10px"><button type="button" class="showup-back" data-showup="back-maketime">Back</button></div>`;
       showUpFocus();
     });
   }
-  // Read-only: only ever looks at real events from the native calendar adapter.
-  // In this browser prototype the adapter is never available, so this path never runs —
-  // it exists so a genuine iOS build gets real "looks open" windows, never fabricated ones.
+  /* What the calendar holds either side of a candidate window, phrased for the person
+     choosing. Only speaks up when a neighbour has a place on it: an open evening between
+     two events with no location is simply an open evening, and a line about it is noise.
+     A place is the one thing that can make an empty evening unreachable, which is the
+     case this exists for — free on Thursday, and four hundred miles from the person you
+     were going to see. Hearth shows both events and says nothing about whether the gap
+     is enough, because judging that needs distances, and distances need a network call
+     on exactly the data this feature keeps local. The user can already tell. */
+  function slotNeighbourLine(before, after){
+    if(!before?.location && !after?.location) return '';
+    const where=e=>e.location?` in ${e.location}`:'';
+    const bits=[];
+    // The earlier event matters for when it lets you go; the later one for when it needs you.
+    if(before) bits.push(`Before: ${before.title||'something'}${where(before)}, until ${fmtTime(new Date(before.end))}`);
+    if(after) bits.push(`After: ${after.title||'something'}${where(after)}, at ${fmtTime(new Date(after.start))}`);
+    return bits.join(' · ');
+  }
+  // Only ever looks at real events from the native calendar adapter. In this browser
+  // prototype the adapter is never available, so this path never runs — it exists so a
+  // genuine iOS build gets real "looks open" windows, never fabricated ones.
   async function showUpFindOpenWindows(){
     try{
       const evs=await window.hearthCalendar.weekAhead();
       if(!Array.isArray(evs)) return {status:'error',slots:[]};
       const durMin = ShowUp.duration==='30 minutes' ? 30 : ShowUp.duration==='1 hour' ? 60 : 90;
       const dayNames=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+      const timed=evs.filter(e=>e && !e.allDay && Number.isFinite(+e.start) && Number.isFinite(+e.end));
       const candidates=[];
       for(let d=0; d<7 && candidates.length<3; d++){
         const day=new Date(); day.setDate(day.getDate()+d);
@@ -8355,10 +9001,20 @@ saveMemory = function(){
             return eventStart<end.getTime() && eventEnd>start.getTime();
           });
           if(busy) continue;
+          /* Same-day neighbours only. Ten hours is wide enough to catch the morning
+             flight that makes an evening impossible, and narrow enough that yesterday
+             never comments on today. */
+          const WINDOW=10*3600000;
+          const before=timed.filter(e=>+e.end<=start.getTime() && start.getTime()-+e.end<=WINDOW)
+                            .sort((a,b)=>+b.end-+a.end)[0]||null;
+          const after=timed.filter(e=>+e.start>=end.getTime() && +e.start-end.getTime()<=WINDOW)
+                           .sort((a,b)=>+a.start-+b.start)[0]||null;
           const dayLabel=d===0?'Today':d===1?'Tomorrow':dayNames[start.getDay()];
           const timeLabel=`${fmtTime(start)}–${fmtTime(end)}`;
+          const neighbours=slotNeighbourLine(before,after);
           candidates.push({ start:start.getTime(), label:`${dayLabel}, ${timeLabel} — looks open`,
-            ariaLabel:`${dayLabel} ${fmtTime(start)} to ${fmtTime(end)}, looks open, propose this time` });
+            neighbours,
+            ariaLabel:`${dayLabel} ${fmtTime(start)} to ${fmtTime(end)}, looks open, propose this time${neighbours?'. '+neighbours:''}` });
         }
       }
       return {status:'ok',slots:candidates};
@@ -9334,4 +9990,103 @@ saveMemory = function(){
   // The setting can change while Hearth is backgrounded, so re-read on return.
   document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) apply(); });
   window.addEventListener('pageshow', ()=>apply());
+})();
+
+/* ═══════════ Feedback ═══════════
+   Kept on this device like everything else, and sent only by a deliberate tap on the
+   share sheet — the same path backup already uses. Hearth has no collection endpoint,
+   so there is nothing here that can quietly transmit.
+
+   Feedback carries what the person typed and nothing else. No people, no memories, no
+   plans, no diagnostics: someone telling Hearth it got something wrong should not have
+   to wonder what else went with the message. */
+(function(){
+  'use strict';
+  const KEY='hearth_feedback_v1';
+  const MAX_ENTRIES=200;
+  const q=id=>document.getElementById(id);
+  const read=()=>{
+    try{ const raw=JSON.parse(localStorage.getItem(KEY)||'[]'); return Array.isArray(raw)?raw:[]; }
+    catch(e){ return []; }
+  };
+  const write=entries=>{
+    const payload=JSON.stringify(entries.slice(-MAX_ENTRIES));
+    if(typeof window.hearthSafeSet==='function') return window.hearthSafeSet(KEY,payload)!==false;
+    try{ localStorage.setItem(KEY,payload); return true; }catch(e){ return false; }
+  };
+  // Says how much is waiting without ever showing what a past note said back to the user.
+  function describe(){
+    const n=read().length;
+    if(!n) return '';
+    return n===1 ? 'One note is waiting on this device.' : `${n} notes are waiting on this device.`;
+  }
+  function refresh(){
+    const note=q('feedbackNote'); if(note) note.textContent=describe();
+    const send=q('feedbackSend'); if(send) send.hidden=read().length===0;
+    const sub=q('hearthFeedbackSub');
+    if(sub){
+      const waiting=describe();
+      sub.textContent=waiting
+        ? `${waiting} It stays here until you choose to send it.`
+        : 'Anything that felt wrong, or right. It stays on this device until you choose to send it.';
+    }
+  }
+  window.hearthOpenFeedback=function(){
+    const sheet=q('feedbackSheet'); if(!sheet) return;
+    const overlay=q('overlay'); if(overlay) overlay.classList.add('show');
+    sheet.classList.add('show');
+    const field=q('feedbackText'); if(field) field.value='';
+    const save=q('feedbackSave'); if(save) save.disabled=true;
+    refresh();
+    window.syncHiddenStates&&window.syncHiddenStates();
+    requestAnimationFrame(()=>q('feedbackTitle')?.focus({preventScroll:true}));
+  };
+  window.hearthFeedbackChanged=function(){
+    const save=q('feedbackSave'), field=q('feedbackText');
+    if(save&&field) save.disabled=!field.value.trim();
+  };
+  window.hearthSaveFeedback=function(){
+    const field=q('feedbackText'); const text=(field&&field.value||'').trim();
+    if(!text) return;
+    const entries=read();
+    entries.push({v:1, text, at:new Date().toISOString()});
+    if(!write(entries)){
+      const note=q('feedbackNote');
+      if(note) note.textContent='Hearth could not keep that note. Nothing was lost from what you already saved — try again in a moment.';
+      return;
+    }
+    if(field) field.value='';
+    const save=q('feedbackSave'); if(save) save.disabled=true;
+    refresh();
+    if(typeof showToast==='function') showToast('Kept. Send it whenever you like.');
+  };
+  /* The only way anything leaves. The user sees the file and chooses where it goes;
+     Hearth neither picks a destination nor keeps a copy anywhere else. */
+  window.hearthShareFeedback=function(){
+    const entries=read();
+    if(!entries.length){ if(typeof showToast==='function') showToast('Nothing kept yet.'); return; }
+    const json=JSON.stringify({_hearth_feedback:1, exported:new Date().toISOString(), notes:entries}, null, 1);
+    const fname='hearth-feedback-'+new Date().toISOString().slice(0,10)+'.json';
+    const C=window.Capacitor;
+    if(C&&C.Plugins&&C.Plugins.Filesystem&&C.Plugins.Share){
+      C.Plugins.Filesystem.writeFile({path:fname,data:json,directory:'CACHE',encoding:'utf8'})
+        .then(res=>C.Plugins.Share.share({title:'Hearth feedback',url:res.uri}))
+        .then(()=>{ if(typeof showToast==='function') showToast('Ready to send. Nothing left this device until you pick where.'); })
+        .catch(()=>{ if(typeof showToast==='function') showToast('Couldn’t prepare the file. Your notes are still here.'); });
+      return;
+    }
+    try{
+      const blob=new Blob([json],{type:'application/json'});
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(blob); a.download=fname;
+      document.body.appendChild(a); a.click();
+      setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },0);
+      if(typeof showToast==='function') showToast('Saved to your files. Your notes are still here too.');
+    }catch(e){
+      if(typeof showToast==='function') showToast('Couldn’t prepare the file. Your notes are still here.');
+    }
+  };
+  window.hearthFeedbackCount=()=>read().length;
+  document.addEventListener('DOMContentLoaded',refresh);
+  if(document.readyState!=='loading') refresh();
 })();

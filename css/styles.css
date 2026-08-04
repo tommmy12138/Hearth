@@ -205,6 +205,11 @@ body.recording .spark-svg .spark-flame{animation:none}
 .showup-slot{width:100%;min-height:44px;text-align:left;font-family:"Figtree",sans-serif;font-size:0.875rem;font-weight:600;color:var(--cream);cursor:pointer;
     background:var(--tint-5);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;transition:.14s}
 .showup-slot:active,.showup-slot.selected{background:var(--tint-8);border-color:var(--ember);color:var(--ember-soft)}
+/* What sits either side of an open window. Quieter than the time itself — it is there to
+   be noticed while deciding, not to compete with the choice. */
+.showup-slot-context{display:block;margin-top:4px;font-size:0.75rem;font-weight:500;line-height:1.4;color:var(--muted)}
+.showup-slot.with-context{padding-top:11px;padding-bottom:11px}
+.showup-slot:active .showup-slot-context,.showup-slot.selected .showup-slot-context{color:var(--ember-soft)}
 body[data-theme="day"] .showup-option,body[data-theme="day"] .showup-back,body[data-theme="day"] .showup-slot{border-color:rgba(48,38,31,.09)}
 body[data-theme="day"] .showup-option:active,body[data-theme="day"] .showup-slot:active,body[data-theme="day"] .showup-slot.selected{border-color:rgba(207,96,55,.35)}
 /* Remove-person sheet: two real, full-width choices — sized/radiused like .cover-action */
@@ -2112,6 +2117,12 @@ body.onboarding-active{background:var(--night,#100d0b);}
 }
 .ob-choice-title{font-weight:760; margin-bottom:4px;}
 .ob-choice-sub{font-size:0.78125rem; color:var(--muted,#ad9b89); line-height:1.4;}
+.ob-import-contacts{width:100%; margin-top:2px; min-height:64px;}
+.ob-import-status{
+  color:var(--brass,#f1cf91); font-size:0.8125rem; line-height:1.5;
+  padding:11px 13px; border-left:2px solid rgba(232,111,63,.55);
+  background:rgba(232,111,63,.055); border-radius:0 12px 12px 0;
+}
 .ob-people-list,.ob-plan-list{display:grid; gap:8px; margin-top:6px;}
 .ob-person-chip,.ob-plan-chip{
   display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 13px;
@@ -2146,6 +2157,11 @@ body[data-theme="day"] .ob-choice, body[data-theme="day"] .ob-person-chip, body[
 }
 body[data-theme="day"] .ob-select option{background:#f6efe4;color:#2a1a11;}
 body[data-theme="day"] .ob-copy{color:#5d4c3c;}
+body[data-theme="day"] .ob-import-status{color:#6f4b2d; background:rgba(217,101,53,.08);}
+
+/* The Contacts importer is a top-level dialog and must remain above onboarding. */
+#contactsImportOverlay{z-index:10000;}
+#contactsImportSheet{z-index:10001;}
 
 /* ===== source: <style id="hearth-surgical-onboarding-style"> (originally line 6593) ===== */
 
@@ -6736,4 +6752,48 @@ html{ font-size:16px; }
 .sheet.sheet-covered::after{
   content:""; position:absolute; inset:0; z-index:50;
   background:var(--scrim); border-radius:inherit; pointer-events:none;
+}
+
+/* Private Groups are explicit sets of people, separate from relationship categories. */
+#screen-circle .circle-actions{grid-template-columns:repeat(3,minmax(0,1fr)) !important;}
+#screen-circle .circle-action{min-width:0;}
+#screen-circle .circle-action .ca-label{overflow-wrap:anywhere;}
+.hearth-groups-shelf{margin:4px 20px 12px;display:grid;gap:9px;}
+.hearth-groups-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:4px 3px 2px;font-family:'Figtree',system-ui,sans-serif;}
+.hearth-groups-heading span{font-size:0.75rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--brass);}
+.hearth-groups-heading small{font-size:0.71875rem;color:var(--muted);}
+.hearth-group-card{width:100%;min-height:76px;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:3px;padding:14px 15px;border-radius:20px;border:1px solid rgba(255,243,227,.10);background:rgba(255,243,227,.035);color:var(--cream);font-family:'Figtree',system-ui,sans-serif;}
+.hearth-group-card:active{transform:scale(.99);}
+.hearth-group-card-name{font-family:'EB Garamond',Georgia,serif;font-size:1.1875rem;font-weight:650;line-height:1.15;}
+.hearth-group-card-members{font-size:0.8125rem;line-height:1.4;color:var(--cream);}
+.hearth-group-card-private{font-size:0.71875rem;line-height:1.35;color:var(--muted);}
+#hearthGroupEditorOverlay{z-index:10002;}
+#hearthGroupEditor{z-index:10003;}
+.hearth-group-editor{font-family:'Figtree',system-ui,sans-serif;}
+.hearth-group-editor-kicker{font-size:0.71875rem;font-weight:800;letter-spacing:.11em;text-transform:uppercase;color:var(--brass);margin-bottom:4px;}
+.hearth-group-editor-copy{font-size:0.875rem;line-height:1.5;color:var(--muted);margin:-6px 0 16px;}
+.hearth-group-name-field{margin-bottom:16px;}
+.hearth-group-name-field input{min-height:46px;}
+.hearth-group-members{border:0;margin:0 0 12px;padding:0;min-width:0;}
+.hearth-group-members legend{font-size:0.75rem;font-weight:800;letter-spacing:.05em;color:var(--cream);margin-bottom:8px;}
+#hearthGroupEditorPeople{display:grid;gap:7px;}
+.hearth-group-member-choice{min-height:46px;display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:var(--tint-4);color:var(--cream);font-size:0.875rem;line-height:1.35;}
+.hearth-group-member-choice input{width:20px;height:20px;flex:0 0 auto;accent-color:var(--ember);}
+.hearth-group-editor-empty{font-size:0.8125rem;line-height:1.45;color:var(--muted);margin:0;padding:10px 2px;}
+.hearth-group-editor-status{min-height:20px;font-size:0.8125rem;line-height:1.4;color:var(--ember-soft);margin:2px 0 8px;}
+.hearth-group-editor-actions{display:grid;gap:9px;}
+.hearth-group-editor-actions .save,.hearth-group-editor-actions .story-save{min-height:46px;margin:0;width:100%;}
+.hearth-group-archive{min-height:44px;border:0;background:transparent;color:var(--muted);font:700 0.8125rem 'Figtree',system-ui,sans-serif;}
+.ob-create-group{width:100%;min-height:64px;margin-top:2px;}
+.ob-groups-list{display:grid;gap:8px;margin-top:2px;}
+.ob-group-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 13px;border-radius:14px;border:1px solid rgba(255,243,227,.10);background:rgba(255,243,227,.04);}
+.ob-group-private{font-size:0.71875rem;line-height:1.35;color:var(--muted);margin-top:3px;}
+.ob-group-edit{min-height:44px;flex:0 0 auto;border:0;background:transparent;color:var(--ember-soft);font:750 0.8125rem 'Figtree',system-ui,sans-serif;padding:8px;}
+.ob-group-status{color:var(--brass);font-size:0.8125rem;line-height:1.5;padding:9px 2px;}
+body[data-theme="day"] .hearth-group-card,body[data-theme="day"] .ob-group-row,body[data-theme="day"] .hearth-group-member-choice{background:rgba(255,255,255,.48);border-color:rgba(70,51,36,.11);}
+body[data-theme="day"] .hearth-group-card,body[data-theme="day"] .hearth-group-card-members,body[data-theme="day"] .hearth-group-members legend{color:#2a1a11;}
+body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
+@media(max-width:350px){
+  #screen-circle .circle-actions{grid-template-columns:1fr 1fr !important;}
+  #screen-circle .circle-group-action{grid-column:1/-1;}
 }
