@@ -35,6 +35,35 @@
     }
   };
 
+  /* What Hearth writes into the calendar event's notes.
+
+     Names, not ids, because the notes are for a human reading their own calendar — and
+     first names only, since a full name adds nothing to someone reading their own week
+     and widens what a shared or synced calendar carries. The intention is included when
+     there is one; the private reasoning behind a plan is not, because "why this person
+     has been on your mind" is a different kind of sentence from "what we are doing".
+
+     Anything written here travels wherever the user's calendar syncs. That is the point
+     of one shared layer, and it is why the permission copy says so plainly. */
+  function describeOccurrence(occurrence) {
+    if (!occurrence) return '';
+    const people = (root.PEOPLE || [])
+      .filter(p => (occurrence.participantIds || []).includes(String(p.id)))
+      .map(p => String(p.name || '').split(' ')[0])
+      .filter(Boolean);
+    const lines = [];
+    if (people.length === 1) lines.push(`With ${people[0]}.`);
+    else if (people.length === 2) lines.push(`With ${people[0]} and ${people[1]}.`);
+    else if (people.length > 2) lines.push(`With ${people.slice(0, -1).join(', ')}, and ${people[people.length - 1]}.`);
+    if (occurrence.intention) lines.push(String(occurrence.intention));
+    if (Array.isArray(occurrence.followUpActions)) {
+      const open = occurrence.followUpActions.filter(a => a && !a.done && a.text).map(a => `· ${a.text}`);
+      if (open.length) lines.push(open.join('\n'));
+    }
+    if (!lines.length) return '';
+    return lines.join('\n\n') + '\n\nKept by Hearth.';
+  }
+
   function build() {
     if (wired) return wired;
     const O = root.HearthOccurrences, L = root.HearthCalendarLinks,
@@ -52,7 +81,8 @@
     const emit = (type, detail) => { try { root.HearthEvents && root.HearthEvents.emit && root.HearthEvents.emit(type, detail); } catch (e) {} };
     const sync = S.createCalendarSyncCoordinator({
       occurrences, links, events, authorization, emit,
-      linkStatus: L.SYNC_STATUS, occurrenceStatus: O.OCCURRENCE_STATUS
+      linkStatus: L.SYNC_STATUS, occurrenceStatus: O.OCCURRENCE_STATUS,
+      describeOccurrence
     });
     const commands = C.createHearthCommandService({
       occurrences, links, sync, emit,
@@ -229,5 +259,18 @@
     }
   });
 
-  root.HearthCalendarSurface = { open, close, render, stack: build, isOpen: () => !!session };
+  root.HearthCalendarSurface = { open, close, render, stack: build, isOpen: () => !!session, describeOccurrence };
+
+  /* Built at load rather than on first open. The stack used to appear only once the
+     calendar sheet had been opened, so a command arriving from the agent, a notification,
+     or a restored session before that found nothing wired and refused — a confirmation
+     gate that fails closed is correct, but failing because the machinery was never
+     assembled is not the same thing, and read like a permission problem to the user. */
+  function installEagerly() {
+    if (build()) return;
+    // Module scripts can finish out of order; try again once the document is ready.
+    doc.addEventListener('DOMContentLoaded', () => build(), { once: true });
+  }
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', installEagerly, { once: true });
+  else installEagerly();
 })(typeof globalThis !== 'undefined' ? globalThis : this);

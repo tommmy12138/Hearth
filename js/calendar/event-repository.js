@@ -93,6 +93,29 @@
       return event ? { ok: true, event } : { ok: false, reason: REASON.MISSING_EXTERNAL_EVENT };
     }
 
+    /* Is this event genuinely gone, or merely somewhere `findById` did not look?
+
+       The distinction matters enormously now that a deleted calendar event deletes the
+       Hearth plan with it. An event dragged eight months out is absent from the usual
+       window and present in the calendar; treating that as a deletion would destroy a plan
+       the user had just rescheduled. So this sweeps a year either side in slices, and any
+       read failure anywhere in the sweep returns `ok:false` rather than a confident
+       "gone" — an unreadable calendar must never look like an empty one. */
+    async function verifyExists(externalEventIdentifier, { aroundMs } = {}) {
+      const id = String(externalEventIdentifier || '');
+      if (!id) return { ok: false, reason: REASON.INVALID_INPUT };
+      const centre = num(aroundMs) ?? Date.now();
+      const SLICE = 90 * 86400000;
+      const SPAN = 400 * 86400000;
+      for (let offset = -SPAN; offset < SPAN; offset += SLICE) {
+        const result = await listInRange(centre + offset, centre + offset + SLICE);
+        if (!result.ok) return { ok: false, reason: result.reason };
+        const hit = result.events.find(e => e.id && e.id === id);
+        if (hit) return { ok: true, exists: true, event: hit };
+      }
+      return { ok: true, exists: false };
+    }
+
     async function create({ title, startDate, endDate, location, description, calendarId } = {}) {
       const P = plugin();
       if (!P || typeof P.createEvent !== 'function') return { ok: false, reason: REASON.UNAVAILABLE };
@@ -127,6 +150,7 @@
       if (changes.startDate !== undefined) payload.startDate = num(changes.startDate);
       if (changes.endDate !== undefined) payload.endDate = num(changes.endDate);
       if (changes.location !== undefined) payload.location = String(changes.location || '').trim();
+      if (changes.description !== undefined) payload.description = String(changes.description || '');
       if (changes.calendarId !== undefined) payload.calendarId = changes.calendarId;
       if (payload.startDate !== undefined && payload.endDate !== undefined
         && payload.startDate !== null && payload.endDate !== null && payload.endDate <= payload.startDate) {
@@ -168,7 +192,7 @@
       } catch (e) { return { ok: false, reason: mapError(e), calendars: [] }; }
     }
 
-    return Object.freeze({ listInRange, findById, create, update, remove, listCalendars, REASON });
+    return Object.freeze({ listInRange, findById, verifyExists, create, update, remove, listCalendars, REASON });
   }
 
   return Object.freeze({ REASON, mapError, mapEvent, createCalendarEventRepository });

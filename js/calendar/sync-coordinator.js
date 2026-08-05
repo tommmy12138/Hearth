@@ -1,10 +1,15 @@
 /* Keeping one Hearth occurrence and one Apple Calendar event agreeing with each other.
 
-   Hearth's record is authoritative for meaning and the calendar is authoritative for
-   schedule, so the rules are asymmetric on purpose. An external change to a time is
-   accepted; an external deletion is never mirrored as a Hearth deletion, because losing
-   who a plan was with and why is a far worse outcome than a stale row the user can see
-   and resolve.
+   Hearth and Apple Calendar are one shared time layer, so they follow each other in both
+   directions: an external change to a time is accepted, and an event deleted in Apple
+   Calendar deletes the plan here too.
+
+   Deletion is the one rule that has to be paranoid about its evidence, because it is the
+   only one that destroys something. Absent from the window `findById` searched is not
+   proof — an event dragged eight months out is still an event — and a read that failed is
+   not proof of anything at all. Only a clean year-wide sweep that finds nothing removes a
+   plan, and a revoked permission short-circuits the whole pass rather than making every
+   linked event look deleted at once.
 
    Nothing here decides to write on its own. Every push arrives already confirmed by the
    command layer above; this file's job is to make the write happen, notice when the two
@@ -28,7 +33,7 @@
 
   function createCalendarSyncCoordinator({
     occurrences, links, events, authorization = null, now = Date.now, emit = null,
-    linkStatus, occurrenceStatus
+    linkStatus, occurrenceStatus, describeOccurrence = null
   } = {}) {
     if (!occurrences || !links || !events) throw new Error('createCalendarSyncCoordinator requires occurrences, links and events');
     const SYNC = linkStatus;
@@ -36,6 +41,19 @@
     const announce = (type, detail) => { if (typeof emit === 'function') { try { emit(type, detail); } catch (e) {} } };
 
     const titleFor = occurrence => occurrence.title || 'Time together';
+    /* What Hearth writes into the event's notes. The owner asked for the relationship
+       detail to live on the calendar too — one shared layer rather than two — so who this
+       is with and what it is for travel with the event.
+
+       This is the one place Hearth's own words leave it. The calendar syncs wherever the
+       user's calendar syncs, so this is real exposure and the permission copy says so.
+       The builder is injected because names live in `PEOPLE`, which this file has no
+       business reaching into. */
+    const descriptionFor = occurrence => {
+      if (typeof describeOccurrence !== 'function') return '';
+      try { return String(describeOccurrence(occurrence) || '').slice(0, 2000); }
+      catch (e) { return ''; }
+    };
 
     /* Create the external event for an occurrence, once.
 
@@ -62,8 +80,8 @@
         title: titleFor(occurrence),
         startDate: occurrence.startDate,
         endDate: occurrence.endDate,
-        location: occurrence.location
-        // Deliberately no description: who this is with and why is Hearth's to hold.
+        location: occurrence.location,
+        description: descriptionFor(occurrence)
       });
       if (!created.ok) {
         links.setStatus(occurrenceId, created.reason === 'permissionDenied' ? SYNC.PERMISSION_DENIED : SYNC.FAILED, { lastError: created.reason });
@@ -104,6 +122,13 @@
       if (changes.startDate !== undefined) external.startDate = updated.occurrence.startDate;
       if (changes.endDate !== undefined) external.endDate = updated.occurrence.endDate;
       if (changes.location !== undefined) external.location = updated.occurrence.location;
+      /* The notes carry participants and intention, so a change to either has to reach
+         the calendar as well or the two drift apart in exactly the way this feature
+         exists to prevent. */
+      if (changes.participantIds !== undefined || changes.intention !== undefined
+        || changes.relationshipContext !== undefined || changes.preparationNotes !== undefined) {
+        external.description = descriptionFor(updated.occurrence);
+      }
       if (!Object.keys(external).length) {
         links.setStatus(occurrenceId, SYNC.SYNCED);
         return { ok: true, externalWritten: false, reason: 'nothing_external_changed', occurrence: updated.occurrence };
@@ -136,13 +161,40 @@
       const found = await events.findById(link.externalEventIdentifier, { aroundMs: occurrence.startDate ?? now() });
       if (!found.ok) {
         if (found.reason === 'missingExternalEvent') {
-          // The event is gone from the calendar. The plan is not.
-          links.setStatus(occurrenceId, SYNC.MISSING_EXTERNAL_EVENT);
-          announce('calendar:external-missing', { occurrenceId });
-          return { ok: false, reason: 'missingExternalEvent', occurrenceKept: true };
+          /* Absent from the usual window is not the same as deleted. Before removing a
+             plan, sweep a year either side: an event dragged months out is still an event,
+             and a read that fails anywhere in the sweep is not evidence of anything. Only
+             a clean sweep that finds nothing is a deletion. */
+          /* Centred on now, not on the plan's own start. An event the user dragged far
+             forward is near today; a plan whose stored start is stale would otherwise put
+             the search window in the wrong year and read a live event as deleted. */
+          const verified = await events.verifyExists(link.externalEventIdentifier, { aroundMs: now() });
+          if (!verified.ok) {
+            links.setStatus(occurrenceId, SYNC.FAILED, { lastError: verified.reason });
+            return { ok: false, reason: verified.reason, occurrenceKept: true };
+          }
+          if (verified.exists) {
+            // It moved a long way rather than disappearing. Take the new time.
+            const moved = verified.event;
+            occurrences.update(occurrenceId, {
+              startDate: moved.startDate, endDate: moved.endDate,
+              location: moved.location, allDay: moved.allDay,
+              timeZone: moved.timeZone || occurrence.timeZone
+            });
+            links.markSynced(occurrenceId, { externalModificationDate: moved.lastModifiedDate });
+            announce('calendar:occurrence-updated', { occurrenceId, source: 'external' });
+            return { ok: true, changed: true };
+          }
+          /* Confirmed gone. Hearth and Apple Calendar are one shared time layer, so an
+             event deleted there is a plan that no longer exists here. Memories are in
+             their own store keyed by person and are untouched by this. */
+          links.unlink(occurrenceId);
+          const removed = occurrences.remove(occurrenceId);
+          announce('calendar:external-deleted', { occurrenceId, removed: removed.ok });
+          return { ok: true, deleted: removed.ok, reason: 'deletedExternally', title: occurrence.title };
         }
         links.setStatus(occurrenceId, SYNC.FAILED, { lastError: found.reason });
-        return { ok: false, reason: found.reason };
+        return { ok: false, reason: found.reason, occurrenceKept: true };
       }
       const event = found.event;
       const classified = links.classifyExternalChange(occurrenceId, event.lastModifiedDate);
@@ -175,7 +227,11 @@
     async function pullAll({ fromMs, toMs } = {}) {
       const from = Number(fromMs) || (now() - 7 * 86400000);
       const to = Number(toMs) || (now() + 60 * 86400000);
-      const results = { checked: 0, changed: 0, conflicts: 0, missing: 0 };
+      const results = { checked: 0, changed: 0, conflicts: 0, missing: 0, deleted: 0 };
+      /* One permission check for the whole sweep. Without it a revoked permission would
+         make every linked event look missing at once, and the deletion rule would take
+         the user's entire week with it. */
+      if (authorization && !(await authorization.canRead())) return results;
       for (const link of links.all()) {
         if (!link.externalEventIdentifier) continue;
         const occurrence = occurrences.find(link.occurrenceId);
@@ -183,11 +239,12 @@
         if (occurrence.startDate < from || occurrence.startDate > to) continue;
         results.checked++;
         const outcome = await pullOccurrence(link.occurrenceId);
-        if (outcome.ok && outcome.changed) results.changed++;
+        if (outcome.ok && outcome.deleted) results.deleted++;
+        else if (outcome.ok && outcome.changed) results.changed++;
         else if (outcome.reason === 'conflict') results.conflicts++;
         else if (outcome.reason === 'missingExternalEvent') results.missing++;
       }
-      if (results.changed || results.conflicts || results.missing) announce('calendar:pulled', results);
+      if (results.changed || results.conflicts || results.missing || results.deleted) announce('calendar:pulled', results);
       return results;
     }
 

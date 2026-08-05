@@ -232,6 +232,25 @@
       return update(id, { lifecycleStatus: OCCURRENCE_STATUS.CANCELLED });
     }
 
+    /* Actually remove the record. Only the sync coordinator calls this, and only when the
+       calendar it mirrors is confirmed to no longer hold the event — the calendar and
+       Hearth are meant to be one shared time layer, so an event deleted there is a plan
+       that no longer exists here either.
+
+       Memories are untouched by this. They live in their own store keyed by person, not
+       by occurrence, so removing a plan never removes what was remembered about it. */
+    function remove(id) {
+      const list = load();
+      const index = list.findIndex(o => String(o.id) === String(id));
+      if (index === -1) return { ok: false, reason: 'not_found' };
+      const [removed] = list.splice(index, 1);
+      if (!persist()) {
+        list.splice(index, 0, removed);
+        return { ok: false, reason: 'persistence_failed' };
+      }
+      return { ok: true, removed };
+    }
+
     /* One-time adoption of existing plans. Idempotent by `legacyPlanId`, so running it
        again after a partial write adds only what is missing rather than duplicating a
        person's whole week. */
@@ -263,7 +282,7 @@
     return Object.freeze({
       storageKey, version: SCHEMA_VERSION,
       all, find, forPerson, linkable,
-      create, update, cancel, migrateFromPlans, reload
+      create, update, cancel, remove, migrateFromPlans, reload
     });
   }
 

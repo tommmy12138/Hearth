@@ -1323,3 +1323,45 @@ The native observer adds Swift to a project whose product logic is otherwise ent
 ### Status
 
 Accepted
+
+---
+
+## 2026-08-05 — The calendar carries the relationship, and a deletion there is a deletion here
+
+### Context
+
+Three judgement calls from the two-way calendar build were put to the owner, and two were reversed. The reasoning below is theirs; what is recorded here is the decision and what it costs.
+
+The third was a defect rather than a judgement: the domain stack was assembled the first time the calendar sheet was opened, so a command arriving before that — from the agent, a notification, or a restored session — found nothing wired and refused. A confirmation gate that fails closed is correct; failing because the machinery was never assembled is not the same thing, and read to the user like a permission problem.
+
+### Decision
+
+Hearth writes the relationship into the calendar event. Who a plan is with, by first name, and what it is for travel in the event's notes. Apple Calendar is meant to be one shared time layer rather than a thin copy of the schedule, and a calendar entry that cannot say who you are seeing is not carrying the plan.
+
+An event deleted in Apple Calendar deletes the plan in Hearth. The two are one layer in both directions.
+
+The command stack is built at load. The fail-closed confirmation gate stays exactly as it was; it is a backstop, not the mechanism.
+
+Deletion carries a standard of evidence that the other rules do not need, because it is the only one that destroys something. Absent from the window a lookup searched is not proof — an event dragged eight months forward is still an event, and is taken as a reschedule. A read that failed is not proof of anything, and leaves the plan alone. Only a clean year-wide sweep finding nothing removes a plan. A revoked permission stops the whole pass before it examines anything, so losing calendar access can never empty Hearth. Memories are in their own store keyed by person and are never touched by any of this.
+
+This supersedes two parts of the 2026-08-04 entry: that no relationship detail reaches the calendar, and that an external deletion is never mirrored.
+
+### Rationale
+
+The first two reversals both follow from taking "one shared time layer" literally. If the calendar is where plans live, it has to hold enough to be read as a plan, and it has to be a place the user can delete from. Half-mirroring — where the calendar shows a bare title and deleting there leaves a ghost in Hearth — is the arrangement that makes people stop trusting either surface.
+
+The cost is real and is not hidden. A friend's first name in an event travels wherever that calendar syncs: iCloud, a work account, a calendar someone else can see. That is a wider exposure than any earlier version of this feature, and it is why the scope version advances again and the permission copy says so in plain words rather than in a footnote.
+
+### Consequences
+
+The scope advances to `event-relational-write-v4` and calendar access is turned off and asked for once more. This is the fourth re-ask in three days. Each one has followed a genuine widening, and this is the widest.
+
+Permission copy on the You screen and in Make Time now states that the details travel with the calendar, and that deleting one of these events in Apple Calendar also lets go of the plan.
+
+Verifying a deletion costs roughly nine calendar reads, since the year-wide sweep runs in slices. It only runs when an event is already missing from its expected window, so the common path is unaffected.
+
+An accidental deletion in Apple Calendar now loses a Hearth plan. The mitigation is that Hearth says so plainly when it happens, while the user still remembers doing it, rather than letting the loss be discovered later.
+
+### Status
+
+Accepted

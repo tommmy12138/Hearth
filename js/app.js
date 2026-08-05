@@ -8252,13 +8252,16 @@ saveMemory = function(){
      events around it. */
   /* Calendar consent is versioned by *scope*, not just on/off. Each widening turns the
      switch off once and asks again against copy that describes the new scope, because
-     consent to less is not consent to more. Times only, then titles, and now locations
-     and the ability to write — locations because an evening being empty is not the same
-     as it being reachable, which is the whole reason the suggestion was wrong when the
-     other person was in another state. */
+     consent to less is not consent to more. Times only, then titles, then locations and
+     the ability to write, and now writing who a plan is with into the event itself.
+
+     That last step is the largest and is why it earns another version rather than riding
+     along on the previous one. Everything before it kept Hearth's own words on the device;
+     this puts a friend's name into an event that syncs wherever the user's calendar syncs,
+     which may be iCloud, a work account, or a calendar someone else can see. */
   const CALENDAR_CONSENT_KEY='hearth_calendar_context';
   const CALENDAR_SCOPE_KEY='hearth_calendar_scope';
-  const CALENDAR_SCOPE='event-locations-and-write-v3';
+  const CALENDAR_SCOPE='event-relational-write-v4';
   try{
     if(localStorage.getItem(CALENDAR_CONSENT_KEY)==='on' && localStorage.getItem(CALENDAR_SCOPE_KEY)!==CALENDAR_SCOPE){
       localStorage.setItem(CALENDAR_CONSENT_KEY,'off');
@@ -8929,7 +8932,7 @@ saveMemory = function(){
     const available=adapterAvailable&&authorized;
     if(!available){
       const note=adapterAvailable
-        ? 'Calendar can suggest a few openings and show you what sits either side of one. iOS asks for full Calendar access; Hearth reads event times, names, and places on this device, and only ever adds a plan you have reviewed.'
+        ? 'Calendar can suggest a few openings and show you what sits either side of one. iOS asks for full Calendar access. Hearth reads event times, names, and places, and adds plans you have reviewed — writing who they are with into the event, which travels wherever your calendar syncs.'
         : 'Calendar assistance is available only in supported iOS builds.';
       body.innerHTML=`${adapterAvailable?'<div class="showup-actions"><button type="button" class="showup-option" data-showup="maketime-connect-calendar"><b>Use Calendar</b><span>Look for genuinely open times in the next week.</span></button></div>':''}${showUpManualPickerHTML(note, first)}`;
       showUpFocus(adapterAvailable?'[data-showup="maketime-connect-calendar"]':'#showUpManualDate');
@@ -10187,12 +10190,17 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const stack=window.HearthCalendarStack;
     if(!stack || !stack.sync) return;
     stack.sync.pullAll({}).then(result=>{
-      if(!result || (!result.changed && !result.conflicts && !result.missing)) return;
+      if(!result || (!result.changed && !result.conflicts && !result.missing && !result.deleted)) return;
       if(typeof renderPeople==='function') renderPeople();
       if(window.HearthCalendarSurface && window.HearthCalendarSurface.isOpen()) window.HearthCalendarSurface.render();
-      if(result.conflicts) showToast(result.conflicts===1?'One plan changed in Apple Calendar too. Open it to choose which to keep.':`${result.conflicts} plans changed in Apple Calendar too.`);
+      /* Deletion is said first and plainly. It is the only one of these that removed
+         something, so it is the one the user most needs to hear about — and hearing it
+         is what makes an accidental deletion in Apple Calendar recoverable while they
+         still remember making it. */
+      if(result.deleted) showToast(result.deleted===1?'A plan was deleted in Apple Calendar, so Hearth let it go too. Your memories are untouched.':`${result.deleted} plans were deleted in Apple Calendar, so Hearth let them go too.`);
+      else if(result.conflicts) showToast(result.conflicts===1?'One plan changed in Apple Calendar too. Open it to choose which to keep.':`${result.conflicts} plans changed in Apple Calendar too.`);
       else if(result.changed) showToast(result.changed===1?'A plan moved in Apple Calendar. Hearth is up to date.':`${result.changed} plans moved in Apple Calendar. Hearth is up to date.`);
-      else if(result.missing) showToast('A linked event is no longer in Apple Calendar. The plan is still here.');
+      else if(result.missing) showToast('Hearth could not check a linked event just now. Nothing was changed.');
     }).catch(()=>{});
   }
   function start(){

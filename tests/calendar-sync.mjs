@@ -65,8 +65,11 @@ function harness({ confirmAll = true, plugin = fakePlugin() } = {}) {
   const occurrences = Occ.createOccurrenceStore({ storage, now: () => 5000, createId: () => `occ-${++occN}` });
   const links = Links.createCalendarLinkStore({ storage, now: () => 5000, createId: () => `lnk-${++lnkN}` });
   const events = Repo.createCalendarEventRepository({ getPlugin: () => plugin });
+  /* The stores run on a frozen clock so record timestamps stay deterministic, but the
+     coordinator gets real time: its clock is used to locate events in a calendar, and a
+     1970 clock would search a window no real event is ever in. */
   const sync = Sync.createCalendarSyncCoordinator({
-    occurrences, links, events, now: () => 5000,
+    occurrences, links, events, now: Date.now,
     linkStatus: Links.SYNC_STATUS, occurrenceStatus: Occ.OCCURRENCE_STATUS
   });
   const confirmations = [];
@@ -234,18 +237,9 @@ test('an unchanged event is not mistaken for a change', async () => {
   assert.equal(pulled.changed, false);
 });
 
-test('an event deleted in Apple Calendar never deletes the Hearth plan', async () => {
-  const h = harness();
-  const occurrence = confirmedOccurrence(h);
-  await h.sync.linkAndCreate(occurrence.id);
-  const externalId = h.links.forOccurrence(occurrence.id).externalEventIdentifier;
-  await h.events.remove(externalId);
-  const pulled = await h.sync.pullOccurrence(occurrence.id);
-  assert.equal(pulled.reason, 'missingExternalEvent');
-  assert.equal(pulled.occurrenceKept, true);
-  assert.ok(h.occurrences.find(occurrence.id), 'the relationship plan survives its calendar event');
-  assert.equal(h.links.forOccurrence(occurrence.id).syncStatus, Links.SYNC_STATUS.MISSING_EXTERNAL_EVENT);
-});
+/* Superseded 2026-08-05: Hearth and Apple Calendar are one shared layer now, so a
+   deletion there is a deletion here. The replacement lives with the deletion tests below,
+   alongside the cases that must never be mistaken for a deletion. */
 
 /* ── Conflict ───────────────────────────────────────────────────────────── */
 
@@ -352,4 +346,151 @@ test('a receipt never claims a calendar write that failed', async () => {
   assert.equal(result.externalWritten, false);
   assert.match(result.message, /could not be added/);
   assert.equal(result.occurrenceKept, true);
+});
+
+/* ── Relational detail travels with the event ───────────────────────────── */
+
+const withDescription = (plugin = fakePlugin()) => {
+  const storage = memoryStorage();
+  const occurrences = Occ.createOccurrenceStore({ storage, now: () => 5000, createId: (() => { let n = 0; return () => `occ-${++n}`; })() });
+  const links = Links.createCalendarLinkStore({ storage, now: () => 5000, createId: (() => { let n = 0; return () => `lnk-${++n}`; })() });
+  const events = Repo.createCalendarEventRepository({ getPlugin: () => plugin });
+  const sync = Sync.createCalendarSyncCoordinator({
+    occurrences, links, events, now: () => 5000,
+    linkStatus: Links.SYNC_STATUS, occurrenceStatus: Occ.OCCURRENCE_STATUS,
+    describeOccurrence: o => {
+      const names = (o.participantIds || []).map(id => ({ 7: 'Ali', 8: 'Dana' })[id]).filter(Boolean);
+      const lines = [];
+      if (names.length) lines.push(`With ${names.join(' and ')}.`);
+      if (o.intention) lines.push(o.intention);
+      return lines.join('\n\n');
+    }
+  });
+  const commands = Commands.createHearthCommandService({ occurrences, links, sync, now: () => 5000, confirm: async () => true });
+  return { storage, occurrences, links, events, sync, commands, plugin };
+};
+
+test('who a plan is with is written into the calendar event', async () => {
+  const h = withDescription();
+  const occurrence = h.occurrences.create({
+    title: 'Dinner', startDate: 100_000, endDate: 103_600_000, lifecycleStatus: 'confirmed',
+    participantIds: ['7', '8'], intention: 'ask how the move went'
+  }).occurrence;
+  await h.sync.linkAndCreate(occurrence.id);
+  const payload = h.plugin.calls.find(c => c[0] === 'create')[1];
+  assert.match(payload.description, /With Ali and Dana\./);
+  assert.match(payload.description, /ask how the move went/);
+});
+
+test('changing who is coming updates the calendar notes too', async () => {
+  const h = withDescription();
+  const occurrence = h.occurrences.create({
+    title: 'Dinner', startDate: 100_000, endDate: 103_600_000, lifecycleStatus: 'confirmed', participantIds: ['7']
+  }).occurrence;
+  await h.sync.linkAndCreate(occurrence.id);
+  await h.commands.update_calendar_event(occurrence.id, { participantIds: ['7', '8'] });
+  const modify = h.plugin.calls.filter(c => c[0] === 'modify').pop();
+  assert.ok(modify, 'a participant change must reach the calendar');
+  assert.match(modify[1].description, /With Ali and Dana\./);
+});
+
+test('an occurrence with no people and no intention writes no notes', async () => {
+  const h = withDescription();
+  const occurrence = h.occurrences.create({ title: 'Quiet hour', startDate: 100_000, endDate: 103_600_000, lifecycleStatus: 'confirmed' }).occurrence;
+  await h.sync.linkAndCreate(occurrence.id);
+  const payload = h.plugin.calls.find(c => c[0] === 'create')[1];
+  assert.equal(payload.description, undefined);
+});
+
+/* ── Deletion mirrors, but only on real evidence ────────────────────────── */
+
+test('an event deleted in Apple Calendar removes the Hearth plan', async () => {
+  const h = harness();
+  const occurrence = confirmedOccurrence(h);
+  await h.sync.linkAndCreate(occurrence.id);
+  const externalId = h.links.forOccurrence(occurrence.id).externalEventIdentifier;
+  await h.events.remove(externalId);
+  const pulled = await h.sync.pullOccurrence(occurrence.id);
+  assert.equal(pulled.ok, true);
+  assert.equal(pulled.deleted, true);
+  assert.equal(h.occurrences.find(occurrence.id), null, 'the plan follows its event');
+  assert.equal(h.links.forOccurrence(occurrence.id).externalEventIdentifier, null);
+});
+
+test('an event moved far outside the search window is not treated as deleted', async () => {
+  const h = harness();
+  const soon = Date.now() + 86400000;
+  const occurrence = h.occurrences.create({ title: 'Dinner', startDate: soon, endDate: soon + 3600000, lifecycleStatus: 'confirmed' }).occurrence;
+  await h.sync.linkAndCreate(occurrence.id);
+  const externalId = h.links.forOccurrence(occurrence.id).externalEventIdentifier;
+  // Eight months out: absent from findById's window, still very much a real event.
+  const far = Date.now() + 240 * 86400000;
+  h.plugin.__editExternally(externalId, { startDate: far, endDate: far + 3600000 });
+  const pulled = await h.sync.pullOccurrence(occurrence.id);
+  assert.equal(pulled.ok, true);
+  assert.equal(pulled.deleted, undefined, 'a rescheduled plan must never be destroyed');
+  assert.ok(h.occurrences.find(occurrence.id), 'the plan survives being moved');
+  assert.equal(h.occurrences.find(occurrence.id).startDate, far, 'and takes the new time');
+});
+
+test('a failed calendar read never deletes a plan', async () => {
+  const h = harness();
+  const occurrence = confirmedOccurrence(h);
+  await h.sync.linkAndCreate(occurrence.id);
+  const externalId = h.links.forOccurrence(occurrence.id).externalEventIdentifier;
+  await h.events.remove(externalId);
+  h.plugin.failNext = 'Access denied';
+  const pulled = await h.sync.pullOccurrence(occurrence.id);
+  assert.equal(pulled.ok, false);
+  assert.equal(pulled.occurrenceKept, true);
+  assert.ok(h.occurrences.find(occurrence.id), 'an unreadable calendar is not an empty one');
+});
+
+test('a revoked permission cannot delete the whole week', async () => {
+  const storage = memoryStorage();
+  const plugin = fakePlugin();
+  const occurrences = Occ.createOccurrenceStore({ storage, now: () => 5000, createId: (() => { let n = 0; return () => `occ-${++n}`; })() });
+  const links = Links.createCalendarLinkStore({ storage, now: () => 5000, createId: (() => { let n = 0; return () => `lnk-${++n}`; })() });
+  const events = Repo.createCalendarEventRepository({ getPlugin: () => plugin });
+  let readable = true;
+  const authorization = { canRead: async () => readable, canWrite: async () => readable };
+  const sync = Sync.createCalendarSyncCoordinator({
+    occurrences, links, events, authorization, now: () => Date.now(),
+    linkStatus: Links.SYNC_STATUS, occurrenceStatus: Occ.OCCURRENCE_STATUS
+  });
+  for (const title of ['A', 'B', 'C']) {
+    const o = occurrences.create({ title, startDate: Date.now() + 86400000, endDate: Date.now() + 90000000, lifecycleStatus: 'confirmed' }).occurrence;
+    await sync.linkAndCreate(o.id);
+  }
+  assert.equal(occurrences.all().length, 3);
+  readable = false;
+  const results = await sync.pullAll({});
+  assert.equal(results.deleted, 0);
+  assert.equal(results.checked, 0, 'the sweep must stop before it touches anything');
+  assert.equal(occurrences.all().length, 3, 'losing permission must not empty Hearth');
+});
+
+test('memories are untouched when a plan is removed with its event', async () => {
+  const h = harness();
+  const occurrence = h.occurrences.create({
+    title: 'Dinner', startDate: 100_000, endDate: 103_600_000, lifecycleStatus: 'confirmed',
+    participantIds: ['7'], relationshipContext: 'Ali has been on your mind'
+  }).occurrence;
+  await h.sync.linkAndCreate(occurrence.id);
+  const externalId = h.links.forOccurrence(occurrence.id).externalEventIdentifier;
+  await h.events.remove(externalId);
+  await h.sync.pullOccurrence(occurrence.id);
+  // The occurrence store is the only thing that loses a record; memories live elsewhere.
+  assert.equal(h.occurrences.find(occurrence.id), null);
+  assert.equal(h.storage.map.has('fireside_memories_v1'), false, 'nothing reached the memory store');
+});
+
+test('removing an occurrence rolls back if persistence fails', () => {
+  const storage = memoryStorage();
+  const store = Occ.createOccurrenceStore({ storage });
+  const { occurrence } = store.create({ title: 'Keep me', startDate: 1_000 });
+  storage.failWrites = true;
+  const result = store.remove(occurrence.id);
+  assert.equal(result.ok, false);
+  assert.ok(store.find(occurrence.id), 'a failed delete must not lose the record');
 });
