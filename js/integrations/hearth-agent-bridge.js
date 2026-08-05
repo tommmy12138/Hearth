@@ -525,6 +525,183 @@
       };
     });
 
+
+  /* ── Occurrences and Apple Calendar ──────────────────────────────────────
+     The agent reaches the same command layer a tap reaches, and gets no shortcut around
+     it. Reads are free; proposing is reversible and local; anything that touches Apple
+     Calendar is CONFIRMATION_REQUIRED, so the kernel holds it until the user approves.
+
+     There is no tool here that writes to a calendar directly. `commit_occurrence` and the
+     rest go through HearthCommands, which refuses outright when no confirmer is wired —
+     a missing gate fails closed rather than becoming a silent permission. */
+  const commands = () => globalObject.HearthCalendarStack?.commands || null;
+  const requireCommands = () => {
+    const c = commands();
+    if (!c) throw new Error('Calendar is not available in this build');
+    return c;
+  };
+  const compactOccurrence = o => o && ({
+    id: o.id, title: o.title, startDate: o.startDate, endDate: o.endDate,
+    location: o.location, participantIds: o.participantIds,
+    lifecycleStatus: o.lifecycleStatus, timeZone: o.timeZone
+  });
+  /* Fresh objects every time: the kernel's schema clone rejects a repeated reference as
+     circular, so these are factories rather than shared constants. */
+  const idField = () => ({ type: 'string', minLength: 1, maxLength: 128 });
+  const textField = () => ({ type: 'string', minLength: 1, maxLength: 500 });
+  const timeField = () => ({ type: 'string', minLength: 10, maxLength: 40 });
+  const minutesField = () => ({ type: 'integer', minimum: 15, maximum: 720 });
+  const occurrenceIdSchema = () => ({ type: 'object', properties: { occurrence_id: idField() }, required: ['occurrence_id'], additionalProperties: false });
+
+  registerTool('get_calendar_authorization_status', 'Report whether Hearth may read or write the calendar.', POLICIES.READ,
+    { type: 'object', properties: {}, required: [], additionalProperties: false },
+    async () => {
+      const stack = globalObject.HearthCalendarStack;
+      if (!stack) return { status: 'unavailable' };
+      return { status: await stack.authorization.status() };
+    });
+
+  registerTool('get_occurrence', 'Retrieve one Hearth occurrence and its calendar sync state.', POLICIES.READ,
+    occurrenceIdSchema(),
+    ({ occurrence_id }) => {
+      const c = requireCommands();
+      const occurrence = c.get_occurrence(occurrence_id);
+      if (!occurrence) throw new Error('Occurrence not found');
+      return { occurrence: compactOccurrence(occurrence), sync: c.get_sync_state(occurrence_id) };
+    });
+
+  registerTool('list_calendar_attention', 'List plans whose calendar link needs the user: conflicts, missing events, or refused permission.', POLICIES.READ,
+    { type: 'object', properties: {}, required: [], additionalProperties: false },
+    () => ({ links: requireCommands().list_needing_attention() }));
+
+  registerTool('propose_occurrence', 'Draft a plan in Hearth. Writes nothing to any calendar.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        title: textField(),
+        start_at: timeField(),
+        duration_minutes: minutesField(),
+        person_ids: { type: 'array', items: idField(), maxItems: 12 },
+        intention: textField()
+      },
+      required: ['title'],
+      additionalProperties: false
+    },
+    async ({ title, start_at, duration_minutes, person_ids, intention }) => {
+      const start = start_at ? new Date(start_at).getTime() : null;
+      const minutes = duration_minutes || 60;
+      const receipt = await requireCommands().propose_occurrence({
+        title,
+        startDate: Number.isFinite(start) ? start : null,
+        endDate: Number.isFinite(start) ? start + minutes * 60000 : null,
+        participantIds: person_ids || [],
+        intention: intention || null
+      });
+      if (!receipt.ok) throw new Error(receipt.message);
+      return { value: { occurrenceId: receipt.occurrence.id, message: receipt.message } };
+    });
+
+  registerTool('propose_occurrence_change', 'Change a Hearth plan without touching any calendar.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        occurrence_id: idField(),
+        title: textField(),
+        start_at: timeField(),
+        duration_minutes: minutesField(),
+        location: textField()
+      },
+      required: ['occurrence_id'],
+      additionalProperties: false
+    },
+    async ({ occurrence_id, title, start_at, duration_minutes, location }) => {
+      const changes = {};
+      if (title !== undefined) changes.title = title;
+      if (location !== undefined) changes.location = location;
+      if (start_at !== undefined) {
+        const start = new Date(start_at).getTime();
+        if (!Number.isFinite(start)) throw new Error('That is not a time Hearth can read');
+        changes.startDate = start;
+        changes.endDate = start + (duration_minutes || 60) * 60000;
+      }
+      const receipt = await requireCommands().propose_occurrence_change(occurrence_id, changes);
+      if (!receipt.ok) throw new Error(receipt.message);
+      return { value: { message: receipt.message } };
+    });
+
+  registerTool('commit_occurrence', 'Confirm a plan and add it to Apple Calendar. Requires the user to approve.', POLICIES.CONFIRMATION_REQUIRED,
+    occurrenceIdSchema(),
+    async ({ occurrence_id }) => {
+      const receipt = await requireCommands().commit_occurrence(occurrence_id);
+      // The receipt is returned as-is, including a truthful failure. The model must not
+      // be able to report a calendar write that did not happen.
+      return { value: { ok: receipt.ok, message: receipt.message, externalWritten: receipt.externalWritten === true } };
+    });
+
+  registerTool('update_calendar_event', 'Move or retitle a plan and its linked calendar event. Requires the user to approve.', POLICIES.CONFIRMATION_REQUIRED,
+    {
+      type: 'object',
+      properties: {
+        occurrence_id: idField(),
+        start_at: timeField(),
+        duration_minutes: minutesField(),
+        title: textField(),
+        location: textField()
+      },
+      required: ['occurrence_id'],
+      additionalProperties: false
+    },
+    async ({ occurrence_id, start_at, duration_minutes, title, location }) => {
+      const changes = {};
+      if (title !== undefined) changes.title = title;
+      if (location !== undefined) changes.location = location;
+      if (start_at !== undefined) {
+        const start = new Date(start_at).getTime();
+        if (!Number.isFinite(start)) throw new Error('That is not a time Hearth can read');
+        changes.startDate = start;
+        changes.endDate = start + (duration_minutes || 60) * 60000;
+      }
+      const receipt = await requireCommands().update_calendar_event(occurrence_id, changes);
+      return { value: { ok: receipt.ok, message: receipt.message, externalWritten: receipt.externalWritten === true } };
+    });
+
+  registerTool('cancel_occurrence', 'Let go of a plan. The calendar event is left alone unless the user chooses otherwise.', POLICIES.CONFIRMATION_REQUIRED,
+    {
+      type: 'object',
+      properties: {
+        occurrence_id: idField(),
+        external_action: { type: 'string', enum: ['leave', 'unlink', 'delete'] }
+      },
+      required: ['occurrence_id'],
+      additionalProperties: false
+    },
+    async ({ occurrence_id, external_action }) => {
+      const receipt = await requireCommands().cancel_occurrence(occurrence_id, { externalAction: external_action || 'leave' });
+      return { value: { ok: receipt.ok, message: receipt.message, externalWritten: receipt.externalWritten === true } };
+    });
+
+  registerTool('unlink_calendar_event', 'Stop keeping a plan in step with Apple Calendar, leaving the event untouched.', POLICIES.CONFIRMATION_REQUIRED,
+    occurrenceIdSchema(),
+    async ({ occurrence_id }) => {
+      const receipt = await requireCommands().unlink_calendar_event(occurrence_id);
+      return { value: { ok: receipt.ok, message: receipt.message } };
+    });
+
+  registerTool('resolve_calendar_conflict', 'Settle a plan that changed in both Hearth and Apple Calendar.', POLICIES.CONFIRMATION_REQUIRED,
+    {
+      type: 'object',
+      properties: {
+        occurrence_id: idField(),
+        resolution: { type: 'string', enum: ['keepHearth', 'keepCalendar', 'unlink'] }
+      },
+      required: ['occurrence_id', 'resolution'],
+      additionalProperties: false
+    },
+    async ({ occurrence_id, resolution }) => {
+      const receipt = await requireCommands().resolve_calendar_conflict(occurrence_id, resolution);
+      return { value: { ok: receipt.ok, message: receipt.message, externalWritten: receipt.externalWritten === true } };
+    });
+
   const sessionActions = Object.freeze({
     listTools() {
       const allowed = new Set(screenContext().availableActions);

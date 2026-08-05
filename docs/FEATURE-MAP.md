@@ -152,6 +152,14 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Reduced-motion handling | built | `js/app.js` › `window.HearthMotion`, CSS media query | — | keep |
 | Hearth intelligence (bring-your-own endpoint) | built — unconfigured by default; local path is the shipped one | `js/app.js` › `hearthConfigureAI()` | 2 | keep |
 | Toast messaging | built | `js/app.js` › `showToast()` | — | keep |
+| One shared Occurrence behind every surface | built — versioned local store, idempotent migration from `PLANS` | `js/domain/occurrence.js` › `createOccurrenceStore` | — | keep |
+| Apple Calendar link with sync state | built — identity on external event id, ten sync states | `js/domain/calendar-link.js` › `createCalendarLinkStore` | — | keep |
+| EventKit boundary | built — authorization and event repository; typed reasons, no throws | `js/calendar/authorization.js`, `js/calendar/event-repository.js` | — | keep |
+| Two-way sync with conflict detection | built — adapter-verified; unverified on a physical device | `js/calendar/sync-coordinator.js` › `linkAndCreate`, `pushUpdate`, `pullOccurrence`, `resolveConflict` | — | keep |
+| One command layer for tap, voice, and notification | built — external mutations fail closed without a confirmer; receipts report what actually happened | `js/commands/hearth-commands.js` | — | keep |
+| Calendar reached by a tap, never shown by default | built — a sheet from Tending and from the Gathering; closing restores the exact prior context | `js/calendar/calendar-surface.js`, `hearthOpenCalendarFromTending`, `hearthOpenCalendarFromGathering` | 1 | keep |
+| Apple Calendar change observation | built — native `EKEventStoreChanged` observer, debounced; unverified on a physical device | `ios/App/App/HearthCalendarObserver.swift` | — | keep |
+| Occurrence and calendar tools for the agent | built — reads free, proposals reversible, every external write `confirmation_required` | `js/integrations/hearth-agent-bridge.js` › `commit_occurrence`, `update_calendar_event`, `cancel_occurrence`, `resolve_calendar_conflict` | — | keep |
 | Drag a sheet down to close it | built — tracks the finger, resists upward, closes on carry or throw; yields to a sheet's own scroll and to nested scrollers. Scoped to `.sheet`: confirmations and the guided Gathering are decisions in progress and are deliberately not dismissible by gesture | `js/app.js` › `enableSwipeToClose()` | — | keep |
 | Feedback, kept locally and shared by a deliberate tap | built — carries the words and a timestamp only; no people, memories, plans, or diagnostics; no collection endpoint | `js/app.js` › `hearthOpenFeedback()`, `hearthSaveFeedback()`, `hearthShareFeedback()`, key `hearth_feedback_v1` | 2 | keep |
 | First-visit empty states that explain each surface | built — Tending, My Folks, and Tales' four panels each say what the surface is for | `js/app.js` › `renderPeople`, `renderCircle`, `renderTalesLibraryOwned` | — | keep |

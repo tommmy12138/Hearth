@@ -1,0 +1,247 @@
+/* Keeping one Hearth occurrence and one Apple Calendar event agreeing with each other.
+
+   Hearth's record is authoritative for meaning and the calendar is authoritative for
+   schedule, so the rules are asymmetric on purpose. An external change to a time is
+   accepted; an external deletion is never mirrored as a Hearth deletion, because losing
+   who a plan was with and why is a far worse outcome than a stale row the user can see
+   and resolve.
+
+   Nothing here decides to write on its own. Every push arrives already confirmed by the
+   command layer above; this file's job is to make the write happen, notice when the two
+   sides disagree, and record what is now true.
+
+   Conflict resolution lives here rather than in a file of its own — it is four lines of
+   policy over the same two records, and separating it would have meant passing both
+   stores to a second object for no gain. */
+(function installCalendarSyncCoordinator(root, factory) {
+  const api = factory();
+  if (root) root.HearthCalendarSync = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function syncCoordinatorFactory() {
+  'use strict';
+
+  const RESOLUTION = Object.freeze({
+    KEEP_HEARTH: 'keepHearth',
+    KEEP_CALENDAR: 'keepCalendar',
+    UNLINK: 'unlink'
+  });
+
+  function createCalendarSyncCoordinator({
+    occurrences, links, events, authorization = null, now = Date.now, emit = null,
+    linkStatus, occurrenceStatus
+  } = {}) {
+    if (!occurrences || !links || !events) throw new Error('createCalendarSyncCoordinator requires occurrences, links and events');
+    const SYNC = linkStatus;
+    const LIFE = occurrenceStatus;
+    const announce = (type, detail) => { if (typeof emit === 'function') { try { emit(type, detail); } catch (e) {} } };
+
+    const titleFor = occurrence => occurrence.title || 'Time together';
+
+    /* Create the external event for an occurrence, once.
+
+       Duplicate prevention is the whole point of the early return: a retry after a write
+       that actually succeeded but whose response was lost would otherwise put a second
+       identical dinner on the user's calendar, and they would have to find and delete it. */
+    async function linkAndCreate(occurrenceId) {
+      const occurrence = occurrences.find(occurrenceId);
+      if (!occurrence) return { ok: false, reason: 'not_found' };
+      if (occurrence.startDate === null || occurrence.endDate === null) return { ok: false, reason: 'no_time' };
+      if (!(LIFE ? [LIFE.CONFIRMED, LIFE.COMPLETED] : ['confirmed', 'completed']).includes(occurrence.lifecycleStatus)) {
+        return { ok: false, reason: 'not_confirmed' };
+      }
+      const existing = links.forOccurrence(occurrenceId);
+      if (existing && existing.externalEventIdentifier) {
+        return { ok: true, alreadyLinked: true, link: existing };
+      }
+      if (authorization && !(await authorization.canWrite())) {
+        links.upsert({ occurrenceId, syncStatus: SYNC.PERMISSION_DENIED });
+        return { ok: false, reason: 'permission_denied' };
+      }
+      links.upsert({ occurrenceId, syncStatus: SYNC.PENDING_CREATION });
+      const created = await events.create({
+        title: titleFor(occurrence),
+        startDate: occurrence.startDate,
+        endDate: occurrence.endDate,
+        location: occurrence.location
+        // Deliberately no description: who this is with and why is Hearth's to hold.
+      });
+      if (!created.ok) {
+        links.setStatus(occurrenceId, created.reason === 'permissionDenied' ? SYNC.PERMISSION_DENIED : SYNC.FAILED, { lastError: created.reason });
+        return { ok: false, reason: created.reason };
+      }
+      // Read back so the modification-date baseline is the calendar's, not a guess.
+      const readBack = await events.findById(created.externalEventIdentifier, { aroundMs: occurrence.startDate });
+      links.markSynced(occurrenceId, {
+        externalEventIdentifier: created.externalEventIdentifier,
+        externalCalendarIdentifier: readBack.ok ? readBack.event.calendarId : null,
+        externalModificationDate: readBack.ok ? readBack.event.lastModifiedDate : now()
+      });
+      announce('calendar:linked', { occurrenceId });
+      return { ok: true, externalEventIdentifier: created.externalEventIdentifier };
+    }
+
+    /* Push an already-confirmed change outward. Hearth's own record is updated first and
+       stays updated even if the calendar write fails — the plan the user made is not lost
+       because a calendar was unreachable. The link carries the failure instead. */
+    async function pushUpdate(occurrenceId, changes = {}, { span = 'thisEvent' } = {}) {
+      const updated = occurrences.update(occurrenceId, changes);
+      if (!updated.ok) return { ok: false, reason: updated.reason, externalWritten: false };
+      const link = links.forOccurrence(occurrenceId);
+      if (!link || !link.externalEventIdentifier) {
+        announce('calendar:occurrence-updated', { occurrenceId });
+        return { ok: true, externalWritten: false, reason: 'unlinked' };
+      }
+      if (link.syncStatus === SYNC.CONFLICT) {
+        return { ok: false, reason: 'conflict', externalWritten: false, occurrence: updated.occurrence };
+      }
+      if (authorization && !(await authorization.canWrite())) {
+        links.setStatus(occurrenceId, SYNC.PERMISSION_DENIED);
+        return { ok: true, externalWritten: false, reason: 'permission_denied', occurrence: updated.occurrence };
+      }
+      links.setStatus(occurrenceId, SYNC.LOCALLY_MODIFIED);
+      const external = {};
+      if (changes.title !== undefined) external.title = updated.occurrence.title;
+      if (changes.startDate !== undefined) external.startDate = updated.occurrence.startDate;
+      if (changes.endDate !== undefined) external.endDate = updated.occurrence.endDate;
+      if (changes.location !== undefined) external.location = updated.occurrence.location;
+      if (!Object.keys(external).length) {
+        links.setStatus(occurrenceId, SYNC.SYNCED);
+        return { ok: true, externalWritten: false, reason: 'nothing_external_changed', occurrence: updated.occurrence };
+      }
+      const wrote = await events.update(link.externalEventIdentifier, external, { span });
+      if (!wrote.ok) {
+        const status = wrote.reason === 'missingExternalEvent' ? SYNC.MISSING_EXTERNAL_EVENT
+          : wrote.reason === 'readOnlyCalendar' ? SYNC.READ_ONLY_CALENDAR
+          : wrote.reason === 'permissionDenied' ? SYNC.PERMISSION_DENIED
+          : SYNC.FAILED;
+        links.setStatus(occurrenceId, status, { lastError: wrote.reason });
+        return { ok: true, externalWritten: false, reason: wrote.reason, unsupported: wrote.unsupported, occurrence: updated.occurrence };
+      }
+      const readBack = await events.findById(link.externalEventIdentifier, { aroundMs: updated.occurrence.startDate ?? now() });
+      links.markSynced(occurrenceId, { externalModificationDate: readBack.ok ? readBack.event.lastModifiedDate : now() });
+      announce('calendar:occurrence-updated', { occurrenceId });
+      return { ok: true, externalWritten: true, occurrence: updated.occurrence };
+    }
+
+    /* Take in a change made in Apple Calendar.
+
+       Schedule fields follow the calendar; nothing Hearth owns is touched. When Hearth has
+       its own unsynced edit to the same event the two are left disagreeing and flagged,
+       because picking a winner silently is how one of them gets lost. */
+    async function pullOccurrence(occurrenceId) {
+      const link = links.forOccurrence(occurrenceId);
+      if (!link || !link.externalEventIdentifier) return { ok: false, reason: 'unlinked' };
+      const occurrence = occurrences.find(occurrenceId);
+      if (!occurrence) return { ok: false, reason: 'not_found' };
+      const found = await events.findById(link.externalEventIdentifier, { aroundMs: occurrence.startDate ?? now() });
+      if (!found.ok) {
+        if (found.reason === 'missingExternalEvent') {
+          // The event is gone from the calendar. The plan is not.
+          links.setStatus(occurrenceId, SYNC.MISSING_EXTERNAL_EVENT);
+          announce('calendar:external-missing', { occurrenceId });
+          return { ok: false, reason: 'missingExternalEvent', occurrenceKept: true };
+        }
+        links.setStatus(occurrenceId, SYNC.FAILED, { lastError: found.reason });
+        return { ok: false, reason: found.reason };
+      }
+      const event = found.event;
+      const classified = links.classifyExternalChange(occurrenceId, event.lastModifiedDate);
+      if (classified === SYNC.CONFLICT) {
+        links.setStatus(occurrenceId, SYNC.CONFLICT);
+        announce('calendar:conflict', { occurrenceId });
+        return {
+          ok: false, reason: 'conflict',
+          hearth: { startDate: occurrence.startDate, endDate: occurrence.endDate, title: occurrence.title, location: occurrence.location, updatedAt: occurrence.updatedAt },
+          calendar: { startDate: event.startDate, endDate: event.endDate, title: event.title, location: event.location, updatedAt: event.lastModifiedDate }
+        };
+      }
+      const changed = occurrence.startDate !== event.startDate || occurrence.endDate !== event.endDate
+        || occurrence.location !== (event.location || null) || occurrence.allDay !== event.allDay;
+      if (!changed) {
+        links.markSynced(occurrenceId, { externalModificationDate: event.lastModifiedDate });
+        return { ok: true, changed: false };
+      }
+      occurrences.update(occurrenceId, {
+        startDate: event.startDate, endDate: event.endDate,
+        location: event.location, allDay: event.allDay,
+        timeZone: event.timeZone || occurrence.timeZone
+      });
+      links.markSynced(occurrenceId, { externalModificationDate: event.lastModifiedDate });
+      announce('calendar:occurrence-updated', { occurrenceId, source: 'external' });
+      return { ok: true, changed: true };
+    }
+
+    // Refresh every linked occurrence whose time falls in a window. Used by the observer.
+    async function pullAll({ fromMs, toMs } = {}) {
+      const from = Number(fromMs) || (now() - 7 * 86400000);
+      const to = Number(toMs) || (now() + 60 * 86400000);
+      const results = { checked: 0, changed: 0, conflicts: 0, missing: 0 };
+      for (const link of links.all()) {
+        if (!link.externalEventIdentifier) continue;
+        const occurrence = occurrences.find(link.occurrenceId);
+        if (!occurrence || occurrence.startDate === null) continue;
+        if (occurrence.startDate < from || occurrence.startDate > to) continue;
+        results.checked++;
+        const outcome = await pullOccurrence(link.occurrenceId);
+        if (outcome.ok && outcome.changed) results.changed++;
+        else if (outcome.reason === 'conflict') results.conflicts++;
+        else if (outcome.reason === 'missingExternalEvent') results.missing++;
+      }
+      if (results.changed || results.conflicts || results.missing) announce('calendar:pulled', results);
+      return results;
+    }
+
+    async function resolveConflict(occurrenceId, resolution, { span = 'thisEvent' } = {}) {
+      const link = links.forOccurrence(occurrenceId);
+      const occurrence = occurrences.find(occurrenceId);
+      if (!link || !occurrence) return { ok: false, reason: 'not_found' };
+      if (resolution === RESOLUTION.UNLINK) {
+        links.unlink(occurrenceId);
+        return { ok: true, resolution };
+      }
+      if (resolution === RESOLUTION.KEEP_CALENDAR) {
+        links.setStatus(occurrenceId, SYNC.EXTERNALLY_MODIFIED);
+        const pulled = await pullOccurrence(occurrenceId);
+        return pulled.ok ? { ok: true, resolution } : { ok: false, reason: pulled.reason };
+      }
+      if (resolution === RESOLUTION.KEEP_HEARTH) {
+        links.setStatus(occurrenceId, SYNC.LOCALLY_MODIFIED);
+        const pushed = await pushUpdate(occurrenceId, {
+          title: occurrence.title, startDate: occurrence.startDate,
+          endDate: occurrence.endDate, location: occurrence.location
+        }, { span });
+        return pushed.externalWritten ? { ok: true, resolution } : { ok: false, reason: pushed.reason };
+      }
+      return { ok: false, reason: 'unknown_resolution' };
+    }
+
+    /* Cancelling a plan never decides the fate of the calendar event by itself. The caller
+       passes what the user chose, and "leave" is the only option that touches nothing. */
+    async function cancelOccurrence(occurrenceId, { externalAction = 'leave', span = 'thisEvent' } = {}) {
+      const link = links.forOccurrence(occurrenceId);
+      const cancelled = occurrences.cancel(occurrenceId);
+      if (!cancelled.ok) return { ok: false, reason: cancelled.reason };
+      if (!link || !link.externalEventIdentifier || externalAction === 'leave') {
+        return { ok: true, externalAction: 'leave' };
+      }
+      if (externalAction === 'unlink') {
+        links.unlink(occurrenceId);
+        return { ok: true, externalAction: 'unlink' };
+      }
+      if (externalAction === 'delete') {
+        const removed = await events.remove(link.externalEventIdentifier, { span });
+        if (!removed.ok) {
+          links.setStatus(occurrenceId, SYNC.FAILED, { lastError: removed.reason });
+          return { ok: true, externalAction: 'failed', reason: removed.reason };
+        }
+        links.unlink(occurrenceId);
+        return { ok: true, externalAction: 'delete' };
+      }
+      return { ok: false, reason: 'unknown_external_action' };
+    }
+
+    return Object.freeze({ linkAndCreate, pushUpdate, pullOccurrence, pullAll, resolveConflict, cancelOccurrence, RESOLUTION });
+  }
+
+  return Object.freeze({ RESOLUTION, createCalendarSyncCoordinator });
+});

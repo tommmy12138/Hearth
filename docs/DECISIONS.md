@@ -1283,3 +1283,43 @@ Any new persistence must be added to the reset list in the same change that intr
 ### Status
 
 Accepted
+
+---
+
+## 2026-08-04 — Apple Calendar becomes a two-way shared time layer, built in the current stack
+
+### Context
+
+The owner directed a full two-way Apple Calendar integration: read authorized events, understand availability, create events on confirmation, update linked events, detect changes made in Apple Calendar, and reflect those changes everywhere Hearth shows a plan. The directive was written against a SwiftUI, EventKit, repository-and-view-model architecture.
+
+Hearth is not that application. It is an HTML, CSS, and JavaScript prototype in a WebView, wrapped by Capacitor, with global arrays persisted to `localStorage`. Executing the directive literally would mean rebuilding Tending, Gathering, onboarding, capture, and memories in SwiftUI before any calendar work began, which `AGENTS.md` forbids without approval and which the proposed SwiftUI ADRs have never received.
+
+Two capability facts came out of reading `@ebarooni/capacitor-calendar@8.2.0` rather than assuming it. It does support create, modify, delete, list, calendar selection, recurrence, and event spans, and it returns `lastModifiedDate` and `timezone`, which is what makes conflict detection and time-zone correctness possible at all. It exposes no change observation of any kind and never references `EKEventStoreChanged`, which means the inbound half of the feature cannot be built on the plugin alone.
+
+### Decision
+
+The integration is built in the current stack. The domain model in the directive is adopted as a model — `Occurrence`, `CalendarLink`, and the lifecycle and sync-status enums — and implemented as versioned local JavaScript stores following the `HearthMemories` and `HearthGroups` precedent. EventKit stays behind a boundary of its own, and no rendering code calls the plugin directly. A small native Swift observer is added for `EKEventStoreChanged`, following the `HearthQuickCapture.swift` precedent, because polling on foreground would make "you should not need to restart Hearth" only half true.
+
+Hearth may now modify and delete linked calendar events, each behind explicit confirmation. This supersedes the creation-only scope of the 2026-08-03 entry.
+
+Every surface reads one occurrence. Tending, Gathering, person profiles, notifications, and the agent do not hold their own copies of a plan, and every mutation — tap, voice, or notification — goes through one command layer that owns confirmation, persistence, external write, and the receipt. The calendar is reachable from Tending and from Gathering by a deliberate tap and is never shown by default.
+
+### Rationale
+
+The directive's architecture and the directive's product are separable, and only the product is the point. Repositories, a command layer, an isolated EventKit boundary, and one shared occurrence are all achievable in JavaScript; what a rewrite would add is Swift, not correctness. Shipping behavior in reviewable slices against a working app is worth more than a months-long rewrite before the first plan syncs.
+
+Reversing creation-only is a real cost. The earlier reasoning was that a Hearth able to rewrite your calendar is a Hearth you have to supervise, and that still holds — which is why the answer is confirmation on every external mutation and a receipt that reports what actually happened, rather than a quieter permission. A plan Hearth cannot move is a plan the user has to maintain twice, and two-way sync is not two-way without it.
+
+### Consequences
+
+Linking requires persisting external event and calendar identifiers, `lastModifiedDate`, and cached schedule fields. That is more than the current scope stores, so the consent scope advances again and calendar access is turned off and asked for once more. This is the third re-ask in two days, which is a genuine cost to early users and still correct: the scope really did change each time.
+
+Confirming every external write is in tension with Hearth feeling calm. The mitigation is that confirmation belongs to the mutation, not the exploration — choosing a tentative time in a Gathering writes nothing and asks nothing.
+
+`EventSpan` in the plugin offers only this-event and this-and-future. Editing an entire recurring series is therefore not expressible without native work, and Hearth will say so rather than silently applying a narrower change.
+
+The native observer adds Swift to a project whose product logic is otherwise entirely JavaScript, and it must be kept small enough to stay reviewable: it observes, it notifies, it does not decide.
+
+### Status
+
+Accepted

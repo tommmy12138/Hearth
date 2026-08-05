@@ -45,7 +45,7 @@
       <!-- One open intention, asked as a warm question. Empty unless something is waiting. -->
       <div id="tendingFollowUp" class="tending-followup" role="status" aria-live="polite"></div>
       <div id="people"></div>
-      <div class="section-row ui"><h3>Also this week</h3><button onclick="openHearthEvening('forward')">Plan someone else</button></div>
+      <div class="section-row ui"><h3>Also this week</h3><div class="section-row-actions"><button type="button" class="tending-calendar-action" onclick="hearthOpenCalendarFromTending()" aria-label="Open your calendar"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Calendar</span></button><button onclick="openHearthEvening('forward')">Plan someone else</button></div></div>
       <div id="peopleRest" class="t-rest-list"></div>
       <div class="hearth-inline">
         <div class="hearth-inner">
@@ -177,7 +177,7 @@
        aria-label="Hearth Gathering" aria-hidden="true" inert>
     <div class="scroll tales-week-shell" id="hearthGatheringScroll">
       <section id="talesEvening" class="hearth-evening-journey">
-        <button class="he-back ui" onclick="closeHearthEvening()">← Back</button>
+        <div class="he-top-row"><button class="he-back ui" onclick="closeHearthEvening()">← Back</button><button type="button" class="he-calendar-action ui" onclick="hearthOpenCalendarFromGathering()" aria-label="Open your calendar"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Calendar</span></button></div>
         <div id="hearthEveningCard"></div>
 
         <div class="wrapped-progress ui" aria-label="Hearth Gathering flow">
@@ -533,6 +533,15 @@
   <button type="button" class="story-save ui" id="feedbackSend" onclick="hearthShareFeedback()">Send what I've kept</button>
 </div>
 
+<!-- The calendar. Closed by default; reached by a deliberate tap from Tending or a Gathering. -->
+<div class="sheet hearth-calendar-sheet" id="hearthCalendarSheet" role="dialog" aria-modal="true" aria-labelledby="hearthCalendarTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="sheet-name" id="hearthCalendarTitle" tabindex="-1" style="margin-bottom:4px">Your week</div>
+  <div class="sheet-meta ui" id="hearthCalendarSub">What is on your week, and where a little time could go.</div>
+  <div id="hearthCalendarBody" class="hcal-body"></div>
+  <button type="button" class="story-save ui" onclick="HearthCalendarSurface.close()">Close</button>
+</div>
+
 <div class="toast ui" id="toast"></div>
 <input type="file" id="photoInput" accept="image/*" style="display:none" onchange="handlePhoto(event)">
 <input type="file" id="formPhotoInput" accept="image/*" style="display:none" onchange="handleFormPhoto(event)">
@@ -574,6 +583,13 @@
 <script src="js/app.js"></script>
 <script src="js/integrations/native-speech.js"></script>
 <script src="js/integrations/capture-interpreter.js"></script>
+<script src="js/domain/occurrence.js"></script>
+<script src="js/domain/calendar-link.js"></script>
+<script src="js/calendar/authorization.js"></script>
+<script src="js/calendar/event-repository.js"></script>
+<script src="js/calendar/sync-coordinator.js"></script>
+<script src="js/commands/hearth-commands.js"></script>
+<script src="js/calendar/calendar-surface.js"></script>
 <script src="js/agent/agent-kernel.js"></script>
 <script src="js/integrations/realtime-agent.js"></script>
 <script src="js/integrations/hearth-agent-bridge.js"></script>

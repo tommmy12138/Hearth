@@ -207,7 +207,8 @@ function resetState(){
     'hearth_calendar_context','hearth_calendar_scope','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_swipe_kept_v1','hearth_stage_seen',
     'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
     'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_gathering_swipe_taught_v1','hearth_gathering_progress_v1',
-    'hearth_ai_endpoint_v1','hearth_feedback_v1'
+    'hearth_ai_endpoint_v1','hearth_feedback_v1',
+    'hearth_occurrences_v1','hearth_calendar_links_v1'
   ];
   const finish=()=>{
     keys.forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});
@@ -10089,4 +10090,121 @@ saveMemory = function(){
   window.hearthFeedbackCount=()=>read().length;
   document.addEventListener('DOMContentLoaded',refresh);
   if(document.readyState!=='loading') refresh();
+})();
+
+/* ═══════════ Calendar entry points ═══════════
+   The two places the calendar can be reached from, and nowhere else. Both are a tap; the
+   calendar is never opened for the user, never shown on arrival, and never replaces the
+   screen it was opened from.
+
+   From a Gathering the draft is passed through and a chosen time comes back into it, so
+   the plan the user was half-way through is still there when the sheet closes. Nothing
+   here writes to a calendar: choosing a time inside a Gathering is still choosing. */
+function hearthOpenCalendarFromTending(){
+  if(!window.HearthCalendarSurface){ showToast('The calendar isn’t available in this build.'); return; }
+  window.HearthCalendarSurface.open({ source:'tending' });
+}
+function hearthOpenCalendarFromGathering(){
+  if(!window.HearthCalendarSurface){ showToast('The calendar isn’t available in this build.'); return; }
+  window.HearthCalendarSurface.open({
+    source:'gathering',
+    draft: (typeof ShowUp!=='undefined' && ShowUp) ? {personId:ShowUp.personId, activity:ShowUp.activity, duration:ShowUp.duration} : null,
+    onPick(startMs){
+      /* Hand the time back to whatever the user was building. The Show Up flow already
+         knows how to carry a chosen timestamp forward, so this reuses that path rather
+         than creating a second idea of what a proposed time is. */
+      try{
+        if(typeof ShowUp!=='undefined' && ShowUp && ShowUp.personId){
+          ShowUp.whenTimestamp=startMs;
+          if(typeof showUpRenderPropose==='function'){ showUpRenderPropose(); return; }
+        }
+      }catch(e){}
+      showToast('Held '+new Date(startMs).toLocaleString([], {weekday:'long', hour:'numeric', minute:'2-digit'})+'. Nothing is on your calendar yet.');
+    }
+  });
+}
+/* The Gathering rebuilds `#talesEvening` on every stage change, including its back
+   button, so a statically-placed calendar action is wiped the first time the flow
+   renders. Rather than hunting every render path, the action is re-attached whenever it
+   goes missing — the same lesson as the "Add memory" rewire that once raced its static
+   handler. The observer only ever adds a button that is not there; it never re-renders
+   the Gathering or touches its content. */
+(function(){
+  function ensureGatheringCalendarAction(){
+    const shell=document.getElementById('talesEvening');
+    if(!shell) return;
+    const back=shell.querySelector('.he-back');
+    if(!back || shell.querySelector('.he-calendar-action')) return;
+    let row=back.closest('.he-top-row');
+    if(!row){
+      row=document.createElement('div');
+      row.className='he-top-row';
+      back.parentNode.insertBefore(row,back);
+      row.appendChild(back);
+    }
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='he-calendar-action ui';
+    button.setAttribute('aria-label','Open your calendar');
+    button.innerHTML='<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Calendar</span>';
+    button.addEventListener('click',hearthOpenCalendarFromGathering);
+    row.appendChild(button);
+  }
+  window.hearthEnsureGatheringCalendarAction=ensureGatheringCalendarAction;
+  function watch(){
+    const shell=document.getElementById('talesEvening');
+    if(!shell) return;
+    ensureGatheringCalendarAction();
+    new MutationObserver(()=>ensureGatheringCalendarAction()).observe(shell,{childList:true,subtree:true});
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',watch);
+  else watch();
+})();
+
+window.hearthOpenCalendarFromTending=hearthOpenCalendarFromTending;
+window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
+
+/* The calendar sheet closes through the same path as every other sheet, so the drag
+   gesture and the shell's inert handling need no special case for it. */
+(function(){
+  const base=window.closeSheet;
+  if(typeof base!=='function') return;
+  window.closeSheet=function(){
+    const calendar=document.getElementById('hearthCalendarSheet');
+    if(calendar && calendar.classList.contains('show') && window.HearthCalendarSurface){
+      window.HearthCalendarSurface.close();
+      return;
+    }
+    return base.apply(this, arguments);
+  };
+})();
+
+/* Apple Calendar changed while Hearth was open. The native observer says only "something
+   moved"; everything about what that means is decided here, against the same authorized
+   read path Hearth always uses. */
+(function(){
+  function refreshFromExternalChange(){
+    const stack=window.HearthCalendarStack;
+    if(!stack || !stack.sync) return;
+    stack.sync.pullAll({}).then(result=>{
+      if(!result || (!result.changed && !result.conflicts && !result.missing)) return;
+      if(typeof renderPeople==='function') renderPeople();
+      if(window.HearthCalendarSurface && window.HearthCalendarSurface.isOpen()) window.HearthCalendarSurface.render();
+      if(result.conflicts) showToast(result.conflicts===1?'One plan changed in Apple Calendar too. Open it to choose which to keep.':`${result.conflicts} plans changed in Apple Calendar too.`);
+      else if(result.changed) showToast(result.changed===1?'A plan moved in Apple Calendar. Hearth is up to date.':`${result.changed} plans moved in Apple Calendar. Hearth is up to date.`);
+      else if(result.missing) showToast('A linked event is no longer in Apple Calendar. The plan is still here.');
+    }).catch(()=>{});
+  }
+  function start(){
+    const observer=window.Capacitor?.Plugins?.HearthCalendarObserver;
+    if(!observer) return;
+    try{
+      observer.addListener('calendarChanged', refreshFromExternalChange);
+      observer.start();
+    }catch(e){ console.warn('[Hearth calendar observer]',e); }
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start);
+  else start();
+  // A change made while Hearth was backgrounded arrives as a return, not a notification.
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') refreshFromExternalChange(); });
 })();

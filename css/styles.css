@@ -6797,3 +6797,63 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
   #screen-circle .circle-actions{grid-template-columns:1fr 1fr !important;}
   #screen-circle .circle-group-action{grid-column:1/-1;}
 }
+
+/* ── The calendar surface ─────────────────────────────────────────────────
+   Reached by a tap and never shown by default, so nothing here competes with the
+   relationship content underneath. Warm and editorial rather than a productivity grid:
+   a week as a row of days, a day as a short list, and open time offered quietly. */
+.section-row-actions{display:flex;align-items:center;gap:10px}
+.tending-calendar-action,.he-calendar-action{display:inline-flex;align-items:center;gap:6px;
+  min-height:34px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;
+  background:var(--tint-3);color:var(--muted);font-family:"Figtree",sans-serif;
+  font-size:0.78125rem;font-weight:600;cursor:pointer;transition:.16s}
+.tending-calendar-action:active,.he-calendar-action:active{background:var(--tint-6);color:var(--cream);transform:scale(.98)}
+.he-top-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+
+.hearth-calendar-sheet{max-height:88svh;max-height:88dvh}
+.hcal-body{margin-top:14px}
+.hcal-week{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:16px}
+.hcal-day{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;
+  min-height:52px;border:1px solid transparent;border-radius:13px;background:var(--tint-3);
+  color:var(--muted);font-family:"Figtree",sans-serif;cursor:pointer;transition:.16s}
+.hcal-day-name{font-size:0.625rem;letter-spacing:.06em;text-transform:uppercase}
+.hcal-day-num{font-size:0.9375rem;font-weight:700;color:var(--cream)}
+.hcal-day.today .hcal-day-num{color:var(--ember-soft)}
+.hcal-day.on{background:var(--tint-7);border-color:var(--ember);color:var(--cream)}
+.hcal-day:active{transform:scale(.97)}
+
+.hcal-agenda{display:flex;flex-direction:column;gap:7px}
+.hcal-event{display:flex;align-items:flex-start;gap:11px;padding:11px 13px;
+  border:1px solid var(--line);border-radius:14px;background:var(--tint-2)}
+.hcal-event-time{flex:0 0 auto;min-width:62px;font-family:"Figtree",sans-serif;
+  font-size:0.75rem;font-weight:700;color:var(--muted);padding-top:1px}
+.hcal-event-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.hcal-event-title{font-family:"Figtree",sans-serif;font-size:0.875rem;font-weight:600;
+  color:var(--cream);overflow-wrap:anywhere}
+.hcal-event-where{font-family:"Figtree",sans-serif;font-size:0.75rem;color:var(--faint)}
+/* A Hearth plan is marked, not decorated. One ember dot, no badge, no border colour. */
+.hcal-event.hearth{border-color:color-mix(in srgb,var(--ember) 26%,var(--line))}
+.hcal-event-mark{flex:0 0 auto;width:7px;height:7px;margin-top:6px;border-radius:50%;
+  background:var(--ember);box-shadow:0 0 10px color-mix(in srgb,var(--ember) 50%,transparent)}
+
+.hcal-open-head{margin:16px 0 3px;font-family:"Figtree",sans-serif;font-size:0.65625rem;
+  font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:var(--brass)}
+.hcal-open{display:flex;flex-direction:column;gap:3px;width:100%;text-align:left;
+  padding:12px 13px;border:1px dashed color-mix(in srgb,var(--ember) 30%,var(--line));
+  border-radius:14px;background:transparent;cursor:pointer;transition:.16s}
+.hcal-open:active{background:var(--tint-5);transform:scale(.99)}
+.hcal-open-time{font-family:"Figtree",sans-serif;font-size:0.875rem;font-weight:700;color:var(--cream)}
+.hcal-open-label{font-family:"Figtree",sans-serif;font-size:0.75rem;color:var(--ember-soft)}
+.hcal-open-context{font-family:"Figtree",sans-serif;font-size:0.71875rem;line-height:1.4;color:var(--muted)}
+
+.hcal-empty{padding:20px 4px;text-align:center;font-family:"Figtree",sans-serif;
+  font-size:0.84375rem;line-height:1.55;color:var(--muted)}
+.hcal-empty p{margin:0 0 10px}
+.hcal-note{font-size:0.71875rem;color:var(--faint);margin-top:10px}
+.hcal-connect{min-height:44px;padding:10px 18px;border:1px solid var(--ember);
+  border-radius:999px;background:var(--tint-5);color:var(--ember-soft);
+  font-family:"Figtree",sans-serif;font-size:0.84375rem;font-weight:700;cursor:pointer}
+@media (prefers-reduced-motion:reduce){
+  .hcal-day,.hcal-open,.tending-calendar-action,.he-calendar-action{transition:none}
+  .hcal-day:active,.hcal-open:active,.tending-calendar-action:active,.he-calendar-action:active{transform:none}
+}
