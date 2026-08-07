@@ -104,24 +104,47 @@
 
   const startOfDay = ms => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
   const fmtTime = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const dayName = ms => new Date(ms).toLocaleDateString([], { weekday: 'short' });
+  const startOfMonth = ms => { const d = new Date(ms); d.setDate(1); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const addMonths = (ms, n) => { const d = new Date(ms); d.setDate(1); d.setMonth(d.getMonth() + n); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const monthLabel = ms => new Date(ms).toLocaleDateString([], { month: 'long', year: 'numeric' });
+  const longDay = ms => new Date(ms).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
 
-  async function loadDay(dayStart) {
+  /* One read per day, kept for as long as the sheet is open. Moving between days in a
+     month you have already looked at should not make the calendar go quiet again. */
+  let dayCache = new Map();
+
+  async function loadRange(fromMs, toMs) {
     const stack = build();
     if (!stack) return { ok: false, reason: 'unavailable', events: [] };
     if (!(await stack.authorization.canRead())) return { ok: false, reason: 'no_access', events: [] };
-    const result = await stack.events.listInRange(dayStart, dayStart + DAY);
+    const result = await stack.events.listInRange(fromMs, toMs);
     if (!result.ok) return { ok: false, reason: result.reason, events: [] };
     // Mark which of these Hearth is already keeping in step with.
     const linked = new Set(stack.links.all().map(l => l.externalEventIdentifier).filter(Boolean));
     return {
       ok: true,
       events: result.events
-        .filter(e => !e.allDay)
         .sort((a, b) => a.startDate - b.startDate)
         .map(e => ({ ...e, hearth: linked.has(e.id) }))
     };
   }
+
+  async function loadMonth(monthStart) {
+    const from = monthStart - 7 * DAY;
+    const to = addMonths(monthStart, 1) + 7 * DAY;
+    const result = await loadRange(from, to);
+    if (!result.ok) return result;
+    dayCache = new Map();
+    result.events.forEach(e => {
+      const key = startOfDay(e.startDate);
+      if (!dayCache.has(key)) dayCache.set(key, []);
+      dayCache.get(key).push(e);
+    });
+    return result;
+  }
+
+  const eventsOn = dayStart => (dayCache.get(dayStart) || []);
+  const timedEventsOn = dayStart => eventsOn(dayStart).filter(e => !e.allDay);
 
   /* Evening windows with nothing in them. Same restraint as the rest of Hearth: it
      offers a few openings rather than tiling the day, and says nothing about whether a
@@ -148,37 +171,84 @@
     return bits.join(' · ');
   }
 
-  function weekStrip(selected) {
+  /* The familiar month grid: weekday initials, the weeks this month touches, a filled
+     circle on the selected day, and a dot under any day that has something on it.
+     Deliberately the shape everybody already knows from iOS Calendar — the only thing
+     Hearth adds is the colour it uses for its own plans. */
+  const WEEKDAY_INITIALS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+  function monthGrid(monthStart, selected) {
     const today = startOfDay(Date.now());
-    return `<div class="hcal-week" role="tablist" aria-label="Days">${Array.from({ length: 7 }, (_, i) => {
-      const day = today + i * DAY;
-      const on = day === selected;
-      return `<button type="button" class="hcal-day${on ? ' on' : ''}${day === today ? ' today' : ''}" role="tab" aria-selected="${on}" data-hcal-day="${day}">
-        <span class="hcal-day-name">${esc(dayName(day))}</span>
-        <span class="hcal-day-num">${new Date(day).getDate()}</span></button>`;
-    }).join('')}</div>`;
+    const first = new Date(monthStart);
+    const leading = first.getDay();
+    const gridStart = monthStart - leading * DAY;
+    // Only the weeks this month actually touches. A fixed six rows left an empty band
+    // under most months and pushed the day's events off the bottom of the sheet.
+    const daysInMonth = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const cellCount = Math.ceil((leading + daysInMonth) / 7) * 7;
+    const cells = Array.from({ length: cellCount }, (_, i) => {
+      const day = startOfDay(gridStart + i * DAY);
+      const d = new Date(day);
+      const outside = d.getMonth() !== first.getMonth();
+      const list = timedEventsOn(day);
+      const hasHearth = list.some(e => e.hearth);
+      const hasOther = list.some(e => !e.hearth);
+      const classes = ['hcal-cell'];
+      if (outside) classes.push('outside');
+      if (day === today) classes.push('today');
+      if (day === selected) classes.push('on');
+      return `<button type="button" class="${classes.join(' ')}" data-hcal-day="${day}"
+        aria-label="${esc(longDay(day))}${list.length ? `, ${list.length} event${list.length === 1 ? '' : 's'}` : ''}"
+        aria-current="${day === selected ? 'date' : 'false'}">
+        <span class="hcal-cell-num">${d.getDate()}</span>
+        <span class="hcal-cell-dots" aria-hidden="true">${hasOther ? '<i class="hcal-dot"></i>' : ''}${hasHearth ? '<i class="hcal-dot hearth"></i>' : ''}</span>
+      </button>`;
+    }).join('');
+    return `<div class="hcal-monthbar">
+        <button type="button" class="hcal-nav" data-hcal-month="-1" aria-label="Previous month">‹</button>
+        <div class="hcal-monthname" role="heading" aria-level="2">${esc(monthLabel(monthStart))}</div>
+        <button type="button" class="hcal-nav" data-hcal-month="1" aria-label="Next month">›</button>
+      </div>
+      <div class="hcal-weekdays" aria-hidden="true">${WEEKDAY_INITIALS.map(w => `<span>${w}</span>`).join('')}</div>
+      <div class="hcal-grid" role="grid" aria-label="${esc(monthLabel(monthStart))}">${cells}</div>`;
   }
 
-  async function render() {
+  /* An event row the way a calendar shows one: a colour bar, the time, the title, where.
+     Hearth's own plans take the ember; everything else takes the calm slate Hearth uses
+     for the parts of a week it did not make. Colour is never the only signal — a Hearth
+     row also says so in words, so the distinction survives Dark Mode, sunlight, and
+     colour-blindness alike. */
+  function eventRow(e) {
+    return `<div class="hcal-event${e.hearth ? ' hearth' : ''}">
+      <span class="hcal-event-bar" aria-hidden="true"></span>
+      <span class="hcal-event-body">
+        <span class="hcal-event-title">${esc(e.title || 'Busy')}</span>
+        <span class="hcal-event-meta">${e.allDay ? 'All day' : `${esc(fmtTime(e.startDate))} – ${esc(fmtTime(e.endDate))}`}${e.location ? ` · ${esc(e.location)}` : ''}</span>
+        ${e.hearth ? '<span class="hcal-event-kept">Kept by Hearth</span>' : ''}
+      </span>
+    </div>`;
+  }
+
+  /* The month is drawn from the cache and the day list from the same cache, so changing
+     day is instant and only changing month costs a read. The month keeps its place while
+     a read is in flight rather than blanking the whole sheet. */
+  function paint(status) {
     const body = q('hearthCalendarBody');
     if (!body || !session) return;
     const day = session.selectedDay;
-    body.innerHTML = `${weekStrip(day)}<div class="hcal-agenda" role="status">Reading your calendar…</div>`;
-    const result = await loadDay(day);
-    if (!session || session.selectedDay !== day) return; // the user moved on
     let agenda;
-    if (!result.ok) {
-      agenda = result.reason === 'no_access'
-        ? `<div class="hcal-empty"><p>Hearth does not have calendar access yet.</p>
-           <button type="button" class="hcal-connect" id="hearthCalendarConnect">Connect calendar</button>
-           <p class="hcal-note">iOS asks for full access. Hearth reads times, names, and places on this device, and only ever adds a plan you have reviewed.</p></div>`
-        : `<div class="hcal-empty"><p>Hearth could not read your calendar just now. Nothing was changed.</p></div>`;
+    if (status && status.reason === 'no_access') {
+      agenda = `<div class="hcal-empty"><p>Hearth does not have calendar access yet.</p>
+        <button type="button" class="hcal-connect" id="hearthCalendarConnect">Connect calendar</button>
+        <p class="hcal-note">iOS asks for full access. Hearth reads times, names, and places on this device, and only ever adds a plan you have reviewed.</p></div>`;
+    } else if (status && status.reason === 'loading') {
+      agenda = '<div class="hcal-empty" role="status"><p>Reading your calendar…</p></div>';
+    } else if (status && !status.ok) {
+      agenda = '<div class="hcal-empty"><p>Hearth could not read your calendar just now. Nothing was changed.</p></div>';
     } else {
-      const rows = result.events.map(e => `<div class="hcal-event${e.hearth ? ' hearth' : ''}">
-        <span class="hcal-event-time">${esc(fmtTime(e.startDate))}</span>
-        <span class="hcal-event-main"><span class="hcal-event-title">${esc(e.title || 'Busy')}</span>${e.location ? `<span class="hcal-event-where">${esc(e.location)}</span>` : ''}</span>
-        ${e.hearth ? '<span class="hcal-event-mark" aria-label="Kept by Hearth"></span>' : ''}</div>`).join('');
-      const windows = openWindows(day, result.events);
+      const list = eventsOn(day);
+      const rows = list.map(eventRow).join('');
+      const windows = openWindows(day, timedEventsOn(day));
       const openRows = windows.map(w => {
         const line = contextLine(w.before, w.after);
         return `<button type="button" class="hcal-open" data-hcal-pick="${w.start}">
@@ -189,7 +259,21 @@
       agenda = `${rows || '<div class="hcal-empty"><p>Nothing on this day.</p></div>'}
         ${openRows ? `<div class="hcal-open-head">${session.source === 'gathering' ? 'Open, if it helps' : 'Open time'}</div>${openRows}` : ''}`;
     }
-    body.innerHTML = `${weekStrip(day)}<div class="hcal-agenda">${agenda}</div>`;
+    body.innerHTML = `<div class="hcal-month">${monthGrid(session.monthStart, day)}</div>
+      <div class="hcal-dayhead">${esc(longDay(day))}</div>
+      <div class="hcal-agenda" id="hearthCalendarAgenda">${agenda}</div>`;
+  }
+
+  async function render({ reload = true } = {}) {
+    if (!session) return;
+    const month = session.monthStart;
+    if (!reload) { paint(session.status); return; }
+    session.status = { ok: false, reason: 'loading' };
+    paint(session.status);
+    const result = await loadMonth(month);
+    if (!session || session.monthStart !== month) return; // the user moved on
+    session.status = result;
+    paint(result);
   }
 
   /* Opening never disturbs what is underneath. The Gathering layer keeps its draft, its
@@ -197,13 +281,17 @@
   function open(options = {}) {
     const sheet = q('hearthCalendarSheet');
     if (!sheet) return false;
+    const selectedDay = startOfDay(options.day || Date.now());
     session = {
       source: options.source === 'gathering' ? 'gathering' : 'tending',
       draft: options.draft || null,
       onPick: typeof options.onPick === 'function' ? options.onPick : null,
-      selectedDay: startOfDay(options.day || Date.now()),
+      selectedDay,
+      monthStart: startOfMonth(selectedDay),
+      status: null,
       returnFocus: doc.activeElement
     };
+    dayCache = new Map();
     const title = q('hearthCalendarTitle');
     if (title) title.textContent = session.source === 'gathering' ? 'When could this happen?' : 'Your week';
     const sub = q('hearthCalendarSub');
@@ -234,10 +322,23 @@
   }
 
   doc.addEventListener('click', event => {
+    const monthButton = event.target.closest && event.target.closest('[data-hcal-month]');
+    if (monthButton && session) {
+      session.monthStart = addMonths(session.monthStart, Number(monthButton.dataset.hcalMonth));
+      /* Landing on the 1st keeps the month you asked for in view; landing on today keeps
+         "today" selected when you come back to this month. */
+      const today = startOfDay(Date.now());
+      session.selectedDay = startOfMonth(today) === session.monthStart ? today : session.monthStart;
+      render();
+      return;
+    }
     const dayButton = event.target.closest && event.target.closest('[data-hcal-day]');
     if (dayButton && session) {
-      session.selectedDay = Number(dayButton.dataset.hcalDay);
-      render();
+      const day = Number(dayButton.dataset.hcalDay);
+      session.selectedDay = day;
+      // A date from the greyed edge of the grid belongs to its own month.
+      if (startOfMonth(day) !== session.monthStart) { session.monthStart = startOfMonth(day); render(); return; }
+      render({ reload: false });
       return;
     }
     const pick = event.target.closest && event.target.closest('[data-hcal-pick]');

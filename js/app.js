@@ -1148,13 +1148,6 @@ function intentionLetGo(id){
   closeFollowUp();
 }
 
-function ritualFadeTo(stage){
-  const root=document.querySelector('#screen-tales .tales-scroll');
-  if(!root) return;
-  root.dataset.ritualStage=stage||'arrive';
-  const steps=root.querySelectorAll('.wrapped-progress-step');
-  steps.forEach((s,i)=>s.classList.toggle('on', (stage==='lookback'&&i<=1) || (stage==='forward'&&i<=2) || (!stage||stage==='arrive')&&i===0));
-}
 function closeHearthEvening(){
   TALES_RITUAL_OPEN = false;
   HEARTH_REWARD_OPEN = false;
@@ -4113,6 +4106,22 @@ function enableSwipeToClose(){
     return false;
   }
 
+  /* The nearest list the finger is actually inside, sheet included. Knowing this at
+     touchstart is what lets an upward drag stay with the list: a scroller sitting at its
+     top can still scroll *down*, and treating that pull as a dismissal both rubber-banded
+     the sheet and — because the move handler calls preventDefault — stopped the list from
+     scrolling at all. Reading a calendar therefore fought the gesture that closes it. */
+  function scrollerFor(target,sheet){
+    for(let el=target; el; el=el.parentElement){
+      let overflowY='';
+      try{ overflowY=getComputedStyle(el).overflowY; }catch(e){}
+      if(/(auto|scroll)/.test(overflowY) && el.scrollHeight>el.clientHeight+1) return el;
+      if(el===sheet) break;
+    }
+    return null;
+  }
+  const canScrollFurther=el=> !!el && el.scrollTop < el.scrollHeight-el.clientHeight-1;
+
   let active=null;
 
   function paint(sheet,y){
@@ -4150,7 +4159,8 @@ function enableSwipeToClose(){
     const fromHandle=touch.clientY-sheet.getBoundingClientRect().top<=HANDLE_ZONE;
     if(!fromHandle && (sheet.scrollTop>0 || claimedByControl(e.target,sheet))) return;
     active={sheet, startX:touch.clientX, startY:touch.clientY, lastY:touch.clientY,
-            lastTime:e.timeStamp, velocity:0, offset:0, owned:false};
+            lastTime:e.timeStamp, velocity:0, offset:0, owned:false,
+            scroller:scrollerFor(e.target,sheet)};
   }, {passive:true});
 
   document.addEventListener('touchmove', e=>{
@@ -4160,6 +4170,8 @@ function enableSwipeToClose(){
     if(!active.owned){
       if(Math.abs(dy)<DIRECTION_LOCK && Math.abs(dx)<DIRECTION_LOCK) return;
       if(Math.abs(dx)>Math.abs(dy)){ active=null; return; } // reading sideways, not dismissing
+      // Reading further down a list is not a dismissal, even when that list starts at its top.
+      if(dy<0 && canScrollFurther(active.scroller)){ active=null; return; }
       active.owned=true;
     }
     if(e.timeStamp>active.lastTime){
@@ -4534,14 +4546,6 @@ saveMemory = function(){
     if(!window.HE_STAGE) window.HE_STAGE = 'arrive';
     if(!window.HEARTH_EVENING && typeof loadHearthEvening === 'function') loadHearthEvening();
   }
-  function heStageIndex(stage){ return {arrive:0, lookback:1, forward:2, reward:3}[stage] ?? 0; }
-  function heProgress(stage){
-    const idx = heStageIndex(stage);
-    return `<div class="wrapped-progress ui he-stage-progress" aria-label="Hearth Gathering flow">
-      ${['Arrive','Look back','Plan forward','Finish'].map((label,i)=>`
-        <button type="button" class="wrapped-progress-step ${i<=idx?'on':''}" onclick="heSetHearthEveningStage('${['arrive','lookback','forward','reward'][i]}')"><span>${i+1}</span>${label}</button>${i<3?'<div class="wrapped-progress-line"></div>':''}`).join('')}
-    </div>`;
-  }
   function heStats(){
     const weekAgo=Date.now()-7*86400000;
     return {
@@ -4631,17 +4635,17 @@ saveMemory = function(){
       </div>
     </div>`;
   }
-  function updateHeProgress(stage){
-    qa('#talesEvening .wrapped-progress-step').forEach((el,i)=>el.classList.toggle('on', i<=heStageIndex(stage)));
-  }
-  function heRenderBody(){
+  /* Moving between stages fades the body, because only the body changed. Opening the
+     Gathering passes fade:false — the whole layer is already fading in, and fading the
+     body inside that fade made the surface arrive twice. */
+  function heRenderBody({fade=true}={}){
     heEnsureState();
     const stage = window.HE_STAGE || 'arrive';
     const body=q('#heStageBody');
     if(!body) return;
-    body.classList.remove('he-fade-in'); void body.offsetWidth; body.classList.add('he-fade-in');
+    body.classList.remove('he-fade-in');
+    if(fade){ void body.offsetWidth; body.classList.add('he-fade-in'); }
     body.innerHTML = stage==='lookback' ? heLookbackMarkup() : stage==='forward' ? heForwardMarkup() : stage==='reward' ? heRewardMarkup() : heArriveMarkup();
-    updateHeProgress(stage);
     if(stage==='lookback'){
       const stats=heStats();
       const look=q('#hearthLastWeek');
@@ -4706,14 +4710,16 @@ saveMemory = function(){
     const distance=String(window.hearthEveningDistanceLabel ? window.hearthEveningDistanceLabel() : 'Hearth Gathering soon');
     const ritualLabel=distance.replace(/^Hearth Gathering\s*/i,'').trim();
     const progress=readGatheringProgress();
+    /* The card used to end with a large chevron as well as the line below. Two arrows for
+       one tap target, and the chevron sat centred against a four-line block while the words
+       it repeated sat at the bottom. The sentence says what happens; that is enough. */
     el.innerHTML=`<div class="he-legend-glow"></div>
       <div class="he-legend-main">
         <div class="he-legend-kicker">${progress?'IN PROGRESS':`HEARTH GATHERING${ritualLabel?` · ${escapeHtml(ritualLabel.toUpperCase())}`:''}`}</div>
         <div class="he-legend-title">This week already has care built in.</div>
         <div class="he-legend-sub">${progress?'Continue where you left off.':(stats.planned?`${stats.planned} tending promise${stats.planned===1?' is':'s are'} warming the week.`:'Look back, choose who matters next, and turn care into small promises.')}</div>
         <div class="he-legend-cta">${progress?'Continue':'Open'} Hearth Gathering →</div>
-      </div>
-      <div class="he-legend-arrow" aria-hidden="true">›</div>`;
+      </div>`;
     el.onclick=()=>openHearthEvening();
     el.onkeydown=event=>{ if(event.key==='Enter'||event.key===' '){ event.preventDefault(); openHearthEvening(); } };
   };
@@ -4760,10 +4766,13 @@ saveMemory = function(){
     const eve=q('#talesEvening');
     if(eve){
       eve.dataset.stage=window.HE_STAGE;
-      eve.innerHTML = `<button class="he-back ui" onclick="closeHearthEvening()">← Back to ${escapeHtml(window.heReturnLabel())}</button>${heProgress(window.HE_STAGE)}<div id="heStageBody" class="he-stage-body"></div>`;
+      /* Each stage names itself, and the flow is four screens long — a step rail on top
+         of that was built, hidden by a later rule, and then deleted from the DOM again
+         by a third. Nobody ever saw it. */
+      eve.innerHTML = `<button class="he-back ui" onclick="closeHearthEvening()">← Back to ${escapeHtml(window.heReturnLabel())}</button><div id="heStageBody" class="he-stage-body"></div>`;
     }
     heSetLayerOpen(true);
-    heRenderBody();
+    heRenderBody({fade:false});
     saveGatheringProgress();
     setTimeout(()=>q('#hearthGatheringScroll')?.scrollTo({top:0,behavior:'auto'}),30);
     requestAnimationFrame(()=>q('#talesEvening .he-back')?.focus({preventScroll:true}));
@@ -5950,7 +5959,7 @@ saveMemory = function(){
   };
   window.heOpenGroupRouteV21=function(){
     const comp=q('#heGroupRouteComposerV21');
-    if(comp){ comp.classList.add('show'); setTimeout(()=>comp.querySelector('input,select,textarea,button')?.focus({preventScroll:true}),60); }
+    if(comp){ comp.classList.add('show'); comp.closest('.he-group-route-v21')?.classList.add('open'); setTimeout(()=>comp.querySelector('input,select,textarea,button')?.focus({preventScroll:true}),60); }
   };
   window.heSetGroupIdeaV21=function(btn, inputId){
     const card=btn.closest('.he-group-route-composer,.he-care-composer,.he-group-card');
@@ -6060,9 +6069,11 @@ saveMemory = function(){
   function groupRouteMarkup(){
     const key=Object.keys(window.CATEGORIES||{})[0] || 'friends';
     const people=peopleForCategory(key).slice(0,8);
+    /* This card used to restate the question above it — its own heading, and its own list
+       of the same examples ("dinner, game night, a call"). The step asked one thing three
+       times over. The invitation stays above; here there is only the way to accept it. */
     return `<div class="he-group-route-v21 ui">
-      <div class="he-group-route-head"><div class="he-group-route-icon">＋</div><div><div class="he-group-route-title">Plan a group activity</div><div class="he-group-route-sub">Dinner, game night, a group call, or something small that brings people together.</div></div></div>
-      <button class="he-group-route-btn" type="button" onclick="heOpenGroupRouteV21()">Gather people</button>
+      <button class="he-group-route-btn" type="button" onclick="heOpenGroupRouteV21()"><span class="he-group-route-icon" aria-hidden="true">＋</span>Gather people</button>
       <div id="heGroupRouteComposerV21" class="he-group-route-composer">
         <div class="he-group-grid">
           <div class="he-group-row"><select id="heGroupSelectV20" onchange="heUpdateActivityFirstPeopleV21()">${categoryOptions()}</select><select id="heGroupWhenV20">${planTimes().map(b=>`<option value="${esc(b)}">${esc(b)}</option>`).join('')}</select></div>
@@ -6214,20 +6225,31 @@ saveMemory = function(){
       ${existingGroupPlansMarkup(plans)}
       ${calendarEventsMarkup()}
       ${groupRouteMarkup()}
+      <!-- Carrying on is the quiet way past this step. It used to wear the accent that
+           marks a choice, so it competed with Gather people for the same glance. The
+           capture-phase router matches he-gather-next first, so the accent class was
+           never what made the button work. -->
       <div class="he-gather-continue">
-        <button class="he-swipe-control plan he-gather-next" type="button" onclick="heGatherContinueV21()">Next →</button>
+        <button class="he-swipe-control he-gather-next" type="button" onclick="heGatherContinueV21()">Next →</button>
       </div>
     </div>`;
   }
 
   window.renderHearthPlanner=function(){
     const box=q('#hearthPlanner'); if(!box) return;
+    /* "Who needs your warmth this week?" is the heading for the queue of people. While
+       the gather step is up, nobody is on screen yet — so it asked a question this step
+       does not answer, above the one it does. The stage carries the flag; the heading
+       comes back with the people it belongs to. */
+    const stage=q('#talesEvening');
     // Gather first: settling a group here removes those people from the queue below.
     if(!window.HE_GATHER_STEP_DONE && gatherStepApplies()){
+      if(stage) stage.classList.add('he-gather-step');
       box.innerHTML=gatherStepMarkup();
       fillCalendarEvents();
       return;
     }
+    if(stage) stage.classList.remove('he-gather-step');
     const all=visibleCandidates();
     if(window.HE_RESUME_PERSON_ID){
       const resumeIndex=all.findIndex(c=>String(c.p?.id)===String(window.HE_RESUME_PERSON_ID));
@@ -6326,6 +6348,9 @@ saveMemory = function(){
     const comp=qs('#heGroupRouteComposerV21');
     if(!comp) return;
     comp.classList.add('show');
+    /* The wrapper is invisible until there is something to hold: a card drawn around a
+       single button is a card inside a card for no reason. */
+    comp.closest('.he-group-route-v21')?.classList.add('open');
     setTimeout(()=>comp.querySelector('input,select,textarea,button')?.focus({preventScroll:true}),70);
   };
 
@@ -6385,9 +6410,6 @@ saveMemory = function(){
       };
     });
   }
-  function cleanStageChips(){
-    qa('#talesEvening .he-stage-progress, #talesEvening .wrapped-progress.he-stage-progress').forEach(el=>el.remove());
-  }
   function cleanForwardCopy(){
     const panel=q('#talesEvening[data-stage="forward"] .wrapped-forward');
     if(!panel || panel.dataset.change22==='1') return;
@@ -6399,7 +6421,6 @@ saveMemory = function(){
     panel.querySelectorAll('p').forEach(el=>el.remove());
   }
   function afterRender(){
-    cleanStageChips();
     syncCalendarState();
     cleanForwardCopy();
   }
@@ -6811,25 +6832,13 @@ saveMemory = function(){
 
 (function(){
   const q=(sel,root=document)=>root.querySelector(sel);
-  const qa=(sel,root=document)=>Array.from(root.querySelectorAll(sel));
-  function cleanTextNode(el){
-    if(!el) return;
-    qa('*', el).forEach(node=>{
-      if(node.childNodes && node.childNodes.length){
-        node.childNodes.forEach(ch=>{
-          if(ch.nodeType===3){
-            ch.nodeValue=ch.nodeValue
-              .replace(/Hearth Evening/g,'Hearth Gathering')
-              .replace(/HEARTH EVENING/g,'HEARTH GATHERING')
-              .replace(/Begin look back|Begin looking back/g,'Start Hearth Gathering');
-          }
-        });
-      }
-    });
-  }
+  /* This used to begin by walking every element in the document, rewriting any text node
+     still saying "Hearth Evening" — and it ran again on every click anywhere in the app.
+     The rename is finished: no source string says "Hearth Evening" any more, so the walk
+     found nothing and the click listener paid for it on every tap. What remains is
+     targeted at the two places this pass actually adjusts, and runs on the renders that
+     produce them. */
   function refineGathering(){
-    cleanTextNode(document.body);
-
     const legend=q('#hearthEveningLegend');
     if(legend){
       const progress=window.hearthGatheringProgress?.read?.();
@@ -6878,12 +6887,14 @@ saveMemory = function(){
     window[name]=fn;
   };
   function boot(){
-    ['renderTales','openHearthEvening','renderHearthEvening','heSetHearthEveningStage','renderProfile','renderOnboarding','renderPeople'].forEach(wrap);
+    /* The legend and the arrive stage are the only things refined here, so these are the
+       renders that can change them. renderHearthEveningLegend is the single writer of the
+       legend, which is what the old document-wide click listener was really waiting for. */
+    ['renderHearthEveningLegend','openHearthEvening','renderHearthEvening','heSetHearthEveningStage'].forEach(wrap);
     refineGathering();
     setTimeout(refineGathering,120);
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot); else boot();
-  document.addEventListener('click',()=>setTimeout(refineGathering,80),true);
 })();
 
 /* ===== source: <script id="hearth-change-25-gather-what-mattered-script"> (originally line 5776) ===== */
@@ -10018,11 +10029,37 @@ saveMemory = function(){
     if(typeof window.hearthSafeSet==='function') return window.hearthSafeSet(KEY,payload)!==false;
     try{ localStorage.setItem(KEY,payload); return true; }catch(e){ return false; }
   };
-  // Says how much is waiting without ever showing what a past note said back to the user.
+  const esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   function describe(){
     const n=read().length;
     if(!n) return '';
     return n===1 ? 'One note is waiting on this device.' : `${n} notes are waiting on this device.`;
+  }
+  function whenLabel(iso){
+    const t=Date.parse(iso);
+    if(!Number.isFinite(t)) return '';
+    const today=new Date(); today.setHours(0,0,0,0);
+    const day=new Date(t); day.setHours(0,0,0,0);
+    const days=Math.round((today-day)/86400000);
+    const time=new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+    if(days<=0) return `Today, ${time}`;
+    if(days===1) return `Yesterday, ${time}`;
+    return new Date(t).toLocaleDateString([],{month:'long', day:'numeric'})+`, ${time}`;
+  }
+  /* Read back, in the user's own words, newest first. Nothing here is sent or shared by
+     being shown — it is the same local list the send button would hand to the share sheet. */
+  function renderKept(){
+    const box=q('feedbackKept');
+    if(!box) return;
+    const entries=read();
+    if(!entries.length){ box.innerHTML=''; box.hidden=true; return; }
+    box.hidden=false;
+    box.innerHTML=`<div class="fb-kept-head">What you've kept</div>${
+      entries.slice().reverse().map(entry=>`<article class="fb-note">
+        <div class="fb-note-when">${esc(whenLabel(entry.at))}</div>
+        <p class="fb-note-text">${esc(entry.text)}</p>
+        <button type="button" class="fb-note-remove" data-fb-remove="${esc(entry.at)}">Remove this note</button>
+      </article>`).join('')}`;
   }
   function refresh(){
     const note=q('feedbackNote'); if(note) note.textContent=describe();
@@ -10034,7 +10071,27 @@ saveMemory = function(){
         ? `${waiting} It stays here until you choose to send it.`
         : 'Anything that felt wrong, or right. It stays on this device until you choose to send it.';
     }
+    renderKept();
   }
+  /* Taking a note back is the other half of being able to read it. Matched on the exact
+     timestamp it was written with, so the row removed is the row tapped even as the list
+     is drawn newest-first. */
+  window.hearthRemoveFeedback=function(at){
+    const entries=read();
+    const next=entries.filter(entry=>String(entry&&entry.at)!==String(at));
+    if(next.length===entries.length) return;
+    if(!write(next)){
+      const note=q('feedbackNote');
+      if(note) note.textContent='Hearth could not change what is kept just now. Nothing was removed.';
+      return;
+    }
+    refresh();
+    if(typeof showToast==='function') showToast('Removed. The rest is still here.');
+  };
+  document.addEventListener('click',event=>{
+    const remove=event.target.closest&&event.target.closest('[data-fb-remove]');
+    if(remove) window.hearthRemoveFeedback(remove.dataset.fbRemove);
+  });
   window.hearthOpenFeedback=function(){
     const sheet=q('feedbackSheet'); if(!sheet) return;
     const overlay=q('overlay'); if(overlay) overlay.classList.add('show');
