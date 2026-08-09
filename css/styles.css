@@ -77,9 +77,13 @@ body{font-family:"EB Garamond","Georgia",serif;
     -webkit-font-smoothing:antialiased;
     line-height:1.5;
     transition:background .6s ease, color .6s ease;}
+/* isolation:isolate turns the phone into a stacking context so the ambient firelight can
+   sit at z-index:-1 — above the phone's own background and below every in-flow child.
+   That is the whole of how one decorative layer gets behind the header, all four screens
+   and the navigation without any of them needing a z-index of their own. */
 .phone{max-width:430px; margin:0 auto;
     height:100vh; height:100dvh;
-    display:flex; flex-direction:column; position:relative; overflow:hidden;
+    display:flex; flex-direction:column; position:relative; overflow:hidden; isolation:isolate;
     border-left:1px solid var(--line); border-right:1px solid var(--line);}
 .ui{font-family:"Figtree",-apple-system,system-ui,sans-serif;}
 header{flex:0 0 auto;
@@ -193,7 +197,14 @@ body.recording .spark-svg .spark-flame{animation:none}
 .showup-title{margin-bottom:16px}
 .showup-context{font-family:"Figtree",sans-serif;font-size:0.8125rem;line-height:1.45;color:var(--cream);
     background:var(--tint-4);border:1px solid var(--line);border-radius:16px;padding:11px 13px;margin-bottom:14px}
-.showup-eyebrow{font-family:"Figtree",sans-serif;font-size:0.75rem;letter-spacing:.4px;color:var(--muted);text-transform:uppercase;margin-bottom:10px}
+/* The eyebrow is now also a real heading — Reach Out groups its options under
+   "Reach out now" and "Choose a time", and a group label VoiceOver skips is not a
+   label. Stated explicitly so an h3 and a div look identical rather than relying on
+   the user agent's own heading size and weight. */
+.showup-eyebrow{font-family:"Figtree",sans-serif;font-size:0.75rem;font-weight:700;letter-spacing:.4px;color:var(--muted);text-transform:uppercase;margin:0 0 10px}
+/* Two labelled groups need to read as two. Without this they sit flush and the
+   second heading looks like it belongs to the option above it. */
+.showup-group + .showup-group{margin-top:18px}
 .showup-body{font-family:"EB Garamond","Georgia",serif;font-size:1.0625rem;line-height:1.5;color:var(--cream);margin-bottom:16px}
 .showup-actions{display:flex;flex-direction:column;gap:10px}
 .showup-option{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;min-height:44px;
@@ -208,16 +219,12 @@ body.recording .spark-svg .spark-flame{animation:none}
 .showup-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .showup-live{font-family:"Figtree",sans-serif;font-size:0.8125rem;color:var(--muted);min-height:18px;margin-bottom:8px}
 .showup-error{font-family:"Figtree",sans-serif;font-size:0.8125rem;line-height:1.4;color:var(--ember-soft);min-height:18px;margin-bottom:8px}
-.showup-slot{width:100%;min-height:44px;text-align:left;font-family:"Figtree",sans-serif;font-size:0.875rem;font-weight:600;color:var(--cream);cursor:pointer;
-    background:var(--tint-5);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;transition:.14s}
-.showup-slot:active,.showup-slot.selected{background:var(--tint-8);border-color:var(--ember);color:var(--ember-soft)}
-/* What sits either side of an open window. Quieter than the time itself — it is there to
-   be noticed while deciding, not to compete with the choice. */
-.showup-slot-context{display:block;margin-top:4px;font-size:0.75rem;font-weight:500;line-height:1.4;color:var(--muted)}
-.showup-slot.with-context{padding-top:11px;padding-bottom:11px}
-.showup-slot:active .showup-slot-context,.showup-slot.selected .showup-slot-context{color:var(--ember-soft)}
-body[data-theme="day"] .showup-option,body[data-theme="day"] .showup-back,body[data-theme="day"] .showup-slot{border-color:rgba(48,38,31,.09)}
-body[data-theme="day"] .showup-option:active,body[data-theme="day"] .showup-slot:active,body[data-theme="day"] .showup-slot.selected{border-color:rgba(207,96,55,.35)}
+/* The `.showup-slot` list of candidate times lived here. Open time is no longer a list
+   under the sheet — it is drawn in the calendar timeline where it actually sits, as
+   `.hcal-block.hcal-open`. Its "what sits either side" line went with it, into that
+   block's accessible name, because the neighbouring events now say it visually. */
+body[data-theme="day"] .showup-option,body[data-theme="day"] .showup-back{border-color:rgba(48,38,31,.09)}
+body[data-theme="day"] .showup-option:active{border-color:rgba(207,96,55,.35)}
 /* Remove-person sheet: two real, full-width choices — sized/radiused like .cover-action */
 .remove-person-choices{display:flex;flex-direction:column;gap:10px;margin-top:4px}
 .remove-choice{font-family:"Figtree",sans-serif;display:flex;flex-direction:column;align-items:flex-start;gap:3px;
@@ -720,16 +727,39 @@ body[data-theme="day"] .remove-choice{border-color:rgba(48,38,31,.09)}
     display:flex;align-items:center;justify-content:center;gap:8px;transition:.15s;margin-bottom:10px;}
 .detail-voice:hover{background:rgba(232,116,59,.17)}
 .detail-voice.recording{background:#c0392b;border-color:#c0392b;color:#fff;animation:recPulse 1.2s ease-in-out infinite}
-/* The established firelight now belongs to Tending. It is decorative, subdued, and
-   never changes the screen's structure or interaction order. */
-#screen-home{position:relative; isolation:isolate; overflow:hidden}
-#screen-home>.scroll{position:relative; z-index:1}
+#screen-home{position:relative}
+/* THE HEARTH ENVIRONMENT
+   The established firelight used to be painted inside Tending. It is now one app-level
+   layer that lives behind every screen and is dormant until the hearth is awake, so the
+   fire means something — it is lit while Hearth is listening, and dark the rest of the
+   time. Purely decorative: hidden from assistive technology and never takes a tap.
+
+   z-index:-1 inside the phone's stacking context puts it above the phone's own background
+   and below the header, the screens, the nav scrim and the navigation, none of which had
+   to change. visibility is held back until the fade has finished so the sleeping layer is
+   fully out of the way rather than merely transparent. */
+.hearth-ambient{position:absolute; inset:0; z-index:-1; pointer-events:none; overflow:hidden;
+    opacity:0; visibility:hidden;
+    transition:opacity .9s ease, visibility 0s linear .9s;}
+.hearth-ambient.awake{opacity:1; visibility:visible;
+    transition:opacity 1.2s ease, visibility 0s;}
+/* Reduce Motion still gets the firelight, it simply arrives rather than fades. The embers
+   are the moving part, and JS already never starts them here. */
+@media (prefers-reduced-motion: reduce){
+  .hearth-ambient,.hearth-ambient.awake{transition:none}
+}
 .tending-fire-backdrop{position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none}
 .tending-fire-glow{position:absolute; left:50%; bottom:-34%; width:150%; height:86%; transform:translateX(-50%);
     background:radial-gradient(closest-side at 50% 100%, rgba(255,138,52,.22) 0%, rgba(232,90,40,.09) 44%, rgba(232,80,43,0) 74%);}
 .tending-fire-vignette{position:absolute; inset:0;
     background:radial-gradient(130% 92% at 50% 80%, transparent 52%, rgba(8,5,3,.13) 100%)}
-body[data-theme="day"] .tending-fire-glow{opacity:.48; mix-blend-mode:multiply}
+/* mix-blend-mode used to live here, when the glow was painted inside Tending and could
+   still see the page behind it. The layer is now its own stacking context, so it can only
+   blend against itself and multiply did nothing but hold the glow back — on warm paper the
+   two composites land within a shade of each other anyway. Straight opacity instead, high
+   enough that an awake hearth is actually visible in Light Mode and still only a warmth at
+   the bottom of the screen rather than a colour on it. */
+body[data-theme="day"] .tending-fire-glow{opacity:.85}
 body[data-theme="day"] .tending-fire-vignette{background:radial-gradient(130% 92% at 50% 80%, transparent 58%, rgba(102,52,24,.05) 100%)}
 .tending-ember-field{position:absolute; inset:0; overflow:hidden; pointer-events:none}
 .tending-ember{position:absolute; bottom:-8px; border-radius:50%; background:radial-gradient(circle,#ffd98a,#ff8f3c); box-shadow:0 0 6px rgba(255,150,70,.7); opacity:0}
@@ -4656,6 +4686,12 @@ body[data-theme="day"] #screen-profile .theme-toggle{background:rgba(48,38,31,.0
   font-family:'Figtree',sans-serif;font-size:0.75rem;line-height:1.45;color:var(--muted);
   overflow-wrap:anywhere;
 }
+/* Two actions on a pile row, stacked so a long name never squeezes them onto one line.
+   The pile used to be a one-way door: "Show up" was the only way off it, and the only
+   way back was the session-scoped Undo, which is gone the moment the Gathering reopens.
+   "Not this week" is the answer AGENTS.md calls healthy, so it has to be reachable
+   here and not only in triage. */
+.he-showup-actions{flex:0 0 auto;display:flex;flex-direction:column;align-items:stretch;gap:7px;}
 .he-showup-go{
   flex:0 0 auto;min-height:44px;padding:0 15px;
   border-radius:999px;
@@ -4665,6 +4701,20 @@ body[data-theme="day"] #screen-profile .theme-toggle{background:rgba(48,38,31,.0
   font:700 0.8125rem/1 'Figtree',sans-serif;
 }
 body[data-theme="day"] .he-showup-go{color:#b6532c;}
+/* Quieter than "Show up" without being hard to hit. Setting someone aside is a real
+   answer, not a secondary one — it is understated, not undersized. */
+.he-showup-aside{
+  flex:0 0 auto;min-height:44px;padding:0 14px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:transparent;
+  color:var(--muted);
+  font:700 0.75rem/1.2 'Figtree',sans-serif;
+  cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+}
+.he-showup-aside:hover,.he-showup-aside:active{border-color:rgba(224,113,62,.36);color:var(--ember);background:rgba(224,113,62,.08);}
+body[data-theme="day"] .he-showup-aside:hover,body[data-theme="day"] .he-showup-aside:active{color:#b6532c;}
 
 /* ── The Gather step, before anyone is considered one at a time ── */
 .he-gather-plans{margin:0 18px 12px;display:flex;flex-direction:column;gap:8px;}
@@ -5875,8 +5925,6 @@ body[data-theme="day"] .he-calendar-export-card{border-color:rgba(48,38,31,.12);
   .he-reward-schedule-go{color:var(--cream);background:var(--tint-8);border:1px solid rgba(224,113,62,.38)}
   .he-reward-schedule-skip{color:var(--muted);background:transparent;border:1px solid var(--line)}
   .he-reward-schedule-go:active,.he-reward-schedule-skip:active{transform:scale(.98)}
-  /* First Gathering only: a gentle lead, not a louder button. */
-  .showup-option.lead{border-color:rgba(224,113,62,.34);background:var(--tint-8)}
   .he-carry-overlay{
     position:fixed;
     inset:0;
@@ -6864,74 +6912,134 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .he-top-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 18px 12px}
 .he-top-row .he-back{margin:0}
 
-/* The calendar borrows the shape everyone already knows — month grid above, day list
-   below — rather than inventing one. The header is fixed and only the day list scrolls,
-   which is also what keeps reading the list from fighting the drag that closes the sheet.
-   --hcal-mine is the one thing Hearth adds: a colour for the plans it made. */
+/* The calendar borrows the shape everyone already knows — a week strip above, the hours
+   themselves below — rather than inventing one, and wears Hearth's colours rather than
+   Apple's. The header and the week stay put and only the timeline scrolls, which is also
+   what keeps reading the day from fighting the drag that closes the sheet.
+
+   Two colours carry the whole surface. --hcal-mine is the one thing Hearth adds: the
+   ember, for plans it made. --hcal-theirs is --build, the calm slate the theme already
+   defines for each mode, for the parts of a week Hearth had no hand in. Colour is never
+   the only signal — a Hearth plan also says so in words. */
 .hearth-calendar-sheet{
   --hcal-mine:var(--ember);
-  --hcal-theirs:#8fa9bd;
+  --hcal-theirs:var(--build);
   max-height:92svh; max-height:92dvh;
   display:flex; flex-direction:column;
-  overflow:hidden;              /* the agenda scrolls, the sheet does not */
+  overflow:hidden;              /* the timeline scrolls, the sheet does not */
 }
 .hearth-calendar-sheet > .sheet-name,
 .hearth-calendar-sheet > .sheet-meta,
 .hearth-calendar-sheet > .grab,
 .hearth-calendar-sheet > .story-save{flex:0 0 auto}
 .hcal-body{margin-top:10px;display:flex;flex-direction:column;min-height:0;flex:1 1 auto;position:relative}
-/* A soft edge where the day list runs under the close button, so a list that continues
-   reads as continuing rather than as cut off. On the non-scrolling parent, so it stays
-   put while the list moves under it. */
+/* A soft edge where the day runs under the close button, so a day that continues reads as
+   continuing rather than as cut off. On the non-scrolling parent, so it stays put while
+   the timeline moves under it. */
 .hcal-body::after{content:"";position:absolute;left:0;right:0;bottom:0;height:20px;
   pointer-events:none;background:linear-gradient(to top,var(--night-2),transparent)}
-.hcal-month{flex:0 0 auto}
 
-/* The month bar names the month, so the sheet's own title does not need headline size. */
+/* The day bar names the month, so the sheet's own title does not need headline size. */
 .hearth-calendar-sheet > .sheet-name{font-size:1.375rem}
 .hearth-calendar-sheet > .sheet-meta{line-height:1.4}
-.hcal-monthbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.hcal-daybar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;
+  gap:8px;margin-bottom:4px}
+.hcal-daybar-lead,.hcal-daybar-trail{display:flex;align-items:center;gap:2px;min-width:0}
 .hcal-monthname{font-family:"Figtree",sans-serif;font-size:1.0625rem;font-weight:800;
-  letter-spacing:-.01em;color:var(--cream)}
-.hcal-nav{width:36px;height:36px;display:flex;align-items:center;justify-content:center;
+  letter-spacing:-.01em;color:var(--cream);min-width:0;overflow-wrap:anywhere}
+.hcal-nav{flex:0 0 auto;width:36px;height:36px;display:flex;align-items:center;justify-content:center;
   border:0;background:transparent;color:var(--ember);font-size:1.375rem;line-height:1;
   border-radius:50%;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .hcal-nav:active{background:var(--tint-5)}
+/* Only drawn when the user has wandered off today, so it is an offer rather than a
+   permanent control asking to be pressed. */
+.hcal-today{flex:0 0 auto;min-height:32px;padding:6px 12px;border:1px solid var(--line);
+  border-radius:999px;background:var(--tint-3);color:var(--ember-soft);
+  font-family:"Figtree",sans-serif;font-size:0.78125rem;font-weight:700;
+  cursor:pointer;-webkit-tap-highlight-color:transparent;transition:.16s}
+.hcal-today:active{background:var(--tint-5);transform:scale(.98)}
 
-.hcal-weekdays{display:grid;grid-template-columns:repeat(7,1fr);margin-bottom:2px}
-.hcal-weekdays span{text-align:center;font-family:"Figtree",sans-serif;font-size:0.6875rem;
-  font-weight:700;letter-spacing:.04em;color:var(--faint)}
-
-.hcal-grid{display:grid;grid-template-columns:repeat(7,1fr)}
-.hcal-cell{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
-  gap:2px;padding:4px 0 2px;min-height:38px;border:0;background:transparent;cursor:pointer;
+/* The week the chosen day sits in. The number is the tap target's centre of gravity, so
+   the whole column is the button and the circle is only what it looks like. */
+.hcal-weekstrip{flex:0 0 auto;display:grid;grid-template-columns:repeat(7,1fr);margin-bottom:6px}
+.hcal-wday{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+  gap:3px;min-height:44px;padding:2px 0 4px;border:0;background:transparent;cursor:pointer;
   font-family:"Figtree",sans-serif;-webkit-tap-highlight-color:transparent}
-.hcal-cell-num{display:flex;align-items:center;justify-content:center;
-  width:29px;height:29px;border-radius:50%;font-size:0.875rem;font-weight:600;color:var(--cream)}
-.hcal-cell.outside .hcal-cell-num{color:var(--faint);opacity:.55}
-.hcal-cell.today .hcal-cell-num{color:var(--ember);font-weight:800}
-.hcal-cell.on .hcal-cell-num{background:var(--ember);color:#fff;font-weight:800}
-.hcal-cell.on.today .hcal-cell-num{color:#fff}
-.hcal-cell:active .hcal-cell-num{transform:scale(.94)}
-.hcal-cell-dots{display:flex;gap:3px;height:5px;align-items:center}
+.hcal-wday-initial{font-size:0.6875rem;font-weight:700;letter-spacing:.04em;color:var(--faint);line-height:1}
+/* min-, not fixed: at large text sizes the circle becomes a pill rather than clipping. */
+.hcal-wday-num{display:flex;align-items:center;justify-content:center;
+  min-width:30px;min-height:30px;padding:3px 6px;border-radius:999px;
+  font-size:0.9375rem;font-weight:600;line-height:1;color:var(--cream);transition:transform .12s}
+.hcal-wday.today .hcal-wday-num{color:var(--hcal-mine);font-weight:800}
+.hcal-wday.on .hcal-wday-num{background:var(--hcal-mine);color:#fff;font-weight:800}
+.hcal-wday.on.today .hcal-wday-num{color:#fff}
+.hcal-wday:active .hcal-wday-num{transform:scale(.94)}
+.hcal-wday-dots{display:flex;gap:3px;height:5px;align-items:center}
 .hcal-dot{width:5px;height:5px;border-radius:50%;background:var(--hcal-theirs)}
 .hcal-dot.hearth{background:var(--hcal-mine)}
-.hcal-cell.outside .hcal-dot{opacity:.4}
 
-.hcal-dayhead{flex:0 0 auto;margin:10px 0 7px;padding-top:10px;border-top:1px solid var(--line);
-  font-family:"Figtree",sans-serif;font-size:0.75rem;font-weight:800;letter-spacing:.08em;
-  text-transform:uppercase;color:var(--brass)}
+/* The long date, said once and quietly. The week strip above already carries the choosing,
+   so this only has to confirm which day is open. */
+.hcal-dayhead{flex:0 0 auto;margin:0 0 6px;padding-top:8px;border-top:1px solid var(--line);
+  text-align:center;font-family:"Figtree",sans-serif;font-size:0.75rem;font-weight:600;
+  color:var(--muted)}
 
-/* The only thing that scrolls. overscroll-behavior keeps a flick at the end of the list
-   from becoming a pull on the sheet behind it. */
-.hcal-agenda{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
-  -webkit-overflow-scrolling:touch;scrollbar-width:none;
-  display:flex;flex-direction:column;gap:7px;padding-bottom:4px}
-.hcal-agenda::-webkit-scrollbar{display:none}
+/* An all-day event has no hour to be drawn at, so it stays in flow above the hours. Capped
+   and given its own scroll: a weekend of all-day events must not push the day itself off
+   the screen. */
+.hcal-allday{flex:0 1 auto;display:flex;flex-direction:column;gap:5px;
+  min-height:0;
+  max-height:7.5rem;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;
+  margin-bottom:7px}
+.hcal-allday::-webkit-scrollbar{display:none}
+.hcal-dayempty{flex:0 0 auto;margin:0 0 6px;text-align:center;
+  font-family:"Figtree",sans-serif;font-size:0.8125rem;color:var(--muted)}
 
-.hcal-event{display:flex;align-items:stretch;gap:11px;padding:9px 12px 9px 0;
+/* The only thing that scrolls — without this the evening is unreachable. overscroll-behavior
+   keeps a flick at the end of the day from becoming a pull on the sheet behind it, and the
+   padding gives the midnight label and the last hour somewhere to sit. */
+/* A floor, because a timeline you cannot see is not a timeline. The header above it is
+   sized in rem, so on a small phone at large text it was eating the entire sheet and
+   leaving the hours a bare 21px — the day view collapsing into exactly the wall of
+   controls it exists to replace. Everything above now yields before the day does. */
+.hcal-scroll{flex:1 1 auto;min-height:8.25rem;overflow-y:auto;overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none;padding:7px 0 14px}
+.hcal-scroll::-webkit-scrollbar{display:none}
+/* Short viewports — a small phone, or a large-text one, or a landscape moment. The chrome
+   gets quieter so the hours stay. Nothing here is removed: the long date and the all-day
+   strip stay readable and stay in the accessibility tree, they simply stop taking the
+   room the day needs. The week strip keeps its 44px targets throughout. */
+@media (max-height:760px){
+  .hearth-calendar-sheet > .sheet-name{font-size:1.125rem}
+  .hcal-daybar{margin-bottom:2px}
+  .hcal-dayhead{margin:5px 0 4px;padding-top:5px}
+  .hcal-allday{max-height:3.75rem;margin-bottom:5px}
+  .hcal-scroll{padding-top:4px}
+}
+
+/* One hour of timeline is JS's number, published as --hcal-hour; every inline position is
+   a calc() against it, so nothing here may restate it. --hcal-gutter is this stylesheet's
+   number: the width of the hour-label column, in rem so the labels can grow with the
+   user's text size instead of running into the day. */
+.hcal-timeline{position:relative;--hcal-gutter:3.5rem;--hcal-block-gap:4px}
+.hcal-hours{position:absolute;inset:0}
+/* A zero-height row centred on its hour, so the label sits *on* the rule rather than above
+   or below it and the block that starts at that hour lines up with both. */
+.hcal-hour{position:absolute;left:0;right:0;height:0;display:flex;align-items:center;gap:6px}
+.hcal-hour-label{flex:0 0 var(--hcal-gutter);text-align:right;line-height:1;
+  font-family:"Figtree",sans-serif;font-size:0.625rem;font-weight:600;color:var(--faint)}
+.hcal-hour-rule{flex:1 1 auto;height:1px;background:var(--line)}
+/* Blocks are positioned inside the lane, so their inline left/width percentages are shares
+   of the day rather than of the day plus its labels. */
+.hcal-lane{position:absolute;top:0;bottom:0;right:0;left:calc(var(--hcal-gutter) + 6px)}
+.hcal-block{position:absolute;box-sizing:border-box}
+
+/* --hcal-accent is the one place the two colours are chosen; the bar, the fill, and the
+   words that say a plan is Hearth's all read from it. */
+.hcal-event{--hcal-accent:var(--hcal-theirs);
+  display:flex;align-items:stretch;gap:11px;padding:9px 12px 9px 0;
   border-radius:12px;background:var(--tint-3)}
-.hcal-event-bar{flex:0 0 auto;width:4px;border-radius:999px;background:var(--hcal-theirs);
+.hcal-event-bar{flex:0 0 auto;width:4px;border-radius:999px;background:var(--hcal-accent);
   margin:1px 0 1px 8px}
 .hcal-event-body{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto;padding:2px 0}
 .hcal-event-title{font-family:"Figtree",sans-serif;font-size:0.875rem;font-weight:650;
@@ -6939,20 +7047,54 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .hcal-event-meta{font-family:"Figtree",sans-serif;font-size:0.75rem;color:var(--muted);line-height:1.35}
 /* Hearth's own plans wear Hearth's colour — and say so, so the difference never rests
    on colour alone. */
-.hcal-event.hearth{background:color-mix(in srgb,var(--hcal-mine) 9%,transparent)}
-.hcal-event.hearth .hcal-event-bar{background:var(--hcal-mine)}
+.hcal-event.hearth{--hcal-accent:var(--hcal-mine);
+  background:color-mix(in srgb,var(--hcal-accent) 9%,transparent)}
 .hcal-event-kept{font-family:"Figtree",sans-serif;font-size:0.6875rem;font-weight:700;
-  letter-spacing:.05em;color:var(--hcal-mine);margin-top:2px}
+  letter-spacing:.05em;color:var(--hcal-accent);margin-top:2px}
 
-.hcal-open-head{margin:16px 0 3px;font-family:"Figtree",sans-serif;font-size:0.65625rem;
-  font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:var(--brass)}
-.hcal-open{display:flex;flex-direction:column;gap:3px;width:100%;text-align:left;
-  padding:12px 13px;border:1px dashed color-mix(in srgb,var(--ember) 30%,var(--line));
-  border-radius:14px;background:transparent;cursor:pointer;transition:.16s}
+/* The same event, drawn where it actually falls. Tighter than the flow row, and filled
+   against the sheet's own surface rather than tinted through it, so a block reads as a
+   solid claim on time and the hour rules stop running across the middle of it. */
+.hcal-block.hcal-event{gap:8px;padding:4px 8px 4px 0;border-radius:8px;
+  border:1px solid color-mix(in srgb,var(--hcal-accent) 22%,transparent);
+  background:color-mix(in srgb,var(--hcal-accent) 13%,var(--night-2));
+  /* The last guarantee that a block cannot paint over its neighbour. The reserved height
+     is a floor, so at large text a block's own content could still spill past it and
+     cover the event below — which is the one thing this layout must never do. Text that
+     will not fit is cut inside its own block instead. */
+  overflow:hidden}
+.hcal-block .hcal-event-bar{width:4px;margin:0 0 0 5px}
+.hcal-block .hcal-event-body{padding:0}
+/* Two lines and no more: a long title must not grow the block down over the one below it.
+   The time and place take one line and then trail off, for the same reason. */
+.hcal-block .hcal-event-title{font-size:0.8125rem;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hcal-block .hcal-event-meta{font-size:0.6875rem;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hcal-block .hcal-event-kept{font-size:0.625rem;margin-top:1px}
+
+/* Open time, drawn where it sits. Dashed rather than filled, because it is an offer and
+   not something already on the day. */
+/* Filled against the sheet's own surface for the same reason an event is: over a
+   transparent background the hour rules drew straight through the middle of the offer,
+   which read as a rendering glitch rather than as open time. Top-aligned so a ninety
+   minute window's label sits at the hour it starts, not floating near its middle. */
+.hcal-open{display:flex;flex-direction:column;justify-content:flex-start;gap:2px;text-align:left;
+  padding:6px 10px;border:1px dashed color-mix(in srgb,var(--ember) 30%,var(--line));
+  border-radius:8px;background:color-mix(in srgb,var(--ember) 7%,var(--night-2));
+  overflow:hidden;
+  cursor:pointer;transition:.16s;-webkit-tap-highlight-color:transparent}
 .hcal-open:active{background:var(--tint-5);transform:scale(.99)}
-.hcal-open-time{font-family:"Figtree",sans-serif;font-size:0.875rem;font-weight:700;color:var(--cream)}
-.hcal-open-label{font-family:"Figtree",sans-serif;font-size:0.75rem;color:var(--ember-soft)}
-.hcal-open-context{font-family:"Figtree",sans-serif;font-size:0.71875rem;line-height:1.4;color:var(--muted)}
+.hcal-open-time{font-family:"Figtree",sans-serif;font-size:0.8125rem;font-weight:700;color:var(--cream)}
+.hcal-open-label{font-family:"Figtree",sans-serif;font-size:0.6875rem;color:var(--ember-soft)}
+
+/* Where the day has got to. It shares the label column with the hour underneath it, so the
+   time wears the sheet's own surface colour to keep the two from printing on each other. */
+.hcal-now{position:absolute;left:0;right:0;height:0;display:flex;align-items:center;gap:6px;z-index:2}
+.hcal-now-time{flex:0 0 var(--hcal-gutter);text-align:right;line-height:1;
+  font-family:"Figtree",sans-serif;font-size:0.625rem;font-weight:700;color:var(--hcal-mine);
+  background:var(--night-2);padding:3px 0;border-radius:4px}
+.hcal-now-line{flex:1 1 auto;height:2px;background:var(--hcal-mine)}
 
 .hcal-empty{padding:20px 4px;text-align:center;font-family:"Figtree",sans-serif;
   font-size:0.84375rem;line-height:1.55;color:var(--muted)}
@@ -6962,6 +7104,7 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
   border-radius:999px;background:var(--tint-5);color:var(--ember-soft);
   font-family:"Figtree",sans-serif;font-size:0.84375rem;font-weight:700;cursor:pointer}
 @media (prefers-reduced-motion:reduce){
-  .hcal-day,.hcal-open,.tending-calendar-action,.he-calendar-action{transition:none}
-  .hcal-day:active,.hcal-open:active,.tending-calendar-action:active,.he-calendar-action:active{transform:none}
+  .hcal-wday-num,.hcal-today,.hcal-open,.tending-calendar-action,.he-calendar-action{transition:none}
+  .hcal-wday:active .hcal-wday-num,.hcal-today:active,.hcal-open:active,
+  .tending-calendar-action:active,.he-calendar-action:active{transform:none}
 }

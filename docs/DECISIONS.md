@@ -1365,3 +1365,39 @@ An accidental deletion in Apple Calendar now loses a Hearth plan. The mitigation
 ### Status
 
 Accepted
+
+---
+
+## 2026-08-07 — Reach Out is now-or-a-time; Show Up never refuses a person who is already in Tending
+
+### Context
+
+Reviewed on device. Three complaints, all about the same seam.
+
+Tapping `Show up` on someone who already had an open plan did nothing but show a toast: *"Kelly is already in Tending for this week."* The one intention the user had already saved was the reason they could not act on it.
+
+The Reach Out sheet offered five flat choices — Keep in Tending, Send a message, Call, Send an email, Choose when to reach out — with the first repeated in two positions depending on a first-run flag. Two of the five meant nearly the same thing, and the person reading them had to work out which.
+
+Time was chosen through a bare date input and a bare time input, in two separate places. The owner's words: *"people want planning to be visual."*
+
+### Decision
+
+Show Up opens for a person who already has a plan. It presents what is already held and offers to act on it — reach out now, or move the time. The one-open-plan-per-person rule is unchanged; the two writers adopt the existing plan instead of refusing to create a second one.
+
+Reach Out is two labelled groups: **Reach out now** (Call, Send a message; email when there is an email and no phone) and **Choose a time**. `Keep in Tending` is removed. Choosing a time already puts the person in Tending, so a separate no-time intention was a third option that meant almost the second.
+
+Choosing a time opens the calendar day view with genuinely open windows drawn in the timeline where they sit, as tappable blocks. The date and time inputs remain, strictly as the fallback when calendar access is off, the adapter is absent, the read fails, or the user closes the calendar without picking. Nobody is ever left unable to choose a time because a permission is off.
+
+`Their story` is removed from the Tending hero card. `Reach out now` takes its place, routing to the channel the plan already names. It is deliberately absent from two states: `waiting_for_reply`, because chasing a reply is pressure and it is the other person's turn, and `reflection_pending`, because Hearth has just asked how the last reach went and should not ask for another before it is answered.
+
+### Consequences
+
+This supersedes one clause of the 2026-08-03 entry *"Reach Out records a truthful outcome before completion"*: **"Reach Out may be kept without a time"** is no longer true. Everything else in that entry — the linked reflection-pending state, the four outcomes, and the restore path — stands unchanged.
+
+It also supersedes the part of the 2026-07-20 entry *"Reach Out requires an explicit external tap; Calendar never fabricates availability"* that confined calendar assistance to Make Time. Reach Out may now open the calendar. The guarantee that matters is untouched and was re-verified: suggested windows come only from real events read from the device, and a day Hearth has not actually read returns nothing rather than a guess.
+
+The first-run lead that promoted Keep in Tending is gone, in Reach Out and in the Show Up choice view, because the option it led to no longer exists.
+
+### Status
+
+Accepted — owner-directed, 2026-08-07.

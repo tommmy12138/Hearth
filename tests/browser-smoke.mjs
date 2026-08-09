@@ -252,7 +252,17 @@ const onboardingRealPeople = await evaluate(`(async () => {
   await new Promise(resolve => setTimeout(resolve, 400));
   hearthOnboarding.begin();
   await new Promise(resolve => setTimeout(resolve, 600));
-  const firstGatheringPerson=document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId||null;
+  /* The promised person no longer arrives in triage. A first Gathering starts her on the
+     yes pile, so the first question is how to show up rather than whether to — the intent
+     this check has always protected, read off the surface she now actually appears on. */
+  const promisedPerson=(window.PEOPLE||[]).find(person=>String(person.id)===String(chosenId))||null;
+  const firstGatheringPerson={
+    seededAsKept:[...(window.HE_SWIPE_KEPT||[])].map(String).includes(String(chosenId)),
+    // Triage is still running on the other candidates here, so the pile is not mounted
+    // yet — what matters is that she is not among the people it is still asking about.
+    triagePersonId:document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId||null,
+    promisedName:promisedPerson?promisedPerson.name:null,
+  };
   closeHearthEvening(); go('circle'); renderCircle();
   await new Promise(resolve => requestAnimationFrame(resolve));
   const groupCard=document.querySelector('.hearth-group-card');
@@ -301,14 +311,20 @@ check('A saved onboarding Group survives relaunch without duplication', onboardi
 check('Onboarding step 3 offers whole-Contacts import as a secondary preview action', onboardingRealPeople.importEntry.label === 'Import all Contacts' && onboardingRealPeople.importEntry.subcopy === 'Preview everyone before anything is added.' && onboardingRealPeople.importEntry.primary.trim() === 'Continue with Draft and Second' && onboardingRealPeople.importEntry.primaryCount===1, onboardingRealPeople.importEntry);
 check('Onboarding Contacts import presents above and inerts onboarding', onboardingRealPeople.importPresentation.title === 'Import all Contacts?' && onboardingRealPeople.importPresentation.onboardingInert && onboardingRealPeople.importPresentation.stacked, onboardingRealPeople.importPresentation);
 check('Canceling onboarding Contacts import preserves the step and returns focus', onboardingRealPeople.cancelExit.closed && onboardingRealPeople.cancelExit.focused && onboardingRealPeople.cancelExit.step===3 && onboardingRealPeople.cancelExit.peopleIds.length===2, onboardingRealPeople.cancelExit);
-check('Denied onboarding Contacts access stays put and returns focus after the explanation', onboardingRealPeople.deniedExit.title === 'Contacts were not imported' && onboardingRealPeople.deniedExit.titleFocused && onboardingRealPeople.deniedExit.openerFocused && onboardingRealPeople.deniedExit.step===3 && onboardingRealPeople.deniedExit.peopleIds.length===2, onboardingRealPeople.deniedExit);
+/* Denial now names itself. It used to share one sentence with a plugin throw and a
+   malformed payload, which told neither the user nor us which of the three happened. */
+check('Denied onboarding Contacts access stays put and returns focus after the explanation', onboardingRealPeople.deniedExit.title === 'Hearth doesn’t have access to Contacts' && onboardingRealPeople.deniedExit.titleFocused && onboardingRealPeople.deniedExit.openerFocused && onboardingRealPeople.deniedExit.step===3 && onboardingRealPeople.deniedExit.peopleIds.length===2, onboardingRealPeople.deniedExit);
 check('Onboarding Contacts import returns to the preserved step and draft with an inline result', onboardingRealPeople.importResult.closed && onboardingRealPeople.importResult.onboardingRestored && onboardingRealPeople.importResult.focused && onboardingRealPeople.importResult.stillStepThree && onboardingRealPeople.importResult.step===3 && onboardingRealPeople.importResult.peopleIds.length===2 && onboardingRealPeople.importResult.importedCount===1 && onboardingRealPeople.draftPreserved && onboardingRealPeople.importResult.status==='Contacts imported. 1 person was added to My Folks, and no one was updated.', onboardingRealPeople.importResult);
 check('Bulk-imported Contacts are not proposed as onboarding Group members', onboardingRealPeople.onboardingGroupCandidates.length===2 && !onboardingRealPeople.onboardingGroupCandidates.includes('Imported Person'), onboardingRealPeople.onboardingGroupCandidates);
 check('My Folks keeps Groups editable and categories visibly separate', /Book club/.test(onboardingRealPeople.myFolksBefore.card) && onboardingRealPeople.myFolksBefore.actions.includes('Add a category') && onboardingRealPeople.myFolksBefore.actions.includes('Create group') && onboardingRealPeople.myFolksCandidates===3 && onboardingRealPeople.myFolksAfter.editorClosed && onboardingRealPeople.myFolksAfter.focusedCard && onboardingRealPeople.myFolksAfter.stored==='Sunday book club' && /Sunday book club/.test(onboardingRealPeople.myFolksAfter.card), onboardingRealPeople);
 check('My Folks archives a Group without deleting its record or people', onboardingRealPeople.myFolksArchive.visible && onboardingRealPeople.myFolksArchive.active===0 && onboardingRealPeople.myFolksArchive.archived===1 && onboardingRealPeople.myFolksArchive.cardGone, onboardingRealPeople.myFolksArchive);
 check('Finishing onboarding preserves adjacent saved state', onboardingRealPeople.commitmentsKept === 1, onboardingRealPeople);
 check('Onboarding hands off into the first Hearth Gathering', onboardingRealPeople.onboarded === 'true' && onboardingRealPeople.firstGathering === 'pending' && onboardingRealPeople.stage === 'forward', onboardingRealPeople);
-check('The deliberately chosen onboarding person remains first after Contacts import', String(onboardingRealPeople.firstGatheringPerson)===String(onboardingRealPeople.chosenId), onboardingRealPeople);
+/* Both clauses have to be able to fail. `seededAsKept` is the load-bearing one — a bulk
+   Contacts import must not displace the person onboarding promised. The second requires
+   triage to be mounted *and* asking about somebody else, so it cannot pass by silence if
+   the queue stops rendering entirely. */
+check('The deliberately chosen onboarding person remains first after Contacts import', onboardingRealPeople.firstGatheringPerson.seededAsKept && !!onboardingRealPeople.firstGatheringPerson.triagePersonId && String(onboardingRealPeople.firstGatheringPerson.triagePersonId)!==String(onboardingRealPeople.chosenId), onboardingRealPeople.firstGatheringPerson);
 
 // The Gathering can always be answered without a swipe, and can be undone.
 const gatheringControls = await evaluate(`(() => {
@@ -1243,10 +1259,13 @@ const globalCapture = await evaluate(`(async () => {
     recording: document.body.classList.contains('recording'),
     oldSurfaceGone: !document.getElementById('screen-insights') && !document.getElementById('homeHearth'),
     listeningLineVisible: getComputedStyle(document.getElementById('hearthListeningLine')).display !== 'none',
-    tendingBackdrop: Boolean(document.querySelector('#screen-home .tending-fire-backdrop')),
+    /* The firelight is no longer pinned to Tending. It is one app-level layer that only
+       wakes while the hearth is listening, so this asserts the environment rose here —
+       on My Folks, over whatever screen the user was already on. */
+    ambientAwake: Boolean(document.querySelector('#hearthAmbient.awake .tending-fire-backdrop')),
   };
 })()`);
-check('Activating Hearth starts the realtime agent without leaving the current screen', globalCapture.screen === 'screen-circle' && globalCapture.active && globalCapture.recording && globalCapture.oldSurfaceGone && globalCapture.listeningLineVisible && globalCapture.tendingBackdrop, globalCapture);
+check('Activating Hearth starts the realtime agent without leaving the current screen', globalCapture.screen === 'screen-circle' && globalCapture.active && globalCapture.recording && globalCapture.oldSurfaceGone && globalCapture.listeningLineVisible && globalCapture.ambientAwake, globalCapture);
 
 const captureSurvivesNav = await evaluate(`(() => {
   go('tales');

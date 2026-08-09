@@ -206,7 +206,7 @@ function resetState(){
     'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
     'hearth_calendar_context','hearth_calendar_scope','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_swipe_kept_v1','hearth_stage_seen',
     'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
-    'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_gathering_swipe_taught_v1','hearth_gathering_progress_v1',
+    'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_first_gathering_seeded_v1','hearth_gathering_swipe_taught_v1','hearth_gathering_progress_v1',
     'hearth_ai_endpoint_v1','hearth_feedback_v1',
     'hearth_occurrences_v1','hearth_calendar_links_v1'
   ];
@@ -925,6 +925,15 @@ function doActionFor(id, channel){
 }
 // A warm, numberless glow — the reward for the intention. No count, no rank.
 function glowMoment(p){
+  /* The affirmation's embers used to rise from Tending's own backdrop. That backdrop is
+     now the shared ambient layer, which sleeps unless the hearth is listening — so these
+     were still being created and were every one of them invisible. The affirmation is an
+     established Hearth moment and owns its own light: wake the layer for exactly as long
+     as the moment lasts, then let it settle back to sleep. If the hearth is already awake
+     (someone completed a plan by voice) leave it alone — it is not ours to put out. */
+  const ambient=document.getElementById('hearthAmbient');
+  const ambientWasAwake=!!ambient?.classList.contains('awake');
+  if(ambient && !ambientWasAwake) ambient.classList.add('awake');
   for(let i=0;i<22;i++) setTimeout(()=>{ try{spawnTendingEmber();}catch(e){} }, i*40);
   const first = p ? p.name.split(' ')[0] : '';
   const g=document.createElement('div');
@@ -938,7 +947,13 @@ function glowMoment(p){
     </div>`;
   document.body.appendChild(g);
   requestAnimationFrame(()=>g.classList.add('show'));
-  setTimeout(()=>{ g.classList.remove('show'); setTimeout(()=>g.remove(), 700); }, 2200);
+  setTimeout(()=>{
+    g.classList.remove('show');
+    setTimeout(()=>g.remove(), 700);
+    // Long enough for the last ember of the burst to finish its rise, and only if this
+    // moment is what woke the layer.
+    if(ambient && !ambientWasAwake && !window.HearthAgent?.isActive?.()) ambient.classList.remove('awake');
+  }, 2200);
 }
 /* Navigation */
 function go(screen){
@@ -2288,12 +2303,77 @@ function hearthSetContactsImportOpen(open){
     target?.focus?.({preventScroll:true}); hearthContactsImportReturnFocus=null;
   }
 }
+/* One read at a time. A bridge call can outlive the sheet that started it — the user
+   closes it, or taps Continue twice — and a late arrival must never write into a sheet
+   that has moved on. Every attempt carries a token; only the current one may speak. */
+let hearthContactsImportToken=0;
+const HEARTH_CONTACTS_READ_TIMEOUT_MS=25000;
+const HEARTH_CONTACTS_SLOW_NOTICE_MS=5000;
+const HEARTH_CONTACT_PHOTO_BUDGET_MS=8000;
+// Per contact, so one unresolved bridge call cannot stall the whole pass.
+const HEARTH_CONTACT_PHOTO_CALL_MS=1500;
+function hearthSayContactsImport(token,{title,body,actions}={}){
+  if(token!==hearthContactsImportToken) return false;
+  const ui=hearthContactsImportElements();
+  if(!ui.title||!ui.body||!ui.actions) return false;
+  if(title!=null) ui.title.textContent=title;
+  if(body!=null) ui.body.textContent=body;
+  if(actions!=null) ui.actions.innerHTML=actions;
+  return true;
+}
+function hearthContactsReadWithLimit(promise,ms){
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{ const error=new Error('contacts-read-timeout'); error.hearthTimeout=true; reject(error); },ms);
+    Promise.resolve(promise).then(
+      value=>{ clearTimeout(timer); resolve(value); },
+      error=>{ clearTimeout(timer); reject(error); }
+    );
+  });
+}
+/* Photos are read one contact at a time, after consent, and never during the preview.
+   Asking iOS for every photo in the same bridge message as every other field means one
+   WKWebView payload carrying the whole address book's image data — slow enough to look
+   frozen on a large book, and big enough to fail outright. One small message per contact
+   cannot hit that cliff, can be counted honestly, and can stop at a budget. Anyone the
+   budget doesn't reach simply arrives without a photo, which costs nothing: Hearth draws
+   an initial instead, and the next import can pick the photo up. */
+async function hearthAttachContactPhotos(records,onProgress){
+  const C=window.Capacitor?.Plugins?.Contacts;
+  if(!C||typeof C.getContact!=='function'||!Array.isArray(records)) return 0;
+  const wanted=records.filter(record=>record&&record.contactId&&!record.photo&&!hearthFindImportedContactMatch(record)?.photo);
+  if(!wanted.length) return 0;
+  const deadline=Date.now()+HEARTH_CONTACT_PHOTO_BUDGET_MS;
+  let read=0,found=0;
+  for(const record of wanted){
+    if(Date.now()>deadline) break;
+    try{
+      /* Bounded per call, not only between calls. The budget below is checked when a
+         contact finishes — so a single `getContact` that never settles never reached it,
+         and left the sheet on a disabled "Importing…" with Escape and the backdrop both
+         refusing to close, recoverable only by relaunching Hearth. With each call capped,
+         the whole pass is bounded by the budget plus one contact. */
+      const result=await hearthContactsReadWithLimit(
+        C.getContact({contactId:record.contactId,projection:{image:true}}),
+        HEARTH_CONTACT_PHOTO_CALL_MS);
+      const raw=result?.contact?.image?.base64String;
+      if(raw){
+        const photo=hearthSafeMediaURL(String(raw).startsWith('data:')?String(raw):`data:image/png;base64,${raw}`);
+        if(photo){ record.photo=photo; found++; }
+      }
+    }catch(error){ /* One contact without a photo is not a failed import. */ }
+    read++;
+    if(typeof onProgress==='function'&&(read===wanted.length||read%25===0)) onProgress(read,wanted.length);
+  }
+  return found;
+}
 window.hearthCloseContactsImport=function(){
   if(hearthContactsImportSaving) return;
+  hearthContactsImportToken++;
   hearthPendingContactsImport=null; hearthSetContactsImportOpen(false);
 };
 window.hearthOpenContactsImport=function(){
   const {title,body,actions}=hearthContactsImportElements(); if(!title||!body||!actions) return;
+  hearthContactsImportToken++;
   hearthContactsImportReturnFocus=document.activeElement;
   title.textContent='Import all Contacts?';
   body.textContent='Hearth will read names, phone numbers, email addresses, birthdays, notes, organizations, addresses, websites, and available photos from Contacts on this device. They stay in your Hearth. No one is contacted, and the import does not send anything off this device.';
@@ -2309,27 +2389,80 @@ window.hearthLoadContactsImportPreview=async function(){
     hearthFocusContactsImportTitle();
     return;
   }
-  title.textContent='Reading Contacts…'; body.textContent='Nothing is being added yet.'; actions.innerHTML='';
+  const token=++hearthContactsImportToken;
+  hearthPendingContactsImport=null;
+  title.textContent='Reading Contacts…'; body.textContent='Nothing is being added yet.';
+  /* A wait with no way out is its own kind of broken. There is always something to
+     leave by, and after a few seconds the sheet says it is still working — which is
+     true, and is all Hearth can honestly claim while iOS holds the read. */
+  actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b><span>Nothing will be imported.</span></button>';
   hearthFocusContactsImportTitle();
+  const stillReading=setTimeout(()=>hearthSayContactsImport(token,{body:'Still reading. A large address book can take a moment, and nothing is being added yet.'}),HEARTH_CONTACTS_SLOW_NOTICE_MS);
+  const leaveActions='<button type="button" class="remove-choice" onclick="hearthLoadContactsImportPreview()"><b>Try again</b></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b><span>Nothing will be imported.</span></button>';
   try{
     const permission=await C.requestPermissions();
+    if(token!==hearthContactsImportToken){ clearTimeout(stillReading); return; }
     const status=permission?.contacts;
-    if(status!=='granted'&&status!=='limited') throw new Error('permission');
-    const result=await C.getContacts({projection:{name:true,organization:true,birthday:true,note:true,phones:true,emails:true,urls:true,postalAddresses:true,image:true}});
-    const raw=Array.isArray(result?.contacts)?result.contacts:Object.values(result?.contacts||{});
+    // Not a failure to explain away: nothing was read, and the way back is in Settings.
+    if(status!=='granted'&&status!=='limited'){
+      clearTimeout(stillReading);
+      hearthSayContactsImport(token,{
+        title:'Hearth doesn’t have access to Contacts',
+        body:'Nothing was read, and nothing was added. You can allow Contacts for Hearth in iOS Settings, or add people one at a time.',
+        actions:'<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>'
+      });
+      hearthFocusContactsImportTitle();
+      return;
+    }
+    /* The light fields only. Photos come one at a time after the import is agreed to —
+       see hearthAttachContactPhotos() for why they cannot ride along with this read. */
+    const result=await hearthContactsReadWithLimit(
+      C.getContacts({projection:{name:true,organization:true,birthday:true,note:true,phones:true,emails:true,urls:true,postalAddresses:true}}),
+      HEARTH_CONTACTS_READ_TIMEOUT_MS
+    );
+    clearTimeout(stillReading);
+    if(token!==hearthContactsImportToken) return;
+    // An empty address book is an answer. A reply with no contacts field at all is not.
+    const returned=result&&typeof result==='object'?result.contacts:null;
+    if(returned==null) throw new Error('contacts-response-shape');
+    const raw=Array.isArray(returned)?returned:Object.values(returned);
     const records=raw.map(hearthContactImportRecord).filter(Boolean);
     const matches=records.filter(hearthFindImportedContactMatch).length;
     hearthPendingContactsImport={records,status};
-    title.textContent=`${records.length} contact${records.length===1?'':'s'} found`;
-    body.textContent=`${matches} already ${matches===1?'matches':'match'} someone in Hearth and will be updated without replacing what you added. ${records.length-matches} ${records.length-matches===1?'person':'people'} will be added to My Folks.${status==='limited'?' This includes only the contacts you allowed.':''}`;
-    actions.innerHTML=records.length
-      ? `<button type="button" class="remove-choice" onclick="hearthConfirmContactsImport()"><b>Import ${records.length} contact${records.length===1?'':'s'}</b><span>Keep their available details privately in Hearth.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Cancel</b><span>Nothing will be imported.</span></button>`
-      : '<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b><span>No contacts were available to import.</span></button>';
+    hearthSayContactsImport(token,{
+      title:`${records.length} contact${records.length===1?'':'s'} found`,
+      body:`${matches} already ${matches===1?'matches':'match'} someone in Hearth and will be updated without replacing what you added. ${records.length-matches} ${records.length-matches===1?'person':'people'} will be added to My Folks.${status==='limited'?' This includes only the contacts you allowed.':''}`,
+      actions:records.length
+        ? `<button type="button" class="remove-choice" onclick="hearthConfirmContactsImport()"><b>Import ${records.length} contact${records.length===1?'':'s'}</b><span>Keep their available details privately in Hearth.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Cancel</b><span>Nothing will be imported.</span></button>`
+        : '<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b><span>No contacts were available to import.</span></button>'
+    });
     hearthFocusContactsImportTitle();
   }catch(error){
+    clearTimeout(stillReading);
+    if(token!==hearthContactsImportToken) return;
     hearthPendingContactsImport=null;
-    title.textContent='Contacts were not imported'; body.textContent='Hearth could not read Contacts. You can allow access in iOS Settings or add people by hand.';
-    actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>';
+    /* Enough to diagnose, and only that. What Contacts held must never reach a log. */
+    const detail=error&&error.message?String(error.message):String(error);
+    console.warn('[Hearth contacts import] read failed:',detail);
+    if(/permission/i.test(detail)){
+      hearthSayContactsImport(token,{
+        title:'Hearth doesn’t have access to Contacts',
+        body:'Nothing was read, and nothing was added. You can allow Contacts for Hearth in iOS Settings, or add people one at a time.',
+        actions:'<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>'
+      });
+    }else if(error&&error.hearthTimeout){
+      hearthSayContactsImport(token,{
+        title:'Contacts is taking longer than expected',
+        body:'Nothing was read, and nothing was added. A very large address book can take more than Hearth waited for — you can try again, or add people one at a time.',
+        actions:leaveActions
+      });
+    }else{
+      hearthSayContactsImport(token,{
+        title:'Hearth couldn’t read Contacts',
+        body:'Nothing was read, and nothing was added. You can try again in a moment, or add people one at a time.',
+        actions:leaveActions
+      });
+    }
     hearthFocusContactsImportTitle();
   }
 };
@@ -2341,6 +2474,14 @@ window.hearthConfirmContactsImport=async function(){
   if(importUI.title) importUI.title.textContent='Importing contacts…';
   if(importUI.body) importUI.body.textContent='Keep Hearth open while this finishes.';
   if(importUI.actions) importUI.actions.innerHTML='<button type="button" class="remove-choice" disabled><b>Importing…</b></button>';
+  /* The photos the consent sheet promised, gathered now that the import is agreed to.
+     The count is real — it is the contacts Hearth has actually asked iOS about — so the
+     sheet never claims progress it isn't measuring. Nothing is written until this is
+     done, so the snapshot below still covers everything that follows. */
+  await hearthAttachContactPhotos(batch,(read,total)=>{
+    if(importUI.body) importUI.body.textContent=`Looking for photos — ${read} of ${total} so far. Keep Hearth open while this finishes.`;
+  });
+  if(importUI.body) importUI.body.textContent='Keep Hearth open while this finishes.';
   const snapshot=JSON.stringify(PEOPLE), previousNextId=nextId;
   let added=0,updated=0;
   batch.forEach(candidate=>{
@@ -2593,6 +2734,14 @@ function renderCatPills(container, mode, opts){
     const b=document.createElement('button');
     b.type='button';
     b.className='cat-pill'+(key===selectedKey?' sel':'');
+    /* Which pill is chosen was carried by the `sel` class alone — that is colour-only
+       meaning, which AGENTS.md forbids and which leaves the choice unreadable to
+       VoiceOver. Set here, in the one component every surface uses, so onboarding, the
+       add-person form and the edit sheet cannot drift apart on it. */
+    b.setAttribute('aria-pressed', key===selectedKey ? 'true' : 'false');
+    // The identity of the category, so callers updating selection in place can find the
+    // right pill without matching on its visible text — two categories may share a label.
+    b.dataset.catKey=key;
     // custom categories get a small color dot + a long-press/× to remove
     if(isCustomCat(key) && !onboarding){
       const cc=CAT_COLORS[key];
@@ -3504,6 +3653,29 @@ go('home');
     return {state:'draft',tag:'Choose a time',cta:'Choose a time',copy:'Pick an exact time before preparing a calendar file.'};
   }
   window.hearthCalendarExportMeta=exportMeta;
+  /* An event Hearth actually put in the device calendar, sitting at a time this plan has
+     since moved away from.
+
+     Hearth's calendar adapter creates only — it never edits or removes an event, including
+     one it made — so when a plan's time moves, the entry already in Apple Calendar keeps
+     the old time. Nothing here repairs that. It exists so Hearth can say so plainly rather
+     than show two records that quietly disagree.
+
+     Derived from what is already stored, so a moved time needs no new bookkeeping: the
+     reviewed event is the one that was written when the fingerprints match, and
+     `planSignature` covers `whenTimestamp`, so a plan whose time moved no longer validates
+     against the event that was written for it. */
+  function staleCalendarWrite(plan){
+    const write=plan&&plan.calendarWrite,reviewed=plan&&plan.calendarEvent;
+    if(!write||!write.eventId||!write.fingerprint||!reviewed||reviewed.fingerprint!==write.fingerprint)return null;
+    const startAt=Date.parse(reviewed.startAt);
+    if(!Number.isFinite(startAt))return null;
+    if(validReviewedEvent(plan))return null;
+    // Everything else about the plan may have changed; only a different time is drift.
+    if(typeof plan.whenTimestamp==='number'&&Math.abs(plan.whenTimestamp-startAt)<60000)return null;
+    return {eventId:String(write.eventId),startAt};
+  }
+  window.hearthStaleCalendarWrite=staleCalendarWrite;
 
   function offsetLabel(date){
     const minutes=-date.getTimezoneOffset();
@@ -3645,7 +3817,10 @@ go('home');
     renderPeople(plan);updateTimeZone();
     qa('input',modal).forEach(input=>input.removeAttribute('aria-invalid'));
     const meta=exportMeta(plan),repeat=meta.state==='exported';
-    q('#heCalendarExportIntro').textContent=repeat?'This plan already has an exported Calendar file. Review it carefully—preparing another file may create a duplicate in some calendar apps. Nothing is sent, and no one is contacted.':'Review what will be included. Hearth prepares a calendar file on this device—nothing is sent, and no one is contacted.';
+    const stale=staleCalendarWrite(plan);
+    q('#heCalendarExportIntro').textContent=stale
+      ?`Your calendar still holds this at ${new Date(stale.startAt).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}. Hearth only ever adds to your calendar, so that earlier entry stays there until you change it in Calendar. Nothing is sent, and no one is contacted.`
+      :repeat?'This plan already has an exported Calendar file. Review it carefully—preparing another file may create a duplicate in some calendar apps. Nothing is sent, and no one is contacted.':'Review what will be included. Hearth prepares a calendar file on this device—nothing is sent, and no one is contacted.';
     q('#heCalendarExportError').textContent='';q('#heCalendarExportStatus').textContent='';
     q('#heCalendarExportSubmit').disabled=false;q('#heCalendarExportSubmit').textContent=repeat?'Prepare another copy':'Prepare calendar file';
     modal.classList.add('show');modal.removeAttribute('aria-hidden');modal.inert=false;setBackground(true);document.addEventListener('keydown',onKeydown,true);
@@ -5187,7 +5362,14 @@ saveMemory = function(){
   window.hearthFirstGathering={
     pending(){ return read(PENDING_KEY)==='pending'; },
     personId(){ return read(PERSON_KEY); },
-    begin(personId){ write(PENDING_KEY,'pending'); if(personId!==undefined&&personId!==null) write(PERSON_KEY,String(personId)); },
+    /* The id is the whole point of this record: the first Gathering has to open on
+       the person onboarding just named. Without one, clear any id left behind by an
+       earlier run rather than letting a stale name lead the Gathering. */
+    begin(personId){
+      write(PENDING_KEY,'pending');
+      const id = personId===undefined||personId===null ? '' : String(personId);
+      if(id) write(PERSON_KEY,id); else remove(PERSON_KEY);
+    },
     finish(){ if(read(PENDING_KEY)==='pending') write(PENDING_KEY,'done'); remove(PERSON_KEY); }
   };
 })();
@@ -5210,11 +5392,14 @@ saveMemory = function(){
   // rest are offered one at a time so they read as an invitation, not a form.
   /* `title` is the invitation, shown with its own step. `cta` is only a button on the
      review step, where that step's question is nowhere in sight — so it says plainly what
-     it does rather than borrowing the next question's phrasing and reading as a riddle. */
+     it does rather than borrowing the next question's phrasing and reading as a riddle.
+     Each question asks the user to notice a name, not to rank a relationship. "Who do you
+     want to stay close to" asks for a judgement before anything has begun; "who came to
+     mind" asks only what already happened while they read the screen before. */
   const PROMPTS=[
-    {kicker:'Your first person', title:'Who is someone you want to stay close to?', cta:''},
-    {kicker:'One more', title:'Who feels like home to you?', cta:'Add another person'},
-    {kicker:'One more', title:'Who helps you grow?', cta:'Add another person'}
+    {kicker:'Your first person', title:'What was the first name that came to mind?', cta:''},
+    {kicker:'One more', title:'Who else came to mind?', cta:'Add another person'},
+    {kicker:'One more', title:'Anyone else you’d like Hearth to hold?', cta:'Add another person'}
   ];
   const isOnboarded=()=>safe(()=>localStorage.getItem(ONBOARDED_KEY)==='true',false);
   const refreshAll=()=>{
@@ -5316,6 +5501,20 @@ saveMemory = function(){
     }).join('');
   }
 
+  /* The category pills report their selection with a `sel` class and nothing else, so
+     the choice is carried by colour alone. Mirror that class onto `aria-pressed` here —
+     on mount and after every tap — so the two never disagree and the pressed one is
+     announced. Matching on the label is safe because renderCatPills gives every
+     onboarding pill exactly the category's label as its text. */
+  function syncCatPills(selectedKey){
+    const pills=q('#obCatPills'); if(!pills) return;
+    Array.from(pills.querySelectorAll('.cat-pill')).forEach(pill=>{
+      const on=pill.dataset.catKey===String(selectedKey);
+      pill.classList.toggle('sel',on);
+      pill.setAttribute('aria-pressed',on?'true':'false');
+    });
+  }
+
   let lastRenderedStep=-1;
   function renderStep(){
     const card=q('#hearthOnboardingCard'); if(!card) return;
@@ -5346,6 +5545,7 @@ saveMemory = function(){
       const pills=q('#obCatPills');
       if(pills && typeof window.renderCatPills==='function'){
         window.renderCatPills(pills,'onboarding',{selected:person.cat, onSelect:(key)=>window.hearthOnboarding.setCat(key)});
+        syncCatPills(person.cat);
       }
     } else if(ob.step===3){
       const people=obPeople();
@@ -5364,7 +5564,11 @@ saveMemory = function(){
     } else {
       const people=obPeople();
       if(!people.length){ ob.step=1; ob.mode='choose'; renderStep(); return; }
-      card.innerHTML=`${progress()}<div class="ob-kicker">One quiet minute</div><h1 class="ob-title ob-title-sm">Let’s try your first Hearth Gathering.</h1><p class="ob-copy">You’ll think about one person and choose one small way to show up.</p><p class="ob-copy">Nothing is sent. Nothing is shared. You decide everything.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.begin()">Begin</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
+      /* The same person this hands off to — see begin(). Naming them here, and saying
+         plainly what "plan something" can mean, is what makes the next screen feel
+         like the thing that was just promised. */
+      const first=firstNameOf(people[0]);
+      card.innerHTML=`${progress()}<div class="ob-kicker">One quiet minute</div><h1 class="ob-title ob-title-sm">Let’s plan something for ${esc(first)} this week.</h1><p class="ob-copy">It can be small — a text, a call, a walk, lunch when you’re both free.</p><p class="ob-copy">Nothing is sent. Nothing is shared. You decide everything.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.begin()">Begin</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
     }
   }
   // Gentle, slower fade between onboarding steps: fade the current card out,
@@ -5458,12 +5662,24 @@ saveMemory = function(){
       captureVisibleDraft();
       keepPerson({name:ob.draftName});
     },
+    /* Choosing a category changes one thing, so only that thing moves. Re-rendering the
+       step replaced every child of the card, and each child carries a staggered entry
+       fade (`#hearthOnboardingCard > *`), so the whole screen replayed its arrival on a
+       tap. renderCatPills has already repainted the row by the time this runs; the person
+       is saved and the pressed state is brought back in line, and nothing else redraws. */
     setCat(key){
       const person=pendingPerson(); if(!person) return;
       person.cat=key;
       person.meta=catLabel(key);
       safe(()=>window.save&&window.save());
-      renderStep();
+      persistDraft();
+      syncCatPills(key);
+      /* renderCatPills rebuilds the pill row on tap, which destroys the button that was
+         just activated and leaves focus on the body. Put it back on the chosen pill, and
+         only when it was actually lost, so a keyboard or VoiceOver user keeps their place
+         and focus that has legitimately moved elsewhere is never stolen. */
+      const active=document.activeElement;
+      if(!active||active===document.body) q('#obCatPills .cat-pill.sel')?.focus({preventScroll:true});
     },
     addAnother(){stepTransition(()=>{ob.step=1; ob.mode='choose'; ob.draftName='';});},
     removePerson(id){
@@ -5513,9 +5729,14 @@ saveMemory = function(){
        navigation guard lets the app through — and so an abandoned first
        Gathering leaves a usable Hearth rather than a trapped one. */
     begin(){
-      if(!obPeople().length){ stepTransition(()=>{ob.step=1; ob.mode='choose';}); return; }
+      const people=obPeople();
+      /* The person the last screen named, resolved against real state, so the Gathering
+         can never open having forgotten who it was about. obPeople() already drops
+         anyone removed elsewhere, so this is the same person step 4 just promised. */
+      const promised=people[0];
+      if(!promised){ stepTransition(()=>{ob.step=1; ob.mode='choose';}); return; }
       safe(()=>localStorage.setItem(ONBOARDED_KEY,'true'));
-      safe(()=>window.hearthFirstGathering&&window.hearthFirstGathering.begin(obPeople()[0]?.id));
+      safe(()=>window.hearthFirstGathering&&window.hearthFirstGathering.begin(promised.id));
       clearDraft();
       hide();
       refreshAll();
@@ -5763,6 +5984,25 @@ saveMemory = function(){
       if((stage||window.HE_STAGE)==='forward') enhanceForwardIntro();
     };
   }
+  /* The forward stage's heading, written here and re-asserted by cleanForwardCopy() —
+     so it lives in one place and both callers ask for it.
+
+     Onboarding's last screen ends by saying "Let's plan something for {First} this
+     week." Opening the Gathering it hands to with a different question makes the seam
+     visible, so on a first Gathering the heading carries the same person forward. Any
+     other week, and any first run whose promised person can no longer be resolved,
+     keeps the ordinary heading rather than rendering half a sentence. */
+  window.hearthForwardHeadingText=function(){
+    const generic='Who needs your warmth this week?';
+    try{
+      if(!window.hearthFirstGathering?.pending?.()) return generic;
+      const id=window.hearthFirstGathering.personId?.();
+      if(!id) return generic;
+      const person=(window.PEOPLE||[]).find(p=>String(p.id)===String(id)&&!p.archived);
+      const first=String(person?.name||'').trim().split(/\s+/)[0];
+      return first ? `Let’s plan something for ${first}.` : generic;
+    }catch(e){ return generic; }
+  };
   function enhanceForwardIntro(){
     const panel=q('#talesEvening[data-stage="forward"] .wrapped-forward');
     if(!panel || panel.dataset.v20==='1') return;
@@ -5772,7 +6012,7 @@ saveMemory = function(){
        could only repeat one of them, and it repeated them at the cost of pushing the
        actual decision off the bottom of the screen. */
     panel.innerHTML=`<div class="wrapped-kicker">Planning forward</div>
-      <h3>Who needs your warmth this week?</h3>`;
+      <h3>${esc(window.hearthForwardHeadingText())}</h3>`;
   }
 
   window.renderHearthPlanShelf=function(el){
@@ -5914,6 +6154,50 @@ saveMemory = function(){
       && !window.HE_SWIPE_SKIPPED.has(String(c.p.id))
       && !window.HE_SWIPE_KEPT.has(String(c.p.id)));
   }
+  /* ── The person onboarding promised, already on the yes pile ──
+     Onboarding's last screen says "Let's plan something for {First} this week", and the
+     user tapped Begin underneath it. Opening their first Gathering by asking "not this
+     week / this week" about her puts the question they just answered back in front of
+     them — and makes the first control of the whole product an offer to empty it.
+
+     So the first Gathering starts from the intention they already stated: she arrives on
+     the yes pile, and the first question is how to show up rather than whether to. This
+     is not a commitment and not pressure. A yes schedules nothing, it expires with the
+     week exactly as a pass does, and "Not this week" sits on her row one tap away.
+
+     Seeded once and recorded against her id, so a decision the user has since made —
+     including setting her aside — is never overwritten on a re-render or a reopened
+     Gathering. */
+  const FIRST_GATHERING_SEED_KEY='hearth_first_gathering_seeded_v1';
+  function firstGatheringPersonId(){
+    let promised=null;
+    try{ if(window.hearthFirstGathering?.pending?.()) promised=window.hearthFirstGathering.personId?.(); }catch(e){ return null; }
+    if(!promised) return null;
+    const person=(window.PEOPLE||[]).find(p=>String(p.id)===String(promised)&&!p.archived);
+    return person?String(person.id):null;
+  }
+  function seedFirstGatheringKeep(){
+    const id=firstGatheringPersonId();
+    if(!id) return;
+    if(safe(()=>localStorage.getItem(FIRST_GATHERING_SEED_KEY),null)===id) return;
+    safe(()=>localStorage.setItem(FIRST_GATHERING_SEED_KEY,id));
+    if(window.HE_SWIPE_KEPT?.has(id)||window.HE_SWIPE_SKIPPED?.has(id)) return;
+    if(plannedPeopleSet().has(id)||groupCoveredPeople().has(id)) return;
+    if(typeof window.hearthRememberSwipeKeep==='function') window.hearthRememberSwipeKeep(id);
+  }
+  /* A yes is not a door that only opens one way. "Not this week" means the same thing
+     here that it means in triage — she leaves this week, nothing is owed, and she comes
+     back next time — so it is available for anyone on the pile, seeded or chosen. */
+  window.heSetAsideFromPileV21=function(personId){
+    const id=String(personId==null?'':personId); if(!id) return;
+    if(typeof window.hearthForgetSwipeKeep==='function') window.hearthForgetSwipeKeep(id);
+    if(typeof window.hearthRememberSwipeSkip==='function') window.hearthRememberSwipeSkip(id);
+    window.HE_SWIPE_UNDO_STACK=window.HE_SWIPE_UNDO_STACK||[];
+    window.HE_SWIPE_UNDO_STACK.push({personId:id, kind:'skip'});
+    if(typeof window.renderHearthPlanner==='function') window.renderHearthPlanner();
+    window.hearthGatheringProgress?.save?.();
+    requestAnimationFrame(()=>q('#hearthPlanner .he-showup-go, #hearthPlanner .he-swipe-control.skip, #hearthPlanner .he-swipe-control.undo')?.focus({preventScroll:true}));
+  };
   function peopleForCategory(cat, centeredId){
     const all=window.PEOPLE||[];
     let list=all.filter(p=>!p.archived && (!cat || p.cat===cat)).slice(0,8);
@@ -6098,7 +6382,10 @@ saveMemory = function(){
       return `<div class="he-showup-row" style="--person-accent:${esc(cc.solid)}">
         <div class="he-showup-avatar" style="${typeof avatarBG==='function'?avatarBG(p,cc):`background:${cc.solid}`}">${typeof avatarInner==='function'?avatarInner(p):esc(first[0]||'?')}</div>
         <div class="he-showup-who"><div class="he-showup-name">${esc(p.name)}</div><div class="he-showup-why">${esc(oneLineReason(c))}</div></div>
-        <button class="he-showup-go" type="button" onclick="heShowUpFromPileV21(${jsArg(p.id)})" aria-label="Show up for ${esc(first)}">Show up</button>
+        <div class="he-showup-actions">
+          <button class="he-showup-aside" type="button" onclick="heSetAsideFromPileV21(${jsArg(p.id)})" aria-label="Not this week for ${esc(first)}">Not this week</button>
+          <button class="he-showup-go" type="button" onclick="heShowUpFromPileV21(${jsArg(p.id)})" aria-label="Show up for ${esc(first)}">Show up</button>
+        </div>
       </div>`;
     }).join('');
     return `<div class="he-showup-list">${rows}</div>`;
@@ -6250,6 +6537,7 @@ saveMemory = function(){
       return;
     }
     if(stage) stage.classList.remove('he-gather-step');
+    seedFirstGatheringKeep();
     const all=visibleCandidates();
     if(window.HE_RESUME_PERSON_ID){
       const resumeIndex=all.findIndex(c=>String(c.p?.id)===String(window.HE_RESUME_PERSON_ID));
@@ -6415,7 +6703,9 @@ saveMemory = function(){
     if(!panel || panel.dataset.change22==='1') return;
     panel.dataset.change22='1';
     const h=panel.querySelector('h3');
-    if(h) h.textContent='Who needs your warmth this week?';
+    // One source for this heading: enhanceForwardIntro() writes it, this re-asserts it.
+    const heading=typeof window.hearthForwardHeadingText==='function'?window.hearthForwardHeadingText():'';
+    if(h&&heading) h.textContent=heading;
     // Any leftover paragraph from an earlier build of this panel: the stages below
     // carry their own instructions now, so a second copy here only costs screen.
     panel.querySelectorAll('p').forEach(el=>el.remove());
@@ -8068,7 +8358,7 @@ saveMemory = function(){
     'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
     'hearth_calendar_context','hearth_calendar_scope','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_swipe_kept_v1','hearth_stage_seen',
     'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
-    'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_gathering_swipe_taught_v1'];
+    'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_first_gathering_seeded_v1','hearth_gathering_swipe_taught_v1'];
 
   async function clearNativeMirrors(keys){
     const P=cap();
@@ -8577,7 +8867,7 @@ saveMemory = function(){
    See docs/DECISIONS.md (2026-07-20) for the governing product decisions. */
 (function(){
   const ShowUp = { personId:null, activity:'', activityCustom:'', duration:'30 minutes',
-    whenTimestamp:null, draft:'', slots:null, rescheduleId:null, returnFocus:null,
+    whenTimestamp:null, draft:'', rescheduleId:null, returnFocus:null,
     manualDate:'', manualTime:'', calendarRequestId:0 };
   const SHOWUP_ACTIVITIES=['Coffee','Walk','Dinner','Call','Something else'];
   const SHOWUP_DURATIONS=['30 minutes','1 hour','A little longer'];
@@ -8605,9 +8895,12 @@ saveMemory = function(){
   function showUpActivityLabel(){
     return ShowUp.activity==='Something else' ? (ShowUp.activityCustom.trim()||'time together') : (ShowUp.activity||'Coffee');
   }
-  function showUpDayLabel(){
-    if(!ShowUp.whenTimestamp) return 'this week';
-    const d=new Date(ShowUp.whenTimestamp), now=new Date();
+  // Defaults to the time the sheet is currently holding; a moment can be passed in when a
+  // plan's own time needs naming (a moved time rewrites the plan's words).
+  function showUpDayLabel(whenTimestamp){
+    const when=whenTimestamp===undefined?ShowUp.whenTimestamp:whenTimestamp;
+    if(!when) return 'this week';
+    const d=new Date(when), now=new Date();
     const dayNames=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
     if(d.toDateString()===now.toDateString()) return 'today';
     const tom=new Date(now); tom.setDate(tom.getDate()+1);
@@ -8658,12 +8951,28 @@ saveMemory = function(){
 
   /* ── Sheet chrome: overlay, focus trap, background inert, return focus ── */
   let ShowUpHiddenEls=[];
+  /* The Gathering layer is not a `.screen`, so it was never covered here. That was
+     survivable while this sheet was the only thing on top of it, and stopped being
+     survivable when choosing a time started handing the screen to the calendar: a
+     keyboard, Smart Keyboard, VoiceOver or Switch Control user could tab out of the
+     calendar into the Gathering behind it and tap "Not this week" on the very person
+     the calendar was choosing a time for. Touch never could — the scrim caught it —
+     which is exactly the shape of bug that only turns up in an accessibility pass. */
   function showUpToggleInert(hide){
     if(hide){
-      ShowUpHiddenEls=Array.from(document.querySelectorAll('.screen, nav.navbar'));
+      /* Snapshot once, apply every time. Suspending for the calendar leaves this sheet
+         with no `.show` class, which is indistinguishable from "no modal is open" to
+         `healShellInteractivity` — so it force-restores the shell while the calendar is
+         still up. Resuming therefore has to re-assert, but must not re-snapshot, or the
+         values it later restores would be the ones it just set. */
+      if(!ShowUpHiddenEls.length){
+        ShowUpHiddenEls=Array.from(document.querySelectorAll('.screen, nav.navbar, .hearth-gathering-layer'));
+        ShowUpHiddenEls.forEach(el=>{
+          el.dataset.showupPrevAriaHidden=el.getAttribute('aria-hidden')||'';
+          el.dataset.showupPrevInert=el.inert?'true':'false';
+        });
+      }
       ShowUpHiddenEls.forEach(el=>{
-        el.dataset.showupPrevAriaHidden=el.getAttribute('aria-hidden')||'';
-        el.dataset.showupPrevInert=el.inert?'true':'false';
         el.setAttribute('aria-hidden','true');
         el.inert=true;
       });
@@ -8694,10 +9003,33 @@ saveMemory = function(){
     if(overlay) overlay.classList.add('show');
     if(sheet){ sheet.classList.add('show'); sheet.removeAttribute('aria-hidden'); sheet.inert=false; }
     showUpToggleInert(true);
+    showUpSuspended=false;
     document.addEventListener('keydown', showUpKeydown, true);
     setTimeout(()=>{ const t=document.getElementById('showUpTitle'); if(t) t.focus(); }, 40);
   }
+  /* Stepping aside for the calendar, not closing. The person, the activity, and the step
+     are all still here; the sheet simply stops holding focus while a full-screen calendar
+     takes the screen, and comes back exactly where it was. Closing instead would throw
+     away a half-made plan just because the user wanted to look at their week. */
+  let showUpSuspended=false;
+  function showUpSuspend(){
+    const overlay=document.getElementById('showUpOverlay'), sheet=document.getElementById('showUpSheet');
+    if(overlay) overlay.classList.remove('show');
+    if(sheet){ sheet.classList.remove('show'); sheet.setAttribute('aria-hidden','true'); sheet.inert=true; }
+    document.removeEventListener('keydown', showUpKeydown, true);
+    /* The background deliberately stays inert. This sheet is not going away — it is
+       standing aside for the calendar it opened, and what is behind them both should
+       be no more reachable now than it was a moment ago. The calendar sheet is a
+       sibling of `.phone`, so it is unaffected and keeps its own focus and Escape. */
+    showUpSuspended=true;
+  }
+  function showUpResume(){
+    if(!showUpSuspended) return;
+    showUpSuspended=false;
+    showUpPresent();
+  }
   window.closeShowUpSheet=function(){
+    showUpSuspended=false;
     const overlay=document.getElementById('showUpOverlay'), sheet=document.getElementById('showUpSheet');
     if(overlay) overlay.classList.remove('show');
     if(sheet){ sheet.classList.remove('show'); sheet.setAttribute('aria-hidden','true'); sheet.inert=true; }
@@ -8721,12 +9053,11 @@ saveMemory = function(){
     if(typeof window.renderHearthPlanner==='function') window.renderHearthPlanner();
   };
 
-  window.openShowUpSheet=function(personId){
-    const p=(PEOPLE||[]).find(x=>String(x.id)===String(personId)); if(!p) return;
-    const existing=showUpExistingPlan(personId);
-    if(existing){ if(typeof showToast==='function') showToast(`<b>${esc(personFirst(p))}</b> is already in Tending for this week.`); return; }
+  // One fresh session's worth of state. Everything a previous Show Up left behind is
+  // cleared here so a second person never inherits the first person's half-made plan.
+  function showUpBeginSession(personId){
     ShowUp.personId=personId; ShowUp.activity=''; ShowUp.activityCustom=''; ShowUp.duration='30 minutes';
-    ShowUp.whenTimestamp=null; ShowUp.draft=''; ShowUp.slots=null; ShowUp.rescheduleId=null;
+    ShowUp.whenTimestamp=null; ShowUp.draft=''; ShowUp.rescheduleId=null;
     ShowUp.manualDate=''; ShowUp.manualTime='';
     ShowUp.returnFocus=document.activeElement;
     // Defaults to false — only the Hearth Gathering swipe queue marks this true (right after
@@ -8734,23 +9065,36 @@ saveMemory = function(){
     // elsewhere (person profile, My Folks quick-reach icon).
     ShowUp.fromSwipeQueue=false;
     // Snapshot for undo: did this person already have a plan before this sheet opened?
-    // (existing is guaranteed falsy here — the early return above already handled that case —
-    // this additionally covers the group-plan centeredPersonId case for defensive correctness.)
-    ShowUp.hadPlanBeforeSheet=(PLANS||[]).some(pl=>String(pl.centeredPersonId)===String(personId));
-    showUpRenderChoice();
+    // Anything already here belongs to an earlier decision, so closing must not offer to
+    // undo it as if this session had made it.
+    ShowUp.hadPlanBeforeSheet=!!showUpExistingPlan(personId)
+      || (PLANS||[]).some(pl=>String(pl.centeredPersonId)===String(personId));
+  }
+  window.openShowUpSheet=function(personId){
+    const p=(PEOPLE||[]).find(x=>String(x.id)===String(personId)); if(!p) return;
+    showUpBeginSession(personId);
+    // Someone already in Tending is not a closed door. Hearth says what it is holding and
+    // offers to act on it, rather than turning the person away with a toast.
+    const existing=showUpExistingPlan(personId);
     showUpPresent();
+    if(existing) showUpRenderExistingPlan(existing); else showUpRenderChoice();
   };
   // Reopen at the calendar step to reschedule an existing awaiting/elapsed plan, keeping its activity.
-  window.rescheduleProposedPlan=function(planId){
-    const pl=(PLANS||[]).find(x=>String(x.id)===String(planId)); if(!pl) return;
+  function showUpBeginReschedule(pl){
     const knownActivity=SHOWUP_ACTIVITIES.includes(pl.activity);
     ShowUp.personId=pl.personId; ShowUp.activity=knownActivity?pl.activity:(pl.activity?'Something else':'Coffee');
     ShowUp.activityCustom=knownActivity?'':(pl.activity||'');
-    ShowUp.duration=pl.duration||'30 minutes'; ShowUp.whenTimestamp=null; ShowUp.draft=''; ShowUp.slots=null;
+    ShowUp.duration=pl.duration||'30 minutes'; ShowUp.whenTimestamp=null; ShowUp.draft='';
     ShowUp.rescheduleId=pl.id; ShowUp.manualDate=''; ShowUp.manualTime='';
+  }
+  window.rescheduleProposedPlan=function(planId){
+    const pl=(PLANS||[]).find(x=>String(x.id)===String(planId)); if(!pl) return;
+    showUpBeginReschedule(pl);
     ShowUp.returnFocus=document.activeElement;
-    showUpRenderMakeTimeCalendar();
+    // Presented before the step is drawn: choosing a time may hand the screen straight to
+    // the calendar, and the sheet must already be the layer it steps aside from.
     showUpPresent();
+    showUpRenderMakeTimeCalendar();
   };
   window.releaseProposedPlan=function(planId){
     const pl=(PLANS||[]).find(x=>String(x.id)===String(planId)); if(!pl) return;
@@ -8790,11 +9134,10 @@ saveMemory = function(){
     const title=document.getElementById('showUpTitle'); if(title) title.textContent=`How would you like to show up for ${first}?`;
     const body=document.getElementById('showUpBody'); if(!body) return;
     const context=showUpContextSnippet(p);
-    // On a first Gathering, lead with the smallest true thing — the shortest
-    // honest path to one saved intention. Everything else stays available.
-    const firstRun = !!(window.hearthFirstGathering && window.hearthFirstGathering.pending());
+    // Both routes now end in something real — a call, a message, or a time you chose —
+    // so neither is the smaller ask any more, and neither is given extra weight.
     body.innerHTML=`${context?`<div class="showup-context">${context}</div>`:''}<div class="showup-actions">
-      <button type="button" class="showup-option${firstRun?' lead':''}" data-showup="choice-reach" aria-label="Reach out to ${esc(first)}"><b>Reach out</b><span>Send a message, call, or set an intention for later.</span></button>
+      <button type="button" class="showup-option" data-showup="choice-reach" aria-label="Reach out to ${esc(first)}"><b>Reach out</b><span>Call or send a message now, or choose a time.</span></button>
       <button type="button" class="showup-option" data-showup="choice-maketime" aria-label="Make time together with ${esc(first)}"><b>Make time together</b><span>Plan an activity and, if it helps, a time.</span></button>
       <button type="button" class="showup-back" data-showup="close">Not right now</button>
     </div>`;
@@ -8802,29 +9145,81 @@ saveMemory = function(){
   }
 
   /* ── Reach Out sub-flow ── */
+  function showUpHasPhone(p){ return !!(p && p.phone && String(p.phone).trim()); }
+  function showUpHasEmail(p){ return !!(p && p.email && String(p.email).trim()); }
+  /* The ways Hearth can genuinely hand this to the phone right now. Each one opens an app
+     and stops there — nothing is sent, called, or recorded on the user's behalf, which is
+     why every sub-label says so plainly. */
+  function showUpReachNowOptions(p, first){
+    const options=[];
+    if(showUpHasPhone(p)){
+      options.push(`<button type="button" class="showup-option" data-showup="reach-call" aria-label="Call ${esc(first)}. Opens your phone, ready to dial."><b>Call</b><span>Opens your phone, ready to dial.</span></button>`);
+      options.push(`<button type="button" class="showup-option" data-showup="reach-message" aria-label="Send a message to ${esc(first)}. Opens Messages — nothing sends until you do."><b>Send a message</b><span>Opens Messages — nothing sends until you do.</span></button>`);
+    } else if(showUpHasEmail(p)){
+      options.push(`<button type="button" class="showup-option" data-showup="reach-email" aria-label="Send an email to ${esc(first)}. Opens Mail — nothing sends until you do."><b>Send an email</b><span>Opens Mail — nothing sends until you do.</span></button>`);
+    }
+    return options;
+  }
+  // A labelled set of choices. The heading is real, so it is reachable by heading
+  // navigation, and it names the group for anyone listening rather than only for anyone
+  // looking.
+  function showUpGroupHTML(id, heading, optionsHTML){
+    return `<section class="showup-group" role="group" aria-labelledby="${id}">
+      <h3 class="showup-eyebrow" id="${id}">${esc(heading)}</h3>
+      <div class="showup-actions">${optionsHTML}</div>
+    </section>`;
+  }
+  function showUpMissingContactNote(first){
+    return `<div class="showup-body">${esc(first)} doesn't have a phone number or email saved yet, so Hearth can't open a call or a message here. You can still choose a time, and Hearth will bring this back then.</div>`;
+  }
+  /* Two groups, in the order the moment actually runs: what you can do right now, then
+     what you would rather hold for a better hour. Choosing a time already puts the person
+     in Tending, so there is no third, near-identical way to say "later". */
   function showUpRenderReachOut(){
     ShowUp.calendarRequestId++;
     const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); if(!p) return;
     const first=personFirst(p);
     const title=document.getElementById('showUpTitle'); if(title) title.textContent=`Reach out to ${first}`;
     const body=document.getElementById('showUpBody'); if(!body) return;
-    const hasPhone=!!(p.phone && String(p.phone).trim());
-    const hasEmail=!!(p.email && String(p.email).trim());
-    const missingNote = (!hasPhone && !hasEmail)
-      ? `<div class="showup-body">${esc(first)} doesn't have a phone number or email saved yet, so Hearth can't open a message or call for you. You can still set an intention to reach out.</div>`
-      : '';
-    const firstRun = !!(window.hearthFirstGathering && window.hearthFirstGathering.pending());
-    const later=`<button type="button" class="showup-option${firstRun?' lead':''}" data-showup="reach-later" aria-label="Keep an intention to reach out to ${esc(first)} in Tending."><b>Keep in Tending</b><span>Hold the intention without choosing a time.</span></button>`;
-    const chooseWhen=`<button type="button" class="showup-option" data-showup="reach-when" aria-label="Choose when to reach out to ${esc(first)}."><b>Choose when to reach out</b><span>Pick a day and time for Hearth to bring this back.</span></button>`;
-    const options=[];
-    // A first Gathering leads with the choice that needs nothing else to be true.
-    if(firstRun) options.push(later);
-    if(hasPhone) options.push(`<button type="button" class="showup-option" data-showup="reach-message" aria-label="Send a message to ${esc(first)}. Opens Messages — nothing sends until you do."><b>Send a message</b><span>Opens Messages — nothing sends until you do.</span></button>`);
-    if(hasPhone) options.push(`<button type="button" class="showup-option" data-showup="reach-call" aria-label="Call ${esc(first)}. Opens your phone, ready to dial."><b>Call</b><span>Opens your phone, ready to dial.</span></button>`);
-    if(!hasPhone && hasEmail) options.push(`<button type="button" class="showup-option" data-showup="reach-email" aria-label="Send an email to ${esc(first)}. Opens Mail — nothing sends until you do."><b>Send an email</b><span>Opens Mail — nothing sends until you do.</span></button>`);
-    options.push(chooseWhen);
-    if(!firstRun) options.push(later);
-    body.innerHTML=`${missingNote}<div class="showup-actions">${options.join('')}<button type="button" class="showup-back" data-showup="back-choice">Back</button></div>`;
+    const reachNow=showUpReachNowOptions(p, first);
+    const chooseWhen=`<button type="button" class="showup-option" data-showup="reach-when" aria-label="Find a time in your week to reach out to ${esc(first)}."><b>Find a time in your week</b><span>Hearth keeps it in Tending and brings it back then.</span></button>`;
+    body.innerHTML=`${reachNow.length?'':showUpMissingContactNote(first)}
+      ${reachNow.length?showUpGroupHTML('showUpReachNowHeading','Reach out now',reachNow.join('')):''}
+      ${showUpGroupHTML('showUpReachTimeHeading','Choose a time',chooseWhen)}
+      <div class="showup-actions"><button type="button" class="showup-back" data-showup="back-choice">Back</button></div>`;
+    showUpFocus();
+  }
+  /* What Hearth is already holding for this person, said plainly, with the two things
+     worth doing from here. One open plan per person stays true: nothing on this view can
+     start a second one. */
+  function showUpRenderExistingPlan(pl){
+    ShowUp.calendarRequestId++;
+    const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); if(!p || !pl) return;
+    const first=personFirst(p);
+    const title=document.getElementById('showUpTitle'); if(title) title.textContent=`What Hearth is holding for ${first}`;
+    const body=document.getElementById('showUpBody'); if(!body) return;
+    const held=pl.what || `You wanted to reach out to ${first}.`;
+    const when=pl.whenLabel || (pl.whenTimestamp ? new Date(pl.whenTimestamp).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '');
+    /* Two states where Hearth does not offer another reach, matching the Tending card and
+       the 2026-08-07 decision. Waiting: the user has already reached out and it is the
+       other person's turn — an offer to reach again is a nudge to chase. Reflection: Hearth
+       has just asked how the last one went, and asking for another before that is answered
+       talks over its own question. Moving the time stays available in both; a time is not
+       a nudge. This sheet used to offer the reach in both states while Tending withheld it,
+       so the same plan gave two different answers depending on where you opened it. */
+    const state=pl.state||'reach_out_later';
+    const holdsBack=state==='waiting_for_reply'||state==='reflection_pending';
+    const reachNow=holdsBack?[]:showUpReachNowOptions(p, first);
+    const holdingNote=state==='waiting_for_reply'
+      ? `Hearth is holding this while you wait to hear back. Nothing is owed.`
+      : `Hearth is waiting to hear how this went, whenever you'd like to say.`;
+    const changeTime=`<button type="button" class="showup-option" data-showup="existing-time" aria-label="Choose another time for ${esc(first)}."><b>Choose another time</b><span>${when?'Move this to a different moment. It stays the same plan.':'Give this a moment in your week. It stays the same plan.'}</span></button>`;
+    body.innerHTML=`<div class="showup-body">${esc(held)}</div>
+      ${when?`<div class="showup-context">Held for ${esc(when)}.</div>`:''}
+      ${holdsBack?`<div class="showup-body">${esc(holdingNote)}</div>`:(reachNow.length?'':showUpMissingContactNote(first))}
+      ${reachNow.length?showUpGroupHTML('showUpReachNowHeading','Reach out now',reachNow.join('')):''}
+      ${showUpGroupHTML('showUpReachTimeHeading','Choose a time',changeTime)}
+      <div class="showup-actions"><button type="button" class="showup-back" data-showup="close">Not right now</button></div>`;
     showUpFocus();
   }
   function showUpOpenReach(kind){
@@ -8839,41 +9234,73 @@ saveMemory = function(){
     if(body) body.innerHTML=`<div class="showup-body">Hope that goes well.</div><div class="showup-actions"><button type="button" class="showup-back" data-showup="close">Done</button></div>`;
     showUpFocus();
   }
-  function showUpCreateReachLater(whenTimestamp=null){
+  /* A chosen time for an intention to reach out. Always an exact moment now — the calendar
+     or the picker gives one — and always the person's single open plan: if Hearth is
+     already holding something for them, this moves that, rather than quietly starting a
+     second thread about the same person. */
+  /* A plan carries its own words, and those words name a day. A moved time has to move
+     them too, or the card reads "a coffee proposal for Friday" directly above Tuesday's
+     date. Rewritten in the same sentence each state already uses, so nothing new appears
+     in the product's voice. A plain intention names no day and so has nothing to correct. */
+  function showUpRetimePlanCopy(pl, first){
+    const activity=String(pl.activity||'').trim();
+    if(!activity) return;
+    const dayLabel=showUpDayLabel(pl.whenTimestamp);
+    pl.dayLabel=dayLabel;
+    if(pl.state==='confirmed' || pl.everConfirmed) pl.what=`${activity} with ${first} is ${pl.whenLabel||pl.when||'coming up'}.`;
+    else pl.what=`A ${activity.toLowerCase()} proposal for ${dayLabel} is ready.`;
+  }
+  /* A time that moved belongs in the plan's own history. Its state has not changed, so
+     setPlanState records nothing, and without this the only trace of the move would be
+     the new time itself. */
+  function showUpNoteTimeMoved(pl, ts){
+    if(!Array.isArray(pl.stateLog)) pl.stateLog=[];
+    pl.stateLog.push({state:pl.state||'reach_out_later', at:Date.now(), timeMovedTo:ts});
+  }
+  // An event Hearth added to the device calendar still sitting at the time this plan just
+  // moved away from. Hearth adds to the calendar and never edits it, so the honest thing
+  // is to say the earlier entry is still there.
+  function showUpStaleCalendarWrite(pl){
+    return typeof window.hearthStaleCalendarWrite==='function' ? window.hearthStaleCalendarWrite(pl) : null;
+  }
+  function showUpKeepReachTime(whenTimestamp){
     const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); if(!p) return;
+    const ts=Number(whenTimestamp); if(!Number.isFinite(ts)) return;
     const first=personFirst(p);
-    if(showUpExistingPlan(p.id)){ if(typeof showToast==='function') showToast(`<b>${esc(first)}</b> is already in Tending for this week.`); closeShowUpSheet(); return; }
-    const hasTime=typeof whenTimestamp==='number'&&Number.isFinite(whenTimestamp);
-    const pl={ id:'su-'+Date.now()+'-'+Math.random().toString(16).slice(2), personId:p.id,
-      what:`You wanted to reach out to ${first}.`, when:hasTime?showUpBucketFor(Number(whenTimestamp)):'Someday', planKind:'reach_out_intention',
-      reasonKind:'show_up', reason:'Chosen during Hearth Gathering.', planned:Date.now(), source:'show_up', careStyle:'one_on_one' };
-    if(hasTime){
-      pl.whenTimestamp=Number(whenTimestamp);
-      pl.whenLabel=new Date(Number(whenTimestamp)).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    const label=new Date(ts).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    let pl=showUpExistingPlan(p.id);
+    const moved=!!pl;
+    if(!pl){
+      pl={ id:'su-'+Date.now()+'-'+Math.random().toString(16).slice(2), personId:p.id,
+        what:`You wanted to reach out to ${first}.`, planKind:'reach_out_intention',
+        reasonKind:'show_up', reason:'Chosen during Hearth Gathering.', planned:Date.now(), source:'show_up', careStyle:'one_on_one' };
+      PLANS.unshift(pl);
     }
-    PLANS.unshift(pl);
-    setPlanState(pl,'reach_out_later'); saveExtras();
+    pl.when=showUpBucketFor(ts);
+    pl.whenTimestamp=ts;
+    pl.whenLabel=label;
+    // A plan already open keeps whatever state it earned; only its words and its history
+    // have to catch up with the new time. A new one starts here instead.
+    if(moved){ showUpRetimePlanCopy(pl,first); showUpNoteTimeMoved(pl,ts); }
+    else setPlanState(pl,'reach_out_later');
+    const stale=showUpStaleCalendarWrite(pl);
+    saveExtras();
     if(typeof renderPeople==='function') renderPeople();
     if(typeof renderHearthPlanner==='function') renderHearthPlanner();
     if(typeof renderTalesLibrary==='function') renderTalesLibrary();
     if(typeof window.hearthForgetSwipeSkip==='function') window.hearthForgetSwipeSkip(p.id);
     closeShowUpSheet();
-    if(typeof showToast==='function') showToast(hasTime
-      ? `Hearth will bring this intention for <b>${esc(first)}</b> back ${esc(pl.whenLabel)}.`
-      : `Hearth will hold this gently — reaching out to <b>${esc(first)}</b> is in Tending.`);
+    if(typeof showToast==='function') showToast((moved
+      ? `Hearth will bring this back for <b>${esc(first)}</b> ${esc(label)} instead.`
+      : `Hearth will bring this intention for <b>${esc(first)}</b> back ${esc(label)}.`)
+      + (stale?' Your calendar still shows the earlier time.':''));
   }
   function showUpRenderReachWhen(){
     ShowUp.calendarRequestId++;
     const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); if(!p) return;
     const first=personFirst(p);
     const title=document.getElementById('showUpTitle'); if(title) title.textContent=`When would you like to reach out to ${first}?`;
-    const body=document.getElementById('showUpBody'); if(!body) return;
-    body.innerHTML=`<div class="showup-eyebrow">Choose a day and time</div>
-      <input type="date" class="he-composer-input" id="showUpReachDate" data-showup-field="manualDate" aria-label="Date" aria-describedby="showUpReachError" value="${esc(ShowUp.manualDate)}" style="margin-bottom:10px">
-      <input type="time" class="he-composer-input" id="showUpReachTime" data-showup-field="manualTime" aria-label="Time" aria-describedby="showUpReachError" value="${esc(ShowUp.manualTime)}" style="margin-bottom:10px">
-      <div class="showup-error" id="showUpReachError" role="alert" aria-live="assertive"></div>
-      <div class="showup-actions"><button type="button" class="showup-option" data-showup="reach-when-save"><b>Keep this time in Tending</b><span>Hearth will bring the intention back then.</span></button><button type="button" class="showup-back" data-showup="back-reach">Back</button></div>`;
-    showUpFocus('#showUpReachDate');
+    showUpRenderTimeStep('reach', first, '');
   }
   function showUpParseLocal(dateValue,timeValue){
     const dateMatch=/^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue||'');
@@ -8896,7 +9323,7 @@ saveMemory = function(){
     [dateEl,timeEl].forEach(el=>el?.setAttribute('aria-invalid',message?'true':'false'));
     if(error) error.textContent=message;
     if(message){ (dateVal?timeEl:dateEl)?.focus(); return; }
-    showUpCreateReachLater(ts);
+    showUpKeepReachTime(ts);
   }
 
   /* ── Make Time Together sub-flow ── */
@@ -8919,123 +9346,120 @@ saveMemory = function(){
       </div>`;
     showUpFocus(customSelected?'[data-showup-field="activityCustom"]':'#showUpTitle');
   }
-  function showUpManualPickerHTML(note, first){
+  /* The picker that always works. It is the fallback, never the first offer: whenever the
+     visual calendar cannot be shown — permission off, no adapter, a read that failed —
+     this is here, so a calendar Hearth cannot see never leaves someone unable to name a
+     time. Both flows share it; only the ids, the confirming button, and where Back goes
+     differ. */
+  function showUpManualPickerHTML(note, first, mode){
+    const reach=mode==='reach';
+    const dateId=reach?'showUpReachDate':'showUpManualDate';
+    const timeId=reach?'showUpReachTime':'showUpManualTime';
+    const errorId=reach?'showUpReachError':'showUpManualError';
+    const confirm=reach
+      ? `<button type="button" class="showup-option" data-showup="reach-when-save"><b>Keep this time in Tending</b><span>Hearth will bring the intention back then.</span></button>`
+      : `<button type="button" class="showup-option" data-showup="maketime-manual-continue"><b>Continue</b><span>Propose this time to ${esc(first)}.</span></button>`;
+    const back=reach
+      ? `<button type="button" class="showup-back" data-showup="back-reach">Back</button>`
+      : `<button type="button" class="showup-back" data-showup="back-maketime">Back</button>`;
     return `${note?`<div class="showup-body" role="status">${esc(note)}</div>`:''}
       <div class="showup-eyebrow">Choose a day and time</div>
-      <input type="date" class="he-composer-input" id="showUpManualDate" data-showup-field="manualDate" aria-label="Date" aria-describedby="showUpManualError" value="${esc(ShowUp.manualDate)}" style="margin-bottom:10px">
-      <input type="time" class="he-composer-input" id="showUpManualTime" data-showup-field="manualTime" aria-label="Time" aria-describedby="showUpManualError" value="${esc(ShowUp.manualTime)}" style="margin-bottom:10px">
-      <div class="showup-error" id="showUpManualError" role="alert" aria-live="assertive"></div>
-      <div class="showup-actions">
-        <button type="button" class="showup-option" data-showup="maketime-manual-continue"><b>Continue</b><span>Propose this time to ${esc(first)}.</span></button>
-        <button type="button" class="showup-back" data-showup="back-maketime">Back</button>
-      </div>`;
+      <input type="date" class="he-composer-input" id="${dateId}" data-showup-field="manualDate" aria-label="Date" aria-describedby="${errorId}" value="${esc(ShowUp.manualDate)}" style="margin-bottom:10px">
+      <input type="time" class="he-composer-input" id="${timeId}" data-showup-field="manualTime" aria-label="Time" aria-describedby="${errorId}" value="${esc(ShowUp.manualTime)}" style="margin-bottom:10px">
+      <div class="showup-error" id="${errorId}" role="alert" aria-live="assertive"></div>
+      <div class="showup-actions">${confirm}${back}</div>`;
+  }
+  /* Whether Hearth can show the week itself. Three separate things have to be true, and
+     they fail differently: the user has turned Calendar context on, a real adapter exists
+     on this build, and the calendar surface is loaded. Only all three earn the visual
+     calendar; anything less keeps the manual picker, which is honest rather than empty. */
+  function showUpCalendarState(){
+    let adapter=false;
+    try{ adapter=!!(window.hearthCalendar && window.hearthCalendar.available()); }catch(e){}
+    let authorized=false;
+    try{ authorized=(localStorage.getItem('hearth_calendar_context')||'off')==='on'; }catch(e){}
+    const surface=!!(window.HearthCalendarSurface && typeof window.HearthCalendarSurface.open==='function'
+      && document.getElementById('hearthCalendarSheet'));
+    return { adapter, authorized, surface, visual: adapter && authorized && surface };
+  }
+  /* Hand the screen to the calendar and take it back afterwards.
+
+     Planning is easier to see than to read: the day is drawn hour by hour with the open
+     windows sitting where they actually fall, so a time is chosen by looking at the week
+     rather than by typing a date into a box. Hearth's own step stands aside rather than
+     closing, so whatever the user had already chosen is still here when the calendar
+     hands a time back — or when they close it without choosing one. */
+  function showUpOpenVisualCalendar(mode){
+    const surface=window.HearthCalendarSurface;
+    const sheet=document.getElementById('hearthCalendarSheet');
+    if(!surface || typeof surface.open!=='function' || !sheet) return false;
+    const personId=ShowUp.personId;
+    let settled=false, observer=null;
+    const settle=()=>{ if(settled) return false; settled=true; if(observer) observer.disconnect(); return true; };
+    observer=new MutationObserver(()=>{
+      if(sheet.classList.contains('show')) return;
+      if(!settle()) return;
+      showUpResume();
+    });
+    showUpSuspend();
+    const opened=surface.open({
+      source:'gathering',
+      day:Date.now(),
+      // Windows Hearth read for itself. It never invents one: a day it has not read
+      // simply offers nothing to tap, and the manual picker is still waiting behind this.
+      suggest:true,
+      onPick(startMs){
+        if(!settle()) return;
+        const ts=Number(startMs);
+        if(String(personId)!==String(ShowUp.personId) || !Number.isFinite(ts)){ showUpResume(); return; }
+        // A kept reach-out time closes the sheet on its own, so it never flashes back.
+        if(mode==='reach'){ showUpKeepReachTime(ts); return; }
+        ShowUp.whenTimestamp=ts; ShowUp.draft='';
+        showUpRenderPropose();
+        showUpResume();
+      }
+    });
+    if(!opened){ settle(); showUpResume(); return false; }
+    observer.observe(sheet,{attributes:true,attributeFilter:['class']});
+    return true;
+  }
+  /* The step where a time gets chosen, in both flows. The calendar opens straight away
+     when Hearth can genuinely show one; underneath it, already drawn, is the way to
+     choose a time by hand — which is what the user comes back to if they close the
+     calendar, if the read fails, or if the permission is off. */
+  function showUpRenderTimeStep(mode, first, note){
+    const body=document.getElementById('showUpBody'); if(!body) return;
+    const state=showUpCalendarState();
+    const reach=mode==='reach';
+    let lead='', fallbackNote=note||'';
+    if(state.visual){
+      lead=`<div class="showup-actions"><button type="button" class="showup-option" data-showup="${reach?'reach-open-calendar':'maketime-open-calendar'}"><b>Open your calendar</b><span>See the day and tap a time that looks open.</span></button></div>`;
+    } else if(state.adapter && state.authorized){
+      fallbackNote=fallbackNote || 'Hearth could not open your calendar just now. Nothing was changed — you can choose a time here instead.';
+    } else if(state.adapter){
+      lead=`<div class="showup-actions"><button type="button" class="showup-option" data-showup="maketime-connect-calendar" data-arg="${esc(mode)}"><b>Use Calendar</b><span>See your week and where a little time could go.</span></button></div>`;
+      fallbackNote=fallbackNote || 'iOS asks for full Calendar access. Hearth reads event times, names, and places, and adds plans you have reviewed — writing who they are with into the event, which travels wherever your calendar syncs.';
+    } else {
+      fallbackNote=fallbackNote || 'Calendar assistance is available only in supported iOS builds.';
+    }
+    body.innerHTML=`${lead}${showUpManualPickerHTML(fallbackNote, first, mode)}`;
+    const dateField=reach?'#showUpReachDate':'#showUpManualDate';
+    if(state.visual){
+      showUpFocus(dateField);
+      showUpOpenVisualCalendar(mode);
+      return;
+    }
+    showUpFocus(state.adapter && !state.authorized ? '[data-showup="maketime-connect-calendar"]' : dateField);
   }
   function showUpRenderMakeTimeCalendar(){
     const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); if(!p) return;
     const first=personFirst(p);
+    ShowUp.calendarRequestId++;
     const title=document.getElementById('showUpTitle'); if(title) title.textContent=`Choose a time with ${first}`;
-    const body=document.getElementById('showUpBody'); if(!body) return;
-    const requestId=++ShowUp.calendarRequestId;
-    const personId=ShowUp.personId;
-    const authorized=(localStorage.getItem('hearth_calendar_context')||'off')==='on';
-    let adapterAvailable=false;
-    try{ adapterAvailable=!!(window.hearthCalendar && window.hearthCalendar.available()); }catch(e){}
-    const available=adapterAvailable&&authorized;
-    if(!available){
-      const note=adapterAvailable
-        ? 'Calendar can suggest a few openings and show you what sits either side of one. iOS asks for full Calendar access. Hearth reads event times, names, and places, and adds plans you have reviewed — writing who they are with into the event, which travels wherever your calendar syncs.'
-        : 'Calendar assistance is available only in supported iOS builds.';
-      body.innerHTML=`${adapterAvailable?'<div class="showup-actions"><button type="button" class="showup-option" data-showup="maketime-connect-calendar"><b>Use Calendar</b><span>Look for genuinely open times in the next week.</span></button></div>':''}${showUpManualPickerHTML(note, first)}`;
-      showUpFocus(adapterAvailable?'[data-showup="maketime-connect-calendar"]':'#showUpManualDate');
-      return;
-    }
-    body.innerHTML=`<div class="showup-body" role="status">Looking at your calendar…</div>`;
-    showUpFocus();
-    showUpFindOpenWindows().then(result=>{
-      const liveBody=document.getElementById('showUpBody'); if(!liveBody) return;
-      if(requestId!==ShowUp.calendarRequestId || String(personId)!==String(ShowUp.personId)) return;
-      if(result.status==='error'){
-        liveBody.innerHTML=showUpManualPickerHTML("Hearth couldn't check your calendar. Nothing was saved — choose a time here instead.", first);
-        showUpFocus('#showUpManualDate');
-        return;
-      }
-      const slots=result.slots;
-      if(!slots.length){
-        liveBody.innerHTML=showUpManualPickerHTML('No clear openings appeared in the next week. You can choose a time here instead.', first);
-        showUpFocus('#showUpManualDate');
-        return;
-      }
-      ShowUp.slots=slots;
-      liveBody.innerHTML=`<div class="showup-body" role="status">A few times look open</div>
-        ${slots.map((s,i)=>`<button type="button" class="showup-slot${s.neighbours?' with-context':''}" data-showup="pick-slot" data-arg="${i}" aria-label="${esc(s.ariaLabel)}">${esc(s.label)}${s.neighbours?`<span class="showup-slot-context">${esc(s.neighbours)}</span>`:''}</button>`).join('')}
-        <button type="button" class="showup-slot" data-showup="maketime-choose-manual">Choose another time</button>
-        <div class="showup-actions" style="margin-top:10px"><button type="button" class="showup-back" data-showup="back-maketime">Back</button></div>`;
-      showUpFocus();
-    });
+    showUpRenderTimeStep('maketime', first, '');
   }
-  /* What the calendar holds either side of a candidate window, phrased for the person
-     choosing. Only speaks up when a neighbour has a place on it: an open evening between
-     two events with no location is simply an open evening, and a line about it is noise.
-     A place is the one thing that can make an empty evening unreachable, which is the
-     case this exists for — free on Thursday, and four hundred miles from the person you
-     were going to see. Hearth shows both events and says nothing about whether the gap
-     is enough, because judging that needs distances, and distances need a network call
-     on exactly the data this feature keeps local. The user can already tell. */
-  function slotNeighbourLine(before, after){
-    if(!before?.location && !after?.location) return '';
-    const where=e=>e.location?` in ${e.location}`:'';
-    const bits=[];
-    // The earlier event matters for when it lets you go; the later one for when it needs you.
-    if(before) bits.push(`Before: ${before.title||'something'}${where(before)}, until ${fmtTime(new Date(before.end))}`);
-    if(after) bits.push(`After: ${after.title||'something'}${where(after)}, at ${fmtTime(new Date(after.start))}`);
-    return bits.join(' · ');
-  }
-  // Only ever looks at real events from the native calendar adapter. In this browser
-  // prototype the adapter is never available, so this path never runs — it exists so a
-  // genuine iOS build gets real "looks open" windows, never fabricated ones.
-  async function showUpFindOpenWindows(){
-    try{
-      const evs=await window.hearthCalendar.weekAhead();
-      if(!Array.isArray(evs)) return {status:'error',slots:[]};
-      const durMin = ShowUp.duration==='30 minutes' ? 30 : ShowUp.duration==='1 hour' ? 60 : 90;
-      const dayNames=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-      const timed=evs.filter(e=>e && !e.allDay && Number.isFinite(+e.start) && Number.isFinite(+e.end));
-      const candidates=[];
-      for(let d=0; d<7 && candidates.length<3; d++){
-        const day=new Date(); day.setDate(day.getDate()+d);
-        for(const startHour of [17.5,19]){
-          if(candidates.length>=3) break;
-          const start=new Date(day); start.setHours(Math.floor(startHour),(startHour%1)*60,0,0);
-          const end=new Date(start.getTime()+durMin*60000);
-          if(start.getTime()<Date.now()) continue;
-          const busy=evs.some(e=>{
-            const eventStart=new Date(e&&e.start).getTime();
-            const eventEnd=new Date(e&&e.end).getTime();
-            if(e&&e.allDay && (!Number.isFinite(eventStart)||!Number.isFinite(eventEnd))) return true;
-            if(!Number.isFinite(eventStart)||!Number.isFinite(eventEnd)) return false;
-            return eventStart<end.getTime() && eventEnd>start.getTime();
-          });
-          if(busy) continue;
-          /* Same-day neighbours only. Ten hours is wide enough to catch the morning
-             flight that makes an evening impossible, and narrow enough that yesterday
-             never comments on today. */
-          const WINDOW=10*3600000;
-          const before=timed.filter(e=>+e.end<=start.getTime() && start.getTime()-+e.end<=WINDOW)
-                            .sort((a,b)=>+b.end-+a.end)[0]||null;
-          const after=timed.filter(e=>+e.start>=end.getTime() && +e.start-end.getTime()<=WINDOW)
-                           .sort((a,b)=>+a.start-+b.start)[0]||null;
-          const dayLabel=d===0?'Today':d===1?'Tomorrow':dayNames[start.getDay()];
-          const timeLabel=`${fmtTime(start)}–${fmtTime(end)}`;
-          const neighbours=slotNeighbourLine(before,after);
-          candidates.push({ start:start.getTime(), label:`${dayLabel}, ${timeLabel} — looks open`,
-            neighbours,
-            ariaLabel:`${dayLabel} ${fmtTime(start)} to ${fmtTime(end)}, looks open, propose this time${neighbours?'. '+neighbours:''}` });
-        }
-      }
-      return {status:'ok',slots:candidates};
-    }catch(e){ return {status:'error',slots:[]}; }
-  }
-  async function showUpConnectCalendar(){
+  async function showUpConnectCalendar(mode){
+    const reach=mode==='reach';
     const requestId=++ShowUp.calendarRequestId;
     const personId=ShowUp.personId;
     const body=document.getElementById('showUpBody');
@@ -9045,9 +9469,10 @@ saveMemory = function(){
     if(requestId!==ShowUp.calendarRequestId || String(personId)!==String(ShowUp.personId)) return;
     try{ localStorage.setItem('hearth_calendar_context',granted?'on':'off'); }catch(e){}
     if(granted && typeof window.hearthRecordCalendarScope==='function') window.hearthRecordCalendarScope();
-    if(granted){ showUpRenderMakeTimeCalendar(); return; }
-    if(body) body.innerHTML=showUpManualPickerHTML('Calendar access was not enabled. Nothing was changed — choose a time here instead.',personFirst((PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId))));
-    showUpFocus('#showUpManualDate');
+    // Back to the same step the user was on, which now has a calendar to show.
+    if(granted){ if(reach) showUpRenderReachWhen(); else showUpRenderMakeTimeCalendar(); return; }
+    if(body) body.innerHTML=showUpManualPickerHTML('Calendar access was not enabled. Nothing was changed — choose a time here instead.',personFirst((PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId))),mode);
+    showUpFocus(reach?'#showUpReachDate':'#showUpManualDate');
   }
   function showUpManualContinue(){
     const dateEl=document.getElementById('showUpManualDate'), timeEl=document.getElementById('showUpManualTime');
@@ -9092,13 +9517,26 @@ saveMemory = function(){
   }
   function showUpFinalizePropose(alsoOpenMessages){
     const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); if(!p) return;
-    const first=personFirst(p);
     const draftEl=document.getElementById('showUpDraft'); if(draftEl) ShowUp.draft=draftEl.value;
     const activity=showUpActivityLabel(), dayLabel=showUpDayLabel();
     let pl = ShowUp.rescheduleId ? (PLANS||[]).find(x=>String(x.id)===String(ShowUp.rescheduleId)) : null;
+    // Still one open plan per person: anything already held for them becomes this plan
+    // rather than being left behind while a second one starts beside it.
+    if(!pl) pl = showUpExistingPlan(p.id) || null;
+    /* A confirmed plan means someone else agreed to this. Turning it back into an unsent
+       proposal is a real thing a person may want — plans change — but it is never
+       something Hearth should do as a side effect of the user walking through a few
+       screens. Reaching it requires having asked for it by name, which is what
+       `rescheduleId` records. Without that, send them to what is already held instead of
+       quietly deleting the agreement. `back-choice` no longer routes here for someone with
+       an open plan, so this should be unreachable; it stays because the cost of being
+       wrong is destroying the strongest thing the user has told Hearth. */
+    if(pl && !ShowUp.rescheduleId && (pl.state==='confirmed' || pl.everConfirmed)){
+      showUpRenderExistingPlan(pl);
+      if(typeof showToast==='function') showToast(`This time with <b>${esc(personFirst(p))}</b> is already agreed. Choose another time to change it.`);
+      return;
+    }
     if(!pl){
-      const existing=showUpExistingPlan(p.id);
-      if(existing){ if(typeof showToast==='function') showToast(`<b>${esc(first)}</b> is already in Tending for this week.`); closeShowUpSheet(); return; }
       pl={ id:'su-'+Date.now()+'-'+Math.random().toString(16).slice(2), personId:p.id,
         reasonKind:'show_up', reason:'Chosen during Hearth Gathering.', planned:Date.now(), source:'show_up', careStyle:'one_on_one' };
       PLANS.unshift(pl);
@@ -9135,21 +9573,37 @@ saveMemory = function(){
     switch(action){
       case 'choice-reach': showUpRenderReachOut(); break;
       case 'choice-maketime': ShowUp.activity=ShowUp.activity||'Coffee'; showUpRenderMakeTimeActivity(); break;
-      case 'back-choice': showUpRenderChoice(); break;
+      // Back leaves a step; it never starts over on someone Hearth is already holding a
+      // plan for. For them the existing-plan view is the root of this sheet, so walking
+      // back can no longer land on the fresh choice view and quietly turn their plan into
+      // a different one. Changing an agreed time stays possible, by name, from there.
+      case 'back-choice': {
+        const held=showUpExistingPlan(ShowUp.personId);
+        if(held) showUpRenderExistingPlan(held); else showUpRenderChoice();
+        break;
+      }
       case 'reach-message': showUpOpenReach('message'); break;
       case 'reach-call': showUpOpenReach('call'); break;
       case 'reach-email': showUpOpenReach('email'); break;
       case 'reach-when': showUpRenderReachWhen(); break;
       case 'reach-when-save': showUpSaveReachWhen(); break;
+      case 'reach-open-calendar': showUpOpenVisualCalendar('reach'); break;
       case 'back-reach': showUpRenderReachOut(); break;
-      case 'reach-later': showUpCreateReachLater(); break;
+      case 'existing-time': {
+        const pl=showUpExistingPlan(ShowUp.personId);
+        if(!pl){ showUpRenderChoice(); break; }
+        // A plan that already names an activity keeps it and goes back to the calendar;
+        // a plain intention only ever needed a moment.
+        if(pl.activity){ showUpBeginReschedule(pl); showUpRenderMakeTimeCalendar(); }
+        else showUpRenderReachWhen();
+        break;
+      }
       case 'pick-activity': ShowUp.activity=arg; if(arg!=='Something else') ShowUp.activityCustom=''; showUpRenderMakeTimeActivity(); break;
       case 'pick-duration': ShowUp.duration=arg; showUpRenderMakeTimeActivity(); break;
       case 'maketime-continue': showUpRenderMakeTimeCalendar(); break;
-      case 'maketime-connect-calendar': showUpConnectCalendar(); break;
+      case 'maketime-connect-calendar': showUpConnectCalendar(arg==='reach'?'reach':'maketime'); break;
+      case 'maketime-open-calendar': showUpOpenVisualCalendar('maketime'); break;
       case 'back-maketime': showUpRenderMakeTimeActivity(); break;
-      case 'pick-slot': { const s=ShowUp.slots&&ShowUp.slots[Number(arg)]; if(s){ ShowUp.whenTimestamp=s.start; ShowUp.draft=''; showUpRenderPropose(); } break; }
-      case 'maketime-choose-manual': { ShowUp.calendarRequestId++; const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); const body=document.getElementById('showUpBody'); if(body&&p){ body.innerHTML=showUpManualPickerHTML('', personFirst(p)); showUpFocus('#showUpManualDate'); } break; }
       case 'maketime-manual-continue': showUpManualContinue(); break;
       case 'back-calendar': showUpRenderMakeTimeCalendar(); break;
       case 'propose-open-messages': showUpFinalizePropose(true); break;
@@ -9161,10 +9615,21 @@ saveMemory = function(){
     const field=e.target.dataset && e.target.dataset.showupField; if(!field) return;
     ShowUp[field]=e.target.value;
   }
+  /* Reach out now lives on cards and rows that are re-rendered constantly and that open
+     the person when tapped anywhere else. Handled in the capture phase and stopped here,
+     so the row underneath never navigates out from under the reach. */
+  function heReachOutClick(e){
+    const el=e.target.closest && e.target.closest('[data-hearth-reach]');
+    if(!el) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.hearthReachOutNow(el.dataset.hearthReach);
+  }
   function showUpBoot(){
     const overlay=document.getElementById('showUpOverlay'); if(overlay) overlay.addEventListener('click', closeShowUpSheet);
     const sheet=document.getElementById('showUpSheet');
     if(sheet){ sheet.addEventListener('click', showUpHandleClick); sheet.addEventListener('input', showUpHandleInput); sheet.addEventListener('change', showUpHandleInput); }
+    document.addEventListener('click', heReachOutClick, true);
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', showUpBoot); else showUpBoot();
 
@@ -9178,6 +9643,40 @@ saveMemory = function(){
   };
 
   /* ── Tending: state-aware actions on the "up next" hero card ── */
+  /* A channel the plan itself names. "Call" was a decision the user already made, so
+     Reach out now should honour it rather than asking again. Anything else is left open
+     and the Show Up sheet offers the ways that genuinely exist for this person. */
+  function planNamedChannel(pl){
+    const activity=String((pl && pl.activity)||'');
+    if(/\bcall\b|\bphone\b/i.test(activity)) return 'call';
+    if(/\btext\b|\bmessage\b/i.test(activity)) return 'message';
+    return '';
+  }
+  /* Take the user to the way they decided to show up. A named channel opens directly; a
+     plan with no channel opens Show Up at Reach out now, where Call and Send a message
+     are one tap away. With no saved number or address there is nothing to open, so this
+     goes to the person instead — and says so, rather than promising a reach it cannot
+     make. */
+  window.hearthReachOutNow=function(planId){
+    const pl=(PLANS||[]).find(x=>String(x.id)===String(planId)); if(!pl) return;
+    const p=(PEOPLE||[]).find(x=>String(x.id)===String(pl.personId)); if(!p) return;
+    const phone=showUpHasPhone(p), email=showUpHasEmail(p);
+    if(!phone && !email){ if(typeof openPerson==='function') openPerson(p.id); return; }
+    showUpBeginSession(p.id);
+    showUpPresent();
+    const named=planNamedChannel(pl);
+    if(named==='call' && phone) showUpOpenReach('call');
+    else if(named==='message' && phone) showUpOpenReach('message');
+    else showUpRenderReachOut();
+  };
+  function heReachOutButton(pl, weight){
+    const p=(PEOPLE||[]).find(x=>String(x.id)===String(pl.personId));
+    const first=personFirst(p);
+    const canReach=showUpHasPhone(p)||showUpHasEmail(p);
+    const label=canReach?'Reach out now':'See what Hearth holds';
+    const described=canReach?`Reach out to ${first} now`:`See what Hearth holds for ${first}`;
+    return `<button type="button" class="btn ${weight}" data-hearth-reach="${esc(pl.id)}" aria-label="${esc(described)}">${esc(label)}</button>`;
+  }
   function heShowUpActionsMarkup(pl){
     const state=pl.state||'reach_out_later';
     // A plan that holds an exact moment can be handed to a calendar as a local
@@ -9185,11 +9684,14 @@ saveMemory = function(){
     const calendar=(typeof window.hearthPlanHasExactTime==='function' && window.hearthPlanHasExactTime(pl))
       ? `<button class="btn secondary" onclick="event.stopPropagation();hearthOpenCalendarExport('${esc(pl.id)}')">Review calendar</button>`
       : '';
+    // Hearth has just asked what happened. Offering another reach here would be asking
+    // the user to try again before they have said how the first one went.
     if(state==='reflection_pending'){
-      return `<button class="btn primary" onclick="event.stopPropagation();showReachOutOutcome('${esc(pl.id)}')">What happened?</button><button class="btn secondary" onclick="event.stopPropagation();openPerson(${Number(pl.personId)})">Their story</button>`;
+      return `<button class="btn primary" onclick="event.stopPropagation();showReachOutOutcome('${esc(pl.id)}')">What happened?</button>`;
     }
+    // Waiting is the other person's turn. Hearth never offers to chase a reply.
     if(state==='waiting_for_reply'){
-      return `<span class="t-waiting-status" role="status">Waiting to hear back</span><button class="btn primary" onclick="event.stopPropagation();showReachOutOutcome('${esc(pl.id)}')">They replied</button><button class="btn secondary" onclick="event.stopPropagation();releaseReachOutPlan('${esc(pl.id)}')">Let it rest</button><button class="btn secondary" onclick="event.stopPropagation();openPerson(${Number(pl.personId)})">Their story</button>`;
+      return `<span class="t-waiting-status" role="status">Waiting to hear back</span><button class="btn primary" onclick="event.stopPropagation();showReachOutOutcome('${esc(pl.id)}')">They replied</button><button class="btn secondary" onclick="event.stopPropagation();releaseReachOutPlan('${esc(pl.id)}')">Let it rest</button>`;
     }
     if(state==='reach_out_later' && pl.planKind==='proposal_draft'){
       return `<button class="btn primary" onclick="event.stopPropagation();markProposalAsked('${esc(pl.id)}')">I sent the ask</button><button class="btn secondary" onclick="event.stopPropagation();rescheduleProposedPlan('${esc(pl.id)}')">Choose another time</button><button class="btn secondary" onclick="event.stopPropagation();releaseProposedPlan('${esc(pl.id)}')">Let this go</button>`;
@@ -9198,9 +9700,9 @@ saveMemory = function(){
       return `<button class="btn primary" onclick="event.stopPropagation();confirmProposedPlan('${esc(pl.id)}')">It's confirmed</button><button class="btn secondary" onclick="event.stopPropagation();rescheduleProposedPlan('${esc(pl.id)}')">Choose another time</button><button class="btn secondary" onclick="event.stopPropagation();releaseProposedPlan('${esc(pl.id)}')">Let this go</button>`;
     }
     if(state==='confirmed' || (state==='elapsed_unconfirmed' && pl.everConfirmed)){
-      return `<button class="btn primary" onclick="event.stopPropagation();openPerson(${Number(pl.personId)})">Their story</button><button class="btn secondary" onclick="event.stopPropagation();rescheduleProposedPlan('${esc(pl.id)}')">Change plan</button>${calendar}`;
+      return `${heReachOutButton(pl,'primary')}<button class="btn secondary" onclick="event.stopPropagation();rescheduleProposedPlan('${esc(pl.id)}')">Change plan</button>${calendar}`;
     }
-    return `<button class="btn primary" onclick="event.stopPropagation();completePlan('${esc(pl.id)}')">I reached out</button><button class="btn secondary" onclick="event.stopPropagation();openPerson(${Number(pl.personId)})">Their story</button>${calendar}`;
+    return `<button class="btn primary" onclick="event.stopPropagation();completePlan('${esc(pl.id)}')">I reached out</button>${heReachOutButton(pl,'secondary')}${calendar}`;
   }
   function enhanceTendingActions(){
     const open=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).sort((a,b)=>planSortValue(a)-planSortValue(b));

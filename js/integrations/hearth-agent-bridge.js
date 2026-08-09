@@ -752,10 +752,44 @@
     if (typeof globalObject.showToast === 'function') globalObject.showToast(unavailableCopy);
   }
 
+  /* The hearth environment. It answers to the quick action and nothing else: it rises
+     when the hearth wakes and settles the moment the session ends, including on the
+     error and interrupted paths. Embers are decoration, so they never start under
+     Reduce Motion and the timer never outlives the session. */
+  const AMBIENT_EMBER_INTERVAL_MS = 900;
+  let ambientAwake = false;
+  let ambientEmberTimer = null;
+
+  function motionIsReduced() {
+    if (globalObject.HearthMotion?.reduced) return true;
+    return !!globalObject.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  }
+
+  function riseAmbientEmber() {
+    if (typeof globalObject.spawnTendingEmber === 'function') globalObject.spawnTendingEmber();
+  }
+
+  function stopAmbientEmbers() {
+    if (ambientEmberTimer === null) return;
+    if (typeof globalObject.clearInterval === 'function') globalObject.clearInterval(ambientEmberTimer);
+    ambientEmberTimer = null;
+  }
+
+  function setHearthAmbient(awake) {
+    if (awake === ambientAwake) return;
+    ambientAwake = awake;
+    documentObject.getElementById('hearthAmbient')?.classList.toggle('awake', awake);
+    stopAmbientEmbers();
+    if (!awake || motionIsReduced() || typeof globalObject.setInterval !== 'function') return;
+    riseAmbientEmber();
+    ambientEmberTimer = globalObject.setInterval(riseAmbientEmber, AMBIENT_EMBER_INTERVAL_MS);
+  }
+
   const presentation = {
     setAgentState(state) {
       const isActive = activeStates.has(state);
       documentObject.body.classList.toggle('recording', isActive);
+      setHearthAmbient(isActive);
       const spark = documentObject.getElementById('navSpark');
       if (spark) {
         spark.setAttribute('aria-pressed', isActive ? 'true' : 'false');

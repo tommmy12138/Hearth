@@ -33,13 +33,21 @@
     </div>
   </header>
 
-  <!-- TENDING -->
-  <div class="screen" id="screen-home">
-    <div class="tending-fire-backdrop" aria-hidden="true">
+  <!-- THE HEARTH ENVIRONMENT
+       The firelight used to sit permanently behind Tending. It now belongs to the quick
+       action alone: it is dormant until the hearth is awake, and while it is awake it is
+       the background of whatever screen the user is on. Purely decorative — it is hidden
+       from assistive technology, never takes a tap, and never carries meaning on its own. -->
+  <div class="hearth-ambient" id="hearthAmbient" aria-hidden="true" style="pointer-events:none">
+    <div class="tending-fire-backdrop">
       <div class="tending-fire-glow"></div>
       <div class="tending-fire-vignette"></div>
       <div class="tending-ember-field" id="tendingEmberField"></div>
     </div>
+  </div>
+
+  <!-- TENDING -->
+  <div class="screen" id="screen-home">
     <div class="scroll" style="padding-top:20px">
       <!-- The calendar used to be reachable from Tending only inside "Also this week",
            which is itself hidden unless two or more plans are open — so on most weeks
@@ -145,7 +153,7 @@
 
       <div class="settings-group-label ui">Connected</div>
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
-      <div class="prow ui" ><span>Calendar<span class="prow-sub">Hearth reads the times, names, and places of events on your coming week, so it can find open evenings, show you what sits either side of one, and offer to bring someone into something already planned. With your say-so it adds and updates plans on your calendar, writing who they are with and what they are for into the event. That means those details travel wherever your calendar syncs. Hearth never adds guests and never sends invitations, and it only changes an event after you confirm. Deleting one of these events in Apple Calendar also lets go of the plan in Hearth.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
+      <div class="prow ui" ><span>Calendar<span class="prow-sub">Hearth reads the times, names, and places on your coming week to find open time. With your say-so it writes and updates plans on your calendar — who they're with and what they're for — so those details travel wherever your calendar syncs. It never adds guests or sends invitations, and deleting the event in Apple Calendar lets go of the plan here too.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
       <button type="button" class="prow ui prow-action" onclick="hearthOpenContactsImport()"><span>Import contacts<span class="prow-sub">Preview your Contacts before anything is added to My Folks.</span></span><span class="pval">Import</span></button>
 
       <div class="settings-group-label ui">Your weekly Gathering</div>

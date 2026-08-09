@@ -103,15 +103,24 @@
   }
 
   const startOfDay = ms => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const addDays = (ms, n) => { const d = new Date(ms); d.setDate(d.getDate() + n); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const startOfWeek = ms => { const d = new Date(ms); d.setDate(d.getDate() - d.getDay()); d.setHours(0, 0, 0, 0); return d.getTime(); };
   const fmtTime = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const startOfMonth = ms => { const d = new Date(ms); d.setDate(1); d.setHours(0, 0, 0, 0); return d.getTime(); };
   const addMonths = (ms, n) => { const d = new Date(ms); d.setDate(1); d.setMonth(d.getMonth() + n); d.setHours(0, 0, 0, 0); return d.getTime(); };
   const monthLabel = ms => new Date(ms).toLocaleDateString([], { month: 'long', year: 'numeric' });
-  const longDay = ms => new Date(ms).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  const monthName = ms => new Date(ms).toLocaleDateString([], { month: 'long' });
+  const longDay = ms => new Date(ms).toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  const reduceMotion = () => { try { return !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; } };
+  const round = n => Math.round(n * 1000) / 1000;
 
   /* One read per day, kept for as long as the sheet is open. Moving between days in a
      month you have already looked at should not make the calendar go quiet again. */
   let dayCache = new Map();
+  /* Which span of days that cache actually covers. A day with nothing on it has no entry
+     in `dayCache`, so "no entry" alone cannot tell a free day from an unread one — and
+     Hearth must never answer "open" for a day it has not read. */
+  let cacheRange = null;
 
   async function loadRange(fromMs, toMs) {
     const stack = build();
@@ -135,6 +144,7 @@
     const result = await loadRange(from, to);
     if (!result.ok) return result;
     dayCache = new Map();
+    cacheRange = { from: startOfDay(from), to: startOfDay(to) };
     result.events.forEach(e => {
       const key = startOfDay(e.startDate);
       if (!dayCache.has(key)) dayCache.set(key, []);
@@ -152,7 +162,7 @@
   function openWindows(dayStart, events) {
     const windows = [];
     [17.5, 19].forEach(hour => {
-      const start = dayStart + hour * 3600000;
+      const start = atHour(dayStart, hour);
       const end = start + 5400000;
       if (start < Date.now()) return;
       if (events.some(e => e.startDate < end && e.endDate > start)) return;
@@ -171,55 +181,133 @@
     return bits.join(' · ');
   }
 
-  /* The familiar month grid: weekday initials, the weeks this month touches, a filled
-     circle on the selected day, and a dot under any day that has something on it.
-     Deliberately the shape everybody already knows from iOS Calendar — the only thing
-     Hearth adds is the colour it uses for its own plans. */
+  /* The day, in the shape everybody already knows from iOS Calendar: a month name with
+     the week under it, then the hours themselves with each event drawn where it actually
+     falls. A list can tell you what is on a day; only the hours can show you that the
+     evening is wide open, which is the question Hearth is really being asked. */
   const WEEKDAY_INITIALS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  /* One hour of timeline. JS owns this number because JS is what positions the blocks;
+     it is published to CSS as --hcal-hour on the timeline element and every inline
+     position is a calc() against it, so the two can never drift apart. */
+  const HOUR_PX = 56;
+  /* A fifteen-minute event still needs room for its name and its time. This is the space
+     a block is guaranteed, and — critically — it is the same space the layout reserves
+     when deciding whether two events collide. Those were two different numbers once: the
+     layout reserved fifteen minutes while the renderer drew thirty, so anything shorter
+     than half an hour was painted over whatever came next. A covered event is a plan the
+     user cannot see they have, so the two must be derived from one value. Anything under
+     this length now pushes its neighbour into a column beside it rather than under it. */
+  const MIN_BLOCK_HOURS = 0.75;
+  const MIN_BLOCK_MS = MIN_BLOCK_HOURS * 3600000;
 
-  function monthGrid(monthStart, selected) {
+  /* Local wall-clock arithmetic, not elapsed milliseconds. `dayStart + hour * 3600000`
+     assumes every day is exactly 24 hours, which is false twice a year in most of the
+     world: on a spring-forward day it lands an hour late, so Hearth offered 6:30pm as
+     "5:30pm" and drew every block one row off its own label. The hour rules are wall
+     clock, so everything measured against them has to be too. */
+  const hourOfDay = ms => { const d = new Date(ms); return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600; };
+  const atHour = (dayStart, hour) => {
+    const d = new Date(dayStart);
+    d.setHours(Math.floor(hour), Math.round((hour % 1) * 60), 0, 0);
+    return d.getTime();
+  };
+
+  function hourLabel(h) {
+    if (h === 0) return 'Midnight';
+    if (h === 12) return 'Noon';
+    return `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'a.m.' : 'p.m.'}`;
+  }
+
+  /* Month name, previous, next, and a way back to today — and nothing else. A calendar
+     opened from inside a Gathering is not a place to search or file things. */
+  function dayBar(monthStart, selected) {
     const today = startOfDay(Date.now());
-    const first = new Date(monthStart);
-    const leading = first.getDay();
-    const gridStart = monthStart - leading * DAY;
-    // Only the weeks this month actually touches. A fixed six rows left an empty band
-    // under most months and pushed the day's events off the bottom of the sheet.
-    const daysInMonth = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-    const cellCount = Math.ceil((leading + daysInMonth) / 7) * 7;
-    const cells = Array.from({ length: cellCount }, (_, i) => {
-      const day = startOfDay(gridStart + i * DAY);
-      const d = new Date(day);
-      const outside = d.getMonth() !== first.getMonth();
-      const list = timedEventsOn(day);
-      const hasHearth = list.some(e => e.hearth);
-      const hasOther = list.some(e => !e.hearth);
-      const classes = ['hcal-cell'];
-      if (outside) classes.push('outside');
+    const sameYear = new Date(monthStart).getFullYear() === new Date(today).getFullYear();
+    return `<div class="hcal-daybar">
+      <div class="hcal-daybar-lead">
+        <button type="button" class="hcal-nav" data-hcal-month="-1" aria-label="Previous month">‹</button>
+        <div class="hcal-monthname" role="heading" aria-level="2">${esc(sameYear ? monthName(monthStart) : monthLabel(monthStart))}</div>
+      </div>
+      <div class="hcal-daybar-trail">
+        ${selected === today ? '' : '<button type="button" class="hcal-today" data-hcal-today>Today</button>'}
+        <button type="button" class="hcal-nav" data-hcal-month="1" aria-label="Next month">›</button>
+      </div>
+    </div>`;
+  }
+
+  /* The week the selected day sits in: initial above number, a filled circle on the
+     chosen day, the ember on today. Moving to a day in another week simply moves the
+     strip, because the strip is only ever a view of wherever you are. */
+  function weekStrip(selected) {
+    const today = startOfDay(Date.now());
+    const weekStart = startOfWeek(selected);
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const day = addDays(weekStart, i);
+      const list = eventsOn(day);
+      const classes = ['hcal-wday'];
       if (day === today) classes.push('today');
       if (day === selected) classes.push('on');
       return `<button type="button" class="${classes.join(' ')}" data-hcal-day="${day}"
-        aria-label="${esc(longDay(day))}${list.length ? `, ${list.length} event${list.length === 1 ? '' : 's'}` : ''}"
-        aria-current="${day === selected ? 'date' : 'false'}">
-        <span class="hcal-cell-num">${d.getDate()}</span>
-        <span class="hcal-cell-dots" aria-hidden="true">${hasOther ? '<i class="hcal-dot"></i>' : ''}${hasHearth ? '<i class="hcal-dot hearth"></i>' : ''}</span>
+        aria-current="${day === selected ? 'date' : 'false'}"
+        aria-label="${esc(longDay(day))}${list.length ? `, ${list.length} event${list.length === 1 ? '' : 's'}` : ''}">
+        <span class="hcal-wday-initial" aria-hidden="true">${WEEKDAY_INITIALS[i]}</span>
+        <span class="hcal-wday-num">${new Date(day).getDate()}</span>
+        <span class="hcal-wday-dots" aria-hidden="true">${list.some(e => !e.hearth) ? '<i class="hcal-dot"></i>' : ''}${list.some(e => e.hearth) ? '<i class="hcal-dot hearth"></i>' : ''}</span>
       </button>`;
     }).join('');
-    return `<div class="hcal-monthbar">
-        <button type="button" class="hcal-nav" data-hcal-month="-1" aria-label="Previous month">‹</button>
-        <div class="hcal-monthname" role="heading" aria-level="2">${esc(monthLabel(monthStart))}</div>
-        <button type="button" class="hcal-nav" data-hcal-month="1" aria-label="Next month">›</button>
-      </div>
-      <div class="hcal-weekdays" aria-hidden="true">${WEEKDAY_INITIALS.map(w => `<span>${w}</span>`).join('')}</div>
-      <div class="hcal-grid" role="grid" aria-label="${esc(monthLabel(monthStart))}">${cells}</div>`;
+    return `<div class="hcal-weekstrip" role="group" aria-label="Week of ${esc(longDay(weekStart))}">${days}</div>`;
   }
 
-  /* An event row the way a calendar shows one: a colour bar, the time, the title, where.
+  /* Two things happening at once should sit beside each other, never on top of each
+     other: a covered event is a plan the user cannot see they have. Events that overlap
+     form a cluster, each takes the first column free at its start time, and the cluster
+     shares the width. Open time is packed with everything else, so an offered window
+     can never hide the meeting that argues against it. */
+  function layoutSideBySide(entries) {
+    const sorted = entries.slice().sort((a, b) => a.start - b.start || b.end - a.end);
+    const placed = [];
+    let cluster = [], columnEnds = [], clusterEnd = -Infinity;
+    const settle = () => { cluster.forEach(item => { item.columns = columnEnds.length || 1; }); cluster = []; columnEnds = []; clusterEnd = -Infinity; };
+    sorted.forEach(entry => {
+      const end = Math.max(entry.end, entry.start + MIN_BLOCK_MS);
+      if (cluster.length && entry.start >= clusterEnd) settle();
+      let column = columnEnds.findIndex(free => free <= entry.start);
+      if (column === -1) { columnEnds.push(end); column = columnEnds.length - 1; }
+      else columnEnds[column] = end;
+      const item = { entry, column, columns: 1 };
+      cluster.push(item); placed.push(item);
+      clusterEnd = Math.max(clusterEnd, end);
+    });
+    settle();
+    return placed;
+  }
+
+  /* The only inline styles in this file, and the only ones that belong there: where a
+     block starts, how long it lasts, and which share of the width it was given are data,
+     not appearance. Everything about how it looks lives in the stylesheet. */
+  function blockPosition(day, start, end, slot) {
+    const top = Math.min(24, Math.max(0, start <= day ? 0 : hourOfDay(start)));
+    // An event running past midnight, or one whose end fell into the next day, is drawn
+    // to the bottom of this day rather than wrapping to an hour it does not occupy here.
+    const endsLater = end >= day + 24 * 3600000 || startOfDay(end) !== day;
+    const finish = Math.min(24, Math.max(top, endsLater ? 24 : hourOfDay(end)));
+    const width = 100 / slot.columns;
+    return `top:calc(var(--hcal-hour) * ${round(top)});`
+      + `min-height:calc(var(--hcal-hour) * ${round(Math.max(MIN_BLOCK_HOURS, finish - top))});`
+      + `left:${round(slot.column * width)}%;`
+      + `width:calc(${round(width)}% - var(--hcal-block-gap, 4px))`;
+  }
+
+  /* An event the way a calendar shows one: a colour bar, the title, the time beneath.
      Hearth's own plans take the ember; everything else takes the calm slate Hearth uses
      for the parts of a week it did not make. Colour is never the only signal — a Hearth
-     row also says so in words, so the distinction survives Dark Mode, sunlight, and
-     colour-blindness alike. */
-  function eventRow(e) {
-    return `<div class="hcal-event${e.hearth ? ' hearth' : ''}">
+     event also says so in words, so the distinction survives Dark Mode, sunlight, and
+     colour-blindness alike.
+
+     The same row, positioned, is the block in the timeline; all-day events keep it in
+     flow above the hours, since an all-day event has no hour to be drawn at. */
+  function eventRow(e, position) {
+    return `<div class="hcal-event${position ? ' hcal-block' : ''}${e.hearth ? ' hearth' : ''}"${position ? ` style="${position}"` : ''}>
       <span class="hcal-event-bar" aria-hidden="true"></span>
       <span class="hcal-event-body">
         <span class="hcal-event-title">${esc(e.title || 'Busy')}</span>
@@ -229,39 +317,125 @@
     </div>`;
   }
 
-  /* The month is drawn from the cache and the day list from the same cache, so changing
-     day is instant and only changing month costs a read. The month keeps its place while
-     a read is in flight rather than blanking the whole sheet. */
+  /* Open time drawn where it actually sits. A window between two commitments explains
+     itself in a way a list at the bottom of the screen never could — you can see what it
+     is between. Tapping one hands the time back and writes nothing.
+
+     What is around the window is left to the timeline for anyone who can see it, and
+     said aloud in the label for anyone who cannot: without the picture, "after this is
+     dinner across town" is the whole reason to choose a different hour. */
+  function openBlock(w, day, slot) {
+    const label = w.label || (session.source === 'gathering' ? 'Choose this time' : 'Looks open');
+    const line = contextLine(w.before, w.after);
+    return `<button type="button" class="hcal-block hcal-open" data-hcal-pick="${w.start}"
+      style="${blockPosition(day, w.start, w.end, slot)}"
+      aria-label="${esc(`${fmtTime(w.start)} to ${fmtTime(w.end)}, ${longDay(day)}, looks open, choose this time${line ? '. ' + line : ''}`)}">
+      <span class="hcal-open-time">${esc(fmtTime(w.start))} – ${esc(fmtTime(w.end))}</span>
+      <span class="hcal-open-label">${esc(label)}</span>
+    </button>`;
+  }
+
+  function nowLine(day) {
+    if (day !== startOfDay(Date.now())) return '';
+    return `<div class="hcal-now" style="top:calc(var(--hcal-hour) * ${round(hourOfDay(Date.now()))})" aria-hidden="true">
+      <span class="hcal-now-time">${esc(fmtTime(Date.now()))}</span><span class="hcal-now-line"></span></div>`;
+  }
+
+  function timeline(day, timed, highlights) {
+    const entries = timed.map(e => ({ start: e.startDate, end: e.endDate, event: e }))
+      .concat(highlights.map(w => ({ start: w.start, end: w.end, open: w })));
+    const blocks = layoutSideBySide(entries)
+      .map(slot => slot.entry.event
+        ? eventRow(slot.entry.event, blockPosition(day, slot.entry.start, slot.entry.end, slot))
+        : openBlock(slot.entry.open, day, slot))
+      .join('');
+    const hours = Array.from({ length: 24 }, (_, h) => `<div class="hcal-hour" style="top:calc(var(--hcal-hour) * ${h})">
+      <span class="hcal-hour-label">${esc(hourLabel(h))}</span><span class="hcal-hour-rule"></span></div>`).join('');
+    return `<div class="hcal-timeline" id="hearthCalendarTimeline" role="group"
+        aria-label="${esc(longDay(day))}, hour by hour"
+        style="--hcal-hour:${HOUR_PX}px;height:calc(var(--hcal-hour) * 24)">
+      <div class="hcal-hours" aria-hidden="true">${hours}</div>
+      <div class="hcal-lane">${blocks}</div>
+      ${nowLine(day)}
+    </div>`;
+  }
+
+  /* Where the open time comes from: a caller's own windows if it brought some, Hearth's
+     own reading of the day otherwise. Never both, and never invented. */
+  function highlightsFor(day, timed) {
+    if (!session) return [];
+    if (Array.isArray(session.highlight)) return session.highlight.filter(w => startOfDay(w.start) === day);
+    if (!session.suggest) return [];
+    return openWindows(day, timed);
+  }
+
+  /* Everything is drawn from the same cache, so changing day is instant and only changing
+     month costs a read. The header and the week keep their place while a read is in
+     flight rather than blanking the whole sheet. */
   function paint(status) {
     const body = q('hearthCalendarBody');
     if (!body || !session) return;
     const day = session.selectedDay;
-    let agenda;
+    // Repainting replaces the DOM, so a scroll position has to be carried across by hand.
+    const previous = q('hearthCalendarScroll');
+    const keepTop = previous && session.timelineDay === day ? previous.scrollTop : null;
+
+    let panel = '';
     if (status && status.reason === 'no_access') {
-      agenda = `<div class="hcal-empty"><p>Hearth does not have calendar access yet.</p>
+      panel = `<div class="hcal-empty"><p>Hearth does not have calendar access yet.</p>
         <button type="button" class="hcal-connect" id="hearthCalendarConnect">Connect calendar</button>
         <p class="hcal-note">iOS asks for full access. Hearth reads times, names, and places on this device, and only ever adds a plan you have reviewed.</p></div>`;
     } else if (status && status.reason === 'loading') {
-      agenda = '<div class="hcal-empty" role="status"><p>Reading your calendar…</p></div>';
+      panel = '<div class="hcal-empty" role="status"><p>Reading your calendar…</p></div>';
     } else if (status && !status.ok) {
-      agenda = '<div class="hcal-empty"><p>Hearth could not read your calendar just now. Nothing was changed.</p></div>';
-    } else {
-      const list = eventsOn(day);
-      const rows = list.map(eventRow).join('');
-      const windows = openWindows(day, timedEventsOn(day));
-      const openRows = windows.map(w => {
-        const line = contextLine(w.before, w.after);
-        return `<button type="button" class="hcal-open" data-hcal-pick="${w.start}">
-          <span class="hcal-open-time">${esc(fmtTime(w.start))} – ${esc(fmtTime(w.end))}</span>
-          <span class="hcal-open-label">${session.source === 'gathering' ? 'Choose this time' : 'Looks open'}</span>
-          ${line ? `<span class="hcal-open-context">${esc(line)}</span>` : ''}</button>`;
-      }).join('');
-      agenda = `${rows || '<div class="hcal-empty"><p>Nothing on this day.</p></div>'}
-        ${openRows ? `<div class="hcal-open-head">${session.source === 'gathering' ? 'Open, if it helps' : 'Open time'}</div>${openRows}` : ''}`;
+      panel = '<div class="hcal-empty"><p>Hearth could not read your calendar just now. Nothing was changed.</p></div>';
     }
-    body.innerHTML = `<div class="hcal-month">${monthGrid(session.monthStart, day)}</div>
-      <div class="hcal-dayhead">${esc(longDay(day))}</div>
-      <div class="hcal-agenda" id="hearthCalendarAgenda">${agenda}</div>`;
+
+    const allDay = panel ? [] : eventsOn(day).filter(e => e.allDay);
+    const timed = panel ? [] : timedEventsOn(day);
+    const highlights = panel ? [] : highlightsFor(day, timed);
+
+    body.innerHTML = `${dayBar(session.monthStart, day)}
+      ${weekStrip(day)}
+      <div class="hcal-dayhead" role="heading" aria-level="3">${esc(longDay(day))}</div>
+      ${allDay.length ? `<div class="hcal-allday">${allDay.map(e => eventRow(e)).join('')}</div>` : ''}
+      ${!panel && !allDay.length && !timed.length ? '<p class="hcal-dayempty">Nothing on this day.</p>' : ''}
+      <div class="hcal-scroll" id="hearthCalendarScroll">${panel || timeline(day, timed, highlights)}</div>`;
+
+    if (panel) { session.timelineDay = null; return; }
+    const arriving = session.timelineDay == null;   // opening, rather than moving days
+    session.timelineDay = day;
+    const later = typeof root.requestAnimationFrame === 'function'
+      ? root.requestAnimationFrame.bind(root)
+      : (fn => root.setTimeout(fn, 0));
+    later(() => { if (session && session.selectedDay === day) positionTimeline(keepTop, arriving); });
+  }
+
+  /* A day should open where the day is: at now if it is today, at the first thing on it
+     otherwise, and at a reasonable morning if it holds nothing yet. Arriving is instant —
+     a long animated scroll every time the sheet opens would be motion for its own sake —
+     while moving between days glides, unless the user asked for less movement. */
+  function positionTimeline(keepTop, arriving) {
+    const scroller = q('hearthCalendarScroll');
+    const element = q('hearthCalendarTimeline');
+    if (!scroller || !element || !session) return;
+    if (keepTop != null) { scroller.scrollTop = keepTop; return; }
+    let hourPx = HOUR_PX;
+    try { const height = element.getBoundingClientRect().height; if (height > 0) hourPx = height / 24; } catch (e) {}
+    const day = session.selectedDay;
+    let hour;
+    if (day === startOfDay(Date.now())) hour = hourOfDay(Date.now());
+    else {
+      const first = timedEventsOn(day)[0];
+      /* An empty day used to open on a bare 8 a.m. grid with the open-time blocks below
+         the fold — the most "productivity dashboard" frame in the product, on the surface
+         that exists to feel like the opposite. Show the warm thing it does have. */
+      const firstOffer = session.status && session.status.ok ? (highlightsFor(day, timedEventsOn(day))[0] || null) : null;
+      hour = first ? hourOfDay(first.startDate) : firstOffer ? hourOfDay(firstOffer.start) : 8;
+    }
+    const top = Math.max(0, (hour - 0.75) * hourPx);
+    const behavior = arriving || reduceMotion() ? 'auto' : 'smooth';
+    try { scroller.scrollTo({ top, behavior }); } catch (e) { scroller.scrollTop = top; }
   }
 
   async function render({ reload = true } = {}) {
@@ -276,6 +450,22 @@
     paint(result);
   }
 
+  /* Windows a caller already worked out for itself. Kept to the shape the timeline can
+     draw and nothing else: anything malformed is dropped rather than guessed at, because
+     an offered time is a small promise about a day Hearth has read. */
+  function normalizeHighlight(list) {
+    if (!Array.isArray(list)) return null;
+    return list
+      .map(w => ({
+        start: Number(w && w.start),
+        end: Number(w && w.end),
+        label: w && typeof w.label === 'string' ? w.label : '',
+        before: (w && w.before) || null,
+        after: (w && w.after) || null
+      }))
+      .filter(w => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > w.start);
+  }
+
   /* Opening never disturbs what is underneath. The Gathering layer keeps its draft, its
      selected people, and its scroll; this sheet simply sits in front of it. */
   function open(options = {}) {
@@ -286,12 +476,18 @@
       source: options.source === 'gathering' ? 'gathering' : 'tending',
       draft: options.draft || null,
       onPick: typeof options.onPick === 'function' ? options.onPick : null,
+      // Windows the caller brought, or — the default, and what both existing entry points
+      // get — Hearth's own reading of the day it is showing.
+      highlight: normalizeHighlight(options.highlight),
+      suggest: options.suggest !== false,
       selectedDay,
       monthStart: startOfMonth(selectedDay),
+      timelineDay: null,
       status: null,
       returnFocus: doc.activeElement
     };
     dayCache = new Map();
+    cacheRange = null;
     const title = q('hearthCalendarTitle');
     if (title) title.textContent = session.source === 'gathering' ? 'When could this happen?' : 'Your week';
     const sub = q('hearthCalendarSub');
@@ -303,10 +499,23 @@
     const overlay = q('overlay');
     if (overlay) overlay.classList.add('show');
     sheet.classList.add('show');
+    doc.addEventListener('keydown', onKeydown, true);
     root.syncHiddenStates && root.syncHiddenStates();
     render();
     requestAnimationFrame(() => q('hearthCalendarTitle')?.focus({ preventScroll: true }));
     return true;
+  }
+
+  /* Escape closes the calendar, like every other dialog in Hearth. This used to do
+     nothing at all, which was survivable while the calendar was a quiet detour off
+     Tending — it is not now that choosing a time routes through here, because the
+     sheet that opened it steps aside while it is up, so there was no Escape left in
+     the stack for a keyboard or a Smart Keyboard user to reach. */
+  function onKeydown(event) {
+    if (!session || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
   }
 
   function close() {
@@ -314,6 +523,13 @@
     if (sheet) sheet.classList.remove('show');
     const overlay = q('overlay');
     if (overlay) overlay.classList.remove('show');
+    doc.removeEventListener('keydown', onKeydown, true);
+    /* The cache is what makes `findOpenWindows` able to say "I have not read that day"
+       instead of guessing, so it must not outlive the session that filled it. Cleared on
+       open already; clearing it here too means a caller between sessions gets an honest
+       empty answer rather than one built from a week Hearth looked at some time ago. */
+    dayCache = new Map();
+    cacheRange = null;
     const focus = session && session.returnFocus;
     session = null;
     root.syncHiddenStates && root.syncHiddenStates();
@@ -322,6 +538,12 @@
   }
 
   doc.addEventListener('click', event => {
+    /* Tapping the scrim. The app's shared `closeSheet()` is wired to `#overlay` and
+       clears the overlay plus the sheets it knows by id — the calendar is not one of
+       them, so a backdrop tap used to strip the scrim and leave the calendar floating
+       over the app with its session still live. Hearth closes its own sheet here
+       rather than adding another id to a list in a file this module does not own. */
+    if (session && event.target && event.target.id === 'overlay') { close(); return; }
     const monthButton = event.target.closest && event.target.closest('[data-hcal-month]');
     if (monthButton && session) {
       session.monthStart = addMonths(session.monthStart, Number(monthButton.dataset.hcalMonth));
@@ -332,11 +554,19 @@
       render();
       return;
     }
+    const todayButton = event.target.closest && event.target.closest('[data-hcal-today]');
+    if (todayButton && session) {
+      const today = startOfDay(Date.now());
+      session.selectedDay = today;
+      if (startOfMonth(today) !== session.monthStart) { session.monthStart = startOfMonth(today); render(); return; }
+      render({ reload: false });
+      return;
+    }
     const dayButton = event.target.closest && event.target.closest('[data-hcal-day]');
     if (dayButton && session) {
       const day = Number(dayButton.dataset.hcalDay);
       session.selectedDay = day;
-      // A date from the greyed edge of the grid belongs to its own month.
+      // A day at either end of the week can belong to the month next door.
       if (startOfMonth(day) !== session.monthStart) { session.monthStart = startOfMonth(day); render(); return; }
       render({ reload: false });
       return;
@@ -360,7 +590,21 @@
     }
   });
 
-  root.HearthCalendarSurface = { open, close, render, stack: build, isOpen: () => !!session, describeOccurrence };
+  /* Open time for a day, for a caller that wants to hand the calendar a highlight rather
+     than have it work one out. Answered only from days Hearth has actually read: an
+     unread day returns nothing at all, because "we have no idea" and "you are free" are
+     not the same sentence, and only one of them is safe to act on. */
+  function findOpenWindows(dayMs, durationMinutes) {
+    const day = startOfDay(Number(dayMs));
+    if (!Number.isFinite(day)) return [];
+    if (!cacheRange || day < cacheRange.from || day >= cacheRange.to) return [];
+    const needed = Number(durationMinutes) > 0 ? Number(durationMinutes) * 60000 : 0;
+    return openWindows(day, timedEventsOn(day))
+      .filter(w => w.end - w.start >= needed)
+      .map(w => ({ start: w.start, end: needed ? w.start + needed : w.end }));
+  }
+
+  root.HearthCalendarSurface = { open, close, render, stack: build, isOpen: () => !!session, describeOccurrence, findOpenWindows };
 
   /* Built at load rather than on first open. The stack used to appear only once the
      calendar sheet had been opened, so a command arriving from the agent, a notification,
