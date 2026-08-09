@@ -4273,7 +4273,11 @@ function enableSwipeToClose(){
      scrollTop check on the sheet itself would miss. */
   function claimedByControl(target,sheet){
     for(let el=target; el && el!==sheet; el=el.parentElement){
-      if(el.matches && el.matches('textarea, select, input[type="range"]')) return true;
+      /* [data-hcal-drag] is a calendar block, which is dragged vertically to change when
+         something happens. Without this, a downward drag on a block while the timeline sat
+         at its top was read as a pull to dismiss, so moving an event to later in the day
+         closed the calendar instead. */
+      if(el.matches && el.matches('textarea, select, input[type="range"], [data-hcal-drag]')) return true;
       let overflowY='';
       try{ overflowY=getComputedStyle(el).overflowY; }catch(e){}
       if(/(auto|scroll)/.test(overflowY) && el.scrollHeight>el.clientHeight && el.scrollTop>0) return true;
@@ -9433,7 +9437,7 @@ saveMemory = function(){
     const reach=mode==='reach';
     let lead='', fallbackNote=note||'';
     if(state.visual){
-      lead=`<div class="showup-actions"><button type="button" class="showup-option" data-showup="${reach?'reach-open-calendar':'maketime-open-calendar'}"><b>Open your calendar</b><span>See the day and tap a time that looks open.</span></button></div>`;
+      lead=`<div class="showup-actions"><button type="button" class="showup-option" data-showup="${reach?'reach-open-calendar':'maketime-open-calendar'}"><b>Open your calendar</b><span>Press and hold on the day to hold a time.</span></button></div>`;
     } else if(state.adapter && state.authorized){
       fallbackNote=fallbackNote || 'Hearth could not open your calendar just now. Nothing was changed — you can choose a time here instead.';
     } else if(state.adapter){

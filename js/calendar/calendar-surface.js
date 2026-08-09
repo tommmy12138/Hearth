@@ -11,8 +11,14 @@
    inert/aria handling rather than inventing a second modal system.
 
    Two modes. From Tending it inspects: what is on the week, which of it is Hearth's, and
-   where a plan could go. From a Gathering it chooses: a tap returns a time to the draft
-   and writes nothing, because picking a Thursday is not claiming it. */
+   where a plan could go. From a Gathering it chooses: a held time returns to the draft
+   and writes nothing, because picking a Thursday is not claiming it.
+
+   In both modes the day is directly editable, the way a calendar is. Press and hold an
+   empty stretch to make something there; press and hold an event to lift it and move it;
+   drag either end to change how long it lasts; tap it to open it. A form that asks you to
+   leave the day in order to describe a time on it is a form asking you to hold the day in
+   your head, which is the one thing Hearth exists not to make you do. */
 (function installCalendarSurface(root) {
   'use strict';
   if (!root || !root.document) return;
@@ -113,6 +119,51 @@
   const longDay = ms => new Date(ms).toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   const reduceMotion = () => { try { return !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; } };
   const round = n => Math.round(n * 1000) / 1000;
+  const dateInput = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const timeInput = ms => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+  /* A date field and a time field back into one local instant. Rejects a wall-clock time
+     that does not exist — the hour a spring-forward day skips — rather than letting the
+     engine quietly slide it an hour, which would put an event somewhere the user did not
+     ask for and could not see they had asked for. */
+  function parseLocal(dateStr, timeStr) {
+    const d = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(dateStr || ''));
+    const t = /^(\d{1,2}):(\d{2})/.exec(String(timeStr || ''));
+    if (!d || !t) return null;
+    const [year, month, day, hour, minute] = [+d[1], +d[2], +d[3], +t[1], +t[2]];
+    const made = new Date(year, month - 1, day, hour, minute, 0, 0);
+    if (made.getFullYear() !== year || made.getMonth() !== month - 1 || made.getDate() !== day
+      || made.getHours() !== hour || made.getMinutes() !== minute) return null;
+    return made.getTime();
+  }
+
+  /* Direct manipulation, and the few numbers that make it feel like a hand rather than a
+     form. The hold is long enough that reading the day by dragging it never turns into
+     rearranging it by accident, and short enough that "press and hold" is a gesture rather
+     than a wait. Times land on the quarter hour because nobody means 6:37. */
+  const SNAP_HOURS = 0.25;
+  const LONG_PRESS_MS = 400;
+  const DRAG_TOLERANCE = 9;      // px of travel that turns a press into a scroll
+  const NEW_EVENT_HOURS = 1;
+  const NOTICE_MS = 8000;
+  const snapHour = h => Math.round(h / SNAP_HOURS) * SNAP_HOURS;
+  const haptic = kind => { try { doc.dispatchEvent(new root.CustomEvent('hearth:native-feedback', { detail: { kind: kind || 'light' } })); } catch (e) {} };
+
+  /* What went wrong, in words that lead somewhere. "Could not update your calendar" tells
+     a user nothing they can act on; "that calendar can't be changed from here" tells them
+     to open the event in Calendar, and "Hearth doesn't have permission" tells them where
+     to go. Anything unrecognised falls back to the honest general sentence. */
+  const REASON_COPY = {
+    unavailable: 'Editing your calendar is only available in the iOS app.',
+    permissionDenied: 'Hearth does not have permission to change your calendar.',
+    readOnlyCalendar: 'That calendar cannot be changed from here.',
+    missingExternalEvent: 'That event is no longer in your calendar.',
+    invalidInput: 'That time does not work.',
+    conflict: 'This event also changed in Apple Calendar. Open it there to settle the difference.',
+    not_found: 'Hearth could not find that plan.',
+    failed: 'Your calendar could not be changed just now. Nothing was altered.'
+  };
+  const sayReason = reason => REASON_COPY[reason] || REASON_COPY.failed;
 
   /* One read per day, kept for as long as the sheet is open. Moving between days in a
      month you have already looked at should not make the calendar go quiet again. */
@@ -218,8 +269,13 @@
     return `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'a.m.' : 'p.m.'}`;
   }
 
-  /* Month name, previous, next, and a way back to today — and nothing else. A calendar
-     opened from inside a Gathering is not a place to search or file things. */
+  /* Month name, previous, next, a way back to today, and one way to add — and nothing
+     else. A calendar opened from inside a Gathering is not a place to search or file
+     things.
+
+     The plus is here because press-and-hold is a finger's gesture and not everyone is
+     using one. A keyboard, a switch, or VoiceOver reaches the same act through this
+     button, which lands on the same editor the gesture does. */
   function dayBar(monthStart, selected) {
     const today = startOfDay(Date.now());
     const sameYear = new Date(monthStart).getFullYear() === new Date(today).getFullYear();
@@ -231,6 +287,7 @@
       <div class="hcal-daybar-trail">
         ${selected === today ? '' : '<button type="button" class="hcal-today" data-hcal-today>Today</button>'}
         <button type="button" class="hcal-nav" data-hcal-month="1" aria-label="Next month">›</button>
+        <button type="button" class="hcal-nav hcal-new" data-hcal-new aria-label="New event on ${esc(longDay(selected))}">+</button>
       </div>
     </div>`;
   }
@@ -298,6 +355,14 @@
       + `width:calc(${round(width)}% - var(--hcal-block-gap, 4px))`;
   }
 
+  /* The two grips a lifted block grows, at its start and at its end. Hidden from the
+     accessibility tree on purpose: dragging a pixel handle is not an act anyone can
+     perform with a keyboard or a screen reader, and the editor — which those users reach
+     by opening the event — changes the same two times with real fields. Pretending the
+     handles are operable would be worse than not announcing them. */
+  const grips = () => '<span class="hcal-handle top" data-hcal-handle="top" aria-hidden="true"></span>'
+    + '<span class="hcal-handle bottom" data-hcal-handle="bottom" aria-hidden="true"></span>';
+
   /* An event the way a calendar shows one: a colour bar, the title, the time beneath.
      Hearth's own plans take the ember; everything else takes the calm slate Hearth uses
      for the parts of a week it did not make. Colour is never the only signal — a Hearth
@@ -305,17 +370,44 @@
      colour-blindness alike.
 
      The same row, positioned, is the block in the timeline; all-day events keep it in
-     flow above the hours, since an all-day event has no hour to be drawn at. */
-  function eventRow(e, position) {
-    return `<div class="hcal-event${position ? ' hcal-block' : ''}${e.hearth ? ' hearth' : ''}"${position ? ` style="${position}"` : ''}>
+     flow above the hours, since an all-day event has no hour to be drawn at.
+
+     Every one of them opens. `role="button"` and a tab stop rather than a real <button>
+     because a positioned block carries a title, a time, a place and a badge, and burying
+     that inside a button flattens it into one long announcement — the role says what it
+     does, the structure keeps what it says. */
+  function eventRow(e, position, lifted) {
+    const when = e.allDay ? 'All day' : `${fmtTime(e.startDate)} to ${fmtTime(e.endDate)}`;
+    return `<div class="hcal-event${position ? ' hcal-block' : ''}${e.hearth ? ' hearth' : ''}${lifted ? ' lifted' : ''}"${position ? ` style="${position}"` : ''}
+      data-hcal-event="${esc(e.id)}"${position ? ' data-hcal-drag' : ''} role="button" tabindex="0"
+      aria-label="${esc(`${e.title || 'Busy'}, ${when}${e.location ? ', ' + e.location : ''}${e.hearth ? ', kept by Hearth' : ''}. Open`)}">
       <span class="hcal-event-bar" aria-hidden="true"></span>
       <span class="hcal-event-body">
         <span class="hcal-event-title">${esc(e.title || 'Busy')}</span>
         <span class="hcal-event-meta">${e.allDay ? 'All day' : `${esc(fmtTime(e.startDate))} – ${esc(fmtTime(e.endDate))}`}${e.location ? ` · ${esc(e.location)}` : ''}</span>
         ${e.hearth ? '<span class="hcal-event-kept">Kept by Hearth</span>' : ''}
       </span>
+      ${lifted ? grips() : ''}
     </div>`;
   }
+
+  /* A time being held, drawn on the day itself rather than described in a field below it.
+     It is not on anyone's calendar and does not claim to be — dashed, in Hearth's own
+     colour, and saying in words that it is only being held. Drag it, stretch it, and when
+     it sits where the evening actually allows, the bar underneath hands it back. */
+  function holdBlock(day, hold, slot) {
+    return `<div class="hcal-block hcal-holdblock lifted" data-hcal-hold data-hcal-drag role="button" tabindex="0"
+      style="${blockPosition(day, hold.start, hold.end, slot)}"
+      aria-label="${esc(`Time being held, ${fmtTime(hold.start)} to ${fmtTime(hold.end)}, ${longDay(day)}. Open to adjust`)}">
+      <span class="hcal-event-bar" aria-hidden="true"></span>
+      <span class="hcal-event-body">
+        <span class="hcal-event-title">${esc(holdTitle())}</span>
+        <span class="hcal-event-meta">${esc(fmtTime(hold.start))} – ${esc(fmtTime(hold.end))}</span>
+      </span>
+      ${grips()}
+    </div>`;
+  }
+  const holdTitle = () => (session && session.source === 'gathering' ? 'Holding this time' : 'New event');
 
   /* Open time drawn where it actually sits. A window between two commitments explains
      itself in a way a list at the bottom of the screen never could — you can see what it
@@ -342,12 +434,16 @@
   }
 
   function timeline(day, timed, highlights) {
+    const hold = session && session.hold && startOfDay(session.hold.start) === day ? session.hold : null;
     const entries = timed.map(e => ({ start: e.startDate, end: e.endDate, event: e }))
-      .concat(highlights.map(w => ({ start: w.start, end: w.end, open: w })));
+      .concat(highlights.map(w => ({ start: w.start, end: w.end, open: w })))
+      .concat(hold ? [{ start: hold.start, end: hold.end, hold }] : []);
     const blocks = layoutSideBySide(entries)
       .map(slot => slot.entry.event
-        ? eventRow(slot.entry.event, blockPosition(day, slot.entry.start, slot.entry.end, slot))
-        : openBlock(slot.entry.open, day, slot))
+        ? eventRow(slot.entry.event, blockPosition(day, slot.entry.start, slot.entry.end, slot), session.lifted === slot.entry.event.id)
+        : slot.entry.hold
+          ? holdBlock(day, slot.entry.hold, slot)
+          : openBlock(slot.entry.open, day, slot))
       .join('');
     const hours = Array.from({ length: 24 }, (_, h) => `<div class="hcal-hour" style="top:calc(var(--hcal-hour) * ${h})">
       <span class="hcal-hour-label">${esc(hourLabel(h))}</span><span class="hcal-hour-rule"></span></div>`).join('');
@@ -355,7 +451,7 @@
         aria-label="${esc(longDay(day))}, hour by hour"
         style="--hcal-hour:${HOUR_PX}px;height:calc(var(--hcal-hour) * 24)">
       <div class="hcal-hours" aria-hidden="true">${hours}</div>
-      <div class="hcal-lane">${blocks}</div>
+      <div class="hcal-lane" data-hcal-lane="${day}">${blocks}</div>
       ${nowLine(day)}
     </div>`;
   }
@@ -375,10 +471,27 @@
   function paint(status) {
     const body = q('hearthCalendarBody');
     if (!body || !session) return;
+    /* Never replace the day out from under a hand. A repaint arriving mid-drag — a receipt
+       timing out, a refresh from elsewhere in the app — detaches the very block the finger
+       is holding, and the rest of the gesture is then measured against a timeline that is
+       no longer the one on screen. The drag ends in a repaint of its own, so whatever asked
+       for this one is honoured a moment later. */
+    if (gesture && gesture.armed) { paintOwed = true; return; }
+    paintOwed = false;
+    if (session.editor) { paintEditor(body); return; }
+    /* The line under the title belongs to whatever is on screen. Left saying "press and
+       hold to add" over an open event, it would be describing a gesture that does nothing
+       there — the calmest surface in the app quietly giving a wrong instruction. */
+    setSub(session.subDay);
     const day = session.selectedDay;
     // Repainting replaces the DOM, so a scroll position has to be carried across by hand.
     const previous = q('hearthCalendarScroll');
-    const keepTop = previous && session.timelineDay === day ? previous.scrollTop : null;
+    let keepTop = previous && session.timelineDay === day ? previous.scrollTop : null;
+    /* Coming back out of an opened event, there is no timeline left to read a position
+       from — it was replaced. Without the position the editor set aside, closing an event
+       at four in the afternoon dropped the day back at this morning. */
+    if (keepTop == null && session.resumeTop != null && session.timelineDay === day) keepTop = session.resumeTop;
+    session.resumeTop = null;
 
     let panel = '';
     if (status && status.reason === 'no_access') {
@@ -399,10 +512,18 @@
       ${weekStrip(day)}
       <div class="hcal-dayhead" role="heading" aria-level="3">${esc(longDay(day))}</div>
       ${allDay.length ? `<div class="hcal-allday">${allDay.map(e => eventRow(e)).join('')}</div>` : ''}
-      ${!panel && !allDay.length && !timed.length ? '<p class="hcal-dayempty">Nothing on this day.</p>' : ''}
-      <div class="hcal-scroll" id="hearthCalendarScroll">${panel || timeline(day, timed, highlights)}</div>`;
+      ${!panel && !allDay.length && !timed.length ? `<p class="hcal-dayempty">Nothing on this day. ${esc(addHint())}</p>` : ''}
+      <div class="hcal-scroll" id="hearthCalendarScroll">${panel || timeline(day, timed, highlights)}</div>
+      ${noticeBar()}${holdBar()}`;
 
     if (panel) { session.timelineDay = null; return; }
+    /* Put the day back where it was in the same task that replaced it, not only in the
+       frame afterwards. A second repaint arriving before that frame — a receipt landing on
+       a write that returned quickly — would otherwise read a scroll position of zero off
+       the not-yet-restored timeline and take it as the truth, dropping the user at
+       midnight the instant their event finished moving. */
+    const restored = q('hearthCalendarScroll');
+    if (keepTop != null && restored) restored.scrollTop = keepTop;
     const arriving = session.timelineDay == null;   // opening, rather than moving days
     session.timelineDay = day;
     const later = typeof root.requestAnimationFrame === 'function'
@@ -440,6 +561,10 @@
 
   async function render({ reload = true } = {}) {
     if (!session) return;
+    /* An event the user is part-way through writing outranks a refresh. Repainting under
+       them would take the sentence they were typing with it, so the read still happens and
+       the day is simply redrawn when they come back out. */
+    if (session.editor) { session.staleWhileEditing = session.staleWhileEditing || reload; return; }
     const month = session.monthStart;
     if (!reload) { paint(session.status); return; }
     session.status = { ok: false, reason: 'loading' };
@@ -484,18 +609,22 @@
       monthStart: startOfMonth(selectedDay),
       timelineDay: null,
       status: null,
+      hold: null,        // a time being held for the caller, on the day but not on the calendar
+      lifted: null,      // the event currently picked up, which is the one wearing grips
+      editor: null,      // the open event, when the day has stepped aside for it
+      notice: null,      // what just happened, and the way to take it back
+      staleWhileEditing: false,
+      resumeTop: null,   // where the day was when an event took the screen
       returnFocus: doc.activeElement
     };
     dayCache = new Map();
     cacheRange = null;
     const title = q('hearthCalendarTitle');
     if (title) title.textContent = session.source === 'gathering' ? 'When could this happen?' : 'Your week';
-    const sub = q('hearthCalendarSub');
-    if (sub) {
-      sub.textContent = session.source === 'gathering'
-        ? 'Choosing a time here holds it in your plan. Nothing reaches your calendar until you confirm.'
-        : 'What is on your week, and where a little time could go.';
-    }
+    session.subDay = session.source === 'gathering'
+      ? 'Press and hold anywhere open to hold a time. Nothing reaches your calendar until you confirm the plan.'
+      : 'Press and hold to add. Tap anything to open it.';
+    setSub(session.subDay);
     const overlay = q('overlay');
     if (overlay) overlay.classList.add('show');
     sheet.classList.add('show');
@@ -510,17 +639,41 @@
      nothing at all, which was survivable while the calendar was a quiet detour off
      Tending — it is not now that choosing a time routes through here, because the
      sheet that opened it steps aside while it is up, so there was no Escape left in
-     the stack for a keyboard or a Smart Keyboard user to reach. */
+     the stack for a keyboard or a Smart Keyboard user to reach.
+
+     Escape steps back one layer at a time rather than dropping the whole calendar: out of
+     an open event first, then out of a lifted block, and only then out of the sheet. A key
+     that discards a half-written event because it was also the key that closes things is a
+     key nobody presses twice. */
   function onKeydown(event) {
-    if (!session || event.key !== 'Escape') return;
+    if (!session) return;
+    /* A block announces itself as a button, so it has to behave like one. Without this the
+       only way to open an event would be a tap, and the plus in the day bar would be the
+       one thing on the whole surface a keyboard could reach. */
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+      const target = event.target && event.target.closest && event.target.closest('[data-hcal-event],[data-hcal-hold]');
+      if (!target) return;
+      event.preventDefault();
+      if (target.hasAttribute('data-hcal-hold')) { if (session.hold) handOverHold(); }
+      else openEditorForEvent(String(target.dataset.hcalEvent));
+      return;
+    }
+    if (event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
+    if (session.editor) { closeEditor(); return; }
+    if (session.lifted) { session.lifted = null; paint(session.status); return; }
     close();
   }
 
   function close() {
     const sheet = q('hearthCalendarSheet');
     if (sheet) sheet.classList.remove('show');
+    /* A gesture and a countdown both outlive the DOM they were started on. Ending them
+       here is what keeps a half-finished drag from committing against a session that is
+       already gone, and a pending "Undo" from firing at a calendar nobody is looking at. */
+    endGesture();
+    if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = null; }
     const overlay = q('overlay');
     if (overlay) overlay.classList.remove('show');
     doc.removeEventListener('keydown', onKeydown, true);
@@ -544,6 +697,26 @@
        over the app with its session still live. Hearth closes its own sheet here
        rather than adding another id to a list in a file this module does not own. */
     if (session && event.target && event.target.id === 'overlay') { close(); return; }
+    if (!session || !event.target || !event.target.closest) return;
+    /* A drag ends in a click the browser sends anyway. Without this, letting go of an
+       event you had just moved would open it — the calendar would answer one deliberate
+       gesture with two. */
+    if (Date.now() - lastDragEnd < 350) return;
+    if (routeEditorClick(event)) return;
+    const newButton = event.target.closest('[data-hcal-new]');
+    if (newButton) { openEditorForNew(defaultNewStart(session.selectedDay)); return; }
+    const undoButton = event.target.closest('[data-hcal-undo]');
+    if (undoButton) { takeItBack(); return; }
+    const dismiss = event.target.closest('[data-hcal-notice-dismiss]');
+    if (dismiss) { clearNotice(); return; }
+    const holdConfirm = event.target.closest('[data-hcal-hold-confirm]');
+    if (holdConfirm) { handOverHold(); return; }
+    const holdCancel = event.target.closest('[data-hcal-hold-cancel]');
+    if (holdCancel) { session.hold = null; paint(session.status); return; }
+    // Tapping the block you just made is the shortest way to say "yes, that one".
+    if (event.target.closest('[data-hcal-hold]') && session.hold) { handOverHold(); return; }
+    const eventEl = event.target.closest('[data-hcal-event]');
+    if (eventEl) { openEditorForEvent(String(eventEl.dataset.hcalEvent)); return; }
     const monthButton = event.target.closest && event.target.closest('[data-hcal-month]');
     if (monthButton && session) {
       session.monthStart = addMonths(session.monthStart, Number(monthButton.dataset.hcalMonth));
@@ -603,6 +776,730 @@
       .filter(w => w.end - w.start >= needed)
       .map(w => ({ start: w.start, end: needed ? w.start + needed : w.end }));
   }
+
+  /* ══ The day, edited directly ═══════════════════════════════════════════════════════
+
+     Everything below this line exists so that the calendar can be worked on rather than
+     only read. Three things had to be true for that to be safe.
+
+     A gesture is not a form, so it has to be reversible instead of interrogated. A press
+     that lands writes to Apple Calendar straight away — that immediacy is the whole point —
+     and says what it did with Undo beside the sentence for as long as anyone would want it.
+     Deleting still asks first, because deleting is the one thing Undo cannot honour.
+
+     Hearth's own plans and their calendar events are one thing in two places, so an edit
+     made here goes through the sync coordinator rather than around it. Moving a Hearth
+     plan on the calendar moves it in Tending, on the person's profile, and everywhere else
+     it is shown, in the same breath.
+
+     And the calendar can always say no. A read-only calendar, a revoked permission, an
+     event deleted in Calendar a moment ago — each comes back as a sentence that leads
+     somewhere, and the day is put back exactly as it was. */
+
+  let gesture = null;       // the press currently in the user's hand
+  let noticeTimer = null;   // how long "Undo" stays offered
+  let autoScroll = null;    // the day walking under a finger held at its edge
+  let lastDragEnd = 0;      // a drag ends in a click the browser sends anyway
+  let paintOwed = false;    // a repaint that arrived while the day was being held
+
+  const fmtWhen = ms => new Date(ms).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' });
+  const addHint = () => 'Press and hold to add something.';
+  const setSub = text => { const sub = q('hearthCalendarSub'); if (sub) sub.textContent = String(text || ''); };
+
+  /* ── What is drawn, kept in step with what was written ── */
+
+  function cachedEvent(id) {
+    for (const list of dayCache.values()) {
+      const hit = list.find(e => e.id === id);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /* Move an event inside the cache the day is drawn from, and hand back what it looked
+     like before. The write is the truth; this only keeps the block from snapping back to
+     where it was for the moment EventKit takes to answer — and the copy it returns is what
+     puts the day back honestly when the answer is no. */
+  function patchCache(id, changes) {
+    let found = null, fromKey = null;
+    dayCache.forEach((list, key) => {
+      const hit = list.find(e => e.id === id);
+      if (hit) { found = hit; fromKey = key; }
+    });
+    if (!found) return null;
+    const before = { ...found };
+    Object.assign(found, changes);
+    const toKey = startOfDay(found.startDate);
+    if (toKey !== fromKey) {
+      dayCache.set(fromKey, (dayCache.get(fromKey) || []).filter(e => e !== found));
+      if (!dayCache.has(toKey)) dayCache.set(toKey, []);
+      dayCache.get(toKey).push(found);
+    }
+    (dayCache.get(toKey) || []).sort((a, b) => a.startDate - b.startDate);
+    return before;
+  }
+
+  function insertCache(event) {
+    const key = startOfDay(event.startDate);
+    if (!dayCache.has(key)) dayCache.set(key, []);
+    dayCache.get(key).push(event);
+    dayCache.get(key).sort((a, b) => a.startDate - b.startDate);
+  }
+
+  function dropCache(id) {
+    dayCache.forEach((list, key) => {
+      if (list.some(e => e.id === id)) dayCache.set(key, list.filter(e => e.id !== id));
+    });
+  }
+
+  /* Which Hearth plan, if any, this calendar event is the other half of. */
+  function occurrenceIdFor(externalId) {
+    const stack = build();
+    if (!stack || !externalId) return null;
+    try {
+      const link = stack.links.all().find(l => l.externalEventIdentifier === String(externalId));
+      return link ? link.occurrenceId : null;
+    } catch (e) { return null; }
+  }
+
+  /* ── What just happened, and the way back ── */
+
+  function notice(message, undo) {
+    if (!session) return;
+    session.notice = { message: String(message || ''), undo: typeof undo === 'function' ? undo : null };
+    const mine = session.notice;
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = root.setTimeout(() => {
+      noticeTimer = null;
+      if (session && session.notice === mine) { session.notice = null; if (!session.editor) paint(session.status); }
+    }, NOTICE_MS);
+    if (!session.editor) paint(session.status);
+  }
+
+  function clearNotice() {
+    if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = null; }
+    if (!session) return;
+    session.notice = null;
+    if (!session.editor) paint(session.status);
+  }
+
+  function noticeBar() {
+    if (!session || !session.notice) return '';
+    const n = session.notice;
+    return `<div class="hcal-notice" role="status">
+      <span class="hcal-notice-text">${esc(n.message)}</span>
+      ${n.undo
+        ? '<button type="button" class="hcal-notice-action" data-hcal-undo>Undo</button>'
+        : '<button type="button" class="hcal-notice-action" data-hcal-notice-dismiss>OK</button>'}
+    </div>`;
+  }
+
+  function takeItBack() {
+    const n = session && session.notice;
+    if (!n || !n.undo) return;
+    const undo = n.undo;
+    clearNotice();
+    Promise.resolve().then(undo);
+  }
+
+  /* ── A time being held for whoever opened the calendar ── */
+
+  function holdBar() {
+    if (!session || !session.hold || !session.onPick) return '';
+    const { start, end } = session.hold;
+    return `<div class="hcal-holdbar">
+      <div class="hcal-holdbar-said">
+        <span class="hcal-holdbar-when">${esc(longDay(start))}</span>
+        <span class="hcal-holdbar-note">${esc(fmtTime(start))} – ${esc(fmtTime(end))} · not on your calendar yet</span>
+      </div>
+      <div class="hcal-holdbar-acts">
+        <button type="button" class="hcal-holdbar-cancel" data-hcal-hold-cancel>Clear</button>
+        <button type="button" class="hcal-holdbar-confirm" data-hcal-hold-confirm>Choose this time</button>
+      </div>
+    </div>`;
+  }
+
+  function handOverHold() {
+    if (!session || !session.hold) return;
+    const held = session.hold;
+    if (session.onPick) {
+      try { session.onPick(held.start); } catch (e) {}
+      close();
+      return;
+    }
+    session.hold = null;
+    openEditorForNew(held.start, held.end);
+  }
+
+  /* ── The event, opened ── */
+
+  function defaultNewStart(day) {
+    if (day !== startOfDay(Date.now())) return atHour(day, 9);
+    return atHour(day, Math.min(23, Math.ceil(hourOfDay(Date.now()) + 0.01)));
+  }
+
+  function openEditorForNew(startMs, endMs) {
+    if (!session) return;
+    const start = Number(startMs);
+    if (!Number.isFinite(start)) return;
+    const end = Number(endMs) > start ? Number(endMs) : start + NEW_EVENT_HOURS * 3600000;
+    session.lifted = null;
+    session.hold = null;
+    session.editor = {
+      mode: 'create', id: null, hearth: false, occurrenceId: null, allDay: false, notesLocked: false,
+      title: '', location: '', notes: '',
+      date: dateInput(start), start: timeInput(start), end: timeInput(end),
+      error: '', busy: false
+    };
+    paint(session.status);
+  }
+
+  function openEditorForEvent(id) {
+    if (!session) return;
+    const found = cachedEvent(id);
+    if (!found) return;
+    const occurrenceId = occurrenceIdFor(found.id);
+    session.lifted = null;
+    session.editor = {
+      mode: 'edit', id: found.id, hearth: !!found.hearth, occurrenceId,
+      allDay: !!found.allDay,
+      /* A Hearth plan's notes are written from the plan itself — who it is with, what it
+         is for, what is still open. Letting them be typed over here would mean the next
+         time anything about the plan changed, the typing would silently vanish. */
+      notesLocked: !!occurrenceId,
+      title: found.title || '', location: found.location || '', notes: found.description || '',
+      date: dateInput(found.startDate), start: timeInput(found.startDate), end: timeInput(found.endDate),
+      error: '', busy: false
+    };
+    paint(session.status);
+  }
+
+  function closeEditor() {
+    if (!session) return;
+    const wasId = session.editor && session.editor.id;
+    session.editor = null;
+    // A refresh that arrived while the event was open is owed the day now.
+    if (session.staleWhileEditing) { session.staleWhileEditing = false; render(); return; }
+    paint(session.status);
+    if (!wasId) return;
+    // Back to the block that was opened, so a keyboard does not land at the top again.
+    requestAnimationFrame(() => {
+      const block = findBlock(wasId);
+      if (block) { try { block.focus({ preventScroll: true }); } catch (e) {} }
+    });
+  }
+
+  const FIELDS = {
+    title: 'hearthCalendarFieldTitle', date: 'hearthCalendarFieldDate',
+    start: 'hearthCalendarFieldStart', end: 'hearthCalendarFieldEnd',
+    location: 'hearthCalendarFieldLocation', notes: 'hearthCalendarFieldNotes'
+  };
+
+  /* Typed text lives in the DOM until something asks for it. Reading it back before every
+     repaint is what lets an error message appear without taking the sentence the user was
+     halfway through writing with it. */
+  function syncEditorFields() {
+    const ed = session && session.editor;
+    if (!ed) return;
+    Object.keys(FIELDS).forEach(key => {
+      const el = q(FIELDS[key]);
+      if (el && !el.disabled && !el.readOnly) ed[key] = el.value;
+    });
+  }
+
+  function paintEditor(body) {
+    const ed = session.editor;
+    const creating = ed.mode === 'create';
+    // Where the day was, so it is still there when the event closes.
+    const scroller = q('hearthCalendarScroll');
+    if (scroller) session.resumeTop = scroller.scrollTop;
+    setSub(creating
+      ? 'Nothing is added to your calendar until you tap Add.'
+      : 'Changes reach your calendar when you tap Done.');
+    body.innerHTML = `<div class="hcal-editor">
+      <div class="hcal-editor-bar">
+        <button type="button" class="hcal-editor-back" data-hcal-editor-cancel>Cancel</button>
+        <h2 class="hcal-editor-heading" id="hearthCalendarEditorHeading" tabindex="-1">${creating ? 'New event' : 'Event'}</h2>
+        <button type="button" class="hcal-editor-save" data-hcal-editor-save${ed.busy ? ' disabled' : ''}>${creating ? 'Add' : 'Done'}</button>
+      </div>
+      <div class="hcal-editor-fields">
+        <label class="hcal-field"><span class="hcal-field-label">Title</span>
+          <input type="text" class="hcal-input" id="${FIELDS.title}" value="${esc(ed.title)}" placeholder="What is it?" enterkeyhint="done"></label>
+        <label class="hcal-field"><span class="hcal-field-label">Day</span>
+          <input type="date" class="hcal-input" id="${FIELDS.date}" value="${esc(ed.date)}"${ed.allDay ? ' disabled' : ''}></label>
+        ${ed.allDay
+          ? '<p class="hcal-field-note">This is an all-day event. Hearth keeps it that way — its day and hours can be changed in Calendar.</p>'
+          : `<div class="hcal-field-pair">
+              <label class="hcal-field"><span class="hcal-field-label">Starts</span>
+                <input type="time" class="hcal-input" id="${FIELDS.start}" value="${esc(ed.start)}"></label>
+              <label class="hcal-field"><span class="hcal-field-label">Ends</span>
+                <input type="time" class="hcal-input" id="${FIELDS.end}" value="${esc(ed.end)}"></label>
+            </div>`}
+        <label class="hcal-field"><span class="hcal-field-label">Where</span>
+          <input type="text" class="hcal-input" id="${FIELDS.location}" value="${esc(ed.location)}" placeholder="Optional"></label>
+        <label class="hcal-field"><span class="hcal-field-label">Notes</span>
+          <textarea class="hcal-input hcal-textarea" id="${FIELDS.notes}" rows="3" placeholder="Optional"${ed.notesLocked ? ' readonly' : ''}>${esc(ed.notes)}</textarea></label>
+        <p class="hcal-editor-error" role="alert">${esc(ed.error)}</p>
+        ${ed.hearth ? '<p class="hcal-field-note">Kept by Hearth. Changing the time here changes the plan in Tending too, and Hearth writes these notes from the plan.</p>' : ''}
+        ${creating
+          ? '<p class="hcal-field-note">This goes on your default calendar. No one is invited.</p>'
+          : '<button type="button" class="hcal-delete" data-hcal-editor-delete>Delete event</button>'}
+      </div>
+    </div>`;
+    requestAnimationFrame(() => {
+      if (!session || !session.editor) return;
+      const target = creating ? q(FIELDS.title) : q('hearthCalendarEditorHeading');
+      if (target) { try { target.focus({ preventScroll: true }); } catch (e) {} }
+    });
+  }
+
+  function routeEditorClick(event) {
+    if (!session || !session.editor) return false;
+    if (event.target.closest('[data-hcal-editor-cancel]')) { closeEditor(); return true; }
+    if (event.target.closest('[data-hcal-editor-save]')) { saveEditor(); return true; }
+    if (event.target.closest('[data-hcal-editor-delete]')) { deleteFromEditor(); return true; }
+    return true;  // while an event is open, nothing behind it is reachable
+  }
+
+  /* The one place a change leaves Hearth. A linked plan goes through the sync coordinator
+     so both halves move together; anything else is the user's own calendar event and is
+     written straight. */
+  async function writeEvent(id, occurrenceId, changes) {
+    const stack = build();
+    if (!stack) return { ok: false, reason: 'unavailable' };
+    if (occurrenceId) {
+      const mapped = {};
+      if (changes.title !== undefined) mapped.title = changes.title;
+      if (changes.startDate !== undefined) mapped.startDate = changes.startDate;
+      if (changes.endDate !== undefined) mapped.endDate = changes.endDate;
+      if (changes.location !== undefined) mapped.location = changes.location || null;
+      const pushed = await stack.sync.pushUpdate(occurrenceId, mapped);
+      if (!pushed.ok) return { ok: false, reason: pushed.reason };
+      if (!pushed.externalWritten) return { ok: false, reason: pushed.reason || 'failed' };
+      return { ok: true };
+    }
+    return stack.events.update(id, changes);
+  }
+
+  async function saveEditor() {
+    const ed = session && session.editor;
+    if (!ed || ed.busy) return;
+    syncEditorFields();
+    const title = String(ed.title || '').trim();
+    const location = String(ed.location || '').trim();
+    if (!title) {
+      ed.error = 'Give it a name, so the day tells you what it is.';
+      paint(session.status);
+      requestAnimationFrame(() => { const el = q(FIELDS.title); if (el) el.focus({ preventScroll: true }); });
+      return;
+    }
+    let start = null, end = null;
+    if (!ed.allDay) {
+      start = parseLocal(ed.date, ed.start);
+      end = parseLocal(ed.date, ed.end);
+      if (start === null || end === null) {
+        ed.error = 'That day and time do not work. Check them and try again.';
+        paint(session.status);
+        return;
+      }
+      // An evening that ends before it began is one that runs past midnight.
+      if (end <= start) end += DAY;
+    }
+    ed.busy = true; ed.error = '';
+    paint(session.status);
+
+    const stack = build();
+    if (!stack) { failEditor(ed, 'unavailable'); return; }
+
+    if (ed.mode === 'create') {
+      const made = await stack.events.create({ title, startDate: start, endDate: end, location, description: ed.notes });
+      if (!session || session.editor !== ed) return;
+      if (!made.ok) { failEditor(ed, made.reason); return; }
+      session.editor = null;
+      session.staleWhileEditing = false;
+      session.selectedDay = startOfDay(start);
+      insertCache({
+        id: String(made.externalEventIdentifier), calendarId: null, title,
+        location: location || null, description: String(ed.notes || '') || null,
+        startDate: start, endDate: end, allDay: false, timeZone: null,
+        lastModifiedDate: Date.now(), isDetached: false, hearth: false
+      });
+      haptic('success');
+      if (startOfMonth(start) !== session.monthStart) { session.monthStart = startOfMonth(start); render(); }
+      notice(`“${title}” is on your calendar for ${fmtWhen(start)}.`, () => undoCreate(String(made.externalEventIdentifier), title));
+      return;
+    }
+
+    const changes = { title, location };
+    if (!ed.notesLocked) changes.description = String(ed.notes || '');
+    if (!ed.allDay) { changes.startDate = start; changes.endDate = end; }
+    const result = await writeEvent(ed.id, ed.occurrenceId, changes);
+    if (!session || session.editor !== ed) return;
+    if (!result.ok) { failEditor(ed, result.reason); return; }
+    const patch = { title, location: location || null };
+    if (!ed.notesLocked) patch.description = String(ed.notes || '') || null;
+    if (!ed.allDay) { patch.startDate = start; patch.endDate = end; }
+    patchCache(ed.id, patch);
+    session.editor = null;
+    session.staleWhileEditing = false;
+    session.staleWhileEditing = false;
+    if (!ed.allDay) session.selectedDay = startOfDay(start);
+    haptic('success');
+    if (!ed.allDay && startOfMonth(start) !== session.monthStart) { session.monthStart = startOfMonth(start); render(); }
+    notice(`“${title}” is saved${ed.allDay ? '' : ` for ${fmtWhen(start)}`}.`, null);
+  }
+
+  function failEditor(ed, reason) {
+    if (!session || session.editor !== ed) return;
+    ed.busy = false;
+    ed.error = sayReason(reason);
+    paint(session.status);
+  }
+
+  /* The one act Undo cannot honour, so it is the one act that still asks. */
+  async function deleteFromEditor() {
+    const ed = session && session.editor;
+    if (!ed || ed.mode !== 'edit' || ed.busy) return;
+    syncEditorFields();
+    const label = String(ed.title || '').trim() || 'this event';
+    const agreed = await ask({
+      summary: ed.occurrenceId
+        ? `Delete “${label}” from your calendar? The plan Hearth is keeping goes with it.`
+        : `Delete “${label}” from your calendar? This cannot be undone.`
+    });
+    if (agreed !== true || !session || session.editor !== ed) return;
+    ed.busy = true; ed.error = '';
+    paint(session.status);
+    const stack = build();
+    let result;
+    if (!stack) result = { ok: false, reason: 'unavailable' };
+    else if (ed.occurrenceId) {
+      const done = await stack.sync.cancelOccurrence(ed.occurrenceId, { externalAction: 'delete' });
+      result = done.ok && done.externalAction === 'delete' ? { ok: true } : { ok: false, reason: done.reason || 'failed' };
+    } else result = await stack.events.remove(ed.id);
+    if (!session || session.editor !== ed) return;
+    if (!result.ok) { failEditor(ed, result.reason); return; }
+    dropCache(ed.id);
+    session.editor = null;
+    session.staleWhileEditing = false;
+    session.staleWhileEditing = false;
+    haptic('light');
+    notice(`“${label}” was deleted from your calendar.`, null);
+  }
+
+  async function undoCreate(id, title) {
+    const stack = build();
+    if (!stack || !session) return;
+    const result = await stack.events.remove(id);
+    if (!session) return;
+    if (!result.ok) { notice(sayReason(result.reason), null); return; }
+    dropCache(id);
+    notice(`“${title}” was taken back off your calendar.`, null);
+  }
+
+  function undoTimes(id, occurrenceId, before, label) {
+    return async () => {
+      if (!session) return;
+      const result = await writeEvent(id, occurrenceId, { startDate: before.startDate, endDate: before.endDate });
+      if (!session) return;
+      if (!result.ok) { notice(sayReason(result.reason), null); return; }
+      patchCache(id, { startDate: before.startDate, endDate: before.endDate });
+      session.selectedDay = startOfDay(before.startDate);
+      notice(`“${label}” is back at ${fmtWhen(before.startDate)}.`, null);
+    };
+  }
+
+  /* ── Press, lift, drag ── */
+
+  function laneMetrics() {
+    const element = q('hearthCalendarTimeline');
+    if (!element) return null;
+    let rect;
+    try { rect = element.getBoundingClientRect(); } catch (e) { return null; }
+    if (!rect || rect.height <= 0) return null;
+    return { top: rect.top, hourPx: rect.height / 24 };
+  }
+  const hourAt = (clientY, metrics) => Math.max(0, Math.min(24, (clientY - metrics.top) / metrics.hourPx));
+
+  function findBlock(id) {
+    const all = doc.querySelectorAll('.hcal-block[data-hcal-event]');
+    for (let i = 0; i < all.length; i++) if (all[i].dataset.hcalEvent === String(id)) return all[i];
+    return null;
+  }
+
+  function onPointerDown(event) {
+    if (!session || session.editor || gesture) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const target = event.target;
+    if (!target || !target.closest) return;
+    const lane = target.closest('[data-hcal-lane]');
+    if (!lane) return;
+    // An offered window is a tap that means "this one", not a canvas to draw on.
+    if (target.closest('[data-hcal-pick]')) return;
+    const metrics = laneMetrics();
+    if (!metrics) return;
+    const block = target.closest('[data-hcal-drag]');
+    const handle = target.closest('[data-hcal-handle]');
+    const isHold = !!(block && block.hasAttribute('data-hcal-hold'));
+    gesture = {
+      pointerId: event.pointerId, day: Number(lane.dataset.hcalLane), metrics,
+      startX: event.clientX, startY: event.clientY,
+      element: block || null, isHold, eventId: block && !isHold ? String(block.dataset.hcalEvent || '') : '',
+      kind: 'press', armed: false, moved: false, timer: null, scroller: null,
+      origin: null, current: null, grab: 0
+    };
+    listenDuringGesture(true);
+    if (handle && block) {
+      // A grip only exists on a block already lifted, so it needs no second hold.
+      gesture.kind = handle.dataset.hcalHandle === 'top' ? 'resize-top' : 'resize-bottom';
+      beginDrag(event.clientY);
+      return;
+    }
+    if (block && (isHold || session.lifted === gesture.eventId)) {
+      gesture.kind = 'move';
+      beginDrag(event.clientY);
+      return;
+    }
+    gesture.kind = block ? 'lift' : 'create';
+    const x = event.clientX, y = event.clientY;
+    gesture.timer = root.setTimeout(() => onLongPress(x, y), LONG_PRESS_MS);
+  }
+
+  function currentTimes(g) {
+    if (g.isHold) return session.hold ? { start: session.hold.start, end: session.hold.end } : null;
+    const found = cachedEvent(g.eventId);
+    return found ? { start: found.startDate, end: found.endDate } : null;
+  }
+
+  function beginDrag(clientY) {
+    const g = gesture;
+    const times = g && currentTimes(g);
+    if (!times) { endGesture(); return; }
+    g.origin = times;
+    g.current = { start: times.start, end: times.end };
+    // Where in the block the finger actually landed, so it does not jump under the touch.
+    const drawnStart = startOfDay(times.start) === g.day ? hourOfDay(times.start) : 0;
+    g.grab = hourAt(clientY, g.metrics) - drawnStart;
+    g.armed = true;
+    if (g.element) {
+      g.element.classList.add('dragging');
+      try { g.element.setPointerCapture(g.pointerId); } catch (e) {}
+    }
+    const scroller = q('hearthCalendarScroll');
+    if (scroller) { scroller.classList.add('hcal-locked'); g.scroller = scroller; }
+  }
+
+  function onLongPress(clientX, clientY) {
+    const g = gesture;
+    if (!g || g.armed || !session || session.editor) return;
+    g.timer = null;
+    if (g.kind === 'lift') {
+      if (!g.eventId) { endGesture(); return; }
+      session.lifted = g.eventId;
+      haptic('light');
+      paint(session.status);
+      /* The repaint replaced the node this press was holding. Find it again — wearing its
+         grips now — so one unbroken press carries straight on into the drag. */
+      const fresh = findBlock(g.eventId);
+      if (!fresh) { endGesture(); return; }
+      g.element = fresh;
+      g.kind = 'move';
+      beginDrag(clientY);
+      return;
+    }
+    // Empty space. Something new, an hour long, centred where the finger is.
+    const hour = Math.max(0, Math.min(24 - NEW_EVENT_HOURS, snapHour(hourAt(clientY, g.metrics) - NEW_EVENT_HOURS / 2)));
+    const start = atHour(g.day, hour);
+    session.lifted = null;
+    session.hold = { start, end: start + NEW_EVENT_HOURS * 3600000 };
+    haptic('light');
+    paint(session.status);
+    const fresh = doc.querySelector('[data-hcal-hold]');
+    if (!fresh) { endGesture(); return; }
+    g.element = fresh;
+    g.isHold = true;
+    g.kind = 'move';
+    beginDrag(clientY);
+  }
+
+  function onPointerMove(event) {
+    const g = gesture;
+    if (!g || event.pointerId !== g.pointerId) return;
+    if (!g.armed) {
+      // Travel before the hold completes means the day is being read, not rearranged.
+      if (Math.abs(event.clientX - g.startX) > DRAG_TOLERANCE || Math.abs(event.clientY - g.startY) > DRAG_TOLERANCE) endGesture();
+      return;
+    }
+    g.moved = true;
+    event.preventDefault();
+    applyDrag(event.clientY);
+    edgeScroll(event.clientY);
+  }
+
+  function applyDrag(clientY) {
+    const g = gesture;
+    if (!g || !g.armed) return;
+    g.metrics = laneMetrics() || g.metrics;
+    const pointerHour = hourAt(clientY, g.metrics);
+    if (g.kind === 'move') {
+      const length = g.origin.end - g.origin.start;
+      const lengthHours = Math.min(24, length / 3600000);
+      const hour = Math.max(0, Math.min(24 - lengthHours, snapHour(pointerHour - g.grab)));
+      const start = atHour(g.day, hour);
+      g.current = { start, end: start + length };
+    } else if (g.kind === 'resize-top') {
+      const hour = Math.max(0, Math.min(24, snapHour(pointerHour)));
+      const latest = g.current.end - MIN_BLOCK_MS;
+      g.current = { start: Math.min(atHour(g.day, hour), latest), end: g.current.end };
+    } else {
+      const hour = Math.max(0, Math.min(24, snapHour(pointerHour)));
+      const earliest = g.current.start + MIN_BLOCK_MS;
+      g.current = { start: g.current.start, end: Math.max(atHour(g.day, hour), earliest) };
+    }
+    drawDrag();
+  }
+
+  function drawDrag() {
+    const g = gesture;
+    if (!g || !g.element) return;
+    // Full width while it is in the air, so nothing it passes over hides it.
+    g.element.style.cssText = blockPosition(g.day, g.current.start, g.current.end, { column: 0, columns: 1 });
+    const meta = g.element.querySelector('.hcal-event-meta');
+    if (meta) meta.textContent = `${fmtTime(g.current.start)} – ${fmtTime(g.current.end)}`;
+  }
+
+  /* A finger held at the top or bottom edge walks the day under it, because an evening you
+     cannot scroll to is an evening you cannot drag to.
+
+     The speed ramps with how far into the edge the finger has gone. A flat rate was the
+     first version and it was unusable: a fixed nine pixels a frame is nearly ten hours a
+     second, so brushing the edge on the way to somewhere else threw the event halfway
+     across the day. Barely inside the band it creeps; pressed right to the edge it covers
+     the day in a few seconds. */
+  function edgeScroll(clientY) {
+    const g = gesture;
+    const scroller = g && g.scroller;
+    if (!scroller) return;
+    let rect;
+    try { rect = scroller.getBoundingClientRect(); } catch (e) { return; }
+    const EDGE = 44, MAX_STEP = 4;
+    const near = rect.top + EDGE, far = rect.bottom - EDGE;
+    const delta = clientY < near ? -Math.ceil(Math.min(1, (near - clientY) / EDGE) * MAX_STEP)
+      : clientY > far ? Math.ceil(Math.min(1, (clientY - far) / EDGE) * MAX_STEP)
+      : 0;
+    if (!delta) { stopEdgeScroll(); return; }
+    if (autoScroll) { autoScroll.delta = delta; autoScroll.clientY = clientY; return; }
+    autoScroll = { delta, clientY, frame: 0 };
+    const step = () => {
+      if (!gesture || !autoScroll) return;
+      const before = scroller.scrollTop;
+      scroller.scrollTop = before + autoScroll.delta;
+      if (scroller.scrollTop !== before) applyDrag(autoScroll.clientY);
+      autoScroll.frame = root.requestAnimationFrame(step);
+    };
+    autoScroll.frame = root.requestAnimationFrame(step);
+  }
+
+  function stopEdgeScroll() {
+    if (!autoScroll) return;
+    try { root.cancelAnimationFrame(autoScroll.frame); } catch (e) {}
+    autoScroll = null;
+  }
+
+  function endGesture() {
+    stopEdgeScroll();
+    const g = gesture;
+    gesture = null;
+    listenDuringGesture(false);
+    if (!g) return;
+    if (g.timer) clearTimeout(g.timer);
+    if (g.element) {
+      if (g.element.classList) g.element.classList.remove('dragging');
+      if (g.armed) { try { g.element.releasePointerCapture(g.pointerId); } catch (e) {} }
+    }
+    if (g.scroller) g.scroller.classList.remove('hcal-locked');
+    // Whatever asked to redraw the day while it was being held is owed it now.
+    if (paintOwed && session) { paintOwed = false; paint(session.status); }
+  }
+
+  function onPointerUp(event) {
+    const g = gesture;
+    if (!g || (event && event.pointerId !== undefined && event.pointerId !== g.pointerId)) return;
+    if (!g.armed) { endGesture(); return; }   // a plain tap; the click that follows opens it
+    const settled = { day: g.day, isHold: g.isHold, eventId: g.eventId, origin: g.origin, current: g.current };
+    endGesture();
+    lastDragEnd = Date.now();
+    settleDrag(settled);
+  }
+
+  async function settleDrag(g) {
+    if (!session || session.editor || !g.current || !g.origin) return;
+    if (g.isHold) {
+      session.hold = { start: g.current.start, end: g.current.end };
+      /* In Tending a new block is a real event waiting for a name, so the day steps aside
+         for it the moment the finger lifts. When somebody is waiting for a time instead,
+         the block stays where it was put and the bar underneath hands it over. */
+      if (!session.onPick) { openEditorForNew(g.current.start, g.current.end); return; }
+      haptic('light');
+      paint(session.status);
+      return;
+    }
+    const changed = g.current.start !== g.origin.start || g.current.end !== g.origin.end;
+    if (!g.eventId || !changed) { paint(session.status); return; }
+    const before = patchCache(g.eventId, { startDate: g.current.start, endDate: g.current.end });
+    if (!before) { render(); return; }
+    session.lifted = g.eventId;
+    session.selectedDay = startOfDay(g.current.start);
+    haptic('success');
+    paint(session.status);
+    const label = before.title || 'That event';
+    const occurrenceId = before.hearth ? occurrenceIdFor(g.eventId) : null;
+    const result = await writeEvent(g.eventId, occurrenceId, { startDate: g.current.start, endDate: g.current.end });
+    if (!session) return;
+    if (!result.ok) {
+      // Put the day back exactly as it was, and say why rather than leaving a lie on screen.
+      patchCache(g.eventId, { startDate: before.startDate, endDate: before.endDate });
+      session.selectedDay = startOfDay(before.startDate);
+      notice(sayReason(result.reason), null);
+      return;
+    }
+    notice(g.current.start !== g.origin.start
+      ? `“${label}” moved to ${fmtWhen(g.current.start)}.`
+      : `“${label}” now runs until ${fmtTime(g.current.end)}.`,
+    undoTimes(g.eventId, occurrenceId, before, label));
+  }
+
+  /* Everything except the first touch is bound for the life of one gesture and unbound
+     with it. A permanently attached non-passive `touchmove` on the document would tax
+     every scroll in Hearth — the person list, the memory book, Tending — for a lift that
+     happens inside one sheet, and a calendar cannot be allowed to slow down the app it
+     lives in. */
+  function onPointerCancel() {
+    const wasArmed = !!(gesture && gesture.armed);
+    endGesture();
+    if (wasArmed && session && !session.editor) paint(session.status);
+  }
+  /* The one thing that reliably stops a WebKit scroll the engine has already begun
+     classifying. `touch-action` set after the fact does not apply to a gesture in flight,
+     so a lift has to answer in the language the engine is still listening to. */
+  function onTouchMove(event) {
+    if (!gesture || !gesture.armed) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  // iOS answers a long press with a selection callout. Not while the press means something.
+  function onContextMenu(event) { if (gesture && gesture.armed) event.preventDefault(); }
+
+  function listenDuringGesture(on) {
+    const bind = on ? 'addEventListener' : 'removeEventListener';
+    doc[bind]('pointermove', onPointerMove, true);
+    doc[bind]('pointerup', onPointerUp, true);
+    doc[bind]('pointercancel', onPointerCancel, true);
+    doc[bind]('touchmove', onTouchMove, { passive: false, capture: true });
+    doc[bind]('contextmenu', onContextMenu, true);
+  }
+
+  doc.addEventListener('pointerdown', onPointerDown, true);
 
   root.HearthCalendarSurface = { open, close, render, stack: build, isOpen: () => !!session, describeOccurrence, findOpenWindows };
 

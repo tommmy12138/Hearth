@@ -7103,8 +7103,156 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .hcal-connect{min-height:44px;padding:10px 18px;border:1px solid var(--ember);
   border-radius:999px;background:var(--tint-5);color:var(--ember-soft);
   font-family:"Figtree",sans-serif;font-size:0.84375rem;font-weight:700;cursor:pointer}
+
+/* ── The day, worked on rather than only read ─────────────────────────────────────────
+   A block is a control now: it opens, it lifts, it moves. What follows gives that hand
+   somewhere to land — the grips a lifted block grows, the lift itself, the time being
+   held, and the sentence that says what a gesture just did. */
+
+/* The one way to add that a finger is not required for. Same shape as the month arrows so
+   the day bar stays a row of quiet controls rather than growing a primary action. */
+.hcal-new{font-size:1.5rem;font-weight:300}
+
+/* A block that opens says so by behaving like something you can press. The callout and
+   the text selection are off because a long press here means "pick this up", and iOS
+   answering it with a magnifier would be the system talking over the gesture. */
+.hcal-event[data-hcal-event],.hcal-holdblock{cursor:pointer;-webkit-tap-highlight-color:transparent;
+  -webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.hcal-block[data-hcal-event]:active,.hcal-holdblock:active{filter:brightness(1.12)}
+.hcal-event[data-hcal-event]:focus-visible,.hcal-holdblock:focus-visible{outline:2px solid var(--ember-soft);
+  outline-offset:2px}
+
+/* Lifted: the block is in the user's hand. Raised above its neighbours so nothing it
+   passes over hides it, and ringed so the state is visible rather than only felt. */
+.hcal-block.lifted{z-index:4;
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--hcal-accent,var(--ember)) 55%,transparent),
+    0 10px 24px rgba(0,0,0,.34)}
+.hcal-block.dragging{z-index:6;transition:none;opacity:.94}
+
+/* The grips, at opposite corners the way iOS puts them. Deliberately larger than they
+   look: the visible puck is 11px of ink inside a 28px target, because an end you cannot
+   reliably grab is an end you cannot change. They sit *inside* the block rather than
+   straddling its edge — a positioned block clips its own overflow so that long text can
+   never paint over the event below, and a grip hung outside would be clipped by the same
+   rule. Corners rather than full-width bars so the middle of even a short block is still
+   somewhere to grab and move. */
+.hcal-handle{position:absolute;width:28px;height:28px;display:flex;align-items:center;
+  justify-content:center;cursor:ns-resize;touch-action:none;z-index:2}
+.hcal-handle.top{top:0;left:0}
+.hcal-handle.bottom{bottom:0;right:0}
+.hcal-handle::after{content:"";width:11px;height:11px;border-radius:50%;
+  background:var(--night-2);border:2.5px solid var(--hcal-accent,var(--ember));
+  box-shadow:0 1px 3px rgba(0,0,0,.45)}
+/* The words step aside for the grips while the block is in hand, rather than being printed
+   under them. The small inward shift is also part of how a lifted block reads as lifted. */
+.hcal-block.lifted .hcal-event-body{padding-left:16px}
+/* Only the time line yields on the right, where the second grip sits. Taking the room off
+   the title too cost a narrow side-by-side block most of its name. */
+.hcal-block.lifted .hcal-event-meta{padding-right:16px}
+
+/* A time being held. Hearth's colour, dashed like the offers it sits among, because it is
+   not on anyone's calendar and must not read as though it were. */
+.hcal-holdblock{--hcal-accent:var(--hcal-mine);
+  display:flex;align-items:stretch;gap:8px;padding:4px 8px 4px 0;border-radius:8px;
+  border:1px dashed color-mix(in srgb,var(--hcal-mine) 45%,transparent);
+  background:color-mix(in srgb,var(--hcal-mine) 15%,var(--night-2));overflow:hidden}
+.hcal-holdblock .hcal-event-bar{width:4px;margin:0 0 0 5px;background:var(--hcal-mine)}
+.hcal-holdblock .hcal-event-body{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}
+.hcal-holdblock .hcal-event-title{font-family:"Figtree",sans-serif;font-size:0.8125rem;
+  font-weight:700;color:var(--cream);line-height:1.3}
+.hcal-holdblock .hcal-event-meta{font-family:"Figtree",sans-serif;font-size:0.6875rem;
+  color:var(--ember-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* While a block is in the air the day must not also be sliding. The lift takes the touch;
+   the timeline is walked instead by holding a finger near either edge. */
+.hcal-scroll.hcal-locked{touch-action:none;overflow:hidden}
+
+/* What just happened, and the way back. It sits inside the calendar because it is about
+   the day in front of the user — and because a gesture that writes to a real calendar has
+   to be answerable, which the app's toast cannot be. */
+/* Above the body's own bottom fade, which exists to soften a day that runs on under the
+   Close button and would otherwise print grey across the bottom of a sentence. */
+.hcal-notice{position:relative;z-index:1;
+  flex:0 0 auto;display:flex;align-items:center;gap:10px;margin-top:8px;
+  padding:9px 8px 9px 13px;border:1px solid var(--line);border-radius:14px;
+  background:color-mix(in srgb,var(--ember) 8%,var(--night-2))}
+.hcal-notice-text{flex:1 1 auto;min-width:0;font-family:"Figtree",sans-serif;
+  font-size:0.78125rem;line-height:1.4;color:var(--cream);overflow-wrap:anywhere}
+.hcal-notice-action{flex:0 0 auto;min-height:36px;padding:7px 14px;border:1px solid var(--line);
+  border-radius:999px;background:var(--tint-5);color:var(--ember-soft);
+  font-family:"Figtree",sans-serif;font-size:0.78125rem;font-weight:700;
+  cursor:pointer;-webkit-tap-highlight-color:transparent}
+.hcal-notice-action:active{background:var(--tint-7)}
+
+/* The bar under a held time. One obvious action, with the quiet way out beside it. */
+.hcal-holdbar{position:relative;z-index:1;
+  flex:0 0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin-top:8px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--ember) 28%,var(--line));
+  border-radius:16px;background:color-mix(in srgb,var(--ember) 9%,var(--night-2))}
+.hcal-holdbar-said{flex:1 1 8rem;min-width:0;display:flex;flex-direction:column;gap:1px}
+.hcal-holdbar-when{font-family:"Figtree",sans-serif;font-size:0.8125rem;font-weight:700;
+  color:var(--cream);overflow-wrap:anywhere}
+.hcal-holdbar-note{font-family:"Figtree",sans-serif;font-size:0.71875rem;color:var(--muted)}
+.hcal-holdbar-acts{flex:0 0 auto;display:flex;align-items:center;gap:8px}
+.hcal-holdbar-cancel,.hcal-holdbar-confirm{min-height:40px;padding:9px 15px;border-radius:999px;
+  font-family:"Figtree",sans-serif;font-size:0.78125rem;font-weight:700;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;transition:.16s}
+.hcal-holdbar-cancel{border:1px solid var(--line);background:transparent;color:var(--muted)}
+.hcal-holdbar-confirm{border:1px solid var(--ember);background:var(--ember);color:#fff}
+.hcal-holdbar-cancel:active,.hcal-holdbar-confirm:active{transform:scale(.98)}
+
+/* The event, opened. It takes over the calendar's body rather than opening a second sheet
+   on top of the first: the day is still behind it, Cancel puts it straight back, and the
+   drag that dismisses the whole sheet keeps working the way it did. */
+.hcal-editor{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}
+.hcal-editor-bar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;
+  gap:8px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+.hcal-editor-heading{flex:1 1 auto;margin:0;text-align:center;font-family:"Figtree",sans-serif;
+  font-size:0.9375rem;font-weight:800;color:var(--cream);min-width:0;overflow-wrap:anywhere}
+.hcal-editor-heading:focus{outline:none}
+.hcal-editor-back,.hcal-editor-save{flex:0 0 auto;min-height:40px;padding:8px 12px;border:0;
+  background:transparent;font-family:"Figtree",sans-serif;font-size:0.84375rem;cursor:pointer;
+  border-radius:12px;-webkit-tap-highlight-color:transparent}
+.hcal-editor-back{color:var(--muted)}
+.hcal-editor-save{color:var(--ember);font-weight:800}
+.hcal-editor-save[disabled]{opacity:.45;cursor:default}
+.hcal-editor-back:active,.hcal-editor-save:active{background:var(--tint-5)}
+.hcal-editor-fields{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none;
+  display:flex;flex-direction:column;gap:10px;padding:12px 2px 18px}
+.hcal-editor-fields::-webkit-scrollbar{display:none}
+.hcal-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.hcal-field-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.hcal-field-label{font-family:"Figtree",sans-serif;font-size:0.6875rem;font-weight:700;
+  letter-spacing:.05em;text-transform:uppercase;color:var(--faint)}
+/* Built from the theme's own tokens rather than the literal values the older composer
+   fields carry, so Light Mode needs no second rule to undo a dark-mode colour. */
+.hcal-input{width:100%;box-sizing:border-box;min-height:44px;
+  border:1px solid var(--line);background:var(--tint-5);
+  color:var(--cream);border-radius:14px;padding:11px 12px;
+  font-family:"Figtree",sans-serif;font-size:0.875rem;outline:none}
+.hcal-input:focus-visible{border-color:var(--ember);box-shadow:0 0 0 2px var(--tint-8)}
+.hcal-input[disabled],.hcal-input[readonly]{color:var(--muted);background:var(--tint-3)}
+.hcal-textarea{min-height:76px;resize:vertical;line-height:1.45}
+.hcal-field-note{margin:0;font-family:"Figtree",sans-serif;font-size:0.71875rem;
+  line-height:1.5;color:var(--faint)}
+.hcal-editor-error{margin:0;font-family:"Figtree",sans-serif;font-size:0.78125rem;
+  line-height:1.45;color:var(--ember-soft)}
+.hcal-editor-error:empty{display:none}
+/* Deletion is the one act Undo cannot honour, so it is set apart and never the loud one.
+   Plain text rather than the ember: Done is the obvious action on this screen, and two
+   accented buttons would leave the user choosing between them. The confirmation, not the
+   colour, is what stands between this and a lost event. */
+.hcal-delete{margin-top:4px;min-height:44px;padding:11px 16px;border:1px solid var(--line);
+  border-radius:14px;background:transparent;color:var(--cream);
+  font-family:"Figtree",sans-serif;font-size:0.84375rem;font-weight:700;
+  cursor:pointer;-webkit-tap-highlight-color:transparent}
+.hcal-delete:active{background:var(--tint-5)}
+
 @media (prefers-reduced-motion:reduce){
-  .hcal-wday-num,.hcal-today,.hcal-open,.tending-calendar-action,.he-calendar-action{transition:none}
+  .hcal-wday-num,.hcal-today,.hcal-open,.tending-calendar-action,.he-calendar-action,
+  .hcal-holdbar-cancel,.hcal-holdbar-confirm{transition:none}
   .hcal-wday:active .hcal-wday-num,.hcal-today:active,.hcal-open:active,
+  .hcal-holdbar-cancel:active,.hcal-holdbar-confirm:active,
   .tending-calendar-action:active,.he-calendar-action:active{transform:none}
 }

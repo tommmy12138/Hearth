@@ -1401,3 +1401,49 @@ The first-run lead that promoted Keep in Tending is gone, in Reach Out and in th
 ### Status
 
 Accepted — owner-directed, 2026-08-07.
+
+---
+
+## 2026-08-09 — The calendar is edited on the calendar, and a gesture is answered by Undo
+
+### Context
+
+Reviewed on device. Choosing a time from a Gathering opened the day view, and then the day view could only be looked at. The user's words: *"Choosing a time is not letting me edit directly on the calendar, I'd have to exit the calendar and fill out the silly form... I want the calendar to be just like apple calendar where I can add, move, edit events on there."*
+
+The 2026-08-07 entry had already made planning visual — real open windows drawn where they sit — but a tappable offer is not the same as a surface you can work on. Anything Hearth did not itself propose still had to be typed into a date field and a time field, with the day you were describing no longer on screen. A calendar you cannot put a finger on is a calendar you have to hold in your head, which is the load Hearth exists to carry.
+
+### Decision
+
+The day view is directly editable in both modes. Press and hold an empty stretch to make something there; press and hold an event to lift it; drag its body to move it or either grip to change how long it lasts; tap it to open its details, edit them, or delete it. A finger held near the top or bottom edge walks the day under it. Everything the gesture reaches is also reachable without one: every block is a tab stop that opens with Enter, and the day bar carries a plus.
+
+**A gesture on the calendar commits immediately and is answered by Undo, not by a confirmation asked in advance.** The change is written to Apple Calendar as the finger lifts, and a receipt inside the sheet says exactly what happened with Undo beside it, which reverses the write.
+
+Deleting still asks first, and is the only act that does.
+
+This supersedes, for direct manipulation only, the 2026-08-04 rule that every external mutation is preceded by explicit confirmation. That rule stands unchanged everywhere else: the agent, voice, notification actions, and every command that arrives without a hand on the block still pass through the fail-closed gate in the command layer.
+
+In a Gathering, a held time is drawn on the day and writes nothing at all until the plan itself is confirmed. Editing a Hearth-linked event goes through the sync coordinator, so the plan in Tending moves with it; its notes stay Hearth's to write, and are shown read-only.
+
+### Rationale
+
+Confirmation exists so the user sees the sentence and agrees to it. When the user is the one dragging the block, they have already said it — more precisely than any dialog could, because they said it in the shape of the day. A modal after every drag would not be extra consent; it would be the app asking someone to repeat themselves, and it is exactly what makes an editable calendar feel unusable.
+
+What confirmation actually protects is reversibility, and Undo protects that better: it names what happened in words, and it puts it back. The pre-write dialog cannot tell you what a write did, because it runs before the write.
+
+The distinction that carries the whole reversal is *who is holding the block*. An instruction Hearth inferred, heard, or received is unverified intent and must be asked about. A gesture the user performed on the thing itself is not.
+
+Deletion is exempt because Undo cannot honour it: a recreated event is a different event, with a new identifier and no link, and for a Hearth plan the plan is gone with it.
+
+### Consequences
+
+`docs/DECISIONS.md` now holds two rules about external writes that must be read together, and the difference between them is the presence of a hand. A future path that writes to the calendar without a direct gesture inherits the confirmation gate, not this exemption.
+
+An edit made here is written optimistically: the block lands where it was put, and the day is put back exactly as it was — with the reason said plainly — if the calendar refuses. A read-only calendar, a revoked permission, and an event deleted in Calendar a moment ago each come back as their own sentence.
+
+All-day events can have their title, place, and notes changed here but not their hours, because this plugin cannot express an all-day span without risking converting the event to a timed one. Recurrence, alerts, invitees, travel time, and choosing which calendar an event lands on remain Apple Calendar's; new events go to the default calendar and no one is invited.
+
+The pre-write confirmation used by the command layer is a browser `confirm`. Delete now reaches it from a surface built around gestures, which is the first place its plainness is visible; replacing it with a Hearth-shaped sheet is a known, non-blocking follow-up.
+
+### Status
+
+Accepted — owner-directed, 2026-08-09.
