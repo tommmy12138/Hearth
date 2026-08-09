@@ -7659,6 +7659,15 @@ saveMemory = function(){
     return false; // hidden + no permission: leave it queued; it will surface on return
   }
 
+  /* When the device schedules these itself, iOS has already shown anything that came due
+     while Hearth was away — repeating it as a toast on return is the same reminder twice.
+     Anything that comes due while Hearth is open is still ours to say, because iOS holds
+     its own banner back for a foreground app. This is the line between the two. */
+  let foregroundSince=Date.now();
+  function nativeAlreadyDelivered(item){
+    return !!window.__hearthNativeRemindersActive && item.scheduledFor<foregroundSince;
+  }
+
   function deliverDueReminders(){
     const q=window.buildGentleNotificationQueue();
     const delivered=loadDelivered();
@@ -7668,6 +7677,8 @@ saveMemory = function(){
       if(!item.scheduledFor || item.scheduledFor>now) return;
       const key=item.id+'@'+item.scheduledFor;
       if(delivered[key]) return;
+      // Recorded, not shown: iOS said it, so Hearth does not say it again later either.
+      if(nativeAlreadyDelivered(item)){ delivered[key]=now; changed=true; return; }
       if(deliverOne(item)){ delivered[key]=now; changed=true; }
     });
     if(changed) saveDelivered(delivered);
@@ -7680,7 +7691,11 @@ saveMemory = function(){
     deliveryTimer=setInterval(deliverDueReminders, 60000);
     deliverDueReminders();
   }
-  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') deliverDueReminders(); });
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState!=='visible') return;
+    foregroundSince=Date.now();   // everything older than this moment elapsed while Hearth was away
+    deliverDueReminders();
+  });
   /* --------------------------------------------------------------------- */
 
   window.handleNotificationOpen=function(payload){
@@ -8508,17 +8523,20 @@ saveMemory = function(){
       .filter(n=>n.scheduledFor && n.scheduledFor>Date.now())
       .slice(0,32); // stay under iOS's 64 pending-notification cap
     P.LocalNotifications.requestPermissions().then(perm=>{
-      if(perm.display!=='granted') return;
+      if(perm.display!=='granted'){ window.__hearthNativeRemindersActive=false; return; }
       P.LocalNotifications.getPending().then(pending=>{
         const ours=(pending.notifications||[]).filter(n=>n.extra&&n.extra.hearth);
         const cancel=ours.length?P.LocalNotifications.cancel({notifications:ours.map(n=>({id:n.id}))}):Promise.resolve();
         cancel.then(()=>{
+          window.__hearthNativeRemindersActive=true;
           if(!q.length) return;
           P.LocalNotifications.schedule({notifications:q.map((n,i)=>({
             id:100000+i,
             title:n.title, body:n.body||'',
             schedule:{at:new Date(n.scheduledFor)},
-            extra:{hearth:true,type:n.type,relatedId:n.relatedId||null}
+            /* personId is what makes a tap land somewhere: it is how the follow-up
+               question finds its person and how "still on your mind" reaches Show Up. */
+            extra:{hearth:true,type:n.type,relatedId:n.relatedId||null,personId:n.personId??null}
           }))}).catch(()=>{});
         });
       }).catch(()=>{});
@@ -8528,7 +8546,7 @@ saveMemory = function(){
     const P=cap(); if(!P || !P.LocalNotifications) return;
     P.LocalNotifications.addListener('localNotificationActionPerformed',ev=>{
       const x=ev&&ev.notification&&ev.notification.extra;
-      if(x&&x.hearth&&window.handleNotificationOpen) window.handleNotificationOpen({type:x.type,relatedId:x.relatedId});
+      if(x&&x.hearth&&window.handleNotificationOpen) window.handleNotificationOpen({type:x.type,relatedId:x.relatedId,personId:x.personId??null});
     });
   }
   // Whenever the in-app queue is rebuilt, resync the native schedule.
