@@ -811,7 +811,7 @@ const groupMemoryFlow = await evaluate(`(async () => {
     legacyCopies:PEOPLE.reduce((sum,p)=>sum+(p.memories||[]).length,0),groupCards,
   };
 })()`);
-check('Group feedback never auto-saves and uses the approved invitation', groupMemoryFlow.afterFeedback === 0 && /Anything from Sunday supper worth remembering/.test(groupMemoryFlow.feedback), groupMemoryFlow);
+check('Legacy group completion never auto-saves or adds a third lifecycle prompt', groupMemoryFlow.afterFeedback === 0 && groupMemoryFlow.feedback === '', groupMemoryFlow);
 check('Group destination starts unselected and blocks Keep', !groupMemoryFlow.initial.checked && groupMemoryFlow.initial.disabled, groupMemoryFlow.initial);
 check('Failed persistence keeps the source open and reports nothing saved', groupMemoryFlow.failure.delta === 0 && !groupMemoryFlow.failure.done && /Nothing was saved/.test(groupMemoryFlow.failure.status), groupMemoryFlow.failure);
 check('Group Keep writes one private canonical record before reflecting the source', groupMemoryFlow.successDelta === 1 && groupMemoryFlow.scope === 'group' && groupMemoryFlow.people.length === 2 && groupMemoryFlow.private === true && groupMemoryFlow.shared === false && groupMemoryFlow.sourceState === 'reflected' && groupMemoryFlow.sourceDone === true && groupMemoryFlow.deduped && groupMemoryFlow.legacyCopies === 0 && groupMemoryFlow.groupCards === 1, groupMemoryFlow);
@@ -1302,19 +1302,11 @@ check('Manual memory entry uses a review sheet with no conversational surface',
 await evaluate(`(() => { fsLetGoPending(); closeHearthReview(); go('home'); return true; })()`);
 await sleep(200);
 
-const calendarAffordance = await evaluate(`(() => {
-  const labels = [...document.querySelectorAll('#people .t-actions button')].map(b => b.textContent.trim());
-  const looseLabels = [...document.querySelectorAll('#peopleRest .t-row-actions button')].map(b => b.textContent.trim());
-  const review = [...document.querySelectorAll('#people .t-actions button')].find(b => b.textContent.includes('Review calendar'));
-  if (review) review.click();
-  return {
-    labels,
-    looseOffersCalendar: looseLabels.some(l => l.includes('Review calendar')),
-    modalOpen: document.getElementById('heCalendarExport').classList.contains('show'),
-    title: document.getElementById('heCalendarTitle').value,
-  };
-})()`);
-check('Calendar export is reachable again, and only from an exact-time plan', calendarAffordance.labels.some(l => l.includes('Review calendar')) && !calendarAffordance.looseOffersCalendar && calendarAffordance.modalOpen && calendarAffordance.title === 'dinner together', calendarAffordance);
+const lifecycleCardActions = await evaluate(`(() => ({
+  cards:[...document.querySelectorAll('.lifecycle-plan-card')].map(card=>({phase:card.dataset.lifecyclePhase,labels:[...card.querySelectorAll('.lifecycle-plan-actions button')].map(button=>button.textContent.trim())})),
+  forbidden:[...document.querySelectorAll('.lifecycle-plan-card button')].map(button=>button.textContent.trim()).filter(label=>/Choose another time|Change plan|I sent the ask|confirmed|Review calendar/i.test(label))
+}))()`);
+check('Every Tending card has exactly two phase actions and no visible reschedule or confirmation controls', lifecycleCardActions.cards.length===2 && lifecycleCardActions.cards.every(card=>card.labels.join('|')==='Reach out|Cancel plan') && lifecycleCardActions.forbidden.length===0, lifecycleCardActions);
 
 const orphansGone = await evaluate(`(() => ({
   symbols: ['openReachPrompt','chooseReach','closeReachPrompt','openEventPlanner','saveEvent','checkEvent','renderEvents','switchTale','hearthPlanGroup','hearthPlanPerson','showMoreIdeas','toggleSheetReach','saveCommit','syncCommitBtn','openNextGentleReminder'].filter(name => typeof window[name] !== 'undefined'),
@@ -1397,31 +1389,87 @@ const gatheringFocusAndMotion = await evaluate(`(async () => {
 })()`);
 check('Gathering focuses each presented state, restores its opener, and uses only the requested fade', gatheringFocusAndMotion.openFocus && gatheringFocusAndMotion.stageFocus && gatheringFocusAndMotion.restored && gatheringFocusAndMotion.bodyAnimation==='heGatheringFade' && gatheringFocusAndMotion.legacyAnimation, gatheringFocusAndMotion);
 
-const immediateOutcome = await evaluate(`(() => {
+const exactPhaseBoundary = await evaluate(`(() => {
   closeHearthEvening(); go('home');
-  PLANS=[{id:'reach-test',personId:701,what:'Reach out',when:'This week',planKind:'reach_out_intention',state:'reach_out_later',done:false,planned:Date.now()}]; savePlans(); renderPeople();
-  completePlan('reach-test');
-  const stateAfterTap=PLANS[0].state;
-  const choices=[...document.querySelectorAll('#tendingFollowUp .tf-btn')].map(x=>x.textContent.trim());
-  answerReachOutPlan('reach-test','waiting');
-  const waitingActions=document.querySelector('.t-nudge-card .t-actions');
-  return {stateAfterTap,choices,waitingState:PLANS[0].state,waitingCopy:document.getElementById('tendingFollowUp')?.textContent||'',waitingWrap:waitingActions?getComputedStyle(waitingActions).flexWrap:''};
+  const now=Date.now();
+  PLANS=[
+    {id:'phase-before',personId:701,activity:'Lunch',what:'Lunch soon',whenTimestamp:now+60000,state:'confirmed',done:false,planned:now},
+    {id:'phase-boundary',personId:702,activity:'Walk',what:'Walk now',whenTimestamp:now,state:'confirmed',done:false,planned:now},
+    {id:'phase-undated',personId:701,what:'A note',when:'This week',state:'reach_out_later',done:false,planned:now}
+  ]; savePlans(); renderPeople();
+  return [...document.querySelectorAll('.lifecycle-plan-card')].map(card=>({id:card.dataset.lifecyclePlanId,phase:card.dataset.lifecyclePhase,labels:[...card.querySelectorAll('.lifecycle-plan-actions button')].map(button=>button.textContent.trim())}));
 })()`);
-check('I reached out immediately asks a truthful linked outcome and can hold a clear waiting response', immediateOutcome.stateAfterTap==='reflection_pending' && immediateOutcome.choices.join('|')==='We connected|I’m waiting to hear back|It felt hard|I didn’t reach out' && immediateOutcome.waitingState==='waiting_for_reply' && /hold the waiting/.test(immediateOutcome.waitingCopy) && immediateOutcome.waitingWrap==='wrap', immediateOutcome);
+check('The exact scheduled start is the before/after boundary and undated plans remain before', exactPhaseBoundary.find(card=>card.id==='phase-before')?.phase==='before' && exactPhaseBoundary.find(card=>card.id==='phase-boundary')?.phase==='after' && exactPhaseBoundary.find(card=>card.id==='phase-undated')?.phase==='before' && exactPhaseBoundary.find(card=>card.id==='phase-boundary')?.labels.join('|')==='How’d it go?|It didn’t happen', exactPhaseBoundary);
 
-const scheduledReachOut = await evaluate(`(() => {
+// A time is chosen by looking at the week, never by typing a date into a box. Neither
+// flow may draw a picker of its own, and where the calendar cannot be shown the step has
+// to say so and leave a way back rather than sitting there with nothing on it.
+const chooseTimeStep = await evaluate(`(() => {
+  const readStep = () => {
+    const body=document.getElementById('showUpBody');
+    return {
+      fields:body.querySelectorAll('input[type="date"],input[type="time"]').length,
+      text:body.textContent||'',
+      canGoBack:!!body.querySelector('.showup-back'),
+      faded:body.classList.contains('he-fade-in')
+    };
+  };
   PLANS=[]; savePlans(); closeFollowUp(); openShowUpSheet(701);
   document.querySelector('[data-showup="choice-reach"]').click();
   document.querySelector('[data-showup="reach-when"]').click();
-  const target=new Date(Date.now()+2*86400000); target.setHours(14,30,0,0);
-  const y=target.getFullYear(),m=String(target.getMonth()+1).padStart(2,'0'),d=String(target.getDate()).padStart(2,'0');
-  document.getElementById('showUpReachDate').value=y+'-'+m+'-'+d;
-  document.getElementById('showUpReachTime').value='14:30';
-  document.querySelector('[data-showup="reach-when-save"]').click();
-  const plan=PLANS[0];
-  return {kind:plan?.planKind,state:plan?.state,timestamp:plan?.whenTimestamp,label:plan?.whenLabel};
+  const reach=readStep();
+  document.querySelector('[data-showup="back-reach"]').click();
+  const backFromReach=(document.getElementById('showUpTitle')?.textContent||'');
+  document.querySelector('[data-showup="back-choice"]').click();
+  document.querySelector('[data-showup="choice-maketime"]').click();
+  document.querySelector('[data-showup="maketime-continue"]').click();
+  const makeTime=readStep();
+  document.querySelector('[data-showup="back-maketime"]').click();
+  const backFromMakeTime=(document.getElementById('showUpTitle')?.textContent||'');
+  closeShowUpSheet();
+  return {reach,makeTime,backFromReach,backFromMakeTime,plans:PLANS.length};
 })()`);
-check('Reach Out can keep a real future date and time without using Calendar', scheduledReachOut.kind==='reach_out_intention' && scheduledReachOut.state==='reach_out_later' && scheduledReachOut.timestamp>Date.now() && /2:30/.test(scheduledReachOut.label||''), scheduledReachOut);
+check('Choosing a time draws no date or time picker of its own, explains itself when the calendar cannot be shown, and always leaves a way back',
+  chooseTimeStep.reach.fields===0 && chooseTimeStep.makeTime.fields===0
+  && /calendar/i.test(chooseTimeStep.reach.text) && /calendar/i.test(chooseTimeStep.makeTime.text)
+  && chooseTimeStep.reach.canGoBack && chooseTimeStep.makeTime.canGoBack
+  && chooseTimeStep.reach.faded && chooseTimeStep.makeTime.faded
+  && /Reach out to/.test(chooseTimeStep.backFromReach) && /Make time with/.test(chooseTimeStep.backFromMakeTime)
+  && chooseTimeStep.plans===0, chooseTimeStep);
+
+// Opening the group composer must not summon a picker or the keyboard: the step is asking
+// a question the user has not read yet.
+const gatherComposerFocus = await evaluate(`(async () => {
+  closeShowUpSheet(); closeHearthEvening();
+  const previousPlans=PLANS.slice();
+  const previousPeople=PEOPLE.slice();
+  PLANS=[];
+  window.PLANS=PLANS;
+  PEOPLE=[
+    {id:9701,name:'Gather One',cat:'friends',intent:'maintain',details:[],dates:[]},
+    {id:9702,name:'Gather Two',cat:'family',intent:'maintain',details:[],dates:[]}
+  ];
+  window.PEOPLE=PEOPLE;
+  const previousFirstGathering=localStorage.getItem('hearth_first_gathering_v1');
+  localStorage.setItem('hearth_first_gathering_v1','done');
+  window.HE_GATHER_STEP_DONE=false;
+  openHearthEvening('forward');
+  await new Promise(resolve=>setTimeout(resolve,160));
+  const opener=document.querySelector('#hearthPlanner .he-group-route-btn');
+  opener?.click();
+  await new Promise(resolve=>setTimeout(resolve,160));
+  const active=document.activeElement;
+  const shown=!!document.querySelector('#hearthPlanner #heGroupRouteComposerV21.show');
+  closeHearthEvening();
+  PLANS=previousPlans;
+  window.PLANS=PLANS;
+  PEOPLE=previousPeople;
+  window.PEOPLE=PEOPLE;
+  if(previousFirstGathering===null)localStorage.removeItem('hearth_first_gathering_v1');
+  else localStorage.setItem('hearth_first_gathering_v1',previousFirstGathering);
+  return {tag:(active?.tagName||'').toLowerCase(), id:active?.id||'', composerShown:shown,opener:!!opener};
+})()`);
+check('Opening Gather people focuses the composer itself, never a select or a text field', gatherComposerFocus.composerShown && gatherComposerFocus.id==='heGroupRouteComposerV21' && gatherComposerFocus.tag==='div', gatherComposerFocus);
 
 const contactsImport = await evaluate(`(async () => {
   PEOPLE=[]; nextId=1; save();
@@ -1440,6 +1488,25 @@ const contactsImport = await evaluate(`(async () => {
   return {preview,count:PEOPLE.length,contactId:p?.contactId,birthday:p?.dates?.[0]?.when,yearKnown:p?.dates?.[0]?.yearKnown,details:p?.details||[],photo:p?.photo,titleFocused,reverseTabContained};
 })()`);
 check('Whole Contacts import is contained and pulls stable identity, birthday, recorded details, and available photos', /1 contact found/.test(contactsImport.preview) && contactsImport.count===1 && contactsImport.contactId==='native-1' && contactsImport.birthday?.endsWith('-05-03') && contactsImport.yearKnown===false && contactsImport.details.some(x=>/gardening/.test(x)) && /^data:image\/png;base64,/.test(contactsImport.photo||'') && contactsImport.titleFocused && contactsImport.reverseTabContained, contactsImport);
+
+// The plugin reports a refused read and an empty address book identically, so an empty
+// result may not be presented as a finished import with nothing to do.
+const contactsImportEmpty = await evaluate(`(async () => {
+  const projections=[];
+  window.Capacitor={Plugins:{Contacts:{
+    requestPermissions:async()=>({contacts:'granted'}),
+    getContacts:async(options)=>{ projections.push(options?.projection||{}); return {contacts:[]}; }
+  }}};
+  hearthOpenContactsImport();
+  const consent=document.getElementById('contactsImportBody')?.textContent||'';
+  await hearthLoadContactsImportPreview();
+  const sheet=document.getElementById('contactsImportSheet');
+  const result=sheet?.textContent||'';
+  const canRetry=[...(sheet?.querySelectorAll('button')||[])].some(button=>/Try again/.test(button.textContent||''));
+  hearthCloseContactsImport();
+  return {consent,result,canRetry,askedForNote:projections.some(projection=>projection.note===true)};
+})()`);
+check('A Contacts read that returns nothing never asks iOS for notes, never claims the address book is empty, and keeps a way back', contactsImportEmpty.askedForNote===false && !/notes/.test(contactsImportEmpty.consent) && /didn’t find anyone/.test(contactsImportEmpty.result) && contactsImportEmpty.canRetry, contactsImportEmpty);
 
 const reachOutStateSafety = await evaluate(`(() => {
   closeHearthReview(); closeFollowUp();
@@ -1497,6 +1564,131 @@ const groupPersonRemoval = await evaluate(`(() => {
   return {failed,afterFailure,failedPeopleWrite,afterPeopleFailure,removed,people:PEOPLE.map(person=>person.id),groupState:group.state,members:HearthGroups.activeMemberIds(group).map(String)};
 })()`);
 check('Person removal is atomic across Group and Person writes without deleting the Group', groupPersonRemoval.failed===false && groupPersonRemoval.afterFailure.people===2 && groupPersonRemoval.afterFailure.members===2 && groupPersonRemoval.failedPeopleWrite===false && groupPersonRemoval.afterPeopleFailure.people===2 && groupPersonRemoval.afterPeopleFailure.storedPeople===2 && groupPersonRemoval.afterPeopleFailure.members===2 && groupPersonRemoval.removed===true && !groupPersonRemoval.people.includes(81) && groupPersonRemoval.groupState==='active' && groupPersonRemoval.members.join('|')==='82', groupPersonRemoval);
+
+// Show Up is a new intention every time. An existing same-person plan remains untouched,
+// and Hearth-authored defaults now lead with Lunch.
+const multipleIntentions = await evaluate(`(async () => {
+  PEOPLE=[
+    {id:901,name:'Maya Chen',cat:'friends',meta:'Friend',intent:'maintain',why:'Keep close',details:[],dates:[]},
+    {id:902,name:'Alex Rivera',cat:'friends',meta:'Friend',intent:'maintain',why:'Keep close',details:[],dates:[]}
+  ]; nextId=903; save();
+  const existing={id:'same-person-existing',personId:901,activity:'Walk',what:'Walk with Maya',when:'This week',state:'reach_out_later',done:false,planned:Date.now()-1000};
+  PLANS=[existing];savePlans();renderPeople();
+  const oldAvailable=window.hearthCalendar.available;
+  const oldOpen=window.HearthCalendarSurface.open;
+  localStorage.setItem('hearth_calendar_context','on');
+  window.hearthCalendar.available=()=>true;
+  window.HearthCalendarSurface.open=options=>{options.onPick(Date.now()+2*86400000);return true;};
+  openShowUpSheet(901);
+  const freshTitle=document.getElementById('showUpTitle').textContent;
+  document.querySelector('[data-showup="choice-maketime"]').click();
+  const activityLabels=[...document.querySelectorAll('[data-showup="pick-activity"]')].map(button=>button.textContent.trim());
+  const selected=document.querySelector('[data-showup="pick-activity"].selected')?.textContent.trim()||'';
+  document.querySelector('[data-showup="maketime-continue"]').click();
+  await new Promise(resolve=>setTimeout(resolve,30));
+  document.querySelector('[data-showup="propose-keep-tending"]')?.click();
+  await new Promise(resolve=>setTimeout(resolve,30));
+  window.hearthCalendar.available=oldAvailable;
+  window.HearthCalendarSurface.open=oldOpen;
+  localStorage.setItem('hearth_calendar_context','off');
+  const same=PLANS.filter(plan=>String(plan.personId)==='901');
+  return {freshTitle,activityLabels,selected,count:same.length,existing:PLANS.find(plan=>plan.id==='same-person-existing'),ids:same.map(plan=>plan.id),stored:JSON.parse(localStorage.getItem('fireside_plans')||'[]').filter(plan=>String(plan.personId)==='901').length};
+})()`);
+check('Show Up starts a separate same-person intention and uses Lunch as the authored default', /How would you like to show up/.test(multipleIntentions.freshTitle) && multipleIntentions.activityLabels[0]==='Lunch' && multipleIntentions.selected==='Lunch' && multipleIntentions.count===2 && multipleIntentions.stored===2 && multipleIntentions.existing.activity==='Walk' && new Set(multipleIntentions.ids).size===2, multipleIntentions);
+
+await evaluate(`location.reload(); true`);
+await sleep(900);
+const multipleIntentionsReload = await evaluate(`(() => ({same:PLANS.filter(plan=>String(plan.personId)==='901').length,ids:PLANS.filter(plan=>String(plan.personId)==='901').map(plan=>plan.id),cards:document.querySelectorAll('.lifecycle-plan-card').length}))()`);
+check('Multiple same-person intentions survive reload as separate Tending cards', multipleIntentionsReload.same===2 && new Set(multipleIntentionsReload.ids).size===2 && multipleIntentionsReload.cards===2, multipleIntentionsReload);
+
+const lifecycleEditAccess = await evaluate(`(async () => {
+  go('home');renderPeople();
+  const cards=[...document.querySelectorAll('.lifecycle-plan-card')];
+  const firstId=cards[0].dataset.lifecyclePlanId,secondId=cards[1].dataset.lifecyclePlanId;
+  const firstBefore=JSON.stringify(PLANS.find(plan=>String(plan.id)===firstId));
+  cards[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch',button:0,clientX:120,clientY:240}));
+  document.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'touch',clientX:155,clientY:240}));
+  await new Promise(resolve=>setTimeout(resolve,570));
+  const movementCanceled=!document.getElementById('hearthLifecycleSheet').classList.contains('show');
+  const target=[...document.querySelectorAll('.lifecycle-plan-card')].find(card=>card.dataset.lifecyclePlanId===secondId);
+  target.focus();target.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  const keyboardOpened=document.getElementById('hearthLifecycleSheet').classList.contains('show')&&document.getElementById('hearthLifecycleSheet').dataset.mode==='edit';
+  document.getElementById('hleActivity').value='Dinner';
+  document.getElementById('hleDetails').value='Dinner near the park';
+  document.getElementById('hearthLifecycleEditForm').requestSubmit();
+  await new Promise(resolve=>setTimeout(resolve,80));
+  const second=PLANS.find(plan=>String(plan.id)===secondId);
+  const focusReturnedToEdited=document.activeElement?.dataset?.lifecyclePlanId===secondId;
+  const siblingUnchanged=JSON.stringify(PLANS.find(plan=>String(plan.id)===firstId))===firstBefore;
+  const displayed=[...document.querySelectorAll('.lifecycle-plan-card')].find(card=>card.dataset.lifecyclePlanId===secondId)?.textContent||'';
+  const holdTarget=[...document.querySelectorAll('.lifecycle-plan-card')].find(card=>card.dataset.lifecyclePlanId===firstId);
+  holdTarget.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch',button:0,clientX:120,clientY:240}));
+  await new Promise(resolve=>setTimeout(resolve,570));
+  const holdOpened=document.getElementById('hearthLifecycleSheet').classList.contains('show')&&document.getElementById('hearthLifecycleSheet').dataset.mode==='edit';
+  document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',clientX:120,clientY:240}));
+  document.querySelector('[data-lifecycle-modal="close"]')?.click();
+  const accessibleEdit=[...document.querySelectorAll('.lifecycle-plan-card .lifecycle-edit-action')].every(button=>button.tagName==='BUTTON'&&/Edit/.test(button.getAttribute('aria-label')||''));
+  return {movementCanceled,keyboardOpened,holdOpened,focusReturnedToEdited,accessibleEdit,secondId,activity:second.activity,details:second.details,siblingUnchanged,displayed,visibleActions:[...document.querySelectorAll('.lifecycle-plan-card')].map(card=>card.querySelectorAll('.lifecycle-plan-actions button').length)};
+})()`);
+check('Movement cancels hold, hold/Enter/AT can edit, and stable-id editing preserves its sibling and focus', lifecycleEditAccess.movementCanceled && lifecycleEditAccess.keyboardOpened && lifecycleEditAccess.holdOpened && lifecycleEditAccess.focusReturnedToEdited && lifecycleEditAccess.accessibleEdit && lifecycleEditAccess.activity==='Dinner' && lifecycleEditAccess.details==='Dinner near the park' && lifecycleEditAccess.siblingUnchanged && /Dinner near the park/.test(lifecycleEditAccess.displayed) && lifecycleEditAccess.visibleActions.every(count=>count===2), lifecycleEditAccess);
+
+const lifecycleClosures = await evaluate(`(async () => {
+  const memoryBefore=HearthMemories.all().length;
+  const now=Date.now();
+  PLANS=[
+    {id:'cancel-history',personId:901,activity:'Lunch',what:'Lunch with Maya',whenTimestamp:now+3600000,state:'confirmed',done:false,planned:now},
+    {id:'missed-history',personId:901,activity:'Walk',what:'Walk with Maya',whenTimestamp:now-1,state:'confirmed',done:false,planned:now},
+    {id:'group-happened',groupActivity:true,groupName:'Friends',personIds:[901,902],participantSnapshot:[{id:'901',name:'Maya Chen'},{id:'902',name:'Alex Rivera'}],activity:'Lunch',what:'Lunch together',whenTimestamp:now-1,state:'confirmed',done:false,planned:now}
+  ];savePlans();renderPeople();
+  const oldConfirm=window.confirm;window.confirm=()=>true;
+  await HearthPlanLifecycle.cancelPlan('cancel-history');
+  HearthPlanLifecycle.didNotHappen('missed-history');
+  await HearthPlanLifecycle.happened('group-happened');
+  const firstMemory=HearthMemories.all().find(memory=>memory.idempotencyKey==='completed-plan:group-happened');
+  document.querySelector('[data-lifecycle-modal="finish"]')?.click();
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  const completionFocus=document.activeElement?.id==='hearthEveningLegend';
+  await HearthPlanLifecycle.happened('group-happened');
+  const afterRetry=HearthMemories.all().filter(memory=>memory.idempotencyKey==='completed-plan:group-happened');
+  HearthAgent.configure({transport:null,consent:null});
+  const unavailableCopy=document.querySelector('[data-lifecycle-modal="manual"]')?.textContent||'';
+  document.querySelector('[data-lifecycle-modal="manual"]')?.click();
+  await new Promise(resolve=>setTimeout(resolve,40));
+  const fallback={manual:!!document.getElementById('hearthLifecycleReflection'),copy:unavailableCopy};
+  const reflection=document.getElementById('hearthLifecycleReflection');reflection.value='We talked about the garden.';
+  document.querySelector('[data-lifecycle-modal="save-reflection"]')?.click();
+  const input=document.getElementById('hearthLifecycleMedia');
+  const transfer=new DataTransfer();transfer.items.add(new File(['tiny-video'],'moment.mp4',{type:'video/mp4'}));
+  input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+  await new Promise(resolve=>setTimeout(resolve,80));
+  document.querySelector('[data-lifecycle-modal="remove-media"]')?.click();
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  const removal={focused:document.activeElement===document.getElementById('hearthLifecycleMediaButton'),cleared:HearthMemories.find(firstMemory.id)?.photo===null};
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+  await new Promise(resolve=>setTimeout(resolve,80));
+  const enriched=HearthMemories.find(firstMemory.id);
+  document.querySelector('[data-lifecycle-modal="finish"]')?.click();
+  PLANS.push({id:'long-history',personId:901,activity:'L'.repeat(120),what:'Long history containment',state:'released',outcome:'cancelled',done:true,planned:now});
+  openPerson(901);
+  const mayaHistory=document.getElementById('personPlanHistory')?.textContent||'';
+  const historyNest=document.getElementById('personPlanHistory');
+  const historyContained=!!historyNest&&historyNest.scrollWidth<=historyNest.clientWidth&&[...historyNest.querySelectorAll('.plan-history-name')].every(name=>name.scrollWidth<=name.clientWidth);
+  closeSheet();openPerson(902);
+  const alexHistory=document.getElementById('personPlanHistory')?.textContent||'';
+  closeSheet();window.confirm=oldConfirm;
+  return {
+    cancel:{state:PLANS.find(plan=>plan.id==='cancel-history').state,outcome:PLANS.find(plan=>plan.id==='cancel-history').outcome},
+    missed:{state:PLANS.find(plan=>plan.id==='missed-history').state,outcome:PLANS.find(plan=>plan.id==='missed-history').outcome},
+    memoryDelta:HearthMemories.all().length-memoryBefore,count:afterRetry.length,text:firstMemory.text,people:firstMemory.personIds,scope:firstMemory.scope,
+    fallback,completionFocus,removal,enriched:{text:enriched.text,mediaType:enriched.mediaType,video:/^data:video\\/mp4;base64,/.test(enriched.photo||'')},
+    mayaHistory,alexHistory,historyContained,openIds:(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).map(plan=>plan.id)
+  };
+})()`);
+check('Cancel and didn’t-happen close as profile-history outcomes without creating memories', lifecycleClosures.cancel.state==='released' && lifecycleClosures.cancel.outcome==='cancelled' && lifecycleClosures.missed.state==='completed' && lifecycleClosures.missed.outcome==='did_not_happen' && !lifecycleClosures.openIds.includes('cancel-history') && !lifecycleClosures.openIds.includes('missed-history') && /Canceled/.test(lifecycleClosures.mayaHistory) && /Didn’t happen/.test(lifecycleClosures.mayaHistory), lifecycleClosures);
+check('How’d it go writes one factual multi-person Memory idempotently before closing the plan', lifecycleClosures.memoryDelta===1 && lifecycleClosures.count===1 && lifecycleClosures.text==='Lunch with Maya and Alex' && lifecycleClosures.people.map(String).sort().join('|')==='901|902' && lifecycleClosures.scope==='group' && /Happened/.test(lifecycleClosures.mayaHistory) && /Happened/.test(lifecycleClosures.alexHistory), lifecycleClosures);
+check('Completion follow-up restores focus, offers truthful fallback, and enriches one Memory with removable media', lifecycleClosures.completionFocus && lifecycleClosures.fallback.manual && /not available/.test(lifecycleClosures.fallback.copy) && /Nothing was sent/.test(lifecycleClosures.fallback.copy) && lifecycleClosures.removal.focused && lifecycleClosures.removal.cleared && /Lunch with Maya and Alex/.test(lifecycleClosures.enriched.text) && /garden/.test(lifecycleClosures.enriched.text) && lifecycleClosures.enriched.mediaType==='video/mp4' && lifecycleClosures.enriched.video && lifecycleClosures.memoryDelta===1, lifecycleClosures);
+check('Profile plan history contains adversarial long activity labels at mobile width', lifecycleClosures.historyContained, lifecycleClosures);
 
 await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
 const reducedMotion = await evaluate(`(() => {

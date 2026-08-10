@@ -218,7 +218,9 @@ body.recording .spark-svg .spark-flame{animation:none}
 .showup-back:hover{border-color:var(--ember-soft);color:var(--ember-soft)}
 .showup-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .showup-live{font-family:"Figtree",sans-serif;font-size:0.8125rem;color:var(--muted);min-height:18px;margin-bottom:8px}
-.showup-error{font-family:"Figtree",sans-serif;font-size:0.8125rem;line-height:1.4;color:var(--ember-soft);min-height:18px;margin-bottom:8px}
+/* `.showup-error` lived here, for the date and time fields this sheet used to draw.
+   Choosing a time now happens in the calendar, where a time is picked rather than typed,
+   so there is nothing left to type wrongly and nothing to correct the user about. */
 /* The `.showup-slot` list of candidate times lived here. Open time is no longer a list
    under the sheet — it is drawn in the calendar timeline where it actually sits, as
    `.hcal-block.hcal-open`. Its "what sits either side" line went with it, into that
@@ -4868,6 +4870,9 @@ body[data-theme="day"] .he-gather-plan-add{color:#b6532c;}
 }
 .he-group-route-composer{display:none;margin-top:12px}
 .he-group-route-composer.show{display:block;animation:screenEnter .36s cubic-bezier(.22,1,.36,1)}
+/* Opening the composer moves focus here rather than into its first field, so the region
+   is focusable — but it is a container, not a control, and should not wear a focus ring. */
+.he-group-route-composer[tabindex="-1"]:focus{outline:none}
 .he-time-recommendation{
   margin:10px 0 0;padding:11px 12px;border:1px solid rgba(152,172,145,.30);border-radius:16px;
   background:rgba(152,172,145,.10);font-family:'Figtree',sans-serif;font-size:0.78125rem;line-height:1.45;color:var(--cream);
@@ -7255,4 +7260,82 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
   .hcal-wday:active .hcal-wday-num,.hcal-today:active,.hcal-open:active,
   .hcal-holdbar-cancel:active,.hcal-holdbar-confirm:active,
   .tending-calendar-action:active,.he-calendar-action:active{transform:none}
+}
+
+/* Tending lifecycle: the plan itself is the quiet surface. Exactly two actions remain
+   visible; editing belongs to a hold or the focusable card's Enter/context-menu path. */
+.sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+.lifecycle-plan-card{position:relative;margin:0 24px 14px;padding:18px;border:1px solid var(--line);border-radius:24px;background:var(--tint-3);box-shadow:0 14px 38px rgba(0,0,0,.14);outline:none;-webkit-tap-highlight-color:transparent;touch-action:pan-y}
+.lifecycle-plan-card.is-next{padding:21px;background:var(--tint-5)}
+.lifecycle-plan-card:focus-visible{border-color:var(--ember);box-shadow:0 0 0 3px var(--tint-8),0 14px 38px rgba(0,0,0,.14)}
+.lifecycle-plan-card.is-holding{transform:scale(.992);border-color:var(--brass)}
+.lifecycle-edit-action:focus-visible{position:static!important;width:auto!important;height:auto!important;margin:0 0 12px!important;padding:9px 12px!important;overflow:visible!important;clip:auto!important;white-space:normal!important;border:1px solid var(--ember)!important;border-radius:12px!important;background:var(--night-2)!important;color:var(--cream)!important;font-family:"Figtree",sans-serif;font-size:.8125rem}
+.lifecycle-plan-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:15px}
+.lifecycle-plan-kicker{font-family:"Figtree",sans-serif;font-size:.65625rem;font-weight:850;letter-spacing:.13em;text-transform:uppercase;color:var(--brass)}
+.lifecycle-plan-when{max-width:62%;font-family:"Figtree",sans-serif;font-size:.71875rem;line-height:1.4;text-align:right;color:var(--muted)}
+.lifecycle-plan-person{display:flex;align-items:center;gap:12px;min-width:0}
+.lifecycle-plan-person>div,.lifecycle-sheet-head>div{min-width:0}
+.lifecycle-avatar{flex:0 0 auto}
+.lifecycle-plan-name{font-family:"EB Garamond","Georgia",serif;font-size:1.45rem;line-height:1.08;font-weight:650;color:var(--cream);overflow-wrap:anywhere}
+.lifecycle-plan-phase{margin-top:3px;font-family:"Figtree",sans-serif;font-size:.71875rem;line-height:1.4;color:var(--muted)}
+.lifecycle-plan-copy{margin:15px 0 17px;font-family:"Figtree",sans-serif;font-size:.90625rem;line-height:1.55;color:var(--cream);overflow-wrap:anywhere}
+.lifecycle-plan-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.lifecycle-plan-actions .btn{min-height:46px;margin:0;padding:11px 12px;white-space:normal}
+.btn.lifecycle-secondary{border:1px solid var(--line);background:transparent;color:var(--cream);box-shadow:none}
+.btn.lifecycle-secondary:active{background:var(--tint-5)}
+#peopleRest .lifecycle-plan-card{margin-top:0}
+
+.plan-history-nest{margin:0 18px 12px;padding:17px 16px 18px;border:1px solid var(--line);border-radius:26px;background:var(--tint-3)}
+.plan-history-head{margin-bottom:12px}
+.plan-history-list{display:grid;gap:0}
+.plan-history-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.plan-history-row>div{min-width:0}
+.plan-history-row:first-child{border-top:0}
+.plan-history-name{font-family:"Figtree",sans-serif;font-size:.84375rem;font-weight:750;line-height:1.35;color:var(--cream);overflow-wrap:anywhere}
+.plan-history-date{margin-top:3px;font-family:"Figtree",sans-serif;font-size:.71875rem;line-height:1.4;color:var(--muted)}
+.plan-history-status{flex:0 0 auto;padding:5px 8px;border:1px solid var(--line);border-radius:999px;font-family:"Figtree",sans-serif;font-size:.65625rem;font-weight:750;color:var(--muted)}
+.plan-history-empty{padding:8px 0 2px;font-family:"Figtree",sans-serif;font-size:.78125rem;line-height:1.5;color:var(--muted)}
+
+.lifecycle-overlay{position:fixed;inset:0;z-index:970;background:rgba(15,9,6,.58);opacity:0;visibility:hidden;transition:opacity .22s ease,visibility .22s ease}
+.lifecycle-overlay.show{opacity:1;visibility:visible}
+.lifecycle-sheet{position:fixed;z-index:971;left:50%;bottom:0;width:min(100%,540px);max-height:min(88dvh,760px);overflow:auto;box-sizing:border-box;padding:9px 22px calc(24px + env(safe-area-inset-bottom));border:1px solid var(--line);border-bottom:0;border-radius:28px 28px 0 0;background:var(--night-2);color:var(--cream);box-shadow:0 -24px 70px rgba(0,0,0,.3);transform:translate(-50%,105%);visibility:hidden;transition:transform .28s ease,visibility .28s ease}
+.lifecycle-sheet.show{transform:translate(-50%,0);visibility:visible}
+.lifecycle-sheet-grab{width:38px;height:4px;margin:1px auto 17px;border-radius:999px;background:var(--line)}
+.lifecycle-sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:17px}
+.lifecycle-sheet-kicker{margin-bottom:4px;font-family:"Figtree",sans-serif;font-size:.65625rem;font-weight:850;letter-spacing:.13em;text-transform:uppercase;color:var(--brass)}
+.lifecycle-sheet h2{margin:0;font-family:"EB Garamond","Georgia",serif;font-size:1.75rem;line-height:1.05;color:var(--cream);outline:none;overflow-wrap:anywhere}
+.lifecycle-close{width:44px;height:44px;flex:0 0 44px;border:1px solid var(--line);border-radius:50%;background:transparent;color:var(--cream);font-size:1.5rem;line-height:1;cursor:pointer}
+.lifecycle-field{display:grid;gap:6px;margin:0 0 14px;font-family:"Figtree",sans-serif;font-size:.71875rem;font-weight:750;color:var(--muted)}
+.lifecycle-field input,.lifecycle-field textarea,.lifecycle-field select{width:100%;min-height:44px;box-sizing:border-box;border:1px solid var(--line);border-radius:14px;background:var(--tint-5);color:var(--cream);padding:11px 12px;font:inherit;font-size:.875rem;font-weight:500;line-height:1.45;outline:none}
+.lifecycle-field textarea{min-height:82px;resize:vertical}
+.lifecycle-field input:focus-visible,.lifecycle-field textarea:focus-visible,.lifecycle-field select:focus-visible{border-color:var(--ember);box-shadow:0 0 0 2px var(--tint-8)}
+.lifecycle-field input:disabled{opacity:.55}
+.lifecycle-check{display:flex;align-items:center;gap:10px;min-height:44px;margin:-2px 0 12px;font-family:"Figtree",sans-serif;font-size:.8125rem;color:var(--cream)}
+.lifecycle-check input{width:20px;height:20px;accent-color:var(--ember)}
+.lifecycle-time-fields{display:grid;grid-template-columns:1.25fr 1fr;gap:10px}
+.lifecycle-form-error{min-height:1.2em;margin:2px 0 12px;font-family:"Figtree",sans-serif;font-size:.75rem;line-height:1.45;color:var(--ember-soft)}
+.lifecycle-sheet-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+.lifecycle-sheet-actions .btn{min-height:46px;margin:0}
+.lifecycle-memory-fact{margin:0 0 8px;padding:14px 15px;border-left:3px solid var(--brass);border-radius:0 14px 14px 0;background:var(--tint-3);font-family:"EB Garamond","Georgia",serif;font-size:1.2rem;line-height:1.35;color:var(--cream);overflow-wrap:anywhere}
+.lifecycle-memory-invite{margin:0 0 16px;font-family:"Figtree",sans-serif;font-size:.8125rem;line-height:1.55;color:var(--muted)}
+.lifecycle-follow-actions{display:grid;gap:9px}
+.lifecycle-follow-actions .showup-option,.lifecycle-follow-actions .showup-back{width:100%;margin:0;text-align:left}
+.lifecycle-save-detail{width:100%;margin:0 0 12px}
+.lifecycle-media-preview{margin-top:12px;overflow:hidden;border-radius:16px}
+.lifecycle-media-preview:empty{display:none}
+.lifecycle-media-preview img,.lifecycle-media-preview video{display:block;width:100%;max-height:300px;object-fit:contain;background:#000}
+.lifecycle-remove-media{width:100%;min-height:44px;margin:8px 0 0}
+
+body[data-theme="day"] .lifecycle-plan-kicker,
+body[data-theme="day"] .lifecycle-sheet-kicker{color:#694615}
+body[data-theme="day"] .lifecycle-form-error{color:#743119;font-weight:650}
+
+@media(max-width:360px){
+  .lifecycle-plan-card{margin-left:16px;margin-right:16px;padding:16px}
+  .lifecycle-plan-actions,.lifecycle-sheet-actions,.lifecycle-time-fields{grid-template-columns:1fr}
+  .lifecycle-plan-when{max-width:55%}
+}
+@media(prefers-reduced-motion:reduce){
+  .lifecycle-plan-card,.lifecycle-overlay,.lifecycle-sheet{transition:none!important}
+  .lifecycle-plan-card.is-holding{transform:none}
 }

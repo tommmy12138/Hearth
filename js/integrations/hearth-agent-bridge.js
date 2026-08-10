@@ -81,6 +81,7 @@
   function availableActions(screen, presentation, hasUnsavedChanges = false) {
     const common = [...READ_ACTIONS];
     if (hasUnsavedChanges) return common;
+    if (presentation === 'completed_plan_followup') return [...common, 'enrich_completed_memory', 'navigate_to_existing_screen'];
     if (presentation === 'calendar_event_review') return [...common];
     if (presentation === 'person_profile' || presentation === 'show_up') {
       return [...common, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
@@ -107,7 +108,15 @@
       memoryIds: []
     };
 
-    if (documentObject.getElementById('hearthGatheringLayer')?.classList.contains('show')) {
+    const completedMemoryContext = globalObject.__hearthCompletedMemoryContext;
+    if (documentObject.getElementById('hearthLifecycleSheet')?.classList.contains('show')
+      && documentObject.getElementById('hearthLifecycleSheet')?.dataset.mode === 'followup'
+      && completedMemoryContext?.memoryId) {
+      presentation = 'completed_plan_followup';
+      visible.memoryIds.push(id(completedMemoryContext.memoryId));
+      visible.planIds.push(id(completedMemoryContext.planId));
+      visible.personIds.push(...uniqueIds(completedMemoryContext.personIds));
+    } else if (documentObject.getElementById('hearthGatheringLayer')?.classList.contains('show')) {
       presentation = 'gathering_flow';
       section = globalObject.HE_STAGE || documentObject.getElementById('talesEvening')?.dataset.stage || 'arrive';
       const currentPersonId = documentObject.getElementById('heSwipeCurrentCardV21')?.dataset.personId;
@@ -437,6 +446,37 @@
         }
         return compactPlan(plan);
       }, globalObject.HearthEvent?.STATE_PLANS, ['people', 'gathering', 'notifications']);
+    });
+
+  registerTool('enrich_completed_memory', 'Add factual reflection details to the completed plan memory currently in view. This updates that one memory and never creates another.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        memory_id: identifierSchema,
+        details: { type: 'string', minLength: 1, maxLength: 1200 }
+      },
+      required: ['memory_id', 'details'],
+      additionalProperties: false
+    },
+    ({ memory_id, details }) => {
+      const context=globalObject.__hearthCompletedMemoryContext;
+      if(!context||id(context.memoryId)!==id(memory_id))throw new Error('That completed memory is not in view');
+      const before=byMemoryId(memory_id);if(!before)throw new Error('Memory not found');
+      const snapshot=JSON.parse(JSON.stringify(before));
+      const updated=globalObject.hearthEnrichCompletedMemory?.(memory_id,{reflectionText:details.trim()});
+      if(!updated)throw new Error('Hearth could not verify the memory update');
+      requestContextRefresh('memory:enriched');
+      globalObject.renderTalesLibrary?.();
+      return {
+        value:{memoryId:id(updated.id),updated:true,created:false},
+        rollback(){
+          const restored=globalObject.HearthMemories?.update?.(memory_id,{text:snapshot.text,factualText:snapshot.factualText,reflectionText:snapshot.reflectionText,photo:snapshot.photo,mediaType:snapshot.mediaType});
+          if(!restored)throw new Error('Hearth could not restore the earlier memory');
+          requestContextRefresh('memory:enrich-rollback');
+          globalObject.renderTalesLibrary?.();
+          return {restored:true,memoryId:id(memory_id)};
+        }
+      };
     });
 
   registerTool('draft_outreach_message', 'Hold an editable message draft for inspection. This never sends or opens another app.', POLICIES.READ,

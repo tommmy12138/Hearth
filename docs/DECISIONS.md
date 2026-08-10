@@ -1447,3 +1447,139 @@ The pre-write confirmation used by the command layer is a browser `confirm`. Del
 ### Status
 
 Accepted — owner-directed, 2026-08-09.
+
+---
+
+## 2026-08-09 — Hearth does not read Contacts notes
+
+### Context
+
+The whole-address-book import promised to read the note on each contact card, and asked iOS for it. Since iOS 13, `CNContactNoteKey` requires the `com.apple.developer.contacts.notes` entitlement, which Apple grants only by individual request. Without it, `CNContactStore` refuses the *entire* fetch — not just the note — and the Capacitor plugin reports that refusal as an empty list. Every import found zero contacts, on every device, with permission granted.
+
+### Decision
+
+Hearth does not request contact notes, and does not claim to read them. The import reads names, phone numbers, email addresses, birthdays, organizations, postal addresses, websites, and photos.
+
+### Rationale
+
+The entitlement is not something Hearth can assume it will be given, and a note is the least load-bearing field of the set — everything Hearth actually uses to recognize and remember a person survives without it. Anything a user wants Hearth to hold about someone can be written as a detail in Hearth, where it is theirs rather than borrowed.
+
+### Consequences
+
+Any future projection sent to the Contacts plugin must leave `note` out; adding it silently empties the import rather than failing loudly. The consent sheet names exactly the fields the projection asks for, and the two must be changed together.
+
+Because the plugin returns an empty list for both a refused read and an empty address book, an empty result is never presented as a completed import. It says nothing was added, offers Try again, and does not assert the address book is empty.
+
+### Status
+
+Accepted
+
+---
+
+## 2026-08-09 — A time is chosen in the calendar, not typed into a box
+
+### Context
+
+The Show Up sheet's time step drew a date field and a time field of its own, under a heading that read "Choose a day and time." When Hearth could show the real calendar it opened it on top, so the fields were the thing behind it; when it could not, the fields were the whole step. Both flows — Reach Out's "Find a time in your week" and Make Time Together — shared them.
+
+Two fields and two invisible constraints ("both are required", "it has to be in the future") asked the user to answer, in the abstract, a question their week already answers. They also arrived pre-focused, which on iOS meant the date wheel opened before the sheet had been read.
+
+### Decision
+
+The picker is removed. Choosing a time happens in the calendar, where the day is drawn hour by hour and a time is picked by looking at the week. When Hearth can show the calendar, the step hands the screen straight over; when it cannot, the step says why and offers to connect Calendar if that is what is missing.
+
+### Rationale
+
+Owner-directed, and consistent with what the calendar work was for. A second, lesser way to name a time was not a fallback so much as a fork: it produced times chosen without seeing what else was that day, and it was the only place in the sheet where Hearth could tell the user they had got something wrong.
+
+### Consequences
+
+Where the calendar cannot be shown — Calendar access off and declined, or a build with no adapter — the flow cannot reach a time. This was accepted knowingly. The step is honest about it rather than offering a way around it.
+
+Closing the calendar without choosing returns to the step before it: the activity step for Make Time Together, the reach-out choices for Reach Out. There is no longer a step whose only content was the calendar.
+
+`showUpManualPickerHTML`, `showUpManualContinue`, `showUpSaveReachWhen`, `showUpParseLocal`, `ShowUp.manualDate`, `ShowUp.manualTime`, and the `.showup-error` style went with it.
+
+### Status
+
+Accepted — owner-directed, 2026-08-09.
+
+---
+
+## 2026-08-09 — Opening a step never opens a picker or the keyboard
+
+### Context
+
+Revealing the Gather people composer focused the first control inside it, which is the category `<select>`. On iOS, focusing a select opens its wheel — so the step arrived with a list of categories already covering half of it, before the user had read what was being asked. The activity step had a quieter version of the same problem: with "Something else" chosen, every later chip tap redrew the step and re-focused the text field, raising the keyboard over an answer already given.
+
+### Decision
+
+Opening or redrawing a step moves focus to the step, not into a field. Focus lands on a container that is focusable but not a control, so keyboard and VoiceOver users still arrive at what just appeared. A keyboard or picker opens only in direct response to the tap that asked for it — choosing "Something else" opens its field once, and nothing reopens it afterwards.
+
+### Rationale
+
+A picker that opens on its own answers before the question has been read, hides the rest of the step, and has to be dismissed before anything else can be seen. It is also the loudest possible way to arrive somewhere, in a product that should feel like it is waiting rather than asking.
+
+### Status
+
+Accepted — owner-directed, 2026-08-09.
+
+---
+
+## 2026-08-09 — Steps inside a flow move; selections inside a step do not
+
+### Context
+
+Screens already fade on arrival (`.screen.entering`), and the Hearth Gathering already fades its body between stages (`he-fade-in`). Two places still cut: the Show Up sheet, which replaces its whole body between steps, and the planner, which swaps between the gather step, the queue of people, and the pile at the end.
+
+### Decision
+
+Both use the same `he-fade-in` the Gathering already uses. A change of step fades. A change *within* a step does not: tapping an activity or duration chip redraws the same step and passes `fade:false`, and advancing to the next person in the queue does not fade the stage around a card that carries its own movement. First paint of a planner stage does not fade either — the layer around it is already fading in, and doing both makes the surface arrive twice.
+
+### Rationale
+
+Motion says what changed and where it came from. Fading on every selection would say the screen moved when only an answer did, and would put a delay in front of every tap.
+
+### Consequences
+
+Reduced motion switches all of it off through the existing `prefers-reduced-motion` rule that already covers `.he-fade-in`.
+
+### Status
+
+Accepted — owner-directed, 2026-08-09.
+
+---
+
+## 2026-08-09 — Tending plans are separate intentions with a time-derived before and after
+
+### Context
+
+Show Up adopted an existing open plan for a person, and Tending exposed different controls for proposal, confirmation, waiting, and reflection states. That made a second intention overwrite the first and made the card ask the user to manage Hearth's internal workflow. Completed and canceled plans also had no neutral, authoritative profile history of their own.
+
+### Decision
+
+Every Show Up session creates a new intention. Multiple plans for the same person coexist as separate `PLANS` records with stable IDs; editing one never adopts or rewrites a sibling.
+
+Every Tending card has two visible phases derived at render from its exact scheduled start. Before that instant, including when no exact instant exists, it shows **Reach out** and **Cancel plan**. At or after the instant it shows **How’d it go?** and **It didn’t happen**. Internal compatibility states may remain, but proposal, confirmation, reschedule, and sent-state controls no longer appear on Tending cards. A hold opens the stable-ID editor; keyboard and assistive-technology users can focus the card and use Enter or the context-menu command.
+
+Canceling and “It didn’t happen” close the plan without deleting it, so it leaves Tending and remains in the involved profiles' plan history. “How’d it go?” first writes one idempotent factual canonical Memory (`completed-plan:<plan id>`) for every involved person and only then closes the plan as happened. Reflection and one supported photo or video may enrich that same record; they never create a second completion memory. Calendar-linked changes use the existing command path when the plan already has an occurrence identity. Older creation-only calendar links are not silently migrated or rewritten and must say that their calendar entry remains.
+
+Profile plan history is derived from `PLANS`, including scalar and multi-person associations, and is separate from the Memory Book preview. New lifecycle records use **In Tending**, **Happened**, **Didn’t happen**, and **Canceled**; older released records remain **Let rest** rather than being rewritten as cancellations. Exact plans use absolute dates and undated intentions say plainly that no exact date exists.
+
+Hearth-authored activity defaults use **Lunch** rather than Coffee. Existing user-authored Coffee plans and memories remain unchanged.
+
+### Rationale
+
+An intention is a specific human commitment, not a per-person slot. Time supplies the only phase boundary the user needs, while stable identity preserves sibling plans, truthful history, calendar linkage, and idempotent memory completion. Writing the factual Memory before closing the plan makes retry safe and prevents an optimistic completion from losing the record it claims to have kept.
+
+### Consequences
+
+This supersedes the one-open-plan-per-person and existing-plan-adoption clauses in the 2026-08-07 decision. It also supersedes older Tending-card action models wherever they exposed confirmation or rescheduling controls. Those richer states remain readable for compatibility and history but do not control the visible phase.
+
+The browser prototype stores supported media as bounded local data URLs. It does not promise production media durability, cloud backup, or transcoding. Realtime voice remains gated by the existing transport and consent; when unavailable, the completion follow-up says that nothing was sent and offers manual text into the same Memory.
+
+The stable-ID Tending editor is a bounded exception to the initial-planning calendar-only rule: once an intention exists, its explicit edit window may correct its details, date, time, and duration together. Calendar-linked records still use the calendar command path when they have an occurrence identity; an older creation-only calendar entry is never silently claimed to have moved.
+
+### Status
+
+Accepted — owner-directed, 2026-08-09.

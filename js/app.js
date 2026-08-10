@@ -168,7 +168,7 @@ const IDEAS = {
   spark: [
     {action:"reach out while it's still warm", note:"“Really enjoyed meeting you” lands best before the moment cools. A quick, low-pressure note keeps a new spark from quietly fading."},
     {action:"reference one thing we talked about", note:"“Still thinking about what you said about X.” Specific beats generic — it shows you were actually present, not just being polite."},
-    {action:"suggest one small, easy next thing", note:"A coffee, a link, an intro. New connections grow from a light, concrete next step — not a big commitment neither of you is ready for."},
+    {action:"suggest one small, easy next thing", note:"Lunch, a link, an intro. New connections grow from a light, concrete next step — not a big commitment neither of you is ready for."},
   ],
 };
 
@@ -762,7 +762,7 @@ function folksMatches(p, query){
     ...(Array.isArray(p.details)?p.details:[]),
     ...(Array.isArray(p.dates)?p.dates.map(d=>`${d.occ||''} ${d.when||''}`):[])
   ].join(' ').toLowerCase();
-  // Every word must appear somewhere, so "sara coffee" narrows rather than widens.
+  // Every word must appear somewhere, so "sara lunch" narrows rather than widens.
   return query.split(/\s+/).filter(Boolean).every(word=>haystack.includes(word));
 }
 function filterFolks(value){
@@ -1623,6 +1623,7 @@ function renderBookCover(p, mems){
 function careFrameFor(m,p){
   const text=(m.text||'').toLowerCase();
   const first=p.name.split(' ')[0];
+  if(m.source==='completed_plan') return `Hearth kept the fact of this time with ${first}.`;
   if(m.kind==='reached_out' || /call|called|talked|phone/.test(text)) return `You created space for a real conversation with ${first}.`;
   if(/photo|picture|dinner|family/.test(text) || m.photo) return `You helped ${first} feel included in a moment they might have missed.`;
   if(/card|letter|note|birthday|christmas/.test(text)) return `You turned remembering into something tangible.`;
@@ -2179,7 +2180,8 @@ async function hearthNativePickContact(){
         showToast('Hearth needs contact access \u2014 you can allow it in iOS Settings, or add them by hand.');
         return null;
       }
-      const res=await C.pickContact({projection:{name:true,organization:true,birthday:true,note:true,phones:true,emails:true,urls:true,postalAddresses:true,image:true}});
+      // No `note` here either — see the entitlement note in hearthLoadContactsImportPreview().
+      const res=await C.pickContact({projection:{name:true,organization:true,birthday:true,phones:true,emails:true,urls:true,postalAddresses:true,image:true}});
       const c=res&&res.contact;
       if(!c) return null;
       let photo=null;
@@ -2376,7 +2378,10 @@ window.hearthOpenContactsImport=function(){
   hearthContactsImportToken++;
   hearthContactsImportReturnFocus=document.activeElement;
   title.textContent='Import all Contacts?';
-  body.textContent='Hearth will read names, phone numbers, email addresses, birthdays, notes, organizations, addresses, websites, and available photos from Contacts on this device. They stay in your Hearth. No one is contacted, and the import does not send anything off this device.';
+  /* Every field named here is a field the projection below actually asks iOS for.
+     Notes are deliberately absent: reading them needs an Apple-granted entitlement
+     Hearth does not have, and asking for them anyway failed the whole read. */
+  body.textContent='Hearth reads what’s saved in Contacts on this device — names, numbers, email addresses, birthdays, where people work, addresses, websites, and photos. It all stays in your Hearth. No one is contacted, and you’ll see how many people were found before anything is added.';
   actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthLoadContactsImportPreview()"><b>Continue to Contacts</b><span>iOS will ask what Hearth may access.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b><span>Nothing will be imported.</span></button>';
   hearthSetContactsImportOpen(true);
 };
@@ -2415,9 +2420,13 @@ window.hearthLoadContactsImportPreview=async function(){
       return;
     }
     /* The light fields only. Photos come one at a time after the import is agreed to —
-       see hearthAttachContactPhotos() for why they cannot ride along with this read. */
+       see hearthAttachContactPhotos() for why they cannot ride along with this read.
+       No `note`: since iOS 13, CNContactNoteKey requires the com.apple.developer.contacts.notes
+       entitlement, which Apple grants only on request. Asking without it makes CNContactStore
+       refuse the entire enumeration, and the plugin returns an empty array rather than an
+       error — so every import silently found zero contacts. */
     const result=await hearthContactsReadWithLimit(
-      C.getContacts({projection:{name:true,organization:true,birthday:true,note:true,phones:true,emails:true,urls:true,postalAddresses:true}}),
+      C.getContacts({projection:{name:true,organization:true,birthday:true,phones:true,emails:true,urls:true,postalAddresses:true}}),
       HEARTH_CONTACTS_READ_TIMEOUT_MS
     );
     clearTimeout(stillReading);
@@ -2429,12 +2438,17 @@ window.hearthLoadContactsImportPreview=async function(){
     const records=raw.map(hearthContactImportRecord).filter(Boolean);
     const matches=records.filter(hearthFindImportedContactMatch).length;
     hearthPendingContactsImport={records,status};
-    hearthSayContactsImport(token,{
+    /* The plugin answers a failed read and an empty address book the same way: an empty
+       list. So an empty result may not claim the address book is empty — it can only say
+       what Hearth actually knows, and leave the way back open. */
+    hearthSayContactsImport(token,records.length?{
       title:`${records.length} contact${records.length===1?'':'s'} found`,
       body:`${matches} already ${matches===1?'matches':'match'} someone in Hearth and will be updated without replacing what you added. ${records.length-matches} ${records.length-matches===1?'person':'people'} will be added to My Folks.${status==='limited'?' This includes only the contacts you allowed.':''}`,
-      actions:records.length
-        ? `<button type="button" class="remove-choice" onclick="hearthConfirmContactsImport()"><b>Import ${records.length} contact${records.length===1?'':'s'}</b><span>Keep their available details privately in Hearth.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Cancel</b><span>Nothing will be imported.</span></button>`
-        : '<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b><span>No contacts were available to import.</span></button>'
+      actions:`<button type="button" class="remove-choice" onclick="hearthConfirmContactsImport()"><b>Import ${records.length} contact${records.length===1?'':'s'}</b><span>Keep their available details privately in Hearth.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Cancel</b><span>Nothing will be imported.</span></button>`
+    }:{
+      title:'Hearth didn’t find anyone to import',
+      body:`Nothing was added.${status==='limited'?' Hearth can only see the contacts you allowed — you can allow more in iOS Settings.':' If there are people in Contacts, you can try again in a moment, or add them one at a time.'}`,
+      actions:leaveActions
     });
     hearthFocusContactsImportTitle();
   }catch(error){
@@ -3922,6 +3936,7 @@ go('home');
       id:String(raw.id||fallback.id||newMemoryId()),
       schemaVersion:SCHEMA_VERSION,
       ts,createdAt:Number(raw.createdAt||ts),text:String(raw.text||''),
+      factualText:String(raw.factualText||''),reflectionText:String(raw.reflectionText||''),
       photo:raw.photo||null,mediaType:raw.mediaType||'',source:raw.source||fallback.source||'text',
       kind:raw.kind||'memory',tone:raw.tone||'good',detailed:raw.detailed!==false,
       attachedTo:Array.isArray(raw.attachedTo)?[...raw.attachedTo]:[],personIds,participantSnapshot,
@@ -4033,6 +4048,32 @@ go('home');
     store=persisted;
     return find(normalized.id);
   }
+  /* Canonical memories may be enriched after their first verified write. The original
+     record is replaced by id and the whole versioned store is read back before success
+     is reported, so a failed media or reflection write cannot erase the factual memory
+     that already exists. */
+  function updateMemory(memoryId,patch={}){
+    if(!store)return null;
+    const index=store.memories.findIndex(m=>String(m.id)===String(memoryId));
+    if(index<0)return null;
+    const previous=store.memories[index];
+    const allowed={};
+    if(Object.prototype.hasOwnProperty.call(patch,'text'))allowed.text=String(patch.text||'');
+    if(Object.prototype.hasOwnProperty.call(patch,'factualText'))allowed.factualText=String(patch.factualText||'');
+    if(Object.prototype.hasOwnProperty.call(patch,'reflectionText'))allowed.reflectionText=String(patch.reflectionText||'');
+    if(Object.prototype.hasOwnProperty.call(patch,'photo')){
+      const safe=typeof window.hearthSafeMediaURL==='function'?window.hearthSafeMediaURL(patch.photo,{allowVideo:true}):patch.photo;
+      if(patch.photo&&!safe)return null;
+      allowed.photo=safe||null;
+    }
+    if(Object.prototype.hasOwnProperty.call(patch,'mediaType'))allowed.mediaType=String(patch.mediaType||'').slice(0,80);
+    const updated=normalizeMemory({...previous,...allowed,id:previous.id,idempotencyKey:previous.idempotencyKey});
+    const memories=store.memories.slice();memories[index]=updated;
+    const persisted=verifiedWrite({...store,memories});
+    if(!persisted)return null;
+    store=persisted;
+    return find(previous.id);
+  }
   function reload(){store=parseStored();return store;}
   function migrate(){if(store)return store; if(localStorage.getItem(STORAGE_KEY)!==null)return null; store=verifiedWrite(buildMigration());return store;}
   // Removing a person (full delete, not archive) must also remove them from every memory
@@ -4058,7 +4099,7 @@ go('home');
     store=persisted;
     return true;
   }
-  window.HearthMemories={storageKey:STORAGE_KEY,version:SCHEMA_VERSION,all,forPerson,find,create:createMemory,reload,migrate,removeParticipant,isReady:()=>!!store};
+  window.HearthMemories={storageKey:STORAGE_KEY,version:SCHEMA_VERSION,all,forPerson,find,create:createMemory,update:updateMemory,reload,migrate,removeParticipant,isReady:()=>!!store};
   window.createMemory=createMemory;
   window.addMemory=function(personId,options={}){
     return createMemory({...options,personIds:[personId],participantSnapshot:snapshotFor([personId]),scope:'person'});
@@ -6247,7 +6288,7 @@ saveMemory = function(){
   };
   window.heOpenGroupRouteV21=function(){
     const comp=q('#heGroupRouteComposerV21');
-    if(comp){ comp.classList.add('show'); comp.closest('.he-group-route-v21')?.classList.add('open'); setTimeout(()=>comp.querySelector('input,select,textarea,button')?.focus({preventScroll:true}),60); }
+    if(comp){ comp.classList.add('show'); comp.closest('.he-group-route-v21')?.classList.add('open'); setTimeout(()=>comp.focus({preventScroll:true}),60); }
   };
   window.heSetGroupIdeaV21=function(btn, inputId){
     const card=btn.closest('.he-group-route-composer,.he-care-composer,.he-group-card');
@@ -6362,7 +6403,7 @@ saveMemory = function(){
        times over. The invitation stays above; here there is only the way to accept it. */
     return `<div class="he-group-route-v21 ui">
       <button class="he-group-route-btn" type="button" onclick="heOpenGroupRouteV21()"><span class="he-group-route-icon" aria-hidden="true">＋</span>Gather people</button>
-      <div id="heGroupRouteComposerV21" class="he-group-route-composer">
+      <div id="heGroupRouteComposerV21" class="he-group-route-composer" role="group" aria-label="Gather people" tabindex="-1">
         <div class="he-group-grid">
           <div class="he-group-row"><select id="heGroupSelectV20" onchange="heUpdateActivityFirstPeopleV21()">${categoryOptions()}</select><select id="heGroupWhenV20">${planTimes().map(b=>`<option value="${esc(b)}">${esc(b)}</option>`).join('')}</select></div>
           <div class="he-activity-chips">${groupIdeas.map((idea,i)=>`<button type="button" class="he-chip-btn ${i===0?'selected':''}" data-idea="${esc(idea)}" onclick="heSetGroupIdeaV21(this,'heGroupActionV20')">${esc(idea)}</button>`).join('')}</div>
@@ -6526,6 +6567,21 @@ saveMemory = function(){
     </div>`;
   }
 
+  /* The planner's three stages — gathering people, the queue, the pile at the end —
+     each replace this whole box, and used to cut straight from one to the next. Moving
+     to the next person does not: that card carries its own movement, and fading the
+     stage around it would announce a change of place where there was only a change of
+     card. First paint does not fade either — arriving at the stage is already a fade of
+     its own, and doing both makes the surface arrive twice. */
+  function fadePlannerStage(box, kind){
+    const previous=box.dataset.plannerStage;
+    box.dataset.plannerStage=kind;
+    if(!previous || previous===kind) return;
+    box.classList.remove('he-fade-in');
+    void box.offsetWidth;
+    box.classList.add('he-fade-in');
+  }
+
   window.renderHearthPlanner=function(){
     const box=q('#hearthPlanner'); if(!box) return;
     /* "Who needs your warmth this week?" is the heading for the queue of people. While
@@ -6537,6 +6593,7 @@ saveMemory = function(){
     if(!window.HE_GATHER_STEP_DONE && gatherStepApplies()){
       if(stage) stage.classList.add('he-gather-step');
       box.innerHTML=gatherStepMarkup();
+      fadePlannerStage(box,'gather');
       fillCalendarEvents();
       return;
     }
@@ -6559,6 +6616,7 @@ saveMemory = function(){
     // Triage finished — move to planning the pile.
     if(!current){
       box.innerHTML=`<div class="he-planner-v21 planning-stage">${triageDoneMarkup(kept,undoBtn)}</div>`;
+      fadePlannerStage(box,'done');
       return;
     }
 
@@ -6567,6 +6625,7 @@ saveMemory = function(){
        this screen scroll. */
     const intro=`<div class="he-swipe-intro ui compact"><div class="he-swipe-intro-top"><div class="he-swipe-eyebrow">People to consider</div><div class="he-swipe-count">${esc(remaining)} left · ${esc(kept.length)} this week</div></div></div>`;
     box.innerHTML=`<div class="he-planner-v21">${intro}<div class="he-swipe-stage">${swipeCard(current,window.HE_SWIPE_INDEX,all.length)}</div><div class="he-swipe-controls${undoBtn?' with-undo':''}"><button class="he-swipe-control skip" type="button" onclick="heSwipeSkipCurrentV21()">Not this week</button>${undoBtn}<button class="he-swipe-control plan" type="button" onclick="heSwipePlanCurrentV21()">This week</button></div><div class="he-swipe-progress">${progressDots(Math.max(all.length,1),window.HE_SWIPE_INDEX)}</div></div>`;
+    fadePlannerStage(box,'queue');
   };
 
   const _hePlanPerson=window.hePlanPersonV20;
@@ -6598,8 +6657,7 @@ saveMemory = function(){
     return s.replace(/[^a-zA-Z0-9_-]/g, ch=>'\\'+ch);
   };
   function plannerContains(node){
-    const planner=qs('#hearthPlanner');
-    return !!(planner && node && planner.contains(node));
+    return !!node?.closest?.('#hearthPlanner');
   }
   function currentCard(){ return qs('#heSwipeCurrentCardV21'); }
   function currentPersonId(){ return currentCard()?.dataset?.personId || null; }
@@ -6636,14 +6694,20 @@ saveMemory = function(){
     requestAnimationFrame(()=>qs('#hearthPlanner .he-swipe-control.skip, #hearthPlanner .he-showup-go')?.focus({preventScroll:true}));
   };
 
-  window.heOpenGroupRouteV21=function(){
-    const comp=qs('#heGroupRouteComposerV21');
+  window.heOpenGroupRouteV21=function(opener){
+    const planner=opener?.closest?.('#hearthPlanner')||Array.from(document.querySelectorAll('#hearthPlanner')).find(node=>node.offsetParent!==null)||qs('#hearthPlanner');
+    const comp=qs('#heGroupRouteComposerV21',planner||document);
     if(!comp) return;
     comp.classList.add('show');
     /* The wrapper is invisible until there is something to hold: a card drawn around a
        single button is a card inside a card for no reason. */
     comp.closest('.he-group-route-v21')?.classList.add('open');
-    setTimeout(()=>comp.querySelector('input,select,textarea,button')?.focus({preventScroll:true}),70);
+    /* Focus lands on the composer itself, never on the first field inside it. Focusing
+       a select or a text input on iOS summons its picker or the keyboard the instant the
+       composer appears — the user is asked to answer before they have read the question,
+       and half the step is hidden behind a wheel they did not ask for. The region is
+       focusable so keyboard and VoiceOver still arrive at what just opened. */
+    setTimeout(()=>comp.focus({preventScroll:true}),70);
   };
 
   window.heTogglePriorityListV21=function(){
@@ -6668,7 +6732,7 @@ saveMemory = function(){
     if(next){ e.preventDefault(); e.stopPropagation(); window.heGatherContinueV21(); return; }
     if(skip){ e.preventDefault(); e.stopPropagation(); window.heSwipeSkipCurrentV21(); return; }
     if(plan){ e.preventDefault(); e.stopPropagation(); window.heSwipePlanCurrentV21(); return; }
-    if(group){ e.preventDefault(); e.stopPropagation(); window.heOpenGroupRouteV21(); return; }
+    if(group){ e.preventDefault(); e.stopPropagation(); window.heOpenGroupRouteV21(group); return; }
     if(all){ e.preventDefault(); e.stopPropagation(); window.heTogglePriorityListV21(); }
   }, true);
 })();
@@ -8889,9 +8953,8 @@ saveMemory = function(){
    See docs/DECISIONS.md (2026-07-20) for the governing product decisions. */
 (function(){
   const ShowUp = { personId:null, activity:'', activityCustom:'', duration:'30 minutes',
-    whenTimestamp:null, draft:'', rescheduleId:null, returnFocus:null,
-    manualDate:'', manualTime:'', calendarRequestId:0 };
-  const SHOWUP_ACTIVITIES=['Coffee','Walk','Dinner','Call','Something else'];
+    whenTimestamp:null, draft:'', rescheduleId:null, createdPlanId:null, returnFocus:null, calendarRequestId:0 };
+  const SHOWUP_ACTIVITIES=['Lunch','Walk','Dinner','Call','Something else'];
   const SHOWUP_DURATIONS=['30 minutes','1 hour','A little longer'];
 
   function esc(v){ return typeof escapeHtml==='function' ? escapeHtml(v==null?'':String(v)) : String(v==null?'':v); }
@@ -8915,7 +8978,7 @@ saveMemory = function(){
     return `${h}:${String(m).padStart(2,'0')} ${ap}`;
   }
   function showUpActivityLabel(){
-    return ShowUp.activity==='Something else' ? (ShowUp.activityCustom.trim()||'time together') : (ShowUp.activity||'Coffee');
+    return ShowUp.activity==='Something else' ? (ShowUp.activityCustom.trim()||'time together') : (ShowUp.activity||'Lunch');
   }
   // Defaults to the time the sheet is currently holding; a moment can be passed in when a
   // plan's own time needs naming (a moved time rewrites the plan's words).
@@ -8962,6 +9025,16 @@ saveMemory = function(){
     return (PLANS||[]).find(pl=>!pl.groupActivity && String(pl.personId)===String(personId) && !pl.done && pl.state!=='completed' && pl.state!=='reflected' && pl.state!=='released');
   }
 
+  /* Steps inside this sheet replace the whole body at once. Without this they cut — one
+     screenful of words is simply a different screenful the next frame, which reads as a
+     glitch rather than as a move. The same gentle fade the Gathering already uses says
+     that something changed here, and reduced motion switches it off with the rest. */
+  function showUpFadeBody(){
+    const body=document.getElementById('showUpBody'); if(!body) return;
+    body.classList.remove('he-fade-in');
+    void body.offsetWidth;
+    body.classList.add('he-fade-in');
+  }
   function showUpFocus(selector='#showUpTitle'){
     requestAnimationFrame(()=>{
       const sheet=document.getElementById('showUpSheet');
@@ -9059,8 +9132,8 @@ saveMemory = function(){
     // Undo tracking: only for a ShowUp session that started from the Gathering swipe queue —
     // otherwise a Show Up opened from a person's profile or My Folks would get misattributed
     // as an undoable "swipe" later, in an unrelated Gathering session.
-    if(ShowUp.fromSwipeQueue && ShowUp.personId && ShowUp.hadPlanBeforeSheet===false){
-      const created=(PLANS||[]).find(pl=>!pl.groupActivity && String(pl.personId)===String(ShowUp.personId) && !pl.done && pl.state!=='released');
+    if(ShowUp.fromSwipeQueue && ShowUp.personId && ShowUp.createdPlanId){
+      const created=(PLANS||[]).find(pl=>String(pl.id)===String(ShowUp.createdPlanId));
       if(created) window.HE_SWIPE_UNDO_STACK.push({personId:ShowUp.personId, kind:'plan', planId:created.id});
     }
     ShowUp.calendarRequestId++;
@@ -9079,8 +9152,7 @@ saveMemory = function(){
   // cleared here so a second person never inherits the first person's half-made plan.
   function showUpBeginSession(personId){
     ShowUp.personId=personId; ShowUp.activity=''; ShowUp.activityCustom=''; ShowUp.duration='30 minutes';
-    ShowUp.whenTimestamp=null; ShowUp.draft=''; ShowUp.rescheduleId=null;
-    ShowUp.manualDate=''; ShowUp.manualTime='';
+    ShowUp.whenTimestamp=null; ShowUp.draft=''; ShowUp.rescheduleId=null; ShowUp.createdPlanId=null;
     ShowUp.returnFocus=document.activeElement;
     // Defaults to false — only the Hearth Gathering swipe queue marks this true (right after
     // calling this function), so the Undo stack never picks up Show Up sessions started
@@ -9095,19 +9167,18 @@ saveMemory = function(){
   window.openShowUpSheet=function(personId){
     const p=(PEOPLE||[]).find(x=>String(x.id)===String(personId)); if(!p) return;
     showUpBeginSession(personId);
-    // Someone already in Tending is not a closed door. Hearth says what it is holding and
-    // offers to act on it, rather than turning the person away with a toast.
-    const existing=showUpExistingPlan(personId);
     showUpPresent();
-    if(existing) showUpRenderExistingPlan(existing); else showUpRenderChoice();
+    // Show Up always starts a new intention. Existing plans remain independently held
+    // and can be edited from their own Tending cards by stable id.
+    showUpRenderChoice();
   };
   // Reopen at the calendar step to reschedule an existing awaiting/elapsed plan, keeping its activity.
   function showUpBeginReschedule(pl){
     const knownActivity=SHOWUP_ACTIVITIES.includes(pl.activity);
-    ShowUp.personId=pl.personId; ShowUp.activity=knownActivity?pl.activity:(pl.activity?'Something else':'Coffee');
+    ShowUp.personId=pl.personId; ShowUp.activity=knownActivity?pl.activity:(pl.activity?'Something else':'Lunch');
     ShowUp.activityCustom=knownActivity?'':(pl.activity||'');
     ShowUp.duration=pl.duration||'30 minutes'; ShowUp.whenTimestamp=null; ShowUp.draft='';
-    ShowUp.rescheduleId=pl.id; ShowUp.manualDate=''; ShowUp.manualTime='';
+    ShowUp.rescheduleId=pl.id;
   }
   window.rescheduleProposedPlan=function(planId){
     const pl=(PLANS||[]).find(x=>String(x.id)===String(planId)); if(!pl) return;
@@ -9163,6 +9234,7 @@ saveMemory = function(){
       <button type="button" class="showup-option" data-showup="choice-maketime" aria-label="Make time together with ${esc(first)}"><b>Make time together</b><span>Plan an activity and, if it helps, a time.</span></button>
       <button type="button" class="showup-back" data-showup="close">Not right now</button>
     </div>`;
+    showUpFadeBody();
     showUpFocus();
   }
 
@@ -9209,6 +9281,7 @@ saveMemory = function(){
       ${reachNow.length?showUpGroupHTML('showUpReachNowHeading','Reach out now',reachNow.join('')):''}
       ${showUpGroupHTML('showUpReachTimeHeading','Choose a time',chooseWhen)}
       <div class="showup-actions"><button type="button" class="showup-back" data-showup="back-choice">Back</button></div>`;
+    showUpFadeBody();
     showUpFocus();
   }
   /* What Hearth is already holding for this person, said plainly, with the two things
@@ -9242,11 +9315,25 @@ saveMemory = function(){
       ${reachNow.length?showUpGroupHTML('showUpReachNowHeading','Reach out now',reachNow.join('')):''}
       ${showUpGroupHTML('showUpReachTimeHeading','Choose a time',changeTime)}
       <div class="showup-actions"><button type="button" class="showup-back" data-showup="close">Not right now</button></div>`;
+    showUpFadeBody();
     showUpFocus();
   }
   function showUpOpenReach(kind){
     const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); if(!p) return;
     const first=personFirst(p);
+    /* An immediate call or message is still its own intention. Keeping it first means
+       returning from the external app has one stable plan to answer, without rewriting
+       any other time Hearth is already holding for this person. */
+    const channel=kind==='call'?'Call':kind==='email'?'Email':'Message';
+    const now=Date.now();
+    const pl={id:'su-'+now+'-'+Math.random().toString(16).slice(2),personId:p.id,
+      what:`${channel} ${first}`,activity:channel,when:'Today',whenTimestamp:now,
+      whenLabel:new Date(now).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),
+      planKind:'reach_out_intention',reasonKind:'show_up',reason:'Chosen from Show Up.',
+      planned:now,source:'show_up',careStyle:'one_on_one'};
+    setPlanState(pl,'reach_out_later');
+    PLANS.unshift(pl); ShowUp.createdPlanId=pl.id; saveExtras();
+    if(typeof renderPeople==='function') renderPeople();
     if(kind==='call' && p.phone) window.location.href='tel:'+String(p.phone).replace(/[^\d+]/g,'');
     else if(kind==='email' && p.email) window.location.href='mailto:'+p.email;
     else if(p.phone) window.location.href='sms:'+String(p.phone).replace(/[^\d+]/g,'');
@@ -9254,14 +9341,13 @@ saveMemory = function(){
     const title=document.getElementById('showUpTitle'); if(title) title.textContent=`Reaching out to ${first}`;
     const body=document.getElementById('showUpBody');
     if(body) body.innerHTML=`<div class="showup-body">Hope that goes well.</div><div class="showup-actions"><button type="button" class="showup-back" data-showup="close">Done</button></div>`;
+    showUpFadeBody();
     showUpFocus();
   }
-  /* A chosen time for an intention to reach out. Always an exact moment now — the calendar
-     or the picker gives one — and always the person's single open plan: if Hearth is
-     already holding something for them, this moves that, rather than quietly starting a
-     second thread about the same person. */
+  /* A chosen time for an intention to reach out. It is always a new record unless the
+     user deliberately opened a stable-id edit for an existing plan. */
   /* A plan carries its own words, and those words name a day. A moved time has to move
-     them too, or the card reads "a coffee proposal for Friday" directly above Tuesday's
+     them too, or the card reads "a lunch proposal for Friday" directly above Tuesday's
      date. Rewritten in the same sentence each state already uses, so nothing new appears
      in the product's voice. A plain intention names no day and so has nothing to correct. */
   function showUpRetimePlanCopy(pl, first){
@@ -9290,13 +9376,14 @@ saveMemory = function(){
     const ts=Number(whenTimestamp); if(!Number.isFinite(ts)) return;
     const first=personFirst(p);
     const label=new Date(ts).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-    let pl=showUpExistingPlan(p.id);
+    let pl=ShowUp.rescheduleId ? (PLANS||[]).find(x=>String(x.id)===String(ShowUp.rescheduleId)) : null;
     const moved=!!pl;
     if(!pl){
       pl={ id:'su-'+Date.now()+'-'+Math.random().toString(16).slice(2), personId:p.id,
         what:`You wanted to reach out to ${first}.`, planKind:'reach_out_intention',
         reasonKind:'show_up', reason:'Chosen during Hearth Gathering.', planned:Date.now(), source:'show_up', careStyle:'one_on_one' };
       PLANS.unshift(pl);
+      ShowUp.createdPlanId=pl.id;
     }
     pl.when=showUpBucketFor(ts);
     pl.whenTimestamp=ts;
@@ -9324,32 +9411,11 @@ saveMemory = function(){
     const title=document.getElementById('showUpTitle'); if(title) title.textContent=`When would you like to reach out to ${first}?`;
     showUpRenderTimeStep('reach', first, '');
   }
-  function showUpParseLocal(dateValue,timeValue){
-    const dateMatch=/^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue||'');
-    const timeMatch=/^(\d{2}):(\d{2})$/.exec(timeValue||'');
-    if(!dateMatch||!timeMatch) return {date:null,valid:false};
-    const parts={year:+dateMatch[1],month:+dateMatch[2],day:+dateMatch[3],hour:+timeMatch[1],minute:+timeMatch[2]};
-    const date=new Date(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,0,0);
-    const valid=Number.isFinite(date.getTime())&&date.getFullYear()===parts.year&&date.getMonth()===parts.month-1&&date.getDate()===parts.day&&date.getHours()===parts.hour&&date.getMinutes()===parts.minute;
-    return {date,valid};
-  }
-  function showUpSaveReachWhen(){
-    const dateEl=document.getElementById('showUpReachDate'), timeEl=document.getElementById('showUpReachTime');
-    const error=document.getElementById('showUpReachError');
-    const dateVal=dateEl?.value||'', timeVal=timeEl?.value||'';
-    const parsed=showUpParseLocal(dateVal,timeVal), ts=parsed.date?.getTime();
-    let message='';
-    if(!dateVal||!timeVal) message='Choose both a date and a time.';
-    else if(!parsed.valid) message='That local time does not exist. Choose another time.';
-    else if(!Number.isFinite(ts)||ts<=Date.now()) message='Choose a time in the future.';
-    [dateEl,timeEl].forEach(el=>el?.setAttribute('aria-invalid',message?'true':'false'));
-    if(error) error.textContent=message;
-    if(message){ (dateVal?timeEl:dateEl)?.focus(); return; }
-    showUpKeepReachTime(ts);
-  }
 
   /* ── Make Time Together sub-flow ── */
-  function showUpRenderMakeTimeActivity(){
+  /* Arriving here is a step change and fades; re-drawing after a chip tap is the same
+     step answering, and fading it would make an ordinary selection look like a move. */
+  function showUpRenderMakeTimeActivity({fade=true, focusCustom=false}={}){
     ShowUp.calendarRequestId++;
     const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); if(!p) return;
     const first=personFirst(p);
@@ -9363,38 +9429,20 @@ saveMemory = function(){
       <div class="showup-eyebrow">About how long?</div>
       <div class="showup-chips" role="group" aria-label="Duration">${SHOWUP_DURATIONS.map(d=>`<button type="button" class="he-chip-btn${ShowUp.duration===d?' selected':''}" data-showup="pick-duration" data-arg="${esc(d)}" aria-pressed="${ShowUp.duration===d}">${esc(d)}</button>`).join('')}</div>
       <div class="showup-actions" style="margin-top:6px">
-        <button type="button" class="showup-option" data-showup="maketime-continue"><b>Choose a time</b><span>Use Calendar suggestions or choose one yourself.</span></button>
+        <button type="button" class="showup-option" data-showup="maketime-continue"><b>Choose a time</b><span>Open your week and find a moment.</span></button>
         <button type="button" class="showup-back" data-showup="back-choice">Back</button>
       </div>`;
-    showUpFocus(customSelected?'[data-showup-field="activityCustom"]':'#showUpTitle');
-  }
-  /* The picker that always works. It is the fallback, never the first offer: whenever the
-     visual calendar cannot be shown — permission off, no adapter, a read that failed —
-     this is here, so a calendar Hearth cannot see never leaves someone unable to name a
-     time. Both flows share it; only the ids, the confirming button, and where Back goes
-     differ. */
-  function showUpManualPickerHTML(note, first, mode){
-    const reach=mode==='reach';
-    const dateId=reach?'showUpReachDate':'showUpManualDate';
-    const timeId=reach?'showUpReachTime':'showUpManualTime';
-    const errorId=reach?'showUpReachError':'showUpManualError';
-    const confirm=reach
-      ? `<button type="button" class="showup-option" data-showup="reach-when-save"><b>Keep this time in Tending</b><span>Hearth will bring the intention back then.</span></button>`
-      : `<button type="button" class="showup-option" data-showup="maketime-manual-continue"><b>Continue</b><span>Propose this time to ${esc(first)}.</span></button>`;
-    const back=reach
-      ? `<button type="button" class="showup-back" data-showup="back-reach">Back</button>`
-      : `<button type="button" class="showup-back" data-showup="back-maketime">Back</button>`;
-    return `${note?`<div class="showup-body" role="status">${esc(note)}</div>`:''}
-      <div class="showup-eyebrow">Choose a day and time</div>
-      <input type="date" class="he-composer-input" id="${dateId}" data-showup-field="manualDate" aria-label="Date" aria-describedby="${errorId}" value="${esc(ShowUp.manualDate)}" style="margin-bottom:10px">
-      <input type="time" class="he-composer-input" id="${timeId}" data-showup-field="manualTime" aria-label="Time" aria-describedby="${errorId}" value="${esc(ShowUp.manualTime)}" style="margin-bottom:10px">
-      <div class="showup-error" id="${errorId}" role="alert" aria-live="assertive"></div>
-      <div class="showup-actions">${confirm}${back}</div>`;
+    if(fade) showUpFadeBody();
+    /* The keyboard belongs to the tap that asked for it. Choosing "Something else" opens
+       the field to type in; choosing a duration afterwards redraws the same step, and
+       focusing the field again there would raise the keyboard over an answer the user
+       had already given. */
+    showUpFocus(customSelected && focusCustom ? '[data-showup-field="activityCustom"]' : '#showUpTitle');
   }
   /* Whether Hearth can show the week itself. Three separate things have to be true, and
      they fail differently: the user has turned Calendar context on, a real adapter exists
      on this build, and the calendar surface is loaded. Only all three earn the visual
-     calendar; anything less keeps the manual picker, which is honest rather than empty. */
+     calendar; anything less can only say so plainly. */
   function showUpCalendarState(){
     let adapter=false;
     try{ adapter=!!(window.hearthCalendar && window.hearthCalendar.available()); }catch(e){}
@@ -9421,6 +9469,10 @@ saveMemory = function(){
     observer=new MutationObserver(()=>{
       if(sheet.classList.contains('show')) return;
       if(!settle()) return;
+      // Closed without choosing. There is no picker behind this any more, so the sheet
+      // comes back to the step the user was on before it, not to a page about the
+      // calendar they just closed.
+      if(String(personId)===String(ShowUp.personId)) showUpStepBeforeTime(mode);
       showUpResume();
     });
     showUpSuspend();
@@ -9428,7 +9480,7 @@ saveMemory = function(){
       source:'gathering',
       day:Date.now(),
       // Windows Hearth read for itself. It never invents one: a day it has not read
-      // simply offers nothing to tap, and the manual picker is still waiting behind this.
+      // simply offers nothing to tap, and any hour can still be held by hand on the day.
       suggest:true,
       onPick(startMs){
         if(!settle()) return;
@@ -9445,33 +9497,46 @@ saveMemory = function(){
     observer.observe(sheet,{attributes:true,attributeFilter:['class']});
     return true;
   }
-  /* The step where a time gets chosen, in both flows. The calendar opens straight away
-     when Hearth can genuinely show one; underneath it, already drawn, is the way to
-     choose a time by hand — which is what the user comes back to if they close the
-     calendar, if the read fails, or if the permission is off. */
+  /* The step where a time gets chosen, in both flows. A time is chosen by looking at the
+     week, not by typing a date into a box, so this step draws no picker of its own: when
+     Hearth can show the calendar it hands the screen straight over, and when it cannot it
+     says why. Closing the calendar without choosing returns to the step before this one,
+     so nobody is left sitting on a page with nothing on it. */
   function showUpRenderTimeStep(mode, first, note){
     const body=document.getElementById('showUpBody'); if(!body) return;
     const state=showUpCalendarState();
     const reach=mode==='reach';
-    let lead='', fallbackNote=note||'';
+    const back=`<button type="button" class="showup-back" data-showup="${reach?'back-reach':'back-maketime'}">Back</button>`;
+    const openCalendar=`<button type="button" class="showup-option" data-showup="${reach?'reach-open-calendar':'maketime-open-calendar'}"><b>Open your calendar</b><span>Press and hold on the day to hold a time.</span></button>`;
     if(state.visual){
-      lead=`<div class="showup-actions"><button type="button" class="showup-option" data-showup="${reach?'reach-open-calendar':'maketime-open-calendar'}"><b>Open your calendar</b><span>Press and hold on the day to hold a time.</span></button></div>`;
-    } else if(state.adapter && state.authorized){
-      fallbackNote=fallbackNote || 'Hearth could not open your calendar just now. Nothing was changed — you can choose a time here instead.';
-    } else if(state.adapter){
-      lead=`<div class="showup-actions"><button type="button" class="showup-option" data-showup="maketime-connect-calendar" data-arg="${esc(mode)}"><b>Use Calendar</b><span>See your week and where a little time could go.</span></button></div>`;
-      fallbackNote=fallbackNote || 'iOS asks for full Calendar access. Hearth reads event times, names, and places, and adds plans you have reviewed — writing who they are with into the event, which travels wherever your calendar syncs.';
-    } else {
-      fallbackNote=fallbackNote || 'Calendar assistance is available only in supported iOS builds.';
-    }
-    body.innerHTML=`${lead}${showUpManualPickerHTML(fallbackNote, first, mode)}`;
-    const dateField=reach?'#showUpReachDate':'#showUpManualDate';
-    if(state.visual){
-      showUpFocus(dateField);
+      // Only ever glimpsed: the calendar takes the screen in the same frame. It is here
+      // for the one case where the surface refuses to open, so the retry is already drawn.
+      body.innerHTML=`<div class="showup-body" role="status">Opening your calendar…</div>
+        <div class="showup-actions">${openCalendar}${back}</div>`;
+      showUpFadeBody();
+      showUpFocus();
       showUpOpenVisualCalendar(mode);
       return;
     }
-    showUpFocus(state.adapter && !state.authorized ? '[data-showup="maketime-connect-calendar"]' : dateField);
+    let lead='', message=note||'';
+    if(state.adapter && state.authorized){
+      message=message || `Hearth could not open your calendar just now. Nothing was changed — try again in a moment.`;
+      lead=`<div class="showup-actions">${openCalendar}</div>`;
+    } else if(state.adapter){
+      lead=`<div class="showup-actions"><button type="button" class="showup-option" data-showup="maketime-connect-calendar" data-arg="${esc(mode)}"><b>Use Calendar</b><span>See your week and where a little time could go.</span></button></div>`;
+      message=message || 'Choosing a time happens in your calendar. iOS asks for full Calendar access. Hearth reads event times, names, and places, and adds plans you have reviewed — writing who they are with into the event, which travels wherever your calendar syncs.';
+    } else {
+      message=message || 'Choosing a time happens in your calendar, which is available only in supported iOS builds.';
+    }
+    body.innerHTML=`<div class="showup-body" role="status">${esc(message)}</div>${lead}
+      <div class="showup-actions">${back}</div>`;
+    showUpFadeBody();
+    showUpFocus(state.adapter && !state.authorized ? '[data-showup="maketime-connect-calendar"]' : '#showUpTitle');
+  }
+  // Where each flow stands when a time has not been chosen yet — what closing the
+  // calendar comes back to, rather than a step whose only purpose was the calendar.
+  function showUpStepBeforeTime(mode){
+    if(mode==='reach') showUpRenderReachOut(); else showUpRenderMakeTimeActivity();
   }
   function showUpRenderMakeTimeCalendar(){
     const p=(PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId)); if(!p) return;
@@ -9485,7 +9550,7 @@ saveMemory = function(){
     const requestId=++ShowUp.calendarRequestId;
     const personId=ShowUp.personId;
     const body=document.getElementById('showUpBody');
-    if(body) body.innerHTML='<div class="showup-body" role="status">Connecting Calendar…</div>';
+    if(body){ body.innerHTML='<div class="showup-body" role="status">Connecting Calendar…</div>'; showUpFadeBody(); }
     let granted=false;
     try{ granted=!!(await window.hearthCalendar.requestAccess()); }catch(e){}
     if(requestId!==ShowUp.calendarRequestId || String(personId)!==String(ShowUp.personId)) return;
@@ -9493,25 +9558,10 @@ saveMemory = function(){
     if(granted && typeof window.hearthRecordCalendarScope==='function') window.hearthRecordCalendarScope();
     // Back to the same step the user was on, which now has a calendar to show.
     if(granted){ if(reach) showUpRenderReachWhen(); else showUpRenderMakeTimeCalendar(); return; }
-    if(body) body.innerHTML=showUpManualPickerHTML('Calendar access was not enabled. Nothing was changed — choose a time here instead.',personFirst((PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId))),mode);
-    showUpFocus(reach?'#showUpReachDate':'#showUpManualDate');
-  }
-  function showUpManualContinue(){
-    const dateEl=document.getElementById('showUpManualDate'), timeEl=document.getElementById('showUpManualTime');
-    const error=document.getElementById('showUpManualError');
-    const dateVal=dateEl&&dateEl.value;
-    const timeVal=timeEl&&timeEl.value;
-    const parsed=showUpParseLocal(dateVal,timeVal), ts=parsed.date?.getTime();
-    let message='';
-    if(!dateVal || !timeVal) message='Choose both a date and a time.';
-    else if(!parsed.valid) message='That local time does not exist. Choose another time.';
-    else if(!Number.isFinite(ts) || ts<=Date.now()) message='Choose a time in the future.';
-    [dateEl,timeEl].forEach(el=>{ if(el) el.setAttribute('aria-invalid',message?'true':'false'); });
-    if(error) error.textContent=message;
-    if(message){ (dateVal?timeEl:dateEl)?.focus(); return; }
-    ShowUp.whenTimestamp=ts;
-    ShowUp.draft='';
-    showUpRenderPropose();
+    // Declined. The step redraws itself and says so; the offer to connect is still there
+    // if the user changes their mind, and nothing about their calendar was touched.
+    showUpRenderTimeStep(mode, personFirst((PEOPLE||[]).find(x=>String(x.id)===String(ShowUp.personId))),
+      'Calendar access was not enabled. Nothing was changed.');
   }
 
   /* ── Propose step ── */
@@ -9535,6 +9585,7 @@ saveMemory = function(){
         <button type="button" class="showup-option" data-showup="propose-keep-tending" aria-label="Keep this proposal draft in Tending without messaging ${esc(first)}."><b>Keep this in Tending</b><span>Hearth will hold the draft until you're ready.</span></button>
         <button type="button" class="showup-back" data-showup="back-calendar">Choose another time</button>
       </div>`;
+    showUpFadeBody();
     showUpFocus();
   }
   function showUpFinalizePropose(alsoOpenMessages){
@@ -9542,9 +9593,6 @@ saveMemory = function(){
     const draftEl=document.getElementById('showUpDraft'); if(draftEl) ShowUp.draft=draftEl.value;
     const activity=showUpActivityLabel(), dayLabel=showUpDayLabel();
     let pl = ShowUp.rescheduleId ? (PLANS||[]).find(x=>String(x.id)===String(ShowUp.rescheduleId)) : null;
-    // Still one open plan per person: anything already held for them becomes this plan
-    // rather than being left behind while a second one starts beside it.
-    if(!pl) pl = showUpExistingPlan(p.id) || null;
     /* A confirmed plan means someone else agreed to this. Turning it back into an unsent
        proposal is a real thing a person may want — plans change — but it is never
        something Hearth should do as a side effect of the user walking through a few
@@ -9562,6 +9610,7 @@ saveMemory = function(){
       pl={ id:'su-'+Date.now()+'-'+Math.random().toString(16).slice(2), personId:p.id,
         reasonKind:'show_up', reason:'Chosen during Hearth Gathering.', planned:Date.now(), source:'show_up', careStyle:'one_on_one' };
       PLANS.unshift(pl);
+      ShowUp.createdPlanId=pl.id;
     }
     pl.what=`A ${activity.toLowerCase()} proposal for ${dayLabel} is ready.`;
     pl.when=showUpBucketFor(ShowUp.whenTimestamp); pl.whenTimestamp=ShowUp.whenTimestamp; pl.whenLabel=showUpTimeLabel();
@@ -9594,21 +9643,16 @@ saveMemory = function(){
     const action=el.dataset.showup, arg=el.dataset.arg;
     switch(action){
       case 'choice-reach': showUpRenderReachOut(); break;
-      case 'choice-maketime': ShowUp.activity=ShowUp.activity||'Coffee'; showUpRenderMakeTimeActivity(); break;
+      case 'choice-maketime': ShowUp.activity=ShowUp.activity||'Lunch'; showUpRenderMakeTimeActivity(); break;
       // Back leaves a step; it never starts over on someone Hearth is already holding a
       // plan for. For them the existing-plan view is the root of this sheet, so walking
       // back can no longer land on the fresh choice view and quietly turn their plan into
       // a different one. Changing an agreed time stays possible, by name, from there.
-      case 'back-choice': {
-        const held=showUpExistingPlan(ShowUp.personId);
-        if(held) showUpRenderExistingPlan(held); else showUpRenderChoice();
-        break;
-      }
+      case 'back-choice': showUpRenderChoice(); break;
       case 'reach-message': showUpOpenReach('message'); break;
       case 'reach-call': showUpOpenReach('call'); break;
       case 'reach-email': showUpOpenReach('email'); break;
       case 'reach-when': showUpRenderReachWhen(); break;
-      case 'reach-when-save': showUpSaveReachWhen(); break;
       case 'reach-open-calendar': showUpOpenVisualCalendar('reach'); break;
       case 'back-reach': showUpRenderReachOut(); break;
       case 'existing-time': {
@@ -9620,13 +9664,12 @@ saveMemory = function(){
         else showUpRenderReachWhen();
         break;
       }
-      case 'pick-activity': ShowUp.activity=arg; if(arg!=='Something else') ShowUp.activityCustom=''; showUpRenderMakeTimeActivity(); break;
-      case 'pick-duration': ShowUp.duration=arg; showUpRenderMakeTimeActivity(); break;
+      case 'pick-activity': ShowUp.activity=arg; if(arg!=='Something else') ShowUp.activityCustom=''; showUpRenderMakeTimeActivity({fade:false, focusCustom:arg==='Something else'}); break;
+      case 'pick-duration': ShowUp.duration=arg; showUpRenderMakeTimeActivity({fade:false}); break;
       case 'maketime-continue': showUpRenderMakeTimeCalendar(); break;
       case 'maketime-connect-calendar': showUpConnectCalendar(arg==='reach'?'reach':'maketime'); break;
       case 'maketime-open-calendar': showUpOpenVisualCalendar('maketime'); break;
       case 'back-maketime': showUpRenderMakeTimeActivity(); break;
-      case 'maketime-manual-continue': showUpManualContinue(); break;
       case 'back-calendar': showUpRenderMakeTimeCalendar(); break;
       case 'propose-open-messages': showUpFinalizePropose(true); break;
       case 'propose-keep-tending': showUpFinalizePropose(false); break;
@@ -10796,4 +10839,524 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
   else start();
   // A change made while Hearth was backgrounded arrives as a return, not a notification.
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') refreshFromExternalChange(); });
+})();
+
+/* ── Owner-directed Tending lifecycle (2026-08-09) ───────────────────────
+   PLANS remains the prototype source of truth. The card phase is deliberately derived
+   from the exact start every time this surface renders; no compatibility state is used
+   to decide which two actions the user sees. */
+(function installTendingLifecycle(){
+  'use strict';
+  const HOLD_MS=520, MOVE_TOLERANCE=10, TIMER_MAX_MS=30000;
+  const esc=value=>typeof escapeHtml==='function'?escapeHtml(String(value??'')):String(value??'');
+  const planById=id=>(PLANS||[]).find(plan=>String(plan.id)===String(id))||null;
+  const unique=values=>[...new Set((values||[]).filter(value=>value!==null&&value!==undefined&&value!=='').map(String))];
+  const personById=id=>(PEOPLE||[]).find(person=>String(person.id)===String(id))||null;
+  let phaseTimer=0, modalReturnFocus=null, shellWasInert=false, activeMemoryId=null, activePlanId=null;
+  let press=null, suppressClickUntil=0;
+
+  function exactStart(plan){
+    if(Number.isFinite(Number(plan?.whenTimestamp)))return Number(plan.whenTimestamp);
+    const reviewed=plan?.calendarEvent?.startAt;
+    const parsed=reviewed?Date.parse(reviewed):NaN;
+    return Number.isFinite(parsed)?parsed:null;
+  }
+  function phaseFor(plan,now=Date.now()){
+    const start=exactStart(plan);
+    return start!==null&&now>=start?'after':'before';
+  }
+  function planPersonIds(plan){
+    const ids=[];
+    if(plan?.personId!==null&&plan?.personId!==undefined)ids.push(plan.personId);
+    if(Array.isArray(plan?.personIds))ids.push(...plan.personIds);
+    if(Array.isArray(plan?.participantSnapshot))ids.push(...plan.participantSnapshot.map(person=>person&&person.id));
+    return unique(ids);
+  }
+  function participantSnapshot(plan){
+    const byId=new Map();
+    (Array.isArray(plan?.participantSnapshot)?plan.participantSnapshot:[]).forEach(person=>{
+      if(person&&person.id!==null&&person.id!==undefined)byId.set(String(person.id),{id:String(person.id),name:String(person.name||'Someone')});
+    });
+    planPersonIds(plan).forEach(id=>{
+      const person=personById(id);
+      if(person)byId.set(String(id),{id:String(id),name:person.name||'Someone'});
+      else if(!byId.has(String(id)))byId.set(String(id),{id:String(id),name:'Someone'});
+    });
+    return [...byId.values()];
+  }
+  function participantNames(plan){
+    return participantSnapshot(plan).map(person=>person.name).filter(Boolean);
+  }
+  function joinedNames(names){
+    if(!names.length)return 'the people in this plan';
+    const first=names.map(name=>String(name).split(' ')[0]);
+    if(first.length===1)return first[0];
+    if(first.length===2)return `${first[0]} and ${first[1]}`;
+    return `${first.slice(0,-1).join(', ')}, and ${first[first.length-1]}`;
+  }
+  function planTitle(plan){
+    if(plan?.groupActivity)return plan.groupName||joinedNames(participantNames(plan))||'Time together';
+    return participantNames(plan)[0]||personById(plan?.personId)?.name||'Someone';
+  }
+  function activityLabel(plan){
+    const activity=String(plan?.activity||'').trim();
+    if(activity)return activity;
+    if(plan?.planKind==='reach_out_intention')return 'Reach out';
+    return 'Time together';
+  }
+  function factualMemoryText(plan){
+    const names=joinedNames(participantNames(plan));
+    if(plan?.planKind==='reach_out_intention')return `Reached out to ${names}`;
+    return `${activityLabel(plan)} with ${names}`;
+  }
+  function absoluteDate(plan){
+    const start=exactStart(plan);
+    if(start===null)return 'No exact date';
+    const ts=start;
+    const date=new Date(ts);
+    if(!Number.isFinite(date.getTime()))return 'Date not recorded';
+    const options={month:'short',day:'numeric',year:'numeric'};
+    options.hour='numeric';options.minute='2-digit';
+    return date.toLocaleString(undefined,options);
+  }
+  function displayWhen(plan){
+    const start=exactStart(plan);
+    if(start!==null)return new Date(start).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    return plan?.whenLabel||plan?.when||'No exact time yet';
+  }
+  function historyStatus(plan){
+    if(plan?.outcome==='did_not_happen')return 'Didn’t happen';
+    if(plan?.outcome==='cancelled'||plan?.cancellationOutcome==='cancelled')return 'Canceled';
+    if(plan?.state==='released')return 'Let rest';
+    if(plan?.outcome==='happened'||plan?.state==='reflected'||(plan?.state==='completed'&&plan?.outcome!=='did_not_happen'))return 'Happened';
+    return 'In Tending';
+  }
+  function announce(message){
+    const live=document.getElementById('hearthLifecycleLive');
+    if(live){live.textContent='';requestAnimationFrame(()=>{live.textContent=message;});}
+  }
+  function verifiedPlansWrite(before){
+    const priorStorage=localStorage.getItem('fireside_plans');
+    const serialized=JSON.stringify(PLANS);
+    try{
+      if(window.hearthSafeSet('fireside_plans',serialized)===false)throw new Error('write failed');
+      const readback=localStorage.getItem('fireside_plans');
+      if(readback!==serialized||!Array.isArray(JSON.parse(readback||'null')))throw new Error('readback failed');
+      return true;
+    }catch(error){
+      try{PLANS=JSON.parse(before);}catch(ignore){}
+      try{if(priorStorage===null)localStorage.removeItem('fireside_plans');else window.hearthSafeSet('fireside_plans',priorStorage);}catch(ignore){}
+      return false;
+    }
+  }
+  function mutatePlan(planId,mutator){
+    const before=JSON.stringify(PLANS||[]);
+    const plan=planById(planId);if(!plan)return false;
+    mutator(plan);
+    if(verifiedPlansWrite(before))return true;
+    announce('Hearth could not save that change. The plan is still as it was.');
+    if(typeof showToast==='function')showToast('Hearth couldn’t save that change. The plan is still as it was.');
+    return false;
+  }
+  function durationMinutes(plan){
+    const direct=Number(plan?.durationMinutes);if(Number.isFinite(direct)&&direct>0)return Math.round(direct);
+    const text=String(plan?.duration||'').toLowerCase();
+    const hours=text.match(/([\d.]+)\s*hour/);if(hours)return Math.max(15,Math.round(Number(hours[1])*60));
+    const minutes=text.match(/(\d+)\s*min/);if(minutes)return Math.max(15,Number(minutes[1]));
+    if(/longer/.test(text))return 90;
+    return 60;
+  }
+  function bucketFor(ts){
+    if(!Number.isFinite(ts))return 'This week';
+    const now=new Date(),target=new Date(ts),start=new Date(now.getFullYear(),now.getMonth(),now.getDate()),day=new Date(target.getFullYear(),target.getMonth(),target.getDate());
+    const delta=Math.round((day-start)/86400000);
+    if(delta<=0)return 'Today';if(delta===1)return 'Tomorrow';if(delta<7)return 'This week';if(delta<14)return 'Next week';return 'Someday';
+  }
+  function linkedOccurrenceId(plan){return plan?.occurrenceId||plan?.calendarOccurrenceId||plan?.schedule?.occurrenceId||null;}
+  function hasLegacyCalendarLink(plan){return !!(plan?.calendarWrite?.eventId&&!linkedOccurrenceId(plan));}
+  function calendarCommands(){return window.HearthCalendarStack?.commands||null;}
+
+  function avatarMarkup(plan){
+    if(plan?.groupActivity){
+      const initials=planTitle(plan).split(/\s+/).map(word=>word[0]).join('').slice(0,2).toUpperCase()||'H';
+      return `<div class="avatar sm group-avatar lifecycle-avatar" aria-hidden="true">${esc(initials)}</div>`;
+    }
+    const person=personById(plan?.personId),colors=person&&typeof catColors==='function'?catColors(person):CAT_COLORS._default;
+    return person?`<div class="avatar sm lifecycle-avatar" style="${avatarBG(person,colors)}" aria-hidden="true">${avatarInner(person)}</div>`:'<div class="avatar sm lifecycle-avatar" aria-hidden="true">H</div>';
+  }
+  function cardMarkup(plan,index){
+    const phase=phaseFor(plan),id=String(plan.id),title=planTitle(plan);
+    const phaseCopy=phase==='after'?'This moment has arrived':(exactStart(plan)===null?'Held without an exact time':`Held for ${displayWhen(plan)}`);
+    return `<article class="lifecycle-plan-card${index===0?' is-next':''}${plan.groupActivity?' group-plan':''}" data-lifecycle-plan-id="${esc(id)}" data-lifecycle-phase="${phase}" tabindex="0" role="group" aria-keyshortcuts="Enter Shift+F10" aria-label="${esc(`${activityLabel(plan)} with ${title}. ${phaseCopy}. Press Enter to edit this plan.`)}">
+      <button type="button" class="sr-only lifecycle-edit-action" data-lifecycle-action="edit" data-plan-id="${esc(id)}" aria-label="Edit ${esc(activityLabel(plan))} with ${esc(title)}">Edit plan</button>
+      <div class="lifecycle-plan-top"><span class="lifecycle-plan-kicker">${index===0?'Up next':'In Tending'}</span><span class="lifecycle-plan-when">${esc(displayWhen(plan))}</span></div>
+      <div class="lifecycle-plan-person">${avatarMarkup(plan)}<div><div class="lifecycle-plan-name">${esc(title)}</div><div class="lifecycle-plan-phase">${esc(phaseCopy)}</div></div></div>
+      <div class="lifecycle-plan-copy">${esc(plan.what||activityLabel(plan))}</div>
+      <div class="lifecycle-plan-actions">
+        ${phase==='before'
+          ? `<button type="button" class="btn primary" data-lifecycle-action="reach" data-plan-id="${esc(id)}">Reach out</button><button type="button" class="btn lifecycle-secondary" data-lifecycle-action="cancel" data-plan-id="${esc(id)}">Cancel plan</button>`
+          : `<button type="button" class="btn primary" data-lifecycle-action="happened" data-plan-id="${esc(id)}">How’d it go?</button><button type="button" class="btn lifecycle-secondary" data-lifecycle-action="missed" data-plan-id="${esc(id)}">It didn’t happen</button>`}
+      </div>
+    </article>`;
+  }
+  function renderLifecyclePlans(){
+    const peopleHost=document.getElementById('people'),restHost=document.getElementById('peopleRest');
+    if(!peopleHost)return;
+    const open=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).slice().sort((a,b)=>planSortValue(a)-planSortValue(b));
+    peopleHost.innerHTML='';if(restHost)restHost.innerHTML='';
+    const sectionRow=document.querySelector('#screen-home .section-row');
+    if(sectionRow)sectionRow.style.display=open.length>1?'flex':'none';
+    if(!open.length){
+      const hasPeople=(PEOPLE||[]).some(person=>!person.archived);
+      peopleHost.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?'Your week is open.':'This is where what you decide to do lives.'}</div><div class="today-empty-sub">${hasPeople?'Nothing is waiting here right now. The Gathering can bring a few people forward whenever you’re ready.':'Add someone who matters, and Hearth can hold the next human step here.'}</div>${hasPeople?'':'<button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>'}</div>`;
+    }else{
+      peopleHost.innerHTML=cardMarkup(open[0],0);
+      if(restHost)restHost.innerHTML=open.slice(1).map((plan,index)=>cardMarkup(plan,index+1)).join('');
+    }
+    if(typeof renderCircle==='function')renderCircle();
+    if(typeof renderHearth==='function')renderHearth();
+    if(typeof window.renderHearthEveningLegend==='function')window.renderHearthEveningLegend();
+    const count=(PEOPLE||[]).filter(person=>!person.archived).length;
+    const profileCount=document.getElementById('profCount');if(profileCount)profileCount.textContent=typeof peopleCountLabel==='function'?peopleCountLabel(count):`${count} people`;
+    const hearthText=document.getElementById('hearthText');if(hearthText)hearthText.textContent='Hearth is holding what matters, so it does not all have to stay in your head.';
+    armPhaseTimer(open);
+  }
+  function phaseSignature(plans){return (plans||[]).map(plan=>`${String(plan.id)}:${phaseFor(plan)}`).join('|');}
+  function renderedPhaseSignature(){return [...document.querySelectorAll('.lifecycle-plan-card')].map(card=>`${card.dataset.lifecyclePlanId}:${card.dataset.lifecyclePhase}`).join('|');}
+  function armPhaseTimer(openPlans){
+    clearTimeout(phaseTimer);phaseTimer=0;
+    const home=document.getElementById('screen-home');
+    if(!home||home.style.display==='none')return;
+    const now=Date.now();
+    const next=(openPlans||[]).map(exactStart).filter(ts=>ts!==null&&ts>now).sort((a,b)=>a-b)[0];
+    const delay=next?Math.max(30,Math.min(TIMER_MAX_MS,next-now+20)):TIMER_MAX_MS;
+    phaseTimer=setTimeout(()=>{
+      if(document.visibilityState==='hidden')return;
+      const current=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).slice().sort((a,b)=>planSortValue(a)-planSortValue(b));
+      if(phaseSignature(current)!==renderedPhaseSignature())renderLifecyclePlans();
+      else armPhaseTimer(current);
+    },delay);
+  }
+
+  function ensureModal(){
+    if(document.getElementById('hearthLifecycleSheet'))return;
+    document.body.insertAdjacentHTML('beforeend',`<div class="lifecycle-overlay" id="hearthLifecycleOverlay"></div><section class="lifecycle-sheet" id="hearthLifecycleSheet" role="dialog" aria-modal="true" aria-labelledby="hearthLifecycleTitle" aria-hidden="true" inert><div class="lifecycle-sheet-grab" aria-hidden="true"></div><div id="hearthLifecycleBody"></div></section><div class="sr-only" id="hearthLifecycleLive" role="status" aria-live="polite" aria-atomic="true"></div>`);
+    document.getElementById('hearthLifecycleOverlay').addEventListener('click',closeModal);
+    document.getElementById('hearthLifecycleSheet').addEventListener('click',modalClick);
+    document.getElementById('hearthLifecycleSheet').addEventListener('change',modalChange);
+    document.getElementById('hearthLifecycleSheet').addEventListener('input',modalInput);
+  }
+  function presentModal(mode){
+    ensureModal();
+    const sheet=document.getElementById('hearthLifecycleSheet'),overlay=document.getElementById('hearthLifecycleOverlay');
+    modalReturnFocus=document.activeElement;
+    sheet.dataset.mode=mode;sheet.classList.add('show');sheet.removeAttribute('aria-hidden');sheet.inert=false;overlay.classList.add('show');
+    const phone=document.querySelector('.phone');if(phone){shellWasInert=phone.inert;phone.inert=true;}
+    document.addEventListener('keydown',modalKeydown,true);
+    requestAnimationFrame(()=>document.getElementById('hearthLifecycleTitle')?.focus({preventScroll:true}));
+  }
+  function closeModal(){
+    const sheet=document.getElementById('hearthLifecycleSheet'),overlay=document.getElementById('hearthLifecycleOverlay');
+    if(!sheet?.classList.contains('show'))return;
+    sheet.classList.remove('show');sheet.setAttribute('aria-hidden','true');sheet.inert=true;overlay?.classList.remove('show');
+    const phone=document.querySelector('.phone');if(phone)phone.inert=shellWasInert;
+    document.removeEventListener('keydown',modalKeydown,true);
+    const stableCard=activePlanId?[...document.querySelectorAll('.lifecycle-plan-card')].find(card=>card.dataset.lifecyclePlanId===String(activePlanId)):null;
+    const returnTargetIsUseful=modalReturnFocus&&modalReturnFocus!==document.body&&modalReturnFocus!==document.documentElement&&document.contains(modalReturnFocus);
+    const focus=returnTargetIsUseful?modalReturnFocus:(stableCard||document.querySelector('.lifecycle-plan-card,#hearthEveningLegend'));
+    modalReturnFocus=null;activePlanId=null;activeMemoryId=null;
+    delete window.__hearthCompletedMemoryContext;
+    if(focus)requestAnimationFrame(()=>focus.focus({preventScroll:true}));
+  }
+  function modalKeydown(event){
+    const sheet=document.getElementById('hearthLifecycleSheet');if(!sheet?.classList.contains('show'))return;
+    if(event.key==='Escape'){event.preventDefault();closeModal();return;}
+    if(event.key!=='Tab')return;
+    const focusable=[...sheet.querySelectorAll('button,input,textarea,select,[tabindex]:not([tabindex="-1"])')].filter(element=>!element.disabled&&element.offsetParent!==null);
+    if(!focusable.length)return;
+    const first=focusable[0],last=focusable[focusable.length-1];
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+  }
+  function localParts(ts){
+    if(ts===null)return {date:'',time:''};
+    const date=new Date(ts),pad=value=>String(value).padStart(2,'0');
+    return {date:`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`,time:`${pad(date.getHours())}:${pad(date.getMinutes())}`};
+  }
+  function parseLocal(dateValue,timeValue){
+    const date=/^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue||''),time=/^(\d{2}):(\d{2})$/.exec(timeValue||'');
+    if(!date||!time)return null;
+    const made=new Date(+date[1],+date[2]-1,+date[3],+time[1],+time[2],0,0);
+    return made.getFullYear()===+date[1]&&made.getMonth()===+date[2]-1&&made.getDate()===+date[3]&&made.getHours()===+time[1]&&made.getMinutes()===+time[2]?made.getTime():null;
+  }
+  function openEditor(planId){
+    const plan=planById(planId);if(!plan)return;
+    ensureModal();activePlanId=String(plan.id);activeMemoryId=null;
+    const parts=localParts(exactStart(plan)),undated=exactStart(plan)===null,minutes=durationMinutes(plan);
+    document.getElementById('hearthLifecycleBody').innerHTML=`<div class="lifecycle-sheet-head"><div><div class="lifecycle-sheet-kicker">Plan details</div><h2 id="hearthLifecycleTitle" tabindex="-1">Edit ${esc(planTitle(plan))}</h2></div><button type="button" class="lifecycle-close" data-lifecycle-modal="close" aria-label="Close plan editor">×</button></div>
+      <form id="hearthLifecycleEditForm" novalidate>
+        <label class="lifecycle-field"><span>Activity</span><input id="hleActivity" value="${esc(plan.activity||'')}" maxlength="120" autocomplete="off"></label>
+        <label class="lifecycle-field"><span>Details</span><textarea id="hleDetails" rows="3" maxlength="500">${esc(plan.details||plan.what||'')}</textarea></label>
+        <label class="lifecycle-check"><input type="checkbox" id="hleUndated"${undated?' checked':''}><span>Keep this without an exact time</span></label>
+        <div class="lifecycle-time-fields">
+          <label class="lifecycle-field"><span>Date</span><input type="date" id="hleDate" value="${esc(parts.date)}"${undated?' disabled':''}></label>
+          <label class="lifecycle-field"><span>Start time</span><input type="time" id="hleTime" value="${esc(parts.time)}"${undated?' disabled':''}></label>
+        </div>
+        <label class="lifecycle-field"><span>Duration</span><select id="hleDuration">${[30,45,60,90,120].map(value=>`<option value="${value}"${value===minutes?' selected':''}>${value<60?`${value} minutes`:value===60?'1 hour':`${value/60} hours`}</option>`).join('')}</select></label>
+        <p class="lifecycle-form-error" id="hleError" role="alert"></p>
+        <div class="lifecycle-sheet-actions"><button type="button" class="btn lifecycle-secondary" data-lifecycle-modal="close">Not now</button><button type="submit" class="btn primary">Save changes</button></div>
+      </form>`;
+    document.getElementById('hearthLifecycleEditForm').addEventListener('submit',saveEditor);
+    presentModal('edit');
+  }
+  async function saveEditor(event){
+    event.preventDefault();
+    const plan=planById(activePlanId);if(!plan)return;
+    const error=document.getElementById('hleError');error.textContent='';
+    const activity=document.getElementById('hleActivity').value.trim();
+    const details=document.getElementById('hleDetails').value.trim();
+    const undated=document.getElementById('hleUndated').checked;
+    const minutes=Number(document.getElementById('hleDuration').value)||60;
+    const start=undated?null:parseLocal(document.getElementById('hleDate').value,document.getElementById('hleTime').value);
+    if(!activity&&!details){error.textContent='Add an activity or a few plan details.';return;}
+    if(!undated&&start===null){error.textContent='Choose a date and time Hearth can read.';return;}
+    if(!undated&&start<Date.now()-60000){error.textContent='Choose a current or future time for this plan.';return;}
+    const occurrenceId=linkedOccurrenceId(plan),commands=calendarCommands();
+    if(undated&&occurrenceId){error.textContent='This plan is linked to Calendar. Choose another exact time instead of removing it here.';return;}
+    let receipt=null;
+    if(occurrenceId&&commands){
+      receipt=await commands.update_calendar_event(occurrenceId,{title:details||activity,startDate:start,endDate:start+minutes*60000});
+      if(!receipt?.ok){error.textContent=receipt?.message||'Nothing was changed.';return;}
+    }else if(hasLegacyCalendarLink(plan)){
+      const agreed=window.confirm('Save this change in Hearth? This older calendar entry cannot be updated from this plan and will keep its earlier details. No one will be contacted.');
+      if(!agreed)return;
+    }
+    const saved=mutatePlan(plan.id,target=>{
+      target.activity=activity;target.details=details;target.what=details||activity;
+      target.durationMinutes=minutes;target.duration=minutes===60?'1 hour':minutes<60?`${minutes} minutes`:`${minutes/60} hours`;
+      if(undated){delete target.whenTimestamp;delete target.whenLabel;target.when=target.when||'This week';}
+      else{target.whenTimestamp=start;target.whenLabel=new Date(start).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});target.when=bucketFor(start);}
+      target.updatedAt=Date.now();target.stateLog=Array.isArray(target.stateLog)?target.stateLog:[];target.stateLog.push({state:target.state||'reach_out_later',at:Date.now(),edited:true});
+    });
+    if(!saved){error.textContent='Hearth could not save this change. The plan is still as it was.';return;}
+    renderLifecyclePlans();renderProfileHistory(openPersonId);
+    closeModal();
+    const suffix=receipt?.externalWritten?' Apple Calendar is up to date.':hasLegacyCalendarLink(plan)?' The older calendar entry is unchanged.':'';
+    announce(`Plan updated.${suffix}`);if(typeof showToast==='function')showToast(`Plan updated.${suffix}`);
+  }
+  function modalInput(event){
+    if(event.target.id==='hleUndated')return;
+  }
+  function modalChange(event){
+    if(event.target.id==='hleUndated'){
+      const disabled=event.target.checked;
+      ['hleDate','hleTime'].forEach(id=>{const field=document.getElementById(id);if(field)field.disabled=disabled;});
+    }
+  }
+
+  async function cancelPlan(planId){
+    const plan=planById(planId);if(!plan||phaseFor(plan)!=='before')return;
+    const occurrenceId=linkedOccurrenceId(plan),commands=calendarCommands();
+    let receipt=null;
+    if(occurrenceId&&commands){
+      receipt=await commands.cancel_occurrence(occurrenceId,{externalAction:'delete'});
+      if(!receipt?.ok){announce(receipt?.message||'Nothing was changed.');return;}
+    }else{
+      const copy=hasLegacyCalendarLink(plan)
+        ? 'Cancel this plan in Hearth? Its older calendar entry cannot be removed from here and will stay in Calendar. No one will be contacted.'
+        : 'Cancel this plan? It will leave Tending and stay in the profile history. No one will be contacted.';
+      if(!window.confirm(copy))return;
+    }
+    if(!mutatePlan(plan.id,target=>{target.outcome='cancelled';target.cancellationOutcome='cancelled';target.cancelledAt=Date.now();setPlanState(target,'released');}))return;
+    renderLifecyclePlans();renderProfileHistory(openPersonId);
+    requestAnimationFrame(()=>document.querySelector('.lifecycle-plan-card,#hearthEveningLegend')?.focus({preventScroll:true}));
+    const message=receipt?.message||'Plan canceled. It remains in profile history. No one was contacted.';
+    announce(message);if(typeof showToast==='function')showToast(message+(hasLegacyCalendarLink(plan)?' The calendar entry is unchanged.':''));
+  }
+  function didNotHappen(planId){
+    const plan=planById(planId);if(!plan||phaseFor(plan)!=='after')return;
+    if(!mutatePlan(plan.id,target=>{target.outcome='did_not_happen';target.didNotHappenAt=Date.now();target.closedAt=Date.now();setPlanState(target,'completed');}))return;
+    renderLifecyclePlans();renderProfileHistory(openPersonId);
+    requestAnimationFrame(()=>document.querySelector('.lifecycle-plan-card,#hearthEveningLegend')?.focus({preventScroll:true}));
+    announce('Marked as didn’t happen. No memory was created.');
+    if(typeof showToast==='function')showToast('This plan left Tending and remains in profile history. No memory was created.');
+  }
+  function verifiedFactualMemory(plan){
+    const ids=planPersonIds(plan),snapshot=participantSnapshot(plan),key=`completed-plan:${plan.id}`,text=factualMemoryText(plan);
+    const memory=window.HearthMemories?.create?.({text,factualText:text,reflectionText:'',ts:exactStart(plan)||Date.now(),createdAt:Date.now(),source:'completed_plan',kind:'event',tone:'neutral',detailed:false,personIds:ids,participantSnapshot:snapshot,scope:ids.length>1?'group':ids.length===1?'person':'weekly',sourceContext:{sourceType:'plan',sourceId:String(plan.id)},idempotencyKey:key});
+    if(!memory)return null;
+    const verified=window.HearthMemories?.find?.(memory.id);
+    return verified&&verified.idempotencyKey===key?verified:null;
+  }
+  function openMemoryFollowUp(plan,memory){
+    ensureModal();activePlanId=String(plan.id);activeMemoryId=String(memory.id);
+    const agentAvailable=!!window.HearthAgent?.isAvailable?.();
+    window.__hearthCompletedMemoryContext={planId:String(plan.id),memoryId:String(memory.id),personIds:planPersonIds(plan)};
+    document.getElementById('hearthLifecycleBody').innerHTML=`<div class="lifecycle-sheet-head"><div><div class="lifecycle-sheet-kicker">Memory kept</div><h2 id="hearthLifecycleTitle" tabindex="-1">Add anything else?</h2></div><button type="button" class="lifecycle-close" data-lifecycle-modal="finish" aria-label="Finish for now">×</button></div>
+      <p class="lifecycle-memory-fact">${esc(memory.factualText||memory.text)}</p>
+      <p class="lifecycle-memory-invite">The factual memory is already safe. You can add detail without creating another record.</p>
+      <div class="lifecycle-follow-actions">${agentAvailable?'<button type="button" class="showup-option" data-lifecycle-modal="speak"><b>Speak or record details</b><span>Activate the Hearth agent to add what you remember.</span></button>':'<button type="button" class="showup-option" data-lifecycle-modal="manual"><b>Write details</b><span>Realtime voice is not available. Nothing was sent.</span></button>'}<button type="button" class="showup-option" id="hearthLifecycleMediaButton" data-lifecycle-modal="media"><b>Add a photo or video</b><span>Keep one attachment on this device in this prototype.</span></button><button type="button" class="showup-back" data-lifecycle-modal="finish">Finish for now</button></div>
+      <input class="sr-only" id="hearthLifecycleMedia" type="file" tabindex="-1" aria-label="Choose one photo or video" accept="image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,video/mp4,video/webm,video/quicktime">
+      <div id="hearthLifecycleManual"></div><div id="hearthLifecycleMediaPreview" class="lifecycle-media-preview"></div><p class="lifecycle-form-error" id="hearthLifecycleFollowError" role="alert"></p>`;
+    presentModal('followup');
+  }
+  async function happened(planId){
+    const plan=planById(planId);if(!plan||phaseFor(plan)!=='after')return;
+    const memory=verifiedFactualMemory(plan);
+    if(!memory){announce('Hearth could not save the factual memory. The plan is still in Tending.');if(typeof showToast==='function')showToast('The memory couldn’t be verified, so the plan is still in Tending.');return;}
+    if(!mutatePlan(plan.id,target=>{target.outcome='happened';target.happenedAt=Date.now();target.completedMemoryId=memory.id;target.reflectionMemoryKeptAt=Date.now();setPlanState(target,'reflected');})){
+      announce('The factual memory is safe, but Hearth could not close the plan.');return;
+    }
+    renderLifecyclePlans();renderProfileHistory(openPersonId);if(typeof renderTalesLibrary==='function')renderTalesLibrary();
+    announce('Factual memory saved. You can add details or finish for now.');openMemoryFollowUp(plan,memory);
+  }
+  function manualReflection(){
+    const host=document.getElementById('hearthLifecycleManual');if(!host)return;
+    host.innerHTML=`<label class="lifecycle-field"><span>Add details to this memory</span><textarea id="hearthLifecycleReflection" rows="4" maxlength="1200" placeholder="What else would you like to remember?"></textarea></label><button type="button" class="btn primary lifecycle-save-detail" data-lifecycle-modal="save-reflection">Save details</button>`;
+    requestAnimationFrame(()=>document.getElementById('hearthLifecycleReflection')?.focus());
+  }
+  async function startAgentForMemory(){
+    const error=document.getElementById('hearthLifecycleFollowError');if(error)error.textContent='';
+    let status=null;
+    try{status=await window.HearthAgent?.start?.({origin:'completed_plan_followup'});}catch(ignore){}
+    if(!status||status.available===false||status.state==='disabled'){
+      if(error)error.textContent='Realtime voice isn’t available right now. Nothing was sent. You can write the details here instead.';
+      manualReflection();return;
+    }
+    if(error)error.textContent='Hearth is listening. Anything the agent keeps for this completed plan updates this same memory.';
+  }
+  function saveReflection(){
+    const field=document.getElementById('hearthLifecycleReflection'),error=document.getElementById('hearthLifecycleFollowError');
+    const reflection=field?.value.trim()||'';if(!reflection){if(error)error.textContent='Add a few words before saving.';field?.focus();return;}
+    const memory=window.HearthMemories?.find?.(activeMemoryId);if(!memory)return;
+    const factual=memory.factualText||memory.text||'';
+    const updated=window.HearthMemories?.update?.(memory.id,{factualText:factual,reflectionText:reflection,text:`${factual}\n\n${reflection}`,source:'completed_plan'});
+    if(!updated){if(error)error.textContent='The details couldn’t be saved. The factual memory is still safe.';return;}
+    if(typeof renderTalesLibrary==='function')renderTalesLibrary();
+    if(error)error.textContent='Details added to the same memory.';announce('Details added to the same memory.');
+  }
+  function readMedia(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('read_failed'));reader.onload=()=>resolve(String(reader.result||''));reader.readAsDataURL(file);});}
+  async function attachMedia(file){
+    const error=document.getElementById('hearthLifecycleFollowError'),preview=document.getElementById('hearthLifecycleMediaPreview');
+    if(error)error.textContent='';if(!file)return;
+    const type=String(file.type||'').toLowerCase(),video=['video/mp4','video/webm','video/quicktime'].includes(type),image=['image/png','image/jpeg','image/gif','image/webp','image/heic','image/heif'].includes(type);
+    if(!video&&!image){if(error)error.textContent='That file type isn’t supported here. The factual memory is still safe.';return;}
+    const maxBytes=video?17*1024*1024:6*1024*1024;
+    if(file.size>maxBytes){if(error)error.textContent=`That ${video?'video':'photo'} is too large for this on-device prototype. The factual memory is still safe.`;return;}
+    let data='';
+    try{data=await readMedia(file);}catch(ignore){if(error)error.textContent='That file couldn’t be read. The factual memory is still safe.';return;}
+    const safe=hearthSafeMediaURL(data,{allowVideo:true});
+    if(!safe){if(error)error.textContent='That file couldn’t be stored safely here. The factual memory is still safe.';return;}
+    const updated=window.HearthMemories?.update?.(activeMemoryId,{photo:safe,mediaType:type});
+    if(!updated){if(error)error.textContent='The attachment couldn’t be saved. The factual memory is still safe.';return;}
+    if(preview)preview.innerHTML=video?`<video controls playsinline src="${safe}"></video>`:`<img src="${safe}" alt="Attached memory photo">`;
+    if(preview)preview.insertAdjacentHTML('beforeend','<button type="button" class="btn lifecycle-secondary lifecycle-remove-media" data-lifecycle-modal="remove-media">Remove attachment</button>');
+    const mediaButton=document.getElementById('hearthLifecycleMediaButton');
+    if(mediaButton)mediaButton.innerHTML='<b>Replace attachment</b><span>Choose a different photo or video.</span>';
+    if(error)error.textContent=`${video?'Video':'Photo'} added to the same memory. This prototype keeps it only in local app storage.`;
+    if(typeof renderTalesLibrary==='function')renderTalesLibrary();announce(`${video?'Video':'Photo'} added to the same memory.`);
+  }
+  window.hearthEnrichCompletedMemory=function(memoryId,{reflectionText,text,photo,mediaType}={}){
+    const memory=window.HearthMemories?.find?.(memoryId);if(!memory)return null;
+    const factual=memory.factualText||memory.text||'';
+    const reflection=String(reflectionText??text??'').trim();
+    const patch={factualText:factual};
+    if(reflection){patch.reflectionText=reflection;patch.text=`${factual}\n\n${reflection}`;}
+    if(photo!==undefined){patch.photo=photo;patch.mediaType=mediaType||'';}
+    return window.HearthMemories?.update?.(memory.id,patch)||null;
+  };
+  function removeMedia(){
+    const error=document.getElementById('hearthLifecycleFollowError');
+    const updated=window.HearthMemories?.update?.(activeMemoryId,{photo:null,mediaType:''});
+    if(!updated){if(error)error.textContent='The attachment could not be removed. The factual memory is still safe.';return;}
+    const preview=document.getElementById('hearthLifecycleMediaPreview');if(preview)preview.innerHTML='';
+    const mediaButton=document.getElementById('hearthLifecycleMediaButton');if(mediaButton)mediaButton.innerHTML='<b>Add a photo or video</b><span>Keep one attachment on this device in this prototype.</span>';
+    if(error)error.textContent='Attachment removed. The factual memory is still safe.';
+    if(typeof renderTalesLibrary==='function')renderTalesLibrary();announce('Attachment removed from the same memory.');
+    if(mediaButton)requestAnimationFrame(()=>mediaButton.focus({preventScroll:true}));
+  }
+
+  function modalClick(event){
+    const action=event.target.closest('[data-lifecycle-modal]')?.dataset.lifecycleModal;if(!action)return;
+    event.preventDefault();
+    if(action==='close'||action==='finish'){closeModal();return;}
+    if(action==='speak'){startAgentForMemory();return;}
+    if(action==='manual'){manualReflection();return;}
+    if(action==='media'){document.getElementById('hearthLifecycleMedia')?.click();return;}
+    if(action==='remove-media'){removeMedia();return;}
+    if(action==='save-reflection'){saveReflection();}
+  }
+  function handleAction(action,planId){
+    const plan=planById(planId);if(!plan)return;
+    if(action==='reach'){
+      if(plan.groupActivity){
+        const names=joinedNames(participantNames(plan));
+        if(typeof showToast==='function')showToast(`Hearth won’t contact ${esc(names)} for you. Reach out in the way that feels right.`);
+        announce('No one was contacted. Reach out in the way that feels right.');
+      }else if(typeof window.hearthReachOutNow==='function')window.hearthReachOutNow(plan.id);
+      return;
+    }
+    if(action==='edit'){openEditor(plan.id);return;}
+    if(action==='cancel')void cancelPlan(plan.id);
+    else if(action==='missed')didNotHappen(plan.id);
+    else if(action==='happened')void happened(plan.id);
+  }
+  function documentClick(event){
+    if(Date.now()<suppressClickUntil&&event.target.closest('.lifecycle-plan-card')){event.preventDefault();event.stopPropagation();return;}
+    const button=event.target.closest('[data-lifecycle-action]');if(!button)return;
+    event.preventDefault();event.stopPropagation();handleAction(button.dataset.lifecycleAction,button.dataset.planId);
+  }
+  function clearPress(){
+    if(!press)return;clearTimeout(press.timer);press.card?.classList.remove('is-holding');press=null;
+  }
+  function pointerDown(event){
+    const card=event.target.closest('.lifecycle-plan-card');if(!card||event.target.closest('button,input,textarea,select,a')||event.button!==0)return;
+    clearPress();
+    const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    press={card,id:card.dataset.lifecyclePlanId,x:event.clientX,y:event.clientY,fired:false,timer:setTimeout(()=>{
+      if(!press||press.card!==card)return;press.fired=true;suppressClickUntil=Date.now()+700;
+      if(!reduced)card.classList.add('is-holding');
+      try{window.getSelection()?.removeAllRanges();}catch(ignore){}
+      openEditor(press.id);
+    },HOLD_MS)};
+  }
+  function pointerMove(event){if(press&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>MOVE_TOLERANCE)clearPress();}
+  function pointerEnd(event){
+    if(!press)return;const fired=press.fired;clearPress();
+    if(fired){event.preventDefault();event.stopPropagation();suppressClickUntil=Date.now()+700;}
+  }
+  function lifecycleKeydown(event){
+    const card=event.target.closest?.('.lifecycle-plan-card');if(!card||event.target.closest('button'))return;
+    if(event.key==='Enter'||event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){event.preventDefault();openEditor(card.dataset.lifecyclePlanId);}
+  }
+  function lifecycleContextMenu(event){const card=event.target.closest('.lifecycle-plan-card');if(!card)return;event.preventDefault();openEditor(card.dataset.lifecyclePlanId);}
+  function renderProfileHistory(personId){
+    if(personId===null||personId===undefined)return;
+    const memoryNest=document.querySelector('#sheet .history-nest');if(!memoryNest)return;
+    let section=document.getElementById('personPlanHistory');
+    if(!section){section=document.createElement('section');section.id='personPlanHistory';section.className='plan-history-nest ui';memoryNest.parentNode.insertBefore(section,memoryNest);}
+    const plans=(PLANS||[]).filter(plan=>planPersonIds(plan).includes(String(personId))).sort((a,b)=>(exactStart(b)??Number(b.planned||0))-(exactStart(a)??Number(a.planned||0)));
+    section.innerHTML=`<div class="plan-history-head"><div><div class="history-kicker">Plans</div><div class="history-title">Shared history</div><div class="history-sub">Plans stay here after they leave Tending. Memories remain separate below.</div></div></div>${plans.length?`<div class="plan-history-list">${plans.map(plan=>`<div class="plan-history-row"><div><div class="plan-history-name">${esc(activityLabel(plan))}</div><div class="plan-history-date">${esc(absoluteDate(plan))}</div></div><span class="plan-history-status">${historyStatus(plan)}</span></div>`).join('')}</div>`:'<div class="plan-history-empty">No plans are connected to this profile yet.</div>'}`;
+  }
+  window.hearthRenderPlanHistory=renderProfileHistory;
+  const priorOpenPerson=window.openPerson;
+  if(typeof priorOpenPerson==='function')window.openPerson=function(id){const result=priorOpenPerson.apply(this,arguments);renderProfileHistory(id);return result;};
+
+  function install(){
+    ensureModal();
+    window.renderPeople=renderLifecyclePlans;
+    document.addEventListener('click',documentClick,true);
+    document.addEventListener('pointerdown',pointerDown,true);
+    document.addEventListener('pointermove',pointerMove,true);
+    document.addEventListener('pointerup',pointerEnd,true);
+    document.addEventListener('pointercancel',clearPress,true);
+    document.addEventListener('keydown',lifecycleKeydown,true);
+    document.addEventListener('contextmenu',lifecycleContextMenu,true);
+    document.getElementById('hearthLifecycleSheet').addEventListener('change',event=>{if(event.target.id==='hearthLifecycleMedia')void attachMedia(event.target.files?.[0]);});
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')renderLifecyclePlans();});
+    window.addEventListener('focus',()=>renderLifecyclePlans());
+    renderLifecyclePlans();
+  }
+  window.HearthPlanLifecycle={phaseFor,render:renderLifecyclePlans,openEditor,happened,didNotHappen,cancelPlan,historyStatus,personIds:planPersonIds};
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
