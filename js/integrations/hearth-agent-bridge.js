@@ -24,6 +24,42 @@
   const selection = { personIds: [], planIds: [], memoryIds: [], calendarPlanId: null };
   let remoteConfiguration = { transport: null, consent: null };
 
+  /* ── Where a transport and a consent actually come from ───────────────────────────
+     Two separate questions, deliberately: configuration is what the person deploying
+     Hearth makes possible, consent is what the user agrees to. Both must hold before a
+     single second of audio leaves the device (2026-08-03).
+
+     Configuration arrives one of two ways, so load order cannot matter. A file that loads
+     after this one calls `HearthAgent.configure({ transport })`; a file that loads before
+     it — or an inline script in the page head — can instead set
+     `window.HearthRealtimeTransport`, which is picked up here at install. Nothing is
+     bundled, and with neither present the harness stays disabled, which is the intended
+     resting state.
+
+     Consent is remembered by version. Re-granting is only ever asked for when the version
+     changes, because a wider promise is a new promise; consent to less is not consent to
+     more. This mirrors how calendar scope consent is already versioned in app.js. */
+  const CONSENT_KEY = 'hearth_realtime_consent_v1';
+  function storedConsent() {
+    try {
+      const raw = globalObject.localStorage?.getItem(CONSENT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.granted === true && parsed.version === REMOTE_CONSENT_VERSION ? parsed : null;
+    } catch (e) { return null; }
+  }
+  function persistConsent(consent) {
+    try {
+      if (consent && consent.granted === true) {
+        globalObject.localStorage?.setItem(CONSENT_KEY, JSON.stringify({
+          granted: true, version: REMOTE_CONSENT_VERSION, grantedAt: consent.grantedAt || Date.now()
+        }));
+      } else {
+        globalObject.localStorage?.removeItem(CONSENT_KEY);
+      }
+    } catch (e) { /* a device with no storage simply asks again next launch */ }
+  }
+
   const id = value => value == null ? null : String(value);
   const uniqueIds = values => [...new Set((Array.isArray(values) ? values : []).map(id).filter(Boolean))];
   const people = () => (typeof PEOPLE !== 'undefined' && Array.isArray(PEOPLE)) ? PEOPLE : (Array.isArray(globalObject.PEOPLE) ? globalObject.PEOPLE : []);
@@ -78,19 +114,43 @@
     return null;
   }
 
+  /* What the agent may reach from where the user is standing.
+
+     The allowlist is the safety property: a tool the current screen does not afford is
+     refused before it runs, so the model cannot act on something the user is not looking
+     at. That stays. What was wrong is that the twelve occurrence and calendar tools were
+     registered and then allow-listed out of every screen, so an agent could never see a
+     plan's calendar state or move an event no matter what the user asked — the calendar
+     work was reachable by tap and by nothing else.
+
+     Three tiers, matching the policies the kernel already enforces:
+
+       reads          — safe wherever the user is, because they leave nothing behind.
+       propose        — LOCAL_REVERSIBLE, offered where planning is what the screen is for.
+       calendar edits — CONFIRMATION_REQUIRED, offered only where the plan or the week is
+                        actually in front of the user, so the sentence they are asked to
+                        approve is about something they can see. The kernel holds these
+                        until the user approves, and HearthCommands refuses outright when
+                        no confirmer is wired, so a missing gate fails closed. */
+  const CALENDAR_READS = Object.freeze(['get_calendar_authorization_status', 'get_occurrence', 'list_calendar_attention', 'check_calendar_availability']);
+  const CALENDAR_PROPOSE = Object.freeze(['propose_occurrence', 'propose_occurrence_change']);
+  const CALENDAR_EDITS = Object.freeze(['commit_occurrence', 'update_calendar_event', 'cancel_occurrence', 'unlink_calendar_event', 'resolve_calendar_conflict']);
   function availableActions(screen, presentation, hasUnsavedChanges = false) {
-    const common = [...READ_ACTIONS];
+    const common = [...READ_ACTIONS, ...CALENDAR_READS];
     if (hasUnsavedChanges) return common;
     if (presentation === 'completed_plan_followup') return [...common, 'enrich_completed_memory', 'navigate_to_existing_screen'];
     if (presentation === 'calendar_event_review') return [...common];
+    if (presentation === 'calendar') {
+      return [...common, ...CALENDAR_PROPOSE, ...CALENDAR_EDITS, 'update_plan_draft', 'navigate_to_existing_screen'];
+    }
     if (presentation === 'person_profile' || presentation === 'show_up') {
-      return [...common, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
+      return [...common, ...CALENDAR_PROPOSE, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
     }
     if (presentation === 'gathering_flow') {
-      return [...common, 'check_calendar_availability', 'update_plan_draft', 'navigate_to_existing_screen'];
+      return [...common, ...CALENDAR_PROPOSE, 'update_plan_draft', 'navigate_to_existing_screen'];
     }
     if (screen === 'hearth_home') {
-      return [...common, 'check_calendar_availability', 'create_tending_intention', 'update_plan_draft', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
+      return [...common, ...CALENDAR_PROPOSE, ...CALENDAR_EDITS, 'create_tending_intention', 'update_plan_draft', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
     }
     if (screen === 'my_folks' || screen === 'tales') {
       return [...common, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
@@ -129,6 +189,12 @@
     } else if (documentObject.getElementById('heCalendarExport')?.classList.contains('show')) {
       presentation = 'calendar_event_review';
       if (selection.calendarPlanId) visible.planIds.push(selection.calendarPlanId);
+    } else if (documentObject.getElementById('hearthCalendarSheet')?.classList.contains('show')) {
+      // The week itself, open in front of the user. It had no presentation of its own, so
+      // an agent asked about "this Thursday" while the calendar filled the screen was
+      // answering about whatever screen happened to be behind it.
+      presentation = 'calendar';
+      visible.planIds.push(...selection.planIds);
     } else if (documentObject.getElementById('memoryDetailSheet')?.classList.contains('show')) {
       presentation = 'memory_detail';
       visible.memoryIds.push(...selection.memoryIds);
@@ -881,15 +947,48 @@
 
   const HearthAgent = Object.freeze({
     consentVersion: REMOTE_CONSENT_VERSION,
+    /* Omitting `consent` keeps whatever the user has already agreed to, so an integration
+       that only supplies a transport never silently revokes — or silently grants — the
+       separate permission. Passing it explicitly records the new answer. */
     configure(configuration = {}) {
       const previous = remoteConfiguration;
-      remoteConfiguration = { transport: configuration.transport || null, consent: configuration.consent || null };
+      const nextConsent = Object.prototype.hasOwnProperty.call(configuration, 'consent')
+        ? (configuration.consent || null)
+        : previous.consent;
+      if (Object.prototype.hasOwnProperty.call(configuration, 'consent')) persistConsent(nextConsent);
+      remoteConfiguration = {
+        transport: Object.prototype.hasOwnProperty.call(configuration, 'transport')
+          ? (configuration.transport || null)
+          : previous.transport,
+        consent: nextConsent
+      };
       const available = !!configuredTransport();
       const changed = previous.transport !== remoteConfiguration.transport
         || previous.consent?.granted !== remoteConfiguration.consent?.granted
         || previous.consent?.version !== remoteConfiguration.consent?.version;
       if (isActive() && (!available || changed)) void coordinator.stop();
+      // A transport can be supplied long after You was first drawn, so the row that offers
+      // to switch it off has to learn about it rather than only being right at load.
+      try { globalObject.renderRealtimeVoiceRow?.(); } catch (e) {}
       return available;
+    },
+    /* What the spark needs to know before it decides what a hold means: whether there is
+       a voice at all, and whether the user has agreed to it yet. Kept as two questions
+       because they have two different answers in the UI — nothing to offer, versus
+       something to offer that has not been agreed to. */
+    hasTransport() { return !!remoteConfiguration.transport; },
+    needsConsent() { return !!remoteConfiguration.transport && !configuredTransport(); },
+    grantConsent() {
+      const consent = { granted: true, version: REMOTE_CONSENT_VERSION, grantedAt: Date.now() };
+      persistConsent(consent);
+      remoteConfiguration = { ...remoteConfiguration, consent };
+      return !!configuredTransport();
+    },
+    revokeConsent() {
+      persistConsent(null);
+      remoteConfiguration = { ...remoteConfiguration, consent: null };
+      if (isActive()) void coordinator.stop();
+      return false;
     },
     isAvailable() { return !!configuredTransport(); },
     isActive,
@@ -901,7 +1000,41 @@
       if (!status.sessionId) return { ok: false, status: 'invalid_session' };
       return kernel.tools.rollback(rollbackToken, { sessionId: status.sessionId, contextRevision: kernel.context.getRevision() });
     },
+    /* Answering a held action.
+
+       The kernel already refused to run a calendar write until someone approved it, and
+       already issued the token that approval needs — but nothing outside the kernel could
+       reach `confirmations.approve`, so a confirmation-required call parked the session in
+       `awaiting_confirmation` forever with no way to say yes or no. The gate was real; the
+       door on the other side of it was missing.
+
+       Deliberately not reachable by the model. These are called by Hearth in response to
+       something the user did, which is the whole point of the policy: spoken assent is not
+       approval, and a model cannot approve its own action by asking itself. The result is
+       returned to the transport as an ordinary tool result so the conversation can carry
+       on knowing what happened. */
+    async approve(confirmationToken) {
+      const status = coordinator.getStatus();
+      if (!status.sessionId) return { ok: false, status: 'invalid_session' };
+      const result = await kernel.confirmations.approve(confirmationToken, { sessionId: status.sessionId });
+      await coordinator.reportConfirmation(result);
+      return result;
+    },
+    async reject(confirmationToken) {
+      const status = coordinator.getStatus();
+      if (!status.sessionId) return { ok: false, status: 'invalid_session' };
+      const result = await kernel.confirmations.reject(confirmationToken, { sessionId: status.sessionId });
+      await coordinator.reportConfirmation(result);
+      return result;
+    },
     async start({ origin = 'in_app_quick_action' } = {}) {
+      /* A configured transport the user has not agreed to is not the same as no voice at
+         all, and saying "isn't available" for it would be untrue — it is available and
+         waiting on them. The caller is told to ask; only a genuinely absent transport
+         announces unavailability. */
+      if (HearthAgent.needsConsent()) {
+        return { state: 'disabled', available: false, reason: 'consent_required' };
+      }
       if (!configuredTransport()) {
         announceUnavailable();
         return { state: 'disabled', available: false, reason: 'transport_or_consent_unavailable' };
@@ -922,6 +1055,15 @@
 
   globalObject.HearthAgent = HearthAgent;
   globalObject.HearthAgentKernelInstance = Object.freeze({ context: kernel.context, tools: sessionActions });
+
+  /* Adopt whatever was already true at install: a transport declared before this file
+     ran, and the consent the user gave on an earlier launch. Neither is enough on its
+     own — `configuredTransport()` still requires both — so this restores the session
+     without weakening the gate. */
+  remoteConfiguration = {
+    transport: globalObject.HearthRealtimeTransport || null,
+    consent: storedConsent()
+  };
 
   void kernel.context.refresh({ reason: 'bridge-ready', force: true });
 })(typeof window !== 'undefined' ? window : globalThis, typeof document !== 'undefined' ? document : null);

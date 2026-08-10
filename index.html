@@ -79,11 +79,12 @@
           <span class="ca-label">Add someone</span>
           
         </button>
-        <button class="circle-action" onclick="openGroupCreator()">
-          <span class="ca-plus">+</span>
-          <span class="ca-label">Add a category</span>
-          
-        </button>
+        <!-- "Add a category" used to sit here beside "Create group", and no one could tell
+             the two apart: a category is what one person is to you, a group is several
+             people who belong together. Naming a relationship type in the abstract, before
+             anyone is in it, is also the wrong moment to ask. Categories are still created
+             where they mean something — the "+ New" pill while you are saying who someone
+             is to you — and every category anyone already made still works. -->
         <button class="circle-action circle-group-action" id="myFolksCreateGroup" onclick="openHearthGroupEditor()">
           <span class="ca-plus">+</span>
           <span class="ca-label">Create group</span>
@@ -171,6 +172,9 @@
       <button type="button" class="prow ui prow-action" onclick="document.getElementById('hearthImportInput').click()"><span>Restore from backup<span class="prow-sub">Bring a saved Hearth file back onto this device.</span></span><span class="pval">Import</span></button>
       <input type="file" id="hearthImportInput" accept="application/json,.json" style="display:none" onchange="hearthImportBackup(event)">
       <button type="button" class="prow ui prow-action" onclick="hearthConfigureAI()"><span>Hearth intelligence<span class="prow-sub" id="hearthAIStatus">Optional. While this is off, nothing you write leaves your device.</span></span><span class="pval" id="hearthAIStatusVal">Configure</span></button>
+      <!-- Only present in a build where a realtime voice was actually configured. With no
+           transport there is nothing to switch, and a dead switch is worse than no row. -->
+      <div class="prow ui" id="realtimeVoiceRow" hidden><span>Talking with Hearth<span class="prow-sub" id="realtimeVoiceSub"></span></span><button type="button" id="realtimeVoiceToggle" class="ptog" role="switch" aria-label="Talking with Hearth" aria-checked="false" onclick="hearthToggleRealtimeVoice()"><i></i></button></div>
       <button type="button" class="prow ui prow-action" onclick="hearthOpenFeedback()"><span>Tell us how Hearth is going<span class="prow-sub" id="hearthFeedbackSub">Anything that felt wrong, or right. It stays on this device until you choose to send it.</span></span><span class="pval">Write</span></button>
       <div class="settings-group-label ui">Appearance</div>
       <div class="prow ui appearance-row">
@@ -385,6 +389,32 @@
   <button type="button" class="reach-prompt-remind" onclick="closeDuplicatePersonSheet()">Go back</button>
 </div>
 
+<!-- Speaking to Hearth. Configuration is the deployer's question; this is the user's, and
+     it is asked once per consent version, the first time they hold the hearth. It is a
+     plain .reach-prompt so it inherits the existing overlay, inert, and focus handling. -->
+<div class="reach-overlay" id="realtimeConsentOverlay"></div>
+<div class="reach-prompt showup-prompt" id="realtimeConsentSheet" role="dialog" aria-modal="true"
+     aria-labelledby="realtimeConsentTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <h2 class="reach-prompt-name showup-title" id="realtimeConsentTitle" tabindex="-1">Talk with Hearth?</h2>
+  <div class="reach-prompt-text">
+    Holding the hearth lets you speak instead of type. While you hold it, what you say is
+    sent to the service whoever set up your Hearth chose, along with a small summary of the
+    screen you are on — the people and plans already in front of you, so it can answer about
+    them. Nothing is recorded, and no audio is kept.
+  </div>
+  <div class="remove-person-choices">
+    <button type="button" class="remove-choice" onclick="hearthGrantRealtimeConsent()">
+      <b>Let Hearth listen</b>
+      <span>Only while you are holding it. You can turn this off in You, any time.</span>
+    </button>
+    <button type="button" class="remove-choice" onclick="closeRealtimeConsentSheet()">
+      <b>Not now</b>
+      <span>Hearth stays exactly as it is, and nothing leaves this device.</span>
+    </button>
+  </div>
+</div>
+
 <div class="reach-overlay" id="contactsImportOverlay"></div>
 <div class="reach-prompt showup-prompt" id="contactsImportSheet" role="dialog" aria-modal="true" aria-labelledby="contactsImportTitle" aria-hidden="true" inert>
   <div class="grab"></div>
@@ -466,21 +496,6 @@
   <div class="sheet-meta ui">Just a name is enough to start. Everything else can come later.</div>
   <div id="addPersonFormMount"></div>
   <button class="save ui" id="addPersonSaveBtn" disabled onclick="saveAddPerson()">Add to My Folks</button>
-</div>
-
-<!-- New group / custom category -->
-<div class="sheet" id="groupSheet">
-  <div class="grab"></div>
-  <div class="sheet-name" style="margin-bottom:4px">Add a category</div>
-  <div class="field ui">
-    <label>Category name</label>
-    <input id="groupName" type="text" autocapitalize="words" placeholder="e.g. Neighbors" maxlength="24" oninput="checkGroupSave()">
-  </div>
-  <div class="field ui">
-    <label>Pick a color</label>
-    <div class="cat-creator-swatches" id="groupSwatches"></div>
-  </div>
-  <button class="save ui" id="groupSaveBtn" disabled onclick="saveGroup()">Add category</button>
 </div>
 
 <!-- Detected new spark (from a story) -->

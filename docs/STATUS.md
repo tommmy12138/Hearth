@@ -1,7 +1,7 @@
 # Hearth Documentation Status
 
 **Product track:** Active product development
-**Last reviewed:** 2026-07-31
+**Last reviewed:** 2026-08-10
 
 ## Authority order
 
@@ -58,9 +58,37 @@ No Proposed, Draft, or future-native document becomes approved implementation au
 
 ## Current implementation status
 
+### Shell
+
 - Capacitor `8.4.2` wraps the current browser experience without a framework conversion.
-- `Tell Hearth` is available to iOS through App Intents/App Shortcuts, with an idempotent pending-invocation bridge for cold and warm launches.
-- Native speech capture uses foreground-only microphone and speech recognition, no raw-audio persistence, truthful permission copy, and the existing Hearth review boundary.
-- Quick Capture and native speech contract tests run locally; the iPhone Simulator build compiles successfully.
+- `Tell Hearth` is available to iOS through App Intents/App Shortcuts, with an idempotent pending-invocation bridge for cold and warm launches. A trusted invocation opens Tending and summons the realtime agent; it does not start a separate transcriber.
+
+### Speaking to Hearth
+
+There are two different things in this repository that involve a microphone, and they are not alternatives to each other. Confusing them is the mistake this section exists to prevent.
+
+- **The realtime agent is Hearth's voice.** Holding the center hearth starts a session over the current screen; the agent answers, reads bounded context, and calls typed tools; tapping finishes. It is the only conversational path, and it opens no substitute UI when it is unavailable.
+- **On-device speech recognition is not a conversational path.** It survives only as dictation support inside individual person and detail fields (`toggleDetailVoice`), exactly where the 2026-08-01 decision left it.
+
+The realtime agent is **disabled until both a transport and a current-version consent exist**, and that is the intended resting state. No provider, key, or endpoint is bundled.
+
+- A transport is supplied by `HearthAgent.configure({ transport })`, or by setting `window.HearthRealtimeTransport` before the bridge installs. `configure` updates only the keys it is given.
+- Consent is the user's separate answer, granted in a sheet raised the first time they reach for the hearth, stored by version in `hearth_realtime_consent_v1`, withdrawable from the **Talking with Hearth** row in You, and cleared by Reset Hearth. That row appears only in a build where a transport was configured.
+- The harness is closed and exercised against a fake transport: context revisions, stale-call recovery, tool execution, confirmation approval and rejection, and teardown.
+
+### Apple Calendar
+
+- Hearth and Apple Calendar are one shared layer, not an export. A reviewed plan becomes a real calendar event; editing it in Hearth edits the event; deleting the event in Apple Calendar lets go of the plan here. First names and the intention are written into the event notes and travel wherever the calendar syncs, and the permission copy says so.
+- Hearth never adds attendees and never sends invitations.
+- The agent reaches the same command layer a tap reaches. Calendar reads are free, proposals are local and reversible, and every external write is `confirmation_required` and answered by the user, never by spoken assent. `HearthCommands` refuses outright when no confirmer is wired, so a missing gate fails closed.
+- The local calendar-file export remains alongside the write path (2026-07-22), for plans holding an exact time.
+
+### Optional written reflections
+
+- Separate from the agent, and separate again from anything in the core loop: a self-hosted endpoint the user configures, used only to soften wording on an already-saved card. Nothing depends on it, and with nothing configured every path falls back silently.
+
+### Not verified
+
 - Action Button assignment, Siri/Shortcuts discovery, real microphone permissions, interruptions, and physical-device behavior remain unverified until the signed app is installed on an iPhone.
-- Secure remote AI interpretation remains unconfigured; the current production path is explicitly local, typed, and synchronous.
+- EventKit reads, writes, and change observation are verified against a fake adapter and remain unverified on a physical device.
+- No realtime transport has been attached to a live provider in this repository. The harness is verified; the provider integration is not.

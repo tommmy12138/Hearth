@@ -4,6 +4,37 @@ Use this file for durable product, design, and architecture decisions.
 
 Do not use it for every small spacing adjustment.
 
+## How to read this file
+
+Entries are append-only and in date order. A decision is never edited to match what was
+built later; it is superseded by a newer entry, and the older entry says so in its Status
+line. **Read the Status before applying a decision** — an entry that reads only "Accepted"
+is still in force, and one that names a successor is history.
+
+## Template
+
+```
+## YYYY-MM-DD — Decision title
+
+### Context
+What problem or question existed?
+
+### Decision
+What was chosen?
+
+### Rationale
+Why was it chosen?
+
+### Alternatives considered
+What else was considered?
+
+### Consequences
+What becomes easier, harder, or intentionally excluded?
+
+### Status
+Proposed, accepted, superseded, or reversed.
+```
+
 ---
 
 ## 2026-07-16 — Hearth is iOS-first
@@ -390,7 +421,11 @@ Users assign `Tell Hearth` themselves in Action Button or Shortcuts settings; He
 
 ### Status
 
-Accepted
+Superseded in part by 2026-08-01 ("Hearth conversation has no standalone surface or
+local-capture fallback"). The `Tell Hearth` App Intent, its trusted-invocation rules, and
+the scope exclusions stand. What a trusted invocation starts has changed: it opens Tending
+and summons the realtime agent rather than beginning native speech recognition. On-device
+speech remains only where that decision left it — individual person and detail fields.
 
 ---
 
@@ -448,7 +483,11 @@ EventKit writes are explicitly not requested or implemented in this pass.
 
 ### Status
 
-Accepted
+Superseded in part by 2026-08-03 ("Hearth writes planned times to the calendar and reads where
+events are") and 2026-08-04 ("Apple Calendar becomes a two-way shared time layer"). The
+read boundary, the Contacts picker, and the permission-copy requirements stand; the
+deferral of EventKit writes does not — Hearth now creates, updates, and unlinks real
+calendar events behind explicit confirmation.
 
 ---
 
@@ -656,36 +695,6 @@ Accepted
 
 ---
 
-## New Decision Template
-
-## YYYY-MM-DD — Decision title
-
-### Context
-
-What problem or question existed?
-
-### Decision
-
-What was chosen?
-
-### Rationale
-
-Why was it chosen?
-
-### Alternatives considered
-
-What else was considered?
-
-### Consequences
-
-What becomes easier, harder, or intentionally excluded?
-
-### Status
-
-Proposed, accepted, superseded, or reversed.
-
----
-
 ## 2026-07-28 — Recording is global, and the hearth is held rather than tapped
 
 ### Context
@@ -706,7 +715,9 @@ A thought worth capturing arrives while the user is looking at something else, a
 
 ### Status
 
-Accepted
+Accepted. The gesture is unchanged — hold to begin, tap to finish, from any screen — but
+what it holds is now the realtime agent rather than local transcription; see 2026-08-01
+and 2026-08-10.
 
 ---
 
@@ -850,7 +861,9 @@ A place to speak is not a place to be sent. Presenting the fire keeps the user w
 
 ### Status
 
-Accepted
+Superseded by 2026-08-01 ("Hearth conversation has no standalone surface or local-capture
+fallback"), which deleted the fire surface entirely. The firelight survives only as the
+noninteractive ambient layer behind the current screen while the agent is awake.
 
 ---
 
@@ -1002,7 +1015,10 @@ Element ids and CSS classes for capture read `hearthCapture` / `hh-capture` rath
 
 ### Status
 
-Accepted
+Superseded by 2026-08-01 ("Hearth conversation has no standalone surface or local-capture
+fallback"). Manual memory entry and the Keep/Let go boundary survive exactly as that
+decision preserved them — an ordinary sheet that never starts a microphone — but they no
+longer live on a fire, because there is no longer a fire to live on.
 
 ---
 
@@ -1030,7 +1046,12 @@ The harness can be verified with a fake transport before any remote data is sent
 
 ### Status
 
-Accepted
+Accepted, with one consequence superseded. The harness, the context providers, the typed
+allowlisted actions, the confirmation policy, and the injected transport all stand. The
+line in Consequences reading "Existing local voice capture remains the fallback while the
+transport is unavailable" was reversed later the same day by "Hearth conversation has no
+standalone surface or local-capture fallback": an unavailable transport now opens nothing
+at all. 2026-08-10 closes the harness's remaining open edges.
 
 ---
 
@@ -1214,7 +1235,12 @@ Hearth's privacy claim becomes conditional and must be stated that way: everythi
 
 ### Status
 
-Accepted
+Accepted. One line in Consequences needs reading against the decision that preceded it:
+"On-device speech recognition and local interpretation continue to work with nothing
+configured" is true only of the places 2026-08-01 left on-device speech — individual
+person and detail fields. It is not a fallback for the hearth control, which opens nothing
+when no transport is configured. The consent requirement this entry sets out is
+implemented as of 2026-08-10.
 
 ---
 
@@ -1583,3 +1609,105 @@ The stable-ID Tending editor is a bounded exception to the initial-planning cale
 ### Status
 
 Accepted — owner-directed, 2026-08-09.
+
+---
+
+## 2026-08-09 — Hearth reports what it recorded, and stops interpreting what it did not see
+
+### Context
+
+A multi-perspective experience audit of the running prototype found three places where Hearth asserted something it had not observed, and one place where the home screen's shape contradicted the product's own capacity principle.
+
+`careFrameFor` decided the line under every Memory Book entry from regexes over the user's own words: "dinner" produced "You helped Ruth feel included in a moment they might have missed"; "talked" produced "You created space for a real conversation." A memory reading "they cried a little and then apologised for crying" fell through to a line congratulating the user on care becoming visible. `bookInsight` reported the same kind of keyword match under the heading "Hearth noticed", as a pattern in the relationship. The Gathering's "Why now" spliced the category label into a sentence — "Because Sofia is Mentors, this is a good week to tend them intentionally" — which is broken English for four of the five built-in labels and for any category a user writes. The Gathering's closing affirmation said "You made room for love this week" and "Hearth will keep them warm" on weeks where nothing was chosen and there was no "them".
+
+Separately, `cardMarkup` rendered every open plan identically, so nine open plans became nine full-width ember "Reach out" buttons down Tending, printing each plan's time twice.
+
+### Decision
+
+Hearth states only what it recorded. The line under a Memory Book entry appears when Hearth knows the fact — a completed plan, a shared event, something spoken aloud — and is otherwise not drawn. The book-level card describes the book (how much is kept, how recent, that it is not shared) under the heading "This book", and no longer claims to have noticed a pattern.
+
+The "Why now" sentence keeps the event and the week and drops the category clause. The candidate card's meta line carries the event's name alongside its timing.
+
+A Gathering that ends with nothing chosen says so warmly and truthfully — "A quiet week is a fine answer" — rather than affirming an act that did not happen. The earned wording is unchanged.
+
+Tending draws one plan as the next step and the rest as the week. Every action stays present, reachable, labelled and full-size on every card; only the ember fill is reserved for the first. The duplicated "Held for …" line is dropped wherever the row above it already carries the same time, and remains in the accessible name on every card.
+
+### Rationale
+
+`docs/AI.md` requires that Hearth communicate uncertainty honestly and not pretend to understand a relationship better than the person in it. A keyword match is not an observation, and printing one as a confident sentence above someone's own words is the failure that rule exists to prevent — deterministic logic was chosen here precisely because it was supposed to be more reliable, and it was not.
+
+Product Principle 3 says attention must feel finite and Principle 4 says passing is a healthy answer. A screen of identical primary buttons contradicts the first; praise for a week where nothing was chosen quietly contradicts the second, and spends the affirmation's meaning on the weeks it is not earned.
+
+### Consequences
+
+Memory Book entries whose kind is `reached_out`, and ordinary typed memories, no longer carry a framing line; the "Showed up" tag still marks the former. Book insight text is now derived from memory count and recency rather than content, so it never varies by what a memory says.
+
+`--faint` was raised in both themes (night `#948572`, day `#776a5a`) to clear 4.5:1 for the small type it carries, keeping its step below `--muted`. `.section-row-actions button` and `.tending-calendar-action` joined the existing 44px hit-area group. `softWhen` now tolerates a plan whose `when` is missing or not a string, which previously threw out of `renderPeople` and blanked the whole home screen.
+
+The center spark still opens no substitute UI when the realtime transport is absent, per the 2026-08-01 and 2026-08-03 decisions. A tap now goes straight to the truthful unavailable announcement instead of first inviting a hold that cannot succeed.
+
+### Status
+
+Accepted — audit-directed, 2026-08-09. Pending owner review.
+
+---
+
+## 2026-08-10 — The hearth is the agent's control, and the harness behind it is closed
+
+### Context
+
+The realtime harness was built, tested, and unreachable in three separate ways that only appear when a transport is actually attached.
+
+A tool call whose `contextRevision` was not current was refused, correctly, and then nothing sent the context that would not have been refused — so a model one revision behind kept calling with the old number and kept being refused, with no way back. A `confirmation_required` result parked the session in `awaiting_confirmation` and issued a token, but `confirmations.approve` was never exposed outside the kernel, so nothing could answer. And all twelve occurrence and Apple Calendar tools were registered and then allow-listed out of every screen, so an agent could never read a plan's calendar state or move an event no matter what was asked of it.
+
+Configuration had no seam either: `HearthAgent.configure` existed but nothing called it, `configure({})` silently cleared both transport and consent, and there was no way for a user to grant the versioned consent the 2026-08-03 decision requires.
+
+### Decision
+
+The realtime agent is Hearth's voice, and the center hearth is its control. Holding it starts a session over the current screen; the agent answers, reads context, and calls tools; tapping finishes.
+
+The tool loop is closed. A stale rejection is followed immediately by the current context, so the retry can succeed. `HearthAgent.approve(token)` and `HearthAgent.reject(token)` answer a held action, report the outcome to the model, and return the session to listening. Neither is reachable by the model: approval comes from a person acting in Hearth, never from spoken assent.
+
+The agent may reach the calendar, on the same terms a tap does. Calendar reads are available wherever the user is. Proposals, which write nothing external, are available where planning happens. Every write that touches Apple Calendar stays `CONFIRMATION_REQUIRED` and is offered only where the plan or the week is in front of the user, so the sentence they approve is about something they can see. The calendar sheet is now a context presentation of its own.
+
+Configuration and consent are separate and both are addressable. A transport is supplied either by calling `HearthAgent.configure({ transport })` or by setting `window.HearthRealtimeTransport` before the bridge installs. `configure` updates only the keys it is given. Consent is granted by the user in a sheet raised the first time they reach for the hearth, is stored by version in `hearth_realtime_consent_v1`, and can be withdrawn from a You row that appears only in a build where a voice was configured.
+
+### Rationale
+
+A gate with no door on the far side is not a safety property, it is a dead end; the confirmation policy only means something if the user can actually answer. Handing back the current context with a stale refusal preserves the optimistic-concurrency guarantee — the model still cannot act on a screen the user has moved past — while making the guarantee recoverable.
+
+Separating configuration from consent, and updating only the keys given, means an integration handing over a transport can never silently grant or revoke a permission that belongs to the user.
+
+### Consequences
+
+`HearthAgent` gains `hasTransport`, `needsConsent`, `grantConsent`, `revokeConsent`, `approve`, and `reject`. The coordinator gains `reportConfirmation`. `configure({})` is now a no-op rather than a full reset; revocation is said explicitly.
+
+The tool surface on Tending goes from 11 to 21. Nothing new can be written to Apple Calendar without a confirmation the user answers, and `HearthCommands` still refuses outright when no confirmer is wired, so a missing gate fails closed.
+
+On-device speech recognition is unchanged and remains what it already was: support for individual person and detail fields, not a second conversational path. The center hearth still opens no substitute UI when no transport is configured.
+
+`hearth_realtime_consent_v1` is cleared by Reset Hearth. It is deliberately not part of backup and restore: agreeing to be listened to is a decision about a device, not a record to carry between them.
+
+### Status
+
+Accepted — owner-directed, 2026-08-10.
+
+---
+
+## 2026-08-10 — Categories are named where someone is in them
+
+### Context
+
+My Folks opened with three actions of equal weight: Add someone, Add a category, Create group. A category is what one person is to you; a group is several people who belong together. Nothing on the screen said so, and both were offered before the user had anyone to put in either.
+
+### Decision
+
+The standalone category creator and its sheet are removed. Create group stays. Categories are still created in the one place they mean something — the "+ New" pill while answering who a person is to you.
+
+### Consequences
+
+`openGroupCreator`, `checkGroupSave`, `saveGroup`, `groupColorIndex` and `#groupSheet` are gone. `CUSTOM_CATS`, `addCustomCategory`, `openCatCreator` and the palette are untouched, so every category anyone already made still loads, colours its people, and keeps its cadence. The My Folks action row is two columns.
+
+### Status
+
+Accepted — owner-directed, 2026-08-10.

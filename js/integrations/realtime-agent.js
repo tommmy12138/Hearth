@@ -181,6 +181,24 @@
       if (result?.ok && (result.status === 'completed' || result.status === 'rolled_back')) {
         const next = await refreshContext(`tool:${event?.name || 'unknown'}`);
         await sendContext(next);
+        return;
+      }
+      /* A stale rejection has to come with the context that would not be stale.
+
+         The kernel deliberately refuses a call whose `contextRevision` is not the current
+         one: a model acting on a screen the user has already moved on from is exactly the
+         class of mistake the revision exists to catch, and that gate stays. But the
+         refusal used to be the end of it. Nothing pushed the newer context afterwards, so
+         a model that fell one revision behind — which happens the first time the user
+         touches anything mid-sentence — kept calling with the old number and kept being
+         refused, with no way back except guessing to ask for context. The loop was open.
+
+         Sending the current snapshot here closes it: the refusal and the correction arrive
+         together, and the retry can succeed. `force` because the coordinator may believe
+         this revision was already delivered, which is precisely the state that stranded
+         the model in the first place. */
+      if (result?.status === 'stale_context') {
+        await sendContext(getSnapshot(), { force: true });
       }
     }
 
@@ -293,6 +311,22 @@
       return finishStop();
     }
 
+    /* The user answered a held action. Tell the model what they said and hand back the
+       context the outcome may have changed, then leave `awaiting_confirmation` — a session
+       that stays in that state after the question has been answered is a session that has
+       stopped listening. Called by the application, never by a transport event: approval
+       comes from a person, not from the conversation. */
+    async function reportConfirmation(result, callId = result?.callId ?? null) {
+      if (!sessionIsLive()) return false;
+      const delivered = await send({ type: 'tool.result', callId: callId == null ? null : String(callId), result });
+      if (state === STATES.AWAITING_CONFIRMATION) emitState(STATES.LISTENING);
+      if (result?.ok) {
+        const next = await refreshContext(`confirmation:${result.tool || 'unknown'}`);
+        await sendContext(next, { force: true });
+      }
+      return delivered;
+    }
+
     return Object.freeze({
       start,
       stop,
@@ -301,6 +335,7 @@
       getSessionId: () => sessionId,
       refreshContext: async () => sendContext(await refreshContext('app-request'), { force: true }),
       sendToolResult,
+      reportConfirmation,
       handleTransportEvent: event => handleTransportEvent(event, generation)
     });
   }

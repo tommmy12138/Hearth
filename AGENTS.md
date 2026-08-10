@@ -59,6 +59,17 @@ This file defines how to build Hearth well.
 
 Treat the current prototype as a product-validation environment, not automatically as production-ready architecture.
 
+Most of the application lives in `js/app.js`, which is long, cascade-dependent, and full of later blocks that deliberately override earlier ones. `css/styles.css` is the same. Do not reorder, merge, or deduplicate either without reading why the duplication exists. Four smaller directories own real boundaries and should be edited there rather than in `app.js`:
+
+| Directory | Owns |
+|---|---|
+| `js/domain/` | Occurrences and calendar links — the plan records and their sync state |
+| `js/calendar/` | The EventKit boundary, the sync coordinator, and the calendar surface |
+| `js/commands/` | The one command layer every mutation passes through, tap or agent |
+| `js/agent/`, `js/integrations/` | The agent kernel, the realtime session coordinator, and the bridge that registers Hearth's typed tools |
+
+Tests are `node --test tests/*.mjs`. `tests/browser-smoke.mjs` is different from the rest: it drives a real Chrome over CDP and needs one running with `--remote-debugging-port`, addressed by `HEARTH_CDP`. It will fail with a connection error rather than a test failure if no browser is listening.
+
 ## Specialist Workflow
 
 For meaningful work, use the Hearth specialist definitions for the active tool:
@@ -217,10 +228,15 @@ Hearth never:
 - Swipe right means the user wants to make a plan.
 - Swipe left means “not this week,” not rejection.
 - Calendar connection is optional and can later be managed from You.
+- Hearth and Apple Calendar are one shared layer, not an export. A reviewed plan becomes a real calendar event, editing it in Hearth edits that event, and deleting the event in Apple Calendar lets go of the plan here. Hearth never adds attendees and never sends invitations.
+- The center hearth is the realtime agent's control: hold to speak, tap to finish, over whatever screen the user is already on. It is never a destination the user is sent to, and when no voice is configured it says so and opens nothing in its place.
+- Configuration and consent are separate questions. What is possible is decided by whoever deploys Hearth; what is permitted is decided by the user, is versioned, and is asked before anything is captured.
+- Spoken assent is not approval. Anything that touches a calendar, deletes, or shares is answered by a person acting in Hearth.
 - The bottom navigation should remain persistent where appropriate.
 - Notifications should gently invite, never pressure.
 - History exists for reflection, not streaks.
 - AI may recommend; the user decides.
+- Hearth states what it recorded and does not interpret what it did not see. It never tells the user what a memory meant or what a relationship pattern is.
 - Use “Hearth Gathering,” not “Hearth Evening.”
 - Avoid calling the planning experience a “weekly ritual” unless specifically requested.
 - Use “Group Memory,” not “Circle Book.”
@@ -428,6 +444,13 @@ For meaningful UI changes, verify when possible:
 - existing animations remain smooth
 - reduced-motion behavior remains appropriate
 - nearby flows still work
+
+When the change touches the calendar or the agent, also verify:
+
+- the calendar sheet opens by tap, and closing it returns the user exactly where they were, with any half-made plan intact
+- a plan committed to the calendar reports honestly whether the external write actually happened
+- a `confirmation_required` action can be answered, and answering it returns the session to listening
+- the center hearth with no transport configured says so once, and opens nothing
 
 ---
 

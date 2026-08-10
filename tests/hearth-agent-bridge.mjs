@@ -151,11 +151,21 @@ test('bridge exposes compact home context and stays disabled without transport p
   assert.equal(JSON.stringify(snapshot).includes('5551234'), false);
   assert.equal(JSON.stringify(snapshot).includes('private-photo'), false);
   assert.equal(setup.globalObject.HearthAgent.isAvailable(), false);
-  assert.equal(setup.globalObject.HearthAgent.configure({ transport: {}, consent: { granted: true, version: 'wrong' } }), false);
-  const unavailable = await setup.globalObject.HearthAgent.start();
-  assert.equal(unavailable.reason, 'transport_or_consent_unavailable');
+
+  /* Nothing configured at all: there is no voice, and Hearth says so out loud. */
+  const noVoice = await setup.globalObject.HearthAgent.start();
+  assert.equal(noVoice.reason, 'transport_or_consent_unavailable');
   assert.match(setup.elements.get('quickCaptureLiveStatus').textContent, /realtime voice isn’t available/);
   assert.equal(setup.surfaceCalls.some(call => call.startsWith('toast:Hearth’s realtime voice')), true);
+
+  /* A transport whose consent is for an older version is a different situation, and gets a
+     different answer: the voice exists and is waiting on the user, so the caller is told to
+     ask rather than told it is unavailable. A widened promise is a new promise. */
+  assert.equal(setup.globalObject.HearthAgent.configure({ transport: {}, consent: { granted: true, version: 'wrong' } }), false);
+  assert.equal(setup.globalObject.HearthAgent.needsConsent(), true);
+  const needsConsent = await setup.globalObject.HearthAgent.start();
+  assert.equal(needsConsent.reason, 'consent_required');
+  assert.equal(setup.globalObject.HearthAgent.isActive(), false);
   assert.equal(setup.globalObject.openHearth, undefined);
   assert.equal(setup.globalObject.closeHearth, undefined);
   assert.equal(setup.globalObject.HearthAgent.expand, undefined);
@@ -301,12 +311,44 @@ test('revoking remote consent closes an active session immediately', async () =>
   });
   await setup.globalObject.HearthAgent.start();
   assert.equal(setup.globalObject.HearthAgent.isActive(), true);
-  assert.equal(setup.globalObject.HearthAgent.configure({}), false);
+
+  /* `configure` updates only the keys it is given, so that an integration handing over a
+     transport cannot silently revoke a permission the user granted — and so that granting
+     consent cannot silently drop the transport. An empty call therefore changes nothing. */
+  assert.equal(setup.globalObject.HearthAgent.configure({}), true);
+  assert.equal(setup.globalObject.HearthAgent.isActive(), true);
+
+  // Revocation is said explicitly, either by passing consent: null or by asking for it.
+  assert.equal(setup.globalObject.HearthAgent.configure({ consent: null }), false);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(setup.globalObject.HearthAgent.isActive(), false);
   assert.equal(setup.globalObject.HearthAgent.getStatus().available, false);
   assert.equal(setup.globalObject.document.body.classList.contains('recording'), false);
   assert.equal(closes, 1);
+});
+
+test('revokeConsent closes an active session and leaves the transport in place', async () => {
+  const setup = fixture();
+  let closes = 0;
+  const transport = { async connect() { return { async send() {}, async close() { closes += 1; } }; } };
+  setup.globalObject.HearthAgent.configure({
+    transport,
+    consent: { granted: true, version: setup.globalObject.HearthAgent.consentVersion }
+  });
+  await setup.globalObject.HearthAgent.start();
+  assert.equal(setup.globalObject.HearthAgent.isActive(), true);
+
+  assert.equal(setup.globalObject.HearthAgent.revokeConsent(), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(setup.globalObject.HearthAgent.isActive(), false);
+  assert.equal(closes, 1);
+
+  // The build still has a voice; this user has simply said no to it, and can say yes again
+  // without the deployer reconfiguring anything.
+  assert.equal(setup.globalObject.HearthAgent.hasTransport(), true);
+  assert.equal(setup.globalObject.HearthAgent.needsConsent(), true);
+  assert.equal(setup.globalObject.HearthAgent.grantConsent(), true);
+  assert.equal(setup.globalObject.HearthAgent.isAvailable(), true);
 });
 
 test('a failed realtime connection disables that transport without falling back to local capture', async () => {

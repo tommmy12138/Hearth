@@ -72,7 +72,7 @@ Over time, what the user keeps should make Hearth more timely and require less e
 
 The full loop with stage-level behavior, data, failure modes, and recovery is specified in `docs/product/core-loop.md`.
 
-Every stage has one obvious home in the interface: Notice at the central spark, from any tab; Hold in My Folks and Tales; Surface in the Hearth Gathering, entered from Tending; Show Up in Tending; Remember in Tales. Which capability sits where, and whether it is built, is recorded in `docs/FEATURE-MAP.md`. The arrangement itself was decided on 2026-07-27; see `docs/DECISIONS.md`.
+Every stage has one obvious home in the interface: Notice at the central hearth, from any tab; Hold in My Folks and Tales; Surface in the Hearth Gathering, entered from Tending; Show Up in Tending; Remember in Tales. The central hearth is specifically the realtime agent's control — held, not tapped — and it is inert in any build where no voice has been configured, which is the intended resting state rather than a gap to fill with a substitute. Which capability sits where, and whether it is built, is recorded in `docs/FEATURE-MAP.md`. The arrangement itself was decided on 2026-07-27; see `docs/DECISIONS.md`.
 
 ## Product Principles
 
@@ -130,6 +130,8 @@ Hearth is not:
 - a calendar replacement
 - a relationship leaderboard
 - a substitute for genuine effort
+
+"Not a calendar replacement" needs one clarification, because Hearth does write to the user's calendar. Hearth is not somewhere you go to see your week — the calendar the user already keeps stays the place their time lives, and Hearth puts plans *into* it rather than holding them somewhere only Hearth can see. A plan that exists only in Hearth is a plan the week can quietly swallow. Hearth's job is the person; the calendar's job is the time.
 
 ## Feature Decision Questions
 

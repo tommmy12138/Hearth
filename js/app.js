@@ -208,6 +208,8 @@ function resetState(){
     'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
     'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_first_gathering_seeded_v1','hearth_gathering_swipe_taught_v1','hearth_gathering_progress_v1',
     'hearth_ai_endpoint_v1','hearth_feedback_v1',
+    // Agreeing to be listened to is a permission, and a reset revokes permissions.
+    'hearth_realtime_consent_v1',
     'hearth_occurrences_v1','hearth_calendar_links_v1'
   ];
   const finish=()=>{
@@ -539,36 +541,13 @@ function addCustomCategory(label, colorIndex){
 }
 function isCustomCat(key){ return !!CUSTOM_CATS[key]; }
 
-// Standalone category creator (bottom of My Folks)
-let groupColorIndex=0;
-function openGroupCreator(){
-  document.getElementById('groupName').value='';
-  groupColorIndex=0;
-  const sw=document.getElementById('groupSwatches');
-  sw.innerHTML='';
-  CUSTOM_PALETTE.forEach((p,i)=>{
-    const s=document.createElement('button');
-    s.className='cat-swatch'+(i===0?' sel':'');
-    s.style.background=`linear-gradient(135deg, ${p.solid}, ${p.soft})`;
-    s.title=p.name;
-    s.onclick=()=>{ groupColorIndex=i; sw.querySelectorAll('.cat-swatch').forEach(x=>x.classList.remove('sel')); s.classList.add('sel'); };
-    sw.appendChild(s);
-  });
-  document.getElementById('groupSaveBtn').disabled=true;
-  document.getElementById('overlay').classList.add('show');
-  document.getElementById('groupSheet').classList.add('show');
-}
-function checkGroupSave(){
-  document.getElementById('groupSaveBtn').disabled = !document.getElementById('groupName').value.trim();
-}
-function saveGroup(){
-  const name=document.getElementById('groupName').value.trim();
-  if(!name) return;
-  addCustomCategory(name, groupColorIndex);
-  closeSheet();
-  if(typeof renderPeople==='function') renderPeople();
-  if(typeof showToast==='function') showToast(`"${name}" category added. It will be available when you add someone.`);
-}
+/* The standalone category creator is gone with its sheet. Naming a relationship type on
+   its own screen, before anybody is in it, asked the user to model their life in the
+   abstract and sat confusingly beside "Create group", which is a different idea entirely.
+   Categories are now made only in the place they mean something — the "+ New" pill while
+   you are answering who this person is to you (see openCatCreator). `addCustomCategory`,
+   `CUSTOM_CATS` and their persistence are untouched, so every category anyone already
+   created still loads, still colours its people, and still keeps its cadence. */
 function deleteCustomCategory(key){
   if(!CUSTOM_CATS[key]) return;
   // people in a deleted category fall back to uncategorized
@@ -743,7 +722,13 @@ function renderPeople(){
   if(ht){ ht.innerHTML=`You're keeping <b>${peopleCountLabel(activeCount)}</b> close. That's the quiet work of a real friend.`; }
 }
 // Soften the time so it reads as an intention, not a deadline.
+/* The guard is not decoration. Every plan Hearth writes carries a string `when`, but a
+   plan can also arrive from a restored backup file or an older schema, and one without
+   it threw straight out of renderPeople — which meant a single malformed plan rendered
+   the entire home screen blank, with no way back except a reset. A plan whose time
+   Hearth cannot read is still a plan worth showing. */
 function softWhen(b){
+  if(typeof b!=='string' || !b.trim()) return 'sometime soon';
   return { 'Today':'today','Tonight':'tonight','Tomorrow':'tomorrow','This week':'this week','This weekend':'this weekend','Next week':'next week','Someday':'sometime soon' }[b] || b.toLowerCase();
 }
 
@@ -1281,7 +1266,13 @@ function hearthPriorityCandidates(preferredPersonId=null){
     const score = timelyScore + eventScore + close*18 + recencyScore + (overdue?22:0);
     const first=p.name.split(' ')[0];
     let reason;
-    if(ev) reason = `${ev.text}. Because ${first} is ${CATEGORIES[p.cat]||'someone close'}, this is a good week to tend them intentionally.`;
+    /* The category used to be spliced into this sentence — "Because Sofia is Mentors,
+       this is a good week to tend them intentionally." Four of the five built-in labels
+       are plural or phrasal nouns, so the clause read as broken English on the one card
+       the whole Gathering is built around, and any category the user writes themselves
+       could break it again. The label was restating something the card already shows,
+       so the sentence keeps the part that is actually a reason: the event, and the week. */
+    if(ev) reason = `${ev.text} — a good week to make a little room for ${first}.`;
     else if(overdue) reason = `It's been a little while since you last connected. Nothing is wrong — this is simply a good week to keep the thread warm.`;
     // Someone with no history yet. p.why is a profile blurb, not a reason for
     // this week, so say the honest thing instead of borrowing it.
@@ -1531,17 +1522,29 @@ function sharedChaptersFor(p,m){
 function longestWordLen(name){
   return String(name||'').split(/[\s]+/).reduce((n,w)=>Math.max(n,w.length),0);
 }
+/* What this card may say, under the heading "Hearth noticed".
+
+   It used to read a few regexes over the memory text and report the result as a pattern
+   in the relationship: the word "talked" anywhere in a memory produced "Calls seem to
+   create the richest memories with Ruth", and the fallback told everyone that small
+   moments matter more to them than grand gestures. Neither was ever observed. A keyword
+   is not an observation, and docs/AI.md is explicit that Hearth does not pretend to
+   understand a relationship better than the person in it — least of all in a confident
+   sentence printed above their own words.
+
+   So this now says only what Hearth can actually see: how much is here, and when. The
+   user supplies the meaning; Hearth is keeping the record. */
 function bookInsight(p, mems){
   const first=p.name.split(' ')[0];
   if(mems.length>=2){
-    const hasPhoto=mems.some(m=>m.photo || /photo|picture|lake|dinner/i.test(m.text||''));
-    const hasCall=mems.some(m=>/call|called|talked|phone/i.test(m.text||''));
-    if(hasPhoto && p.cat==='family') return `Photos and small updates seem to carry a lot of warmth for ${first}. Save those tiny moments — they become part of the family story.`;
-    if(hasCall) return `Calls seem to create the richest memories with ${first}. When Hearth suggests a reach-out, a real conversation may land better than a quick text.`;
-    return `This book is starting to show your pattern with ${first}: small, specific moments matter more than grand gestures.`;
+    const newest=mems.reduce((a,m)=>Math.max(a,Number(m.ts||m.createdAt)||0),0);
+    const when=newest?formatBookDate(newest, new Date(newest).getFullYear()!==new Date().getFullYear()):'';
+    return `${mems.length} moments with ${first} are kept here${when?`, the most recent from ${when}`:''}. Nothing in this book is shared.`;
   }
-  if(p.details && p.details.length) return `You told Hearth: ${escapeHtml(p.details[0])}. It'll be here when you need it.`;
-  return `The first memory will teach Hearth how you care for ${first} — timing, tone, and what tends to matter.`;
+  // The caller escapes this whole string, so escaping the detail here too turned an
+  // ampersand in a person's own note into "&amp;" on screen.
+  if(p.details && p.details.length) return `You told Hearth: ${p.details[0]}. It'll be here when you need it.`;
+  return `Whatever you keep about ${first} lands here, in the order it happened.`;
 }
 function renderBookCover(p, mems){
   const cover=document.getElementById('personBookCover'); if(!cover) return;
@@ -1620,16 +1623,26 @@ function renderBookCover(p, mems){
     ${latestBlock}`;
 }
 
+/* The line under a memory, headed "What this records".
+
+   Three of these branches used to be decided by a regex over the user's own words, and
+   then stated as fact. "dinner" anywhere in a memory produced "You helped Ruth feel
+   included in a moment they might have missed"; "talked" produced "You created space for
+   a real conversation." A memory that read "they cried a little and then apologised for
+   crying" fell through to a line congratulating the user on an act of care becoming
+   visible. Printed under every entry, the guesses also became the loudest repeated text
+   in the book — the app narrating the user's life back at them in a voice more certain
+   than it had any right to be.
+
+   What remains is only what Hearth actually recorded: that a plan happened, that this
+   came from a shared event, that it was spoken aloud. Everything else returns '' and the
+   line is not drawn, which leaves the memory to say what it says. */
 function careFrameFor(m,p){
-  const text=(m.text||'').toLowerCase();
   const first=p.name.split(' ')[0];
   if(m.source==='completed_plan') return `Hearth kept the fact of this time with ${first}.`;
-  if(m.kind==='reached_out' || /call|called|talked|phone/.test(text)) return `You created space for a real conversation with ${first}.`;
-  if(/photo|picture|dinner|family/.test(text) || m.photo) return `You helped ${first} feel included in a moment they might have missed.`;
-  if(/card|letter|note|birthday|christmas/.test(text)) return `You turned remembering into something tangible.`;
-  if(m.source==='voice') return `You preserved the feeling of the moment in your own voice.`;
-  if(m.kind==='event') return `You saved the shared context around this relationship, not just the event.`;
-  return `You noticed, acted, and saved what mattered — a small act of care becoming visible.`;
+  if(m.kind==='event') return `Saved from a moment you shared with ${first}.`;
+  if(m.source==='voice') return `You said this aloud, and Hearth kept it in your words.`;
+  return '';
 }
 
 function renderMemoryBook(p){
@@ -1641,7 +1654,9 @@ function renderMemoryBook(p){
     .slice(0,2); // My Folks previews context; the complete archive lives in Tales.
   renderBookCover(p, mems);
   const insight=document.getElementById('memoryInsight');
-  if(insight) insight.innerHTML = `<b>Hearth noticed</b><br>${escapeHtml(bookInsight(p, mems))}`;
+  // "Hearth noticed" belonged to a card that claimed to have spotted a pattern. What the
+  // card says now is a plain description of the book, so the heading says that instead.
+  if(insight) insight.innerHTML = `<b>This book</b><br>${escapeHtml(bookInsight(p, mems))}`;
   const first = p.name.split(' ')[0];
   if(!mems.length){
     el.innerHTML = `<div class="mb-empty"><b>This book is waiting for its first page.</b>The next time you show up for ${escapeHtml(first)}, Hearth can keep a sentence, a photo, or a voice note here.</div>`;
@@ -1664,7 +1679,7 @@ function renderMemoryBook(p){
     return `${chapterHtml}<div class="mb-entry${voiceClass}${tender}">
       <div class="mb-entry-head"><div class="mb-entry-date">${escapeHtml(formatBookDate(m.ts, year!==nowYear))}</div>${tag}</div>
       <div class="mb-entry-body">${escapeHtml(m.text||'You showed up.')}</div>
-      <div class="mb-care-line"><b>What this records</b><br>${escapeHtml(careFrameFor(m,p))}</div>
+      ${(frame=>frame?`<div class="mb-care-line"><b>What this records</b><br>${escapeHtml(frame)}</div>`:'')(careFrameFor(m,p))}
       ${photo}${chips}
     </div>`;
   }).join('');
@@ -4182,26 +4197,6 @@ const EXTRA_CUSTOM_PALETTE = [
   {name:'Lavender', solid:'#8871b3', soft:'#aa95cf', light:'#ddd2ef'}
 ];
 EXTRA_CUSTOM_PALETTE.forEach(p=>{ if(!CUSTOM_PALETTE.some(x=>x.name===p.name)) CUSTOM_PALETTE.push(p); });
-openGroupCreator = function(){
-  document.getElementById('groupName').value='';
-  const used=new Set(Object.values(CUSTOM_CATS||{}).map(c=>c.colorIndex));
-  const firstAvailable=CUSTOM_PALETTE.findIndex((_,i)=>!used.has(i));
-  groupColorIndex=firstAvailable>=0?firstAvailable:0;
-  const sw=document.getElementById('groupSwatches');
-  sw.innerHTML='';
-  CUSTOM_PALETTE.forEach((p,i)=>{
-    const s=document.createElement('button');
-    s.className='cat-swatch'+(i===groupColorIndex?' sel':'');
-    s.style.background=`linear-gradient(135deg, ${p.solid}, ${p.soft})`;
-    s.title=used.has(i)?`${p.name} — already used`:p.name;
-    if(used.has(i)) s.style.opacity='.38';
-    s.onclick=()=>{ groupColorIndex=i; sw.querySelectorAll('.cat-swatch').forEach(x=>x.classList.remove('sel')); s.classList.add('sel'); };
-    sw.appendChild(s);
-  });
-  document.getElementById('groupSaveBtn').disabled=true;
-  document.getElementById('overlay').classList.add('show');
-  document.getElementById('groupSheet').classList.add('show');
-};
 // Improved Add Detail titles.
 const _openAddDetailBase = openAddDetail;
 openAddDetail = function(mode, editIndex){
@@ -6373,9 +6368,11 @@ saveMemory = function(){
     const cc=(typeof catColors==='function'?catColors(p):{solid:'#e0713e',soft:'#f0a167'});
     const first=(p.name||'Someone').split(' ')[0];
     // The timing phrase joins the relationship line rather than sitting in its own tile:
-    // it is context for the reason above it, not a second measurement of the person.
+    // it is context for the reason above it, not a second measurement of the person. It
+    // carries the event's own name, because without it the line ended on a dangling
+    // "· in 13 days" — a countdown to nothing, on the card the Gathering is built around.
     const timeLabel=c.event
-      ? (c.event.days<0?'just happened':c.event.days===0?'today':c.event.days===1?'tomorrow':'in '+c.event.days+' days')
+      ? `${c.event.label} ${c.event.days<0?'just passed':c.event.days===0?'is today':c.event.days===1?'is tomorrow':'in '+c.event.days+' days'}`
       : (typeof connectionRecencyPhrase==='function'?connectionRecencyPhrase(c.days):'nothing written down yet');
     const closeness=(window.CATEGORIES&&CATEGORIES[p.cat])||'Personal';
     return `<div class="he-candidate v20 priority he-swipe-card triage" id="heSwipeCurrentCardV21" data-person-id="${esc(p.id)}" style="--person-accent:${esc(cc.solid)}">
@@ -7351,8 +7348,10 @@ saveMemory = function(){
     reward.innerHTML=`
       <div class="he-reward-mark" aria-hidden="true"></div>
       <div class="he-reward-kicker">Care carried forward</div>
-      <div class="he-reward-title">You made room for love this week.</div>
-      <div class="he-reward-copy">That matters. You chose small, specific ways to show up${names.length?` — especially for <b>${escape(names.join(', '))}</b>`:''}. Hearth will keep them close in Tending, so your promises do not have to live only in your head.</div>
+      <div class="he-reward-title">${plans.length?'You made room for love this week.':'A quiet week is a fine answer.'}</div>
+      <div class="he-reward-copy">${plans.length
+        ? `That matters. You chose small, specific ways to show up${names.length?` — especially for <b>${escape(names.join(', '))}</b>`:''}. Hearth will keep them close in Tending, so your promises do not have to live only in your head.`
+        : `Nothing was chosen, and nothing is owed. Everyone you passed on stays exactly where they were, and Hearth will bring a few of them forward again when you have room.`}</div>
       ${buildMiniPlans(plans)}
       <div class="he-reward-actions">
         <button class="he-reward-primary" onclick="heCarryForwardToTending()">Carry it into Tending</button>
@@ -7396,10 +7395,18 @@ saveMemory = function(){
   window.heCarryForwardToTending=function(){
     let overlay=q('#heCarryOverlay');
     if(overlay) overlay.remove();
+    /* A Gathering where nothing was chosen used to close on "You made room for love this
+       week… Hearth will keep them warm" — praise for an act that did not happen, and a
+       "them" with no one behind it. Passing on everyone is a healthy answer, so this says
+       so plainly instead of congratulating the user for it. Keeping the warm line
+       truthful is also what keeps it worth anything on the weeks it is earned. */
     const count=activeCount();
+    const title=count
+      ? `You made room for love this week.`
+      : `A quiet week is a fine answer.`;
     const countLine=count
-      ? `${count} small ${count===1?'promise is':'promises are'} now waiting in Tending.`
-      : `Your week is open, and Hearth is still here to help you keep it warm.`;
+      ? `${count} small ${count===1?'promise is':'promises are'} now waiting in Tending. Hearth will keep them warm until the moment feels right.`
+      : `Nothing is owed, and no one has been forgotten. Your people are still here whenever you have room.`;
     overlay=document.createElement('div');
     overlay.id='heCarryOverlay';
     overlay.className='he-carry-overlay';
@@ -7409,8 +7416,8 @@ saveMemory = function(){
     overlay.innerHTML=`
       <div class="he-carry-card">
         <button class="he-carry-close" type="button" aria-label="Close affirmation" onclick="heCloseCarryAffirmation()">&times;</button>
-        <div class="he-carry-title">You made room for love this week.</div>
-        <div class="he-carry-sub">${escape(countLine)} Hearth will keep them warm until the moment feels right.</div>
+        <div class="he-carry-title">${escape(title)}</div>
+        <div class="he-carry-sub">${escape(countLine)}</div>
         <div class="he-carry-note">Carried into Tending</div>
       </div>`;
     document.body.appendChild(overlay);
@@ -7441,10 +7448,17 @@ saveMemory = function(){
   function showCarryAffirmation(){
     var existing=q('#heCarryOverlay');
     if(existing) existing.remove();
+    /* This is the affirmation that actually ships — it replaces the earlier
+       heCarryForwardToTending below its definition — so the truthful empty-week wording
+       has to live here too. A Gathering where nothing was chosen was being met with
+       "You made room for love this week" and a "them" with no one behind it. Passing is
+       a healthy answer, and praise that is handed out for it is worth nothing on the
+       weeks it is earned. */
     var count=countPlans();
+    var title=count ? 'You made room for love this week.' : 'A quiet week is a fine answer.';
     var countLine=count
-      ? (count + ' small ' + (count===1?'promise is':'promises are') + ' now waiting in Tending.')
-      : 'Your week is open, and Hearth is still here to help you keep it warm.';
+      ? (count + ' small ' + (count===1?'promise is':'promises are') + ' now waiting in Tending. Hearth will keep them warm until the moment feels right.')
+      : 'Nothing is owed, and no one has been forgotten. Your people are still here whenever you have room.';
     var overlay=document.createElement('div');
     overlay.id='heCarryOverlay';
     overlay.className='he-carry-overlay';
@@ -7454,8 +7468,8 @@ saveMemory = function(){
     overlay.innerHTML='\
       <div class="he-carry-card">\
         <button class="he-carry-close" type="button" aria-label="Close affirmation" onclick="heCloseCarryAffirmation()">&times;</button>\
-        <div class="he-carry-title">You made room for love this week.</div>\
-        <div class="he-carry-sub">'+esc(countLine)+' Hearth will keep them warm until the moment feels right.</div>\
+        <div class="he-carry-title">'+esc(title)+'</div>\
+        <div class="he-carry-sub">'+esc(countLine)+'</div>\
         <div class="he-carry-note">Carried into Tending</div>\
       </div>';
     document.body.appendChild(overlay);
@@ -8215,7 +8229,7 @@ saveMemory = function(){
   }
 
   /* Existing bottom sheets: accessibility focus, keyboard dismissal, and focus restoration. */
-  const sheetOpeners=['openPerson','openAddPerson','openEvent','openGroup','openGroupCreator','openMemory','openAddMemory','openAddDetail'];
+  const sheetOpeners=['openPerson','openAddPerson','openEvent','openGroup','openMemory','openAddMemory','openAddDetail'];
   sheetOpeners.forEach(name=>{
     if(typeof window[name]!=='function') return;
     const original=window[name];
@@ -10331,6 +10345,17 @@ saveMemory = function(){
 
   const listening = () => !!window.HearthAgent?.isActive?.();
   const toggleAgent = () => window.HearthAgent?.toggle?.({origin:'in_app_quick_action'});
+  /* Whether there is a voice to reach at all. Per the 2026-08-03 decision the transport
+     is supplied by whoever deploys Hearth, so absent is the normal resting state, and
+     per 2026-08-01 an absent transport opens no substitute UI. Neither decision asks the
+     spark to route a person through two dead ends to find that out: a tap used to answer
+     "Hold the hearth to talk", and the hold it invited then answered "not available".
+     When there is nothing to hold, the first answer is the true one. */
+  const voiceReachable = () => { try{ return window.HearthAgent?.isAvailable?.() !== false; }catch(e){ return true; } };
+  /* A transport is configured but this user has not agreed to it yet. That is a question,
+     not a failure, and it is asked before any audio is captured rather than after. */
+  const needsConsent = () => { try{ return !!window.HearthAgent?.needsConsent?.(); }catch(e){ return false; } };
+  const askConsent = () => { if(typeof window.openRealtimeConsentSheet === 'function') window.openRealtimeConsentSheet(); };
   const buzz = () => { try{ window.dispatchEvent(new CustomEvent('hearth:native-feedback',{detail:{kind:'light'}})); }catch(e){} };
 
   /* A hold outlasts iOS's own long-press threshold, so WebKit may already have begun
@@ -10354,6 +10379,9 @@ saveMemory = function(){
   // user's finger rather than waiting for them to let go.
   function beginHold(){
     if(listening()) return;              // already recording: this press can only be a tap
+    // Asking comes before listening, never after. The hold is not armed until there is an
+    // answer, so no audio is captured on the press that raised the question.
+    if(needsConsent()) return;
     started = false;
     spark.classList.add('holding');
     holdTimer = setTimeout(()=>{
@@ -10372,6 +10400,11 @@ saveMemory = function(){
     dropStraySelection();
     if(crossed) return;                  // recording already began on the threshold
     if(listening()){ void toggleAgent(); return; }
+    if(needsConsent()){ askConsent(); return; }
+    // A tap when there is nothing to hold goes straight to the agent, which announces the
+    // unavailable state truthfully through the existing visible/live status. Only when a
+    // voice is actually reachable is "hold" the useful thing to say.
+    if(!voiceReachable()){ void toggleAgent(); return; }
     if(typeof showToast === 'function') showToast('Hold the hearth to talk.');
   }
 
@@ -10392,8 +10425,112 @@ saveMemory = function(){
   spark.addEventListener('click', e => {
     e.preventDefault();
     if(Date.now() - pointerRun < 700) return;
+    if(needsConsent()){ askConsent(); return; }
     void toggleAgent();
   });
+})();
+
+/* ── Agreeing to speak to Hearth ──
+   The one question configuration cannot answer for the user. Asked the first time they
+   reach for the hearth with a transport present, and remembered by consent version, so a
+   wider promise asks again and an unchanged one never does.
+
+   Deliberately the same .reach-prompt presentation as the other confirm sheets rather
+   than a new modal system: same overlay, same inert treatment of the shell behind it,
+   same Escape and focus-trap behaviour. */
+(function(){
+  let returnFocus = null;
+  let hiddenEls = [];
+  function toggleInert(hide){
+    if(hide){
+      hiddenEls = Array.from(document.querySelectorAll('.screen, nav.navbar'));
+      hiddenEls.forEach(el=>{
+        el.dataset.rcPrevAriaHidden = el.getAttribute('aria-hidden')||'';
+        el.dataset.rcPrevInert = el.inert?'true':'false';
+        el.setAttribute('aria-hidden','true');
+        el.inert = true;
+      });
+    } else {
+      hiddenEls.forEach(el=>{
+        const prev = el.dataset.rcPrevAriaHidden;
+        if(prev) el.setAttribute('aria-hidden',prev); else el.removeAttribute('aria-hidden');
+        el.inert = el.dataset.rcPrevInert==='true';
+        delete el.dataset.rcPrevAriaHidden; delete el.dataset.rcPrevInert;
+      });
+      hiddenEls = [];
+    }
+  }
+  function keydown(e){
+    if(e.key==='Escape'){ e.preventDefault(); window.closeRealtimeConsentSheet(); return; }
+    if(e.key!=='Tab') return;
+    const sheet=document.getElementById('realtimeConsentSheet'); if(!sheet) return;
+    const focusables=Array.from(sheet.querySelectorAll('button,[tabindex]:not([tabindex="-1"])')).filter(el=>!el.disabled && el.offsetParent!==null);
+    if(!focusables.length) return;
+    const first=focusables[0], last=focusables[focusables.length-1];
+    if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
+    else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
+  }
+  window.openRealtimeConsentSheet=function(){
+    const overlay=document.getElementById('realtimeConsentOverlay'), sheet=document.getElementById('realtimeConsentSheet');
+    if(!overlay || !sheet) return;
+    returnFocus = document.activeElement;
+    overlay.classList.add('show');
+    sheet.classList.add('show'); sheet.removeAttribute('aria-hidden'); sheet.inert=false;
+    toggleInert(true);
+    document.addEventListener('keydown', keydown, true);
+    setTimeout(()=>{ document.getElementById('realtimeConsentTitle')?.focus(); }, 40);
+  };
+  window.closeRealtimeConsentSheet=function(){
+    const overlay=document.getElementById('realtimeConsentOverlay'), sheet=document.getElementById('realtimeConsentSheet');
+    if(overlay) overlay.classList.remove('show');
+    if(sheet){ sheet.classList.remove('show'); sheet.setAttribute('aria-hidden','true'); sheet.inert=true; }
+    document.removeEventListener('keydown', keydown, true);
+    toggleInert(false);
+    const target = returnFocus && document.contains(returnFocus) ? returnFocus : null;
+    if(target && typeof target.focus==='function') target.focus();
+    returnFocus = null;
+  };
+  /* Agreeing does not also start a session. The user answered a question; reaching for the
+     hearth is a separate act, and one they now make knowing what it does. */
+  window.hearthGrantRealtimeConsent=function(){
+    try{ window.HearthAgent?.grantConsent?.(); }catch(e){}
+    window.closeRealtimeConsentSheet();
+    if(typeof showToast === 'function') showToast('Hold the hearth to talk.');
+    if(typeof renderRealtimeVoiceRow === 'function') renderRealtimeVoiceRow();
+  };
+  document.getElementById('realtimeConsentOverlay')?.addEventListener('click', ()=>window.closeRealtimeConsentSheet());
+
+  /* The You row. It exists only where a voice was configured, and it says which of the two
+     states you are in — because "off" here means the user declined, not that the build has
+     no voice, and those deserve different sentences. */
+  window.renderRealtimeVoiceRow=function(){
+    const row=document.getElementById('realtimeVoiceRow');
+    const toggle=document.getElementById('realtimeVoiceToggle');
+    const sub=document.getElementById('realtimeVoiceSub');
+    if(!row || !toggle) return;
+    let configured=false, on=false;
+    try{ configured=!!window.HearthAgent?.hasTransport?.(); on=!!window.HearthAgent?.isAvailable?.(); }catch(e){}
+    row.hidden=!configured;
+    if(!configured) return;
+    toggle.classList.toggle('on', on);
+    toggle.setAttribute('aria-checked', on?'true':'false');
+    if(sub) sub.textContent = on
+      ? 'On. While you hold the hearth, what you say and a summary of the screen you are on go to the service your Hearth was set up with. No audio is kept.'
+      : 'Off. Holding the hearth does nothing, and nothing you say leaves this device.';
+  };
+  window.hearthToggleRealtimeVoice=function(){
+    let on=false;
+    try{ on=!!window.HearthAgent?.isAvailable?.(); }catch(e){}
+    if(on){
+      try{ window.HearthAgent?.revokeConsent?.(); }catch(e){}
+      window.renderRealtimeVoiceRow();
+      if(typeof showToast === 'function') showToast('Hearth will not listen. Nothing leaves this device.');
+      return;
+    }
+    window.openRealtimeConsentSheet();
+  };
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', ()=>window.renderRealtimeVoiceRow());
+  else window.renderRealtimeVoiceRow();
 })();
 
 /* ===== source: sheet dialog semantics (accessibility pass) ===== */
@@ -10984,13 +11121,27 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const person=personById(plan?.personId),colors=person&&typeof catColors==='function'?catColors(person):CAT_COLORS._default;
     return person?`<div class="avatar sm lifecycle-avatar" style="${avatarBG(person,colors)}" aria-hidden="true">${avatarInner(person)}</div>`:'<div class="avatar sm lifecycle-avatar" aria-hidden="true">H</div>';
   }
+  /* One card is the week's next step; the others are the week, quietly listed.
+
+     Every card used to be rendered identically, so nine open plans became nine full-width
+     orange "Reach out" buttons stacked down the home screen — the same shape as a task
+     list, which is the one thing Tending is not, and nine simultaneous claims on a
+     capacity the product says is finite. `is-rest` keeps every action present and
+     reachable and only takes the visual insistence out of the ones that are not next.
+
+     "Held for Thursday" is dropped wherever the row directly above it already says
+     Thursday — it was printing the same timestamp twice on every card. The two variants
+     that say something the row does not, "This moment has arrived" and "Held without an
+     exact time", are kept, and the full phrase stays in the aria-label on every card so
+     nothing is lost to a screen reader. */
   function cardMarkup(plan,index){
     const phase=phaseFor(plan),id=String(plan.id),title=planTitle(plan);
     const phaseCopy=phase==='after'?'This moment has arrived':(exactStart(plan)===null?'Held without an exact time':`Held for ${displayWhen(plan)}`);
-    return `<article class="lifecycle-plan-card${index===0?' is-next':''}${plan.groupActivity?' group-plan':''}" data-lifecycle-plan-id="${esc(id)}" data-lifecycle-phase="${phase}" tabindex="0" role="group" aria-keyshortcuts="Enter Shift+F10" aria-label="${esc(`${activityLabel(plan)} with ${title}. ${phaseCopy}. Press Enter to edit this plan.`)}">
+    const repeatsTheWhen=phase!=='after' && exactStart(plan)!==null;
+    return `<article class="lifecycle-plan-card${index===0?' is-next':' is-rest'}${plan.groupActivity?' group-plan':''}" data-lifecycle-plan-id="${esc(id)}" data-lifecycle-phase="${phase}" tabindex="0" role="group" aria-keyshortcuts="Enter Shift+F10" aria-label="${esc(`${activityLabel(plan)} with ${title}. ${phaseCopy}. Press Enter to edit this plan.`)}">
       <button type="button" class="sr-only lifecycle-edit-action" data-lifecycle-action="edit" data-plan-id="${esc(id)}" aria-label="Edit ${esc(activityLabel(plan))} with ${esc(title)}">Edit plan</button>
       <div class="lifecycle-plan-top"><span class="lifecycle-plan-kicker">${index===0?'Up next':'In Tending'}</span><span class="lifecycle-plan-when">${esc(displayWhen(plan))}</span></div>
-      <div class="lifecycle-plan-person">${avatarMarkup(plan)}<div><div class="lifecycle-plan-name">${esc(title)}</div><div class="lifecycle-plan-phase">${esc(phaseCopy)}</div></div></div>
+      <div class="lifecycle-plan-person">${avatarMarkup(plan)}<div><div class="lifecycle-plan-name">${esc(title)}</div>${repeatsTheWhen?'':`<div class="lifecycle-plan-phase">${esc(phaseCopy)}</div>`}</div></div>
       <div class="lifecycle-plan-copy">${esc(plan.what||activityLabel(plan))}</div>
       <div class="lifecycle-plan-actions">
         ${phase==='before'

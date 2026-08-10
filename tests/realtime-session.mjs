@@ -210,3 +210,78 @@ test('a missing lazy transport disables the session without throwing', async () 
   assert.equal(coordinator.getStatus().state, STATES.IDLE);
   assert.equal((await coordinator.start()).state, STATES.DISABLED);
 });
+
+/* A refusal the model cannot recover from is a stopped conversation. The kernel is right
+   to reject a call made against a context the user has already moved past, but the
+   correction has to travel with the refusal or the model simply repeats itself. */
+test('a stale tool call is answered with the current context so the retry can succeed', async () => {
+  const staleActions = {
+    listTools() { return [{ name: 'RenameDraft', policy: 'local_reversible', inputSchema: { type: 'object' } }]; },
+    async execute(call) {
+      if (call.contextRevision !== 7) {
+        return { ok: false, status: 'stale_context', requestedRevision: call.contextRevision ?? null, currentRevision: 7 };
+      }
+      return { ok: true, status: 'completed' };
+    }
+  };
+  const sent = [];
+  let onEvent;
+  const transport = {
+    async connect(options) {
+      onEvent = options.onEvent;
+      return { async send(message) { sent.push(message); }, async close() {} };
+    }
+  };
+  const context = {
+    async refresh() { return this.getSnapshot(); },
+    getSnapshot() { return { revision: 7, providers: { screen: { screen: 'hearth_home' } } }; },
+    subscribe() { return () => {}; }
+  };
+  const coordinator = createRealtimeSessionCoordinator({ context, actions: staleActions, transport });
+  await coordinator.start();
+  sent.length = 0;
+
+  await onEvent({ type: 'tool.call', callId: 'a', name: 'RenameDraft', arguments: {}, contextRevision: 2 });
+  await new Promise(resolve => setImmediate(resolve));
+
+  const refusal = sent.find(message => message.type === 'tool.result');
+  assert.equal(refusal.result.status, 'stale_context');
+  const correction = sent.find(message => message.type === 'context.update');
+  assert.ok(correction, 'the refusal must be followed by the context that would not be stale');
+  assert.equal(correction.context.revision, 7);
+
+  sent.length = 0;
+  await onEvent({ type: 'tool.call', callId: 'b', name: 'RenameDraft', arguments: {}, contextRevision: correction.context.revision });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent.find(message => message.type === 'tool.result').result.ok, true);
+});
+
+/* The user answering a held action has to reach the model, and has to release the session
+   from awaiting_confirmation — a session still waiting on a question already answered has
+   stopped listening to the person in front of it. */
+test('reporting a confirmation answers the model and returns the session to listening', async () => {
+  const { coordinator, sent } = fixture();
+  await coordinator.start();
+  await coordinator.sendToolResult('held', { ok: false, status: 'confirmation_required', confirmationToken: 'tok' });
+  assert.equal(coordinator.getStatus().state, STATES.AWAITING_CONFIRMATION);
+
+  sent.length = 0;
+  await coordinator.reportConfirmation({ ok: true, status: 'completed', tool: 'RenameDraft', callId: 'held' });
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(coordinator.getStatus().state, STATES.LISTENING);
+  const answered = sent.filter(message => message.type === 'tool.result').pop();
+  assert.equal(answered.callId, 'held');
+  assert.equal(answered.result.status, 'completed');
+  assert.ok(sent.some(message => message.type === 'context.update'),
+    'an approved action may have changed the context the model is reasoning over');
+});
+
+test('a rejected confirmation also releases the session', async () => {
+  const { coordinator } = fixture();
+  await coordinator.start();
+  await coordinator.sendToolResult('held', { ok: false, status: 'confirmation_required', confirmationToken: 'tok' });
+  await coordinator.reportConfirmation({ ok: true, status: 'confirmation_rejected', tool: 'RenameDraft', callId: 'held' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(coordinator.getStatus().state, STATES.LISTENING);
+});

@@ -16,28 +16,62 @@ Hearth's promise is to carry the mental load. AI is one way to do that, and it i
 
 ## What Is Actually AI Today
 
-**Current implementation status, as of 2026-08-01.** Keep this section accurate; it exists so that no one — including a tester or a future agent — mistakes a rule for a model.
+**Current implementation status, as of 2026-08-10.** Keep this section accurate; it exists so that no one — including a tester or a future agent — mistakes a rule for a model.
 
-Everything the user experiences as intelligence is **deterministic local logic**, not a language model:
+Everything the user experiences as intelligence in the core loop is **deterministic local logic**, not a language model:
 
 | Surface | What actually produces it |
 |---|---|
 | Why someone surfaced in the Gathering | A scoring function over dates, elapsed time, and category cadence |
 | The "Why now" sentence | Templated text selected by that score's inputs |
 | Suggested destinations in manual memory review | Local regex rules (`processor:'local_rules_v1'`) — name matching, date detection, follow-up trigger words |
-| "Hearth noticed" lines on a person's page | Template heuristics |
-| Suggested times | Calendar free/busy windows, when permitted |
+| The "This book" line on a person's page | A count and a date. It describes the book; it does not interpret it |
+| Suggested times | Calendar free/busy windows and event locations, when permitted |
 
-The only model-backed capability is an **optional, self-hosted endpoint the user configures themselves**, used solely to soften wording on an already-saved card. Nothing in the core loop depends on it, and with no endpoint configured everything falls back silently.
+There is no surface where Hearth infers what a memory *meant*. Keyword-derived claims about a relationship were removed on 2026-08-09 after they were found asserting things that had never happened; see that entry in `docs/DECISIONS.md` before reintroducing anything of the kind.
 
-The application also contains a **transport-neutral realtime-agent harness**. It can describe the current screen, expose allowlisted typed actions, enforce confirmation policy, and synchronize successful actions through Hearth's existing state. The center Hearth control and trusted App Intent address only this harness; they never open a standalone AI page or fall back to the retired local speech-capture flow. It is disabled unless an approved realtime transport and matching remote-processing consent are injected. The repository does not currently contain a live realtime provider, client credential broker, or approval to transmit audio or relationship context, so unavailable realtime access is reported truthfully and opens nothing.
+Two model-backed capabilities exist, both optional, both off by default, and neither in the core loop:
 
-Two consequences:
+1. **Optional written reflections** — a self-hosted endpoint the user configures, used solely to soften wording on an already-saved card. With nothing configured, everything falls back silently.
+2. **The realtime agent** — Hearth's voice, described below.
+
+Two standing consequences:
 
 - **Do not describe Hearth's recommendations as AI** in product copy, positioning, or documentation. Say what is true: Hearth uses what the user told it.
-- **Do not weaken a deterministic path by routing it through a model** for perceived sophistication. Where deterministic logic is clearer and more reliable, it is also more honest.
+- **Do not weaken a deterministic path by routing it through a model** for perceived sophistication. Where deterministic logic is clearer and more reliable, it is also more honest — and where it is neither, it should be removed rather than dressed up.
 
 When this changes, update this section in the same change that ships the capability.
+
+## The Realtime Agent
+
+Holding the center hearth starts a live session over the screen the user is already on. The agent answers, reads bounded context, and calls typed tools. It is the only conversational path in Hearth, it never becomes a destination the user is sent to, and when it is unavailable it says so and opens nothing.
+
+It is **disabled unless both a transport and a current-version consent exist**, and that is the intended resting state. No provider, key, or endpoint is bundled. Configuration is the deployer's question; consent is the user's, is versioned, and is asked before any audio is captured. A wider promise is a new promise: widening what leaves the device means a new consent version and a fresh ask.
+
+### What the agent may reach
+
+Every tool the agent can call is registered with a policy the kernel enforces, and an allowlist derived from what the user is actually looking at. A tool the current screen does not afford is refused before it runs.
+
+| Tier | Policy | Where it is offered |
+|---|---|---|
+| Reads — screen context, people, plans, occurrences, calendar authorization, free windows | `read` | Wherever the user is. They leave nothing behind |
+| Proposals — draft a plan, change a draft, hold a message, open a memory for review | `local_reversible` | Where planning is what the screen is for. These write nothing external |
+| External writes — commit, move, cancel, unlink, resolve a conflict on a real calendar event | `confirmation_required` | Only where the plan or the week is in front of the user |
+
+### Rules that do not bend
+
+- **Spoken assent is not approval.** A `confirmation_required` action is held by the kernel until a person answers it in Hearth. The model cannot approve its own action, and the approval path is deliberately not reachable from the conversation.
+- **The agent gets no shortcut around the app.** It reaches the same command layer a tap reaches. There is no tool that writes to a calendar directly, and the command layer refuses outright when no confirmer is wired, so a missing gate fails closed rather than becoming a silent permission.
+- **The user must be able to see what they are approving.** External writes are offered only where the object is visible, so the sentence in the confirmation is about something on screen.
+- **Audio and transcripts are not retained.** The session coordinator neither stores nor republishes them.
+- **Context is bounded and revision-checked.** The agent is given a compact summary of the current screen, not the archive. A call made against a context the user has already moved past is refused — and answered with the current context, so the refusal is recoverable rather than a dead end.
+- **Deletion, sharing, and sensitive saved meaning stay behind review**, as they are for a tap.
+
+### What leaves the device, and what the user is told
+
+While the user holds the hearth: their speech, and a compact summary of the screen they are on — the people and plans already in front of them. Not the archive, not unrelated records, not contact details or photos. The consent copy says this in the user's own terms before they agree, and the **Talking with Hearth** row in You repeats it in the on state and can withdraw it at any time.
+
+A plan the agent commits becomes a real event in the user's calendar, carrying first names and the intention in its notes, and travels wherever that calendar syncs. That is a genuine widening of where relationship detail can end up, and the permission copy says so plainly rather than describing it as a local action.
 
 ## Appropriate Uses
 

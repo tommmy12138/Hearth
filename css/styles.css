@@ -1928,7 +1928,12 @@ body[data-theme="night"]{
   --surface-3:#2a1f19;
   --cream:#fff2df;
   --muted:#b19e8c;
-  --faint:#796a5a;
+  /* --faint carries every small-caps section label, field label, metadata line and the
+     recency phrase — the smallest type in the product. At #796a5a it read 3.3:1 against
+     the card and 3.5:1 against the page, below the 4.5:1 that text under 18.66px needs.
+     #948572 reads 4.5:1 on the deepest surface and 5.5:1 on the page while staying two
+     clear steps under --muted, so the three-tier type hierarchy is unchanged. */
+  --faint:#948572;
   --ember:#df6840;
   --ember-soft:#ffa56f;
   --gold:#eecb8b;
@@ -4005,7 +4010,10 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
     --night-2:#fffaf1;
     --cream:#2d231c;
     --muted:#75685d;
-    --faint:#9a8b7b;
+    /* Day mode was the weaker of the two: #9a8b7b read 2.9:1 on paper and 3.2:1 on a
+       card. #776a5a reads 4.6:1 and 5.1:1, and still sits a clear step lighter than
+       --muted so labels stay quieter than the text they introduce. */
+    --faint:#776a5a;
     --line:rgba(45,35,28,.135);
     --gold:#8f682f;
     --brass:#9a7133;
@@ -6429,6 +6437,8 @@ select:focus-visible,
 .cover-add,
 .he-back,
 .he-forward-summary-btn,
+.section-row-actions button,
+.tending-calendar-action,
 .ptog{
   position:relative;
 }
@@ -6439,6 +6449,8 @@ select:focus-visible,
 .cover-add::after,
 .he-back::after,
 .he-forward-summary-btn::after,
+.section-row-actions button::after,
+.tending-calendar-action::after,
 .ptog::after{
   content:"";
   position:absolute;
@@ -6838,8 +6850,9 @@ html{ font-size:16px; }
   background:var(--scrim); border-radius:inherit; pointer-events:none;
 }
 
-/* Private Groups are explicit sets of people, separate from relationship categories. */
-#screen-circle .circle-actions{grid-template-columns:repeat(3,minmax(0,1fr)) !important;}
+/* Two actions now that the category creator is gone, so they share the row evenly
+   instead of leaving a third column of empty space where it used to sit. */
+#screen-circle .circle-actions{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}
 #screen-circle .circle-action{min-width:0;}
 #screen-circle .circle-action .ca-label{overflow-wrap:anywhere;}
 .hearth-groups-shelf{margin:4px 20px 12px;display:grid;gap:9px;}
@@ -6878,8 +6891,7 @@ body[data-theme="day"] .hearth-group-card,body[data-theme="day"] .ob-group-row,b
 body[data-theme="day"] .hearth-group-card,body[data-theme="day"] .hearth-group-card-members,body[data-theme="day"] .hearth-group-members legend{color:#2a1a11;}
 body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 @media(max-width:350px){
-  #screen-circle .circle-actions{grid-template-columns:1fr 1fr !important;}
-  #screen-circle .circle-group-action{grid-column:1/-1;}
+  #screen-circle .circle-actions{grid-template-columns:1fr !important;}
 }
 
 /* ── The calendar surface ─────────────────────────────────────────────────
@@ -7284,6 +7296,26 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .btn.lifecycle-secondary{border:1px solid var(--line);background:transparent;color:var(--cream);box-shadow:none}
 .btn.lifecycle-secondary:active{background:var(--tint-5)}
 #peopleRest .lifecycle-plan-card{margin-top:0}
+
+/* Everything below "Up next" is the week, not the next step.
+
+   The filled ember button is how Tending says "this one, now". Repeated on every open
+   plan it stops saying anything, and a screen of them reads as a queue of demands rather
+   than a week someone has already made room for. Here the same button keeps its size,
+   its label, its focus ring and its tap target, and gives up only the fill — so one card
+   on the screen is loud and the rest are simply present. Nothing is hidden or removed. */
+.lifecycle-plan-card.is-rest{background:var(--tint-3)}
+.lifecycle-plan-card.is-rest .lifecycle-plan-name{font-size:1.25rem}
+.lifecycle-plan-card.is-rest .lifecycle-plan-copy{margin:12px 0 14px;color:var(--muted)}
+/* !important because the shared primary fill is itself declared !important further up
+   this cascade-ordered file; matching it is the only way to opt one instance out. */
+.lifecycle-plan-card.is-rest .lifecycle-plan-actions .btn.primary{
+  background:var(--tint-8) !important;
+  border:1px solid var(--ember) !important;
+  color:var(--ember) !important;
+  box-shadow:none !important;
+}
+.lifecycle-plan-card.is-rest .lifecycle-plan-actions .btn.primary:active{background:var(--tint-14) !important}
 
 .plan-history-nest{margin:0 18px 12px;padding:17px 16px 18px;border:1px solid var(--line);border-radius:26px;background:var(--tint-3)}
 .plan-history-head{margin-bottom:12px}

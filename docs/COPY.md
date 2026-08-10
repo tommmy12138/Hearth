@@ -172,6 +172,27 @@ Explain why access helps before asking.
 
 Do not imply the app is unusable without optional permissions.
 
+Name what actually happens, in the user's terms, not the system's. Say what is read, what is written, where it can travel, and what Hearth will never do. The Contacts sheet is the pattern to copy: it lists what is read, then says plainly that no one is contacted.
+
+Say what does not happen, not only what does. "Hearth does not add guests or send invitations" and "nothing leaves this device" do more work than any reassurance about care or safety.
+
+### Where a plan actually goes
+
+A plan the user reviews becomes a real event in their own calendar. Copy must say so rather than describing it as something Hearth keeps.
+
+- Say that the event carries first names and the intention in its notes, and that those travel wherever their calendar syncs. This is a real widening of where relationship detail ends up, and softening it would be the one dishonesty the product cannot afford.
+- Say that deleting the event in Apple Calendar lets go of the plan in Hearth. The link runs both ways and the user should learn that from the copy, not from a plan disappearing.
+- Never say "export," "sync your data," or "we'll handle it." Say what appears where.
+
+### Speaking to Hearth
+
+Holding the hearth is a conversation, and conversation copy is where an app is most tempted to overpromise.
+
+- Say what leaves the device while they hold it: what they say, and a summary of the screen they are on. Not "some data."
+- Never imply the agent understands the relationship. It can see the screen and what the user has written down. Both of those are things the user gave it.
+- Never suggest the agent acted on its own for anything that touches a calendar, sends, deletes, or shares. The user answered a question; say that.
+- When there is no voice configured, say so once, plainly, and offer nothing in its place. Do not apologise, and do not hint that a feature is coming.
+
 ## Writing Rules
 
 - Prefer short sentences.
