@@ -103,6 +103,28 @@ Words for the load, used carefully and mostly outside the product surface:
 - set it down
 - waiting quietly
 
+## One word per thing
+
+A user cannot tell whether two words mean two things. Where Hearth has a name for something, it is the only name.
+
+| Say | Not |
+|---|---|
+| your people | your circle, your contacts |
+| Hearth — the product | the fire, the app |
+| the hearth — only the thing you hold to speak | Hearth, when the button is meant |
+| your calendar, connected or disconnected | calendar context |
+| a category — how you think of one person | a group, which is several people who belong together |
+
+**Never repair copy at display time.** A rename belongs in the string, not in a pass that rewrites the rendered page afterwards. Three such rewriters accumulated in `js/app.js` and were removed on 2026-08-10; one of them was quietly turning "to Hearth" into "to the Hearth" in every toast.
+
+### Stepping out
+
+- **Not now** — leaving an offer.
+- **Never mind** — leaving a confirm sheet.
+- **Back** — moving backwards in a flow.
+
+Do not invent a fourth.
+
 ## Avoid
 
 Avoid terms that feel transactional or demanding:

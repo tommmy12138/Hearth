@@ -179,29 +179,22 @@ const onboardingRealPeople = await evaluate(`(async () => {
   const stored = JSON.parse(localStorage.getItem('fireside_people') || '[]');
   const chosenId = ${JSON.stringify(onboardingGroupCreate.firstPersonId)};
   const groupAfterReload={rows:document.querySelectorAll('.ob-group-row').length,groups:window.HearthGroups.active().length,draftGroups:(JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').groupIds||[]).length};
-  const importControl = document.getElementById('obImportAllContacts');
+  /* Onboarding no longer offers whole-Contacts import: the step that had just asked for
+     one name is the wrong place to offer an address book. The step is checked for its
+     absence, and the import itself is driven the way any other surface reaches it, so
+     everything a bulk import must not disturb is still covered below. */
   const importEntry = {
-    label: importControl?.querySelector('.ob-choice-title')?.textContent || '',
-    subcopy: importControl?.querySelector('.ob-choice-sub')?.textContent || '',
+    control: Boolean(document.getElementById('obImportAllContacts')),
     primary: document.querySelector('#hearthOnboarding .ob-btn.primary')?.textContent || '',
     primaryCount: document.querySelectorAll('#hearthOnboarding .ob-btn.primary').length,
+    choices: document.querySelectorAll('#hearthOnboardingCard .ob-choice').length,
   };
   const draftBefore = JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}');
-  importControl.focus(); importControl.click();
-  await new Promise(resolve => requestAnimationFrame(resolve));
-  hearthCloseContactsImport();
-  await new Promise(resolve => requestAnimationFrame(resolve));
-  const cancelExit={
-    focused:document.activeElement===document.getElementById('obImportAllContacts'),
-    step:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').step,
-    peopleIds:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').peopleIds||[],
-    closed:!document.getElementById('contactsImportSheet')?.classList.contains('show'),
-  };
   window.Capacitor={Plugins:{Contacts:{
     requestPermissions:async()=>({contacts:'denied'}),
     getContacts:async()=>({contacts:[]})
   }}};
-  document.getElementById('obImportAllContacts').click();
+  hearthOpenContactsImport();
   await new Promise(resolve => requestAnimationFrame(resolve));
   await hearthLoadContactsImportPreview();
   const deniedTitle=document.getElementById('contactsImportTitle')?.textContent||'';
@@ -211,7 +204,6 @@ const onboardingRealPeople = await evaluate(`(async () => {
   const deniedExit={
     title:deniedTitle,
     titleFocused:deniedTitleFocused,
-    openerFocused:document.activeElement===document.getElementById('obImportAllContacts'),
     step:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').step,
     peopleIds:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').peopleIds||[],
   };
@@ -219,7 +211,7 @@ const onboardingRealPeople = await evaluate(`(async () => {
     requestPermissions:async()=>({contacts:'granted'}),
     getContacts:async()=>({contacts:[{contactId:'onboarding-import-1',name:{display:'Imported Person'},phones:[],emails:[]}]})
   }}};
-  document.getElementById('obImportAllContacts').click();
+  hearthOpenContactsImport();
   await new Promise(resolve => requestAnimationFrame(resolve));
   const onboardingLayer=Number(getComputedStyle(document.getElementById('hearthOnboarding')).zIndex)||0;
   const overlayLayer=Number(getComputedStyle(document.getElementById('contactsImportOverlay')).zIndex)||0;
@@ -236,12 +228,10 @@ const onboardingRealPeople = await evaluate(`(async () => {
   const importResult={
     step:draftAfter.step,
     peopleIds:draftAfter.peopleIds||[],
-    status:document.querySelector('.ob-import-status')?.textContent||'',
-    focused:document.activeElement===document.getElementById('obImportAllContacts'),
     closed:!document.getElementById('contactsImportSheet')?.classList.contains('show'),
     onboardingRestored:document.getElementById('hearthOnboarding')?.inert===false,
     importedCount:(window.PEOPLE||[]).filter(person=>person.contactId==='onboarding-import-1').length,
-    stillStepThree:Boolean(document.getElementById('obImportAllContacts')),
+    stillStepThree:Boolean(document.querySelector('.ob-group-edit')),
   };
   document.querySelector('.ob-group-edit').click();
   await new Promise(resolve => requestAnimationFrame(resolve));
@@ -298,7 +288,6 @@ const onboardingRealPeople = await evaluate(`(async () => {
     myFolksArchive,
     importEntry,
     importPresentation,
-    cancelExit,
     deniedExit,
     importResult,
     draftPreserved:draftBefore.step===3&&draftAfter.step===3&&draftBefore.peopleIds?.join(',')===draftAfter.peopleIds?.join(','),
@@ -308,13 +297,12 @@ const onboardingRealPeople = await evaluate(`(async () => {
 })()`);
 check('People kept during onboarding are stored immediately', onboardingRealPeople.storedDuringOnboarding === 2 && onboardingRealPeople.storedName === 'Second Person', onboardingRealPeople);
 check('A saved onboarding Group survives relaunch without duplication', onboardingRealPeople.groupAfterReload.rows===1 && onboardingRealPeople.groupAfterReload.groups===1 && onboardingRealPeople.groupAfterReload.draftGroups===1, onboardingRealPeople.groupAfterReload);
-check('Onboarding step 3 offers whole-Contacts import as a secondary preview action', onboardingRealPeople.importEntry.label === 'Import all Contacts' && onboardingRealPeople.importEntry.subcopy === 'Preview everyone before anything is added.' && onboardingRealPeople.importEntry.primary.trim() === 'Continue with Draft and Second' && onboardingRealPeople.importEntry.primaryCount===1, onboardingRealPeople.importEntry);
-check('Onboarding Contacts import presents above and inerts onboarding', onboardingRealPeople.importPresentation.title === 'Import all Contacts?' && onboardingRealPeople.importPresentation.onboardingInert && onboardingRealPeople.importPresentation.stacked, onboardingRealPeople.importPresentation);
-check('Canceling onboarding Contacts import preserves the step and returns focus', onboardingRealPeople.cancelExit.closed && onboardingRealPeople.cancelExit.focused && onboardingRealPeople.cancelExit.step===3 && onboardingRealPeople.cancelExit.peopleIds.length===2, onboardingRealPeople.cancelExit);
+check('Onboarding step 3 ends on one action, with no whole-Contacts import beside it', !onboardingRealPeople.importEntry.control && onboardingRealPeople.importEntry.primary.trim() === 'Continue with Draft and Second' && onboardingRealPeople.importEntry.primaryCount===1 && onboardingRealPeople.importEntry.choices===0, onboardingRealPeople.importEntry);
+check('A Contacts import opened during onboarding presents above it and inerts it', onboardingRealPeople.importPresentation.title === 'Import all Contacts?' && onboardingRealPeople.importPresentation.onboardingInert && onboardingRealPeople.importPresentation.stacked, onboardingRealPeople.importPresentation);
 /* Denial now names itself. It used to share one sentence with a plugin throw and a
    malformed payload, which told neither the user nor us which of the three happened. */
-check('Denied onboarding Contacts access stays put and returns focus after the explanation', onboardingRealPeople.deniedExit.title === 'Hearth doesn’t have access to Contacts' && onboardingRealPeople.deniedExit.titleFocused && onboardingRealPeople.deniedExit.openerFocused && onboardingRealPeople.deniedExit.step===3 && onboardingRealPeople.deniedExit.peopleIds.length===2, onboardingRealPeople.deniedExit);
-check('Onboarding Contacts import returns to the preserved step and draft with an inline result', onboardingRealPeople.importResult.closed && onboardingRealPeople.importResult.onboardingRestored && onboardingRealPeople.importResult.focused && onboardingRealPeople.importResult.stillStepThree && onboardingRealPeople.importResult.step===3 && onboardingRealPeople.importResult.peopleIds.length===2 && onboardingRealPeople.importResult.importedCount===1 && onboardingRealPeople.draftPreserved && onboardingRealPeople.importResult.status==='Contacts imported. 1 person was added to My Folks, and no one was updated.', onboardingRealPeople.importResult);
+check('Denied Contacts access names itself and leaves the onboarding draft alone', onboardingRealPeople.deniedExit.title === 'Hearth doesn’t have access to Contacts' && onboardingRealPeople.deniedExit.titleFocused && onboardingRealPeople.deniedExit.step===3 && onboardingRealPeople.deniedExit.peopleIds.length===2, onboardingRealPeople.deniedExit);
+check('A Contacts import returns onboarding to the preserved step and draft', onboardingRealPeople.importResult.closed && onboardingRealPeople.importResult.onboardingRestored && onboardingRealPeople.importResult.stillStepThree && onboardingRealPeople.importResult.step===3 && onboardingRealPeople.importResult.peopleIds.length===2 && onboardingRealPeople.importResult.importedCount===1 && onboardingRealPeople.draftPreserved, onboardingRealPeople.importResult);
 check('Bulk-imported Contacts are not proposed as onboarding Group members', onboardingRealPeople.onboardingGroupCandidates.length===2 && !onboardingRealPeople.onboardingGroupCandidates.includes('Imported Person'), onboardingRealPeople.onboardingGroupCandidates);
 check('My Folks offers Groups only, with the confusable category action gone', /Book club/.test(onboardingRealPeople.myFolksBefore.card) && !onboardingRealPeople.myFolksBefore.actions.includes('Add a category') && onboardingRealPeople.myFolksBefore.actions.includes('Create group') && onboardingRealPeople.myFolksCandidates===3 && onboardingRealPeople.myFolksAfter.editorClosed && onboardingRealPeople.myFolksAfter.focusedCard && onboardingRealPeople.myFolksAfter.stored==='Sunday book club' && /Sunday book club/.test(onboardingRealPeople.myFolksAfter.card), onboardingRealPeople);
 check('My Folks archives a Group without deleting its record or people', onboardingRealPeople.myFolksArchive.visible && onboardingRealPeople.myFolksArchive.active===0 && onboardingRealPeople.myFolksArchive.archived===1 && onboardingRealPeople.myFolksArchive.cardGone, onboardingRealPeople.myFolksArchive);
@@ -1335,7 +1323,7 @@ const flattenedPaths = await evaluate(`(() => {
     gatheringTime: document.getElementById('youGatheringTime')?.value ?? null,
   };
 })()`);
-check('Buried paths are flattened', flattenedPaths.showUpLabel === 'Show up' && /Step back from/.test(flattenedPaths.removeLabel) && flattenedPaths.removeReachableFromPerson && flattenedPaths.gatheringDay !== null && flattenedPaths.gatheringTime !== null, flattenedPaths);
+check('Buried paths are flattened', flattenedPaths.showUpLabel === 'Show up' && flattenedPaths.removeLabel === 'Delete profile' && flattenedPaths.removeReachableFromPerson && flattenedPaths.gatheringDay !== null && flattenedPaths.gatheringTime !== null, flattenedPaths);
 
 const gatheringSettingInYou = await evaluate(`(() => {
   hearthSetGatheringDay('3');

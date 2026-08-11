@@ -2158,12 +2158,6 @@ body.onboarding-active{background:var(--night,#100d0b);}
 }
 .ob-choice-title{font-weight:760; margin-bottom:4px;}
 .ob-choice-sub{font-size:0.78125rem; color:var(--muted,#ad9b89); line-height:1.4;}
-.ob-import-contacts{width:100%; margin-top:2px; min-height:64px;}
-.ob-import-status{
-  color:var(--brass,#f1cf91); font-size:0.8125rem; line-height:1.5;
-  padding:11px 13px; border-left:2px solid rgba(232,111,63,.55);
-  background:rgba(232,111,63,.055); border-radius:0 12px 12px 0;
-}
 .ob-people-list,.ob-plan-list{display:grid; gap:8px; margin-top:6px;}
 .ob-person-chip,.ob-plan-chip{
   display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 13px;
@@ -2198,7 +2192,6 @@ body[data-theme="day"] .ob-choice, body[data-theme="day"] .ob-person-chip, body[
 }
 body[data-theme="day"] .ob-select option{background:#f6efe4;color:#2a1a11;}
 body[data-theme="day"] .ob-copy{color:#5d4c3c;}
-body[data-theme="day"] .ob-import-status{color:#6f4b2d; background:rgba(217,101,53,.08);}
 
 /* The Contacts importer is a top-level dialog and must remain above onboarding. */
 #contactsImportOverlay{z-index:10000;}
@@ -2263,8 +2256,13 @@ body[data-theme="day"] .ob-import-status{color:#6f4b2d; background:rgba(217,101,
      the app, where categories are already familiar. */
   .ob-cats .cat-pill::before{display:none;}
   .ob-cats .cat-pill.sel{border-color:rgba(232,111,63,.42);background:rgba(232,111,63,.13);color:var(--cream,#fff3e3);}
+  /* Making a category is a different act from choosing one, so the pill is outlined
+     rather than filled. The label already says so; the dashed edge is not carrying the
+     meaning alone, and the text colour stays the readable one the other pills use. */
+  .ob-cats .cat-pill-new{border-style:dashed;background:transparent;}
   body[data-theme="day"] .ob-cats .cat-pill{background:rgba(255,255,255,.45);border-color:rgba(80,48,24,.12);color:#2a1a11;}
   body[data-theme="day"] .ob-cats .cat-pill.sel{background:rgba(217,101,53,.12);border-color:rgba(217,101,53,.38);}
+  body[data-theme="day"] .ob-cats .cat-pill-new{background:transparent;}
 
   /* Gathering step only: tightened rhythm so the whole screen fits a phone
      viewport without scrolling. */

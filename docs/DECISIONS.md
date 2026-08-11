@@ -1711,3 +1711,66 @@ The standalone category creator and its sheet are removed. Create group stays. C
 ### Status
 
 Accepted — owner-directed, 2026-08-10.
+
+---
+
+## 2026-08-10 — Onboarding says what it does, and the load screen names the user's care first
+
+### Context
+
+The first screen opened on *"You shouldn't have to hold all of it."* — a true sentence about the load, asked of someone who did not yet know what Hearth was. Step 2 asked "Who is {First} to you?" under a kicker that asked the same question again, and offered only the five built-in categories: the one screen that asks what a person is to you was the one screen that could not name a relationship Hearth had not thought of. Step 3 offered four competing actions, one of which — Import all Contacts — asked the opposite question of the screen before it and of the three-person cap the flow enforces. Step 5 was headed "One quiet minute", promising a duration Hearth does not measure, and its reassurance ("Nothing is sent") never said to whom.
+
+### Decision
+
+Five screens, each saying plainly what it is and what happens next:
+
+1. **Welcome** — *"Your intention means the world."* The load is still named, in the body, as the thing Hearth keeps.
+2. **First person** — "Type a name" rather than "Add a name", which did not distinguish itself on a screen entirely about adding a person.
+3. **Who they are** — the "+ New category" pill is available here, labelled with what it makes. The footnote says a category is how you think of them, which is what separates it from a group.
+4. **Your Hearth** — Import all Contacts is removed. It lives in You.
+5. **Last thing** — *"Let's make one plan for {First}."* The reassurance names the person: *"{First} won't be told, and nothing is shared."* The button says "Make a plan" rather than "Begin".
+
+### Rationale
+
+Warmth and precision are not in tension here. Every ambiguity removed was a place where a first-time user had to guess: what begins, who is told, what a category is, whether Hearth wants one person or all of them.
+
+### Alternatives considered
+
+Demoting Import all Contacts to a quiet text link rather than removing it. Rejected: the step's job is to feel finished, and a fourth offer is a fourth decision no matter how quietly it is styled.
+
+### Consequences
+
+`ob.importStatus` and `hearthOnboarding.contactsImported` are gone, along with `.ob-import-contacts` and `.ob-import-status`. `renderCatPills` no longer withholds the creator pill from onboarding, and `openCatCreator` takes the caller's options so onboarding can hold the selection on the person the way a tapped pill already does. The browser smoke test drives Contacts import through `hearthOpenContactsImport()` instead of a button, so what a bulk import must not disturb — the onboarding draft, the group candidates, the promised person — is still covered.
+
+### Status
+
+Accepted — owner-directed, 2026-08-10.
+
+---
+
+## 2026-08-10 — One word per thing, and the copy is fixed where it is written
+
+### Context
+
+Several things in Hearth had more than one name, and a user could not tell whether two words meant two things. "Your circle" appeared beside a navigation label reading My Folks and a real, separate feature called groups. "The fire" survived in fifteen source strings and was rewritten into "Hearth" at display time — once for every toast, and once for every leaf element in the document on every render pass. "Tell the Hearth" was a dictation button and, in the Gathering, a destination that does not exist. "Calendar context" appeared in eleven user-facing strings for a switch the user had only ever seen labelled Calendar.
+
+Separately, some copy measured rather than described: a stat tile counting people "to consider", a card saying a person "may be worth showing up for", a fallback reason offering "a small touchpoint", and a line praising the user for "the quiet work of a real friend".
+
+### Decision
+
+- **Your people**, not "your circle".
+- **Hearth** is the product; **the hearth** is only the thing you hold to speak. The three runtime rewriters that enforced earlier renames — including one that turned "to Hearth" into "to the Hearth" in every toast — are removed, and the source strings say what they mean.
+- **Your calendar**, connected or disconnected, not "calendar context".
+- No count of people awaiting attention is shown. The Gathering's third stat tile is gone.
+- **Not now** steps out of an offer; **Never mind** steps out of a confirm sheet; **Back** moves backwards in a flow.
+- The remove-person link reads **Delete profile**, and its sheet asks *"Delete {First}'s profile?"* — the gentler "Keep at a distance" remains the first answer to that question.
+
+### Consequences
+
+Copy fixes must land on the block that actually renders. `js/app.js` overrides itself repeatedly: the forward heading lives in `hearthForwardHeadingText`, the Tending line and empty state in `renderLifecyclePlans`, the Gathering's last stage in `renderFinish`. Earlier copies of those strings still render for a frame before being replaced, so they were corrected too rather than left to contradict.
+
+Left deliberately for a separate decision: the two calendar vocabularies ("Prepare calendar file" against "Added to your calendar"), the stacked Tales metaphors (shelf, book, chapter, library), and `connectionRecencyPhrase`, which still puts a duration in front of the user ("About a week since you connected") where `softRecencyPhrase` does not.
+
+### Status
+
+Accepted — owner-directed, 2026-08-10.

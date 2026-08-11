@@ -719,7 +719,7 @@ function renderPeople(){
   const activeCount = PEOPLE.filter(p=>!p.archived).length;
   const pc=document.getElementById('profCount'); if(pc) pc.textContent=peopleCountLabel(activeCount);
   const ht=document.getElementById('hearthText');
-  if(ht){ ht.innerHTML=`You're keeping <b>${peopleCountLabel(activeCount)}</b> close. That's the quiet work of a real friend.`; }
+  if(ht){ ht.innerHTML=`<b>${peopleCountLabel(activeCount)}</b> live here. Hearth is holding what you told it.`; }
 }
 // Soften the time so it reads as an intention, not a deadline.
 /* The guard is not decoration. Every plan Hearth writes carries a string `when`, but a
@@ -901,11 +901,11 @@ function doActionFor(id, channel){
   tend(p);
   const first = p.name.split(' ')[0];
   const verb = { 'Call':'call', 'Text':'text', 'In person':'see', 'Social':'message' }[channel] || 'reach out to';
-  logCommitment(p, `${verb} ${first}`, channel);   // fire will ask how it went
+  logCommitment(p, `${verb} ${first}`, channel);   // Hearth will ask how it went
   save();
   glowMoment(p);   // the numberless, un-ranked warm reward
   const chanWord = channel ? `${channel==='In person'?'saw':channel==='Call'?'called':channel==='Text'?'texted':'messaged'} ` : 'reached out to ';
-  showToast(`You ${chanWord}<b>${first}</b>. The fire will ask how it went when you next visit.`);
+  showToast(`You ${chanWord}<b>${first}</b>. Hearth will ask how it went when you next visit.`);
   renderPeople();
 }
 // A warm, numberless glow — the reward for the intention. No count, no rank.
@@ -1101,7 +1101,7 @@ function intentionDone(id){
         <div class="tf-sub">Want to tell me how it went, so I can save the memory for you to savor?</div>
         <div class="tf-opts">
           <button type="button" class="tf-btn" onclick="captureFromFollowUp('${pid}')">Save the memory</button>
-          <button type="button" class="tf-btn ghost" onclick="closeFollowUp()">Maybe later</button>
+          <button type="button" class="tf-btn ghost" onclick="closeFollowUp()">Not now</button>
         </div>
       </div>`;
   }
@@ -1246,7 +1246,7 @@ function hearthCandidateAction(p,c){
   return `Send ${first} a small, warm check-in`;
 }
 function connectionRecencyPhrase(days){
-  if(!Number.isFinite(days)) return 'No check-in history yet';
+  if(!Number.isFinite(days)) return 'Nothing written down yet';
   if(days<=2) return 'Recently tended';
   if(days<=6) return 'A few days since you connected';
   if(days<=13) return 'About a week since you connected';
@@ -1401,7 +1401,7 @@ function renderHearthReward(){
   el.innerHTML=`<div class="he-reward ui">
     <div class="he-reward-mark"></div>
     <div class="he-reward-title">This will matter.</div>
-    <div class="he-reward-copy">You did more than make a list. You gave the coming week a shape of care${names.length?` — especially for <b>${escapeHtml(names.join(', '))}</b>`:''}. Small, specific attention can change the way someone experiences their week.</div>
+    <div class="he-reward-copy">You gave the coming week a shape of care${names.length?` — especially for <b>${escapeHtml(names.join(', '))}</b>`:''}. Small, specific attention can change the way someone experiences their week.</div>
   </div>`;
 }
 
@@ -1802,8 +1802,6 @@ function openPerson(id){
   // Memory book — the history of caring
   const mbNameEl = document.getElementById('mbName');
   if(mbNameEl) mbNameEl.textContent = p.name.split(' ')[0];
-  const removeNameEl = document.getElementById('personRemoveName');
-  if(removeNameEl) removeNameEl.textContent = p.name.split(' ')[0];
   renderMemoryBook(p);
 
   // Details + special dates
@@ -1847,7 +1845,6 @@ function openEditPerson(id){
   editPersonId = id;
   selectedEditCat = p.cat || null;
   document.getElementById('editName').value = p.name;
-  const removeName=document.getElementById('editRemoveName'); if(removeName) removeName.textContent = p.name.split(' ')[0];
   renderCatPills(document.getElementById('editCatGrid'), 'edit');
   renderEditPersonDetails(p);
   checkEditSave();
@@ -1997,7 +1994,7 @@ function openRemovePersonSheet(id){
   const p = PEOPLE.find(x=>x.id===id); if(!p) return;
   removePersonId = id;
   removePersonReturnFocus = document.activeElement;
-  const nameEl=document.getElementById('removePersonName'); if(nameEl) nameEl.textContent = p.name;
+  const nameEl=document.getElementById('removePersonName'); if(nameEl) nameEl.textContent = p.name.split(' ')[0];
   const overlay=document.getElementById('removePersonOverlay'), sheet=document.getElementById('removePersonSheet');
   if(overlay) overlay.classList.add('show');
   if(sheet){ sheet.classList.add('show'); sheet.removeAttribute('aria-hidden'); sheet.inert=false; }
@@ -2146,7 +2143,7 @@ function mergeIntoExistingPerson(existingId, values){
   closeSheet();
   renderPeople();
   openPerson(p.id);
-  showToast(`<b>${escapeHtml(p.name.split(' ')[0])}</b> was already in your circle — and Hearth now knows them a little better.`);
+  showToast(`<b>${escapeHtml(p.name.split(' ')[0])}</b> is already one of your people — and Hearth knows them a little better now.`);
 }
 
 function formatDate(iso){
@@ -2553,7 +2550,6 @@ window.hearthConfirmContactsImport=async function(){
   try{ localStorage.setItem('hearth_perm_contacts','on'); }catch(e){}
   hearthContactsImportSaving=false;
   hearthCloseContactsImport(); renderPeople();
-  window.hearthOnboarding?.contactsImported?.(added,updated);
   showToast(`${added} ${added===1?'person':'people'} added${updated?` and ${updated} updated`:''} from Contacts.`);
 };
 
@@ -2674,7 +2670,7 @@ function saveDetail(){
   openPerson(openPersonId);
   const eps=document.getElementById('editPersonSheet');
   if(eps && eps.classList.contains('show')) renderEditPersonDetails(p);
-  showToast(`Saved. The hearth knows <b>${p.name}</b> a little better now.`);
+  showToast(`Saved. Hearth knows <b>${p.name}</b> a little better now.`);
 }
 // Removes a single detail or special date by index \u2014 used both from the edit sheet's
 // trailing \u00d7 and from the detail sheet's own Remove button while editing an entry.
@@ -2714,7 +2710,7 @@ function doAction(name){
 
 function remindLater(name){
   closeSheet();
-  showToast(`Okay — Hearth will gently bring <b>${name}</b> back to mind in about a week. No pressure until then.`);
+  showToast(`Okay — Hearth will gently bring <b>${name}</b> back to mind in about a week. No pressure either way.`);
 }
 
 let toastTimer;
@@ -2808,18 +2804,22 @@ function renderCatPills(container, mode, opts){
     };
     container.appendChild(b);
   });
-  if(onboarding) return;
-  // "+ New" pill
+  /* The "+ New" pill used to be withheld from onboarding, which made the one screen that
+     asks who someone is to you the one screen that could not name a relationship Hearth
+     had not thought of. It is the same creator everywhere. Onboarding only names what it
+     makes, because "+ New" beside a row of categories does not say new what. */
   const add=document.createElement('button');
   add.type='button';
   add.className='cat-pill cat-pill-new';
-  add.textContent='+ New';
-  add.onclick=()=>openCatCreator(container, mode);
+  add.textContent=onboarding?'+ New category':'+ New';
+  add.onclick=()=>openCatCreator(container, mode, options);
   container.appendChild(add);
 }
 
 // Inline creator: a name field + a row of warm color swatches.
-function openCatCreator(container, mode){
+function openCatCreator(container, mode, opts){
+  const options=opts||{};
+  const onboarding = mode==='onboarding';
   // don't stack two creators
   if(container.parentNode.querySelector('.cat-creator')) return;
   const box=document.createElement('div');
@@ -2849,10 +2849,18 @@ function openCatCreator(container, mode){
   box.querySelector('.cat-creator-cancel').onclick=()=>box.remove();
   saveEl.onclick=()=>{
     const key=addCustomCategory(nameEl.value, chosen);
+    box.remove();
+    /* Onboarding holds its selection on the person, not in this file's module state, so
+       the new category is handed back the same way a tapped pill is — chosen, and saved
+       onto the person by the caller. */
+    if(onboarding){
+      renderCatPills(container, mode, Object.assign({}, options, key?{selected:key}:{}));
+      if(key && typeof options.onSelect==='function') options.onSelect(key);
+      return;
+    }
     if(key){
       if(mode==='edit') selectedEditCat=key; else { selectedPersonCat=key; personFormCatTouched=true; }
     }
-    box.remove();
     renderCatPills(container, mode);
     if(mode==='edit') checkEditSave();
     if(mode==='personForm' && typeof personFormOnChange==='function') personFormOnChange();
@@ -3166,7 +3174,7 @@ function saveAddPerson(){
   if(existing){ openDuplicatePersonSheet(values, existing); return; }
   PEOPLE.unshift({
     id: nextId++, name, cat, meta: CATEGORIES[cat] || "Someone who matters",
-    intent: 'spark', why: "You just added them to your circle — Hearth will help you find warm ways to stay close.", warmth: 1,
+    intent: 'spark', why: "You just added them — Hearth will help you find warm ways to stay close.", warmth: 1,
     details: detail ? [detail] : [], dates: Array.isArray(dates) ? dates : [],
     phone: phone || '', email: email || '',
     photo: photo || null,
@@ -3176,7 +3184,7 @@ function saveAddPerson(){
   save();
   closeSheet();
   renderPeople();
-  showToast(`<b>${name}</b> is part of your circle now. That's one more person worth keeping close.`);
+  showToast(`<b>${name}</b> is one of your people now.`);
 }
 
 /* Time-of-day: greeting word + day/night theme.
@@ -3326,7 +3334,7 @@ function showDetectedSparks(names){
 }
 let detectedQueue = [];
 function nextDetectedSpark(){
-  if(!detectedQueue.length){ showToast('Saved to the hearth.'); return; }
+  if(!detectedQueue.length){ showToast('Saved to Hearth.'); return; }
   const name = detectedQueue.shift();
   document.getElementById('detectName').textContent = name;
   document.getElementById('detectSheet').dataset.name = name;
@@ -3357,9 +3365,9 @@ function commitFeedback(id, outcome){
     // "not" — nothing changes, no scolding
   }
   saveExtras(); save();
-  const msg = outcome==='good' ? `Lovely. ${p?p.name:'They'}'ll feel that.`
+  const msg = outcome==='good' ? `Lovely. ${p?p.name.split(' ')[0]:'They'} will feel that.`
             : outcome==='okay' ? `That counts. Showing up is the whole thing.`
-            : `No worries — it'll keep. The fire's still there when you're ready.`;
+            : `No worries — it'll keep. Hearth is still here when you're ready.`;
   renderHearth(); renderPeople();
   showToast(msg);
 }
@@ -3369,7 +3377,7 @@ function eventReflect(ts, kind){
   if(kind==='good'){ ev.people.forEach(id=>{const p=PEOPLE.find(x=>x.id===id); if(p) tend(p);}); }
   saveExtras(); save();
   renderHearth(); renderPeople();
-  showToast(kind==='good' ? 'Warmth all around. Your people are glowing.' : 'Noted.');
+  showToast(kind==='good' ? 'Warmth all around. Kept.' : 'Noted.');
 }
 
 // A gentle reflective header line for the week, rotating weekly.
@@ -4430,7 +4438,7 @@ saveMemory = function(){
   // Keep toasts clean if older functions include decorative glyphs.
   const _showToastClean = window.showToast;
   if(typeof _showToastClean === 'function'){
-    window.showToast = function(msg){ return _showToastClean(stripEmoji(String(msg||'').replace(/Tell the Hearth/gi,'Tell the Hearth'))); };
+    window.showToast = function(msg){ return _showToastClean(stripEmoji(String(msg||''))); };
   }
 
 
@@ -4655,7 +4663,7 @@ saveMemory = function(){
     // The Gathering's entrance lives above the plan list, so it refreshes with it.
     if(typeof window.renderHearthEveningLegend === 'function') window.renderHearthEveningLegend();
     const pc=document.getElementById('profCount'); if(pc) pc.textContent=peopleCountLabel(activePeopleCount());
-    const ht=document.getElementById('hearthText'); if(ht) ht.innerHTML=`You're keeping <b>${peopleCountLabel(activePeopleCount())}</b> close. That's the quiet work of a real friend.`;
+    const ht=document.getElementById('hearthText'); if(ht) ht.innerHTML=`<b>${peopleCountLabel(activePeopleCount())}</b> live here. Hearth is holding what you told it.`;
     scrubTellIcons();
   };
 
@@ -4729,7 +4737,7 @@ saveMemory = function(){
   // Strip lingering text/copy issues and keep labels clean after renders.
   if(typeof showToast === 'function'){
     const _showToastFinal=showToast;
-    window.showToast=function(msg){ return _showToastFinal(cleanEmoji(String(msg||'').replace(/Tell the Hearth/gi,'Tell the Hearth').replace(/Hearth will/gi,'Hearth will').replace(/to Hearth/gi,'to the Hearth'))); };
+    window.showToast=function(msg){ return _showToastFinal(cleanEmoji(String(msg||''))); };
   }
 
   const _renderHearthRewardFinal=renderHearthReward;
@@ -4802,7 +4810,6 @@ saveMemory = function(){
       <div class="wrapped-stats">
         <div class="wrapped-stat"><b>${stats.memories}</b><span>memories</span></div>
         <div class="wrapped-stat"><b>${stats.completed}</b><span>promises</span></div>
-        <div class="wrapped-stat"><b>${stats.candidates}</b><span>to consider</span></div>
       </div>
       ${heSettingControls()}
       <div class="he-stage-row in-panel">
@@ -4822,8 +4829,8 @@ saveMemory = function(){
   function heForwardMarkup(){
     return `<section class="wrapped-panel wrapped-forward ui he-stage-panel">
       <div class="wrapped-kicker">Planning forward</div>
-      <h3>Who, or which circle, may need tending this week?</h3>
-      <p>Hearth weighs timely events, heaviness, closeness, and time since last contact. You still choose the actual act of care.</p>
+      <h3>Who is on your mind this week?</h3>
+      <p>These are the people something is coming up for. You choose what showing up looks like.</p>
     </section>
     <div id="hearthPlanner"></div>
     <section class="wrapped-panel wrapped-calendar ui he-stage-panel">
@@ -4836,16 +4843,16 @@ saveMemory = function(){
   function heRewardMarkup(){
     const plans=safe(()=>activePlans(),[]);
     const names=plans.map(pl=>{
-      if(pl.groupActivity) return pl.groupName || (typeof groupLabel==='function'?groupLabel(pl.groupKey):'your circle');
+      if(pl.groupActivity) return pl.groupName || (typeof groupLabel==='function'?groupLabel(pl.groupKey):'your people');
       const p=PEOPLE.find(x=>String(x.id)===String(pl.personId));
       return p ? p.name.split(' ')[0] : null;
     }).filter(Boolean).slice(0,4);
     return `<div class="he-reward ui he-stage-panel">
       <div class="he-reward-mark"></div>
       <div class="he-reward-title">This week has care built in.</div>
-      <div class="he-reward-copy">You did more than make a list. You gave the coming week a shape of care${names.length?` — especially for <b>${escapeHtml(names.join(', '))}</b>`:''}. Small, specific attention can change the way someone experiences their week.</div>
+      <div class="he-reward-copy">You gave the coming week a shape of care${names.length?` — especially for <b>${escapeHtml(names.join(', '))}</b>`:''}. Small, specific attention can change the way someone experiences their week.</div>
       <div class="he-stage-row in-panel reward-row">
-        <div class="he-stage-note">Your plan is now living in Tending. Come back to Tell the Hearth after you follow through.</div>
+        <div class="he-stage-note">Your plans are in Tending now. Come back and tell Hearth how it went.</div>
         <button class="he-stage-btn" onclick="completeHearthEvening()">Return to ${escapeHtml(window.heReturnLabel ? window.heReturnLabel() : 'Tending')}</button>
       </div>
     </div>`;
@@ -5210,7 +5217,11 @@ saveMemory = function(){
     qa('body *').forEach(el=>{
       if(el.children.length===0 && el.textContent){
         const t=el.textContent;
-        const nt=stripEmojiStrict(t).replace(/Tell the fire/gi,'Tell the Hearth').replace(/HearthReview/g,'Hearth').replace(/the fire/g,'Hearth').replace(/The fire/g,'Hearth');
+        /* This used to rewrite "the fire" into "Hearth" on every render pass, in every
+           leaf element in the document, because the source strings still said it. They
+           say Hearth now, so the rename lives in the copy rather than in a sweep that
+           quietly repaired it after the fact. */
+        const nt=stripEmojiStrict(t).replace(/HearthReview/g,'Hearth');
         if(nt!==t) el.textContent=nt;
       }
     });
@@ -5221,7 +5232,7 @@ saveMemory = function(){
   if(typeof _renderTalesClean === 'function') window.renderTalesLibrary=function(){ _renderTalesClean(); renderHearthEveningLegend(); window.scrubTellIconsFinal && window.scrubTellIconsFinal(); window.syncHiddenStates && window.syncHiddenStates(); };
   if(typeof showToast === 'function'){
     const _toast = showToast;
-    window.showToast = function(msg){ return _toast(stripEmojiStrict(String(msg||'').replace(/Tell the fire/gi,'Tell the Hearth').replace(/the fire/gi,'Hearth').replace(/HearthReview/g,'Hearth'))); };
+    window.showToast = function(msg){ return _toast(stripEmojiStrict(String(msg||'').replace(/HearthReview/g,'Hearth'))); };
   }
   window.addEventListener('DOMContentLoaded',()=>setTimeout(()=>{ renderHearthEveningLegend(); window.scrubTellIconsFinal && window.scrubTellIconsFinal(); window.syncHiddenStates && window.syncHiddenStates(); },100));
 })();
@@ -5454,7 +5465,7 @@ saveMemory = function(){
      field is open, what's typed, and the ids of the people added so far. The
      people themselves are real from the moment they're kept, so an abandoned
      session never loses them. */
-  const defaultOb={step:0, mode:'choose', draftName:'', peopleIds:[], pendingId:null, importStatus:'', groupIds:[], groupDraft:null, groupStatus:''};
+  const defaultOb={step:0, mode:'choose', draftName:'', peopleIds:[], pendingId:null, groupIds:[], groupDraft:null, groupStatus:''};
   const savedOb=safe(()=>JSON.parse(localStorage.getItem(ONBOARDING_DRAFT_KEY)||'null'),null);
   const ob=Object.assign({},defaultOb);
   if(savedOb && typeof savedOb==='object' && !Array.isArray(savedOb)){
@@ -5463,7 +5474,6 @@ saveMemory = function(){
   ob.step=Math.min(LAST_STEP, Math.max(0, Number(ob.step)||0));
   ob.mode = ob.mode==='name' ? 'name' : 'choose';
   ob.draftName=String(ob.draftName||'');
-  ob.importStatus=String(ob.importStatus||'');
   ob.groupStatus=String(ob.groupStatus||'');
   if(!Array.isArray(ob.peopleIds)) ob.peopleIds=[];
   if(!Array.isArray(ob.groupIds)) ob.groupIds=[];
@@ -5506,7 +5516,7 @@ saveMemory = function(){
       cat,
       meta: catLabel(cat),
       intent:'spark',
-      why:'You just added them to your circle — Hearth will help you find warm ways to stay close.',
+      why:'You just added them — Hearth will help you find warm ways to stay close.',
       warmth:1,
       details:[],
       dates:[],
@@ -5568,20 +5578,20 @@ saveMemory = function(){
     }
     persistDraft();
     if(ob.step===0){
-      card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">You shouldn’t have to hold all of it.</h1><p class="ob-copy">The dates, the promises, the small things you meant to remember.<br>Hearth carries them for a few people, so you have more room to show up.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Start with one person</button></div>`;
+      card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">Your intention means the world.</h1><p class="ob-copy">The dates, the promises, the small things you meant to remember, the text you meant to send — Hearth keeps them for you, so you have more room to show up.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Start with one person</button></div>`;
     } else if(ob.step===1){
       const prompt=promptFor(ob.peopleIds.length);
       const head=`${progress()}<div class="ob-kicker">${esc(prompt.kicker)}</div><h1 class="ob-title ob-title-sm">${esc(prompt.title)}</h1>`;
       if(ob.mode==='name'){
         card.innerHTML=`${head}<p class="ob-copy">A name is enough. Everything else can come later.</p><div class="ob-fieldset"><input class="ob-input" id="obPersonName" type="text" autocomplete="name" autocapitalize="words" placeholder="Their name" value="${esc(ob.draftName)}"><div id="obPersonWarning" class="ob-warning" role="status"></div></div><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.keepPerson()">Continue</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.closeName()">Back</button></div>`;
       } else {
-        card.innerHTML=`${head}<p class="ob-copy">A name is enough. Everything else can come later.</p><div class="ob-choice-grid compact"><button class="ob-choice" type="button" onclick="hearthOnboarding.pickContact()"><div class="ob-choice-title">Choose from Contacts</div><div class="ob-choice-sub">The quickest way. Hearth keeps only the person you pick.</div></button><button class="ob-choice" type="button" onclick="hearthOnboarding.typeName()"><div class="ob-choice-title">Add a name</div><div class="ob-choice-sub">Type it yourself.</div></button></div><div id="obPersonWarning" class="ob-warning" role="status"></div><div class="ob-actions"><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
+        card.innerHTML=`${head}<p class="ob-copy">A name is enough. Everything else can come later.</p><div class="ob-choice-grid compact"><button class="ob-choice" type="button" onclick="hearthOnboarding.pickContact()"><div class="ob-choice-title">Choose from Contacts</div><div class="ob-choice-sub">The quickest way. Hearth keeps only the person you pick.</div></button><button class="ob-choice" type="button" onclick="hearthOnboarding.typeName()"><div class="ob-choice-title">Type a name</div><div class="ob-choice-sub">Nothing else needed.</div></button></div><div id="obPersonWarning" class="ob-warning" role="status"></div><div class="ob-actions"><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
       }
     } else if(ob.step===2){
       const person=pendingPerson();
       if(!person){ ob.step=1; ob.mode='choose'; renderStep(); return; }
       const first=firstNameOf(person);
-      card.innerHTML=`${progress()}<div class="ob-kicker">Who they are to you</div><h1 class="ob-title ob-title-sm">Who is ${esc(first)} to you?</h1><div class="ob-cats" id="obCatPills"></div><p class="ob-footnote left">You can always change this later.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue</button></div>`;
+      card.innerHTML=`${progress()}<div class="ob-kicker">Just so Hearth knows</div><h1 class="ob-title ob-title-sm">Who is ${esc(first)} to you?</h1><div class="ob-cats" id="obCatPills"></div><p class="ob-footnote left">This is just how you think of them. Add your own if none of these fit — you can change it later.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue</button></div>`;
       const pills=q('#obCatPills');
       if(pills && typeof window.renderCatPills==='function'){
         window.renderCatPills(pills,'onboarding',{selected:person.cat, onSelect:(key)=>window.hearthOnboarding.setCat(key)});
@@ -5594,13 +5604,16 @@ saveMemory = function(){
       const canAdd=people.length<MAX_PEOPLE;
       const nextPrompt=promptFor(people.length);
       const addBtn=canAdd?`<button class="ob-btn" type="button" onclick="hearthOnboarding.addAnother()">${esc(nextPrompt.cta)}</button>`:'';
-      const importStatus=ob.importStatus?`<div class="ob-import-status" role="status" aria-live="polite">${esc(ob.importStatus)}</div>`:'';
       const groups=obGroups();
       const groupArea=groups.length
         ? `<div class="ob-groups-list">${groupRows()}</div>`
         : people.length>=2?`<button class="ob-choice ob-create-group" id="obCreateGroup" type="button" onclick="hearthOnboarding.openGroup()"><div class="ob-choice-title">Create a group</div><div class="ob-choice-sub">For people who belong together in your life.</div></button>`:'';
       const groupStatus=ob.groupStatus?`<div class="ob-group-status" role="status" aria-live="polite">${esc(ob.groupStatus)}</div>`:'';
-      card.innerHTML=`${progress()}<div class="ob-kicker">Your Hearth</div><h1 class="ob-title ob-title-sm">Your Hearth can begin with just ${esc(first)}.</h1><p class="ob-copy">You can add more people any time.</p><div class="ob-people-list">${personChips()}</div>${groupArea}${groupStatus}<button class="ob-choice ob-import-contacts" id="obImportAllContacts" type="button" onclick="hearthOpenContactsImport()"><div class="ob-choice-title">Import all Contacts</div><div class="ob-choice-sub">Preview everyone before anything is added.</div></button>${importStatus}<div class="ob-actions">${addBtn}<button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue with ${esc(nameList())}</button></div>`;
+      /* Importing every contact used to sit on this step, one tap from a screen that had
+         just asked for a single name. It asked the opposite question, and made four
+         offers compete on the step that should feel finished. It lives in You, where
+         someone who wants their whole address book can go and get it. */
+      card.innerHTML=`${progress()}<div class="ob-kicker">Your Hearth</div><h1 class="ob-title ob-title-sm">Your Hearth can begin with just ${esc(first)}.</h1><p class="ob-copy">You can add more people any time.</p><div class="ob-people-list">${personChips()}</div>${groupArea}${groupStatus}<div class="ob-actions">${addBtn}<button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue with ${esc(nameList())}</button></div>`;
     } else {
       const people=obPeople();
       if(!people.length){ ob.step=1; ob.mode='choose'; renderStep(); return; }
@@ -5608,7 +5621,7 @@ saveMemory = function(){
          plainly what "plan something" can mean, is what makes the next screen feel
          like the thing that was just promised. */
       const first=firstNameOf(people[0]);
-      card.innerHTML=`${progress()}<div class="ob-kicker">One quiet minute</div><h1 class="ob-title ob-title-sm">Let’s plan something for ${esc(first)} this week.</h1><p class="ob-copy">It can be small — a text, a call, a walk, lunch when you’re both free.</p><p class="ob-copy">Nothing is sent. Nothing is shared. You decide everything.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.begin()">Begin</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
+      card.innerHTML=`${progress()}<div class="ob-kicker">Last thing</div><h1 class="ob-title ob-title-sm">Let’s make one plan for ${esc(first)}.</h1><p class="ob-copy">It can be small — a text, a call, a walk, lunch when you’re both free.</p><p class="ob-copy">${esc(first)} won’t be told, and nothing is shared. You decide everything.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.begin()">Make a plan</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
     }
   }
   // Gentle, slower fade between onboarding steps: fade the current card out,
@@ -5756,15 +5769,6 @@ saveMemory = function(){
       renderStep();
       requestAnimationFrame(()=>q('#obCreateGroup')?.focus({preventScroll:true}));
     },
-    contactsImported(added,updated){
-      const shell=q('#hearthOnboarding');
-      if(!shell?.classList.contains('show') || ob.step!==3) return;
-      const addedCopy=added===0?'No one was added':added===1?'1 person was added':`${added} people were added`;
-      const updatedCopy=updated===0?'no one was updated':updated===1?'1 person was updated':`${updated} people were updated`;
-      ob.importStatus=`Contacts imported. ${addedCopy} to My Folks, and ${updatedCopy}.`;
-      renderStep();
-      requestAnimationFrame(()=>q('#obImportAllContacts')?.focus({preventScroll:true}));
-    },
     /* Hand off to the real Gathering. Onboarding is marked finished first so the
        navigation guard lets the app through — and so an abandoned first
        Gathering leaves a usable Hearth rather than a trapped one. */
@@ -5828,8 +5832,8 @@ saveMemory = function(){
   }
   function planCalendarCopy(){
     return calendarOn()
-      ? 'Calendar context is on. Hearth can suggest windows and export plans when they become real.'
-      : 'Optional: use calendar context for better timing after you choose who to care for.';
+      ? 'Your calendar is connected. Hearth can suggest open time, and put a plan on it when you say so.'
+      : 'Optional. Connect your calendar and Hearth can suggest a time that fits your week.';
   }
 
   window.heToggleCalendarContextV20=function(){
@@ -5837,7 +5841,7 @@ saveMemory = function(){
     localStorage.setItem('hearth_calendar_context', next);
     const copy=q('#heCalendarContextCopy'); if(copy) copy.textContent=planCalendarCopy();
     const btn=q('#heCalendarContextBtn'); if(btn) btn.textContent=next==='on'?'Calendar on':'Use calendar';
-    if(typeof showToast==='function') showToast(next==='on'?'Calendar context is on.':'Calendar context is off.');
+    if(typeof showToast==='function') showToast(next==='on'?'Your calendar is connected.':'Hearth is no longer using your calendar.');
   };
   window.heChooseCareStyle=function(personId,style){
     const p=(window.PEOPLE||[]).find(x=>String(x.id)===String(personId)); if(!p) return;
@@ -5861,7 +5865,7 @@ saveMemory = function(){
   };
   window.heSuggestTimeV20=function(selectId){
     const sel=q(`#${selectId}`); if(sel){ sel.value=calendarOn()?'This weekend':'This weekend'; }
-    if(typeof showToast==='function') showToast(calendarOn()?'Hearth found a gentle window this weekend.':'Turn on calendar context for smarter timing.');
+    if(typeof showToast==='function') showToast(calendarOn()?'Hearth found a gentle window this weekend.':'Connect your calendar in You and Hearth can suggest a time that fits.');
   };
   window.heExportPlanV20=function(planId){
     if(typeof window.hearthOpenCalendarExport==='function') window.hearthOpenCalendarExport(planId);
@@ -5992,8 +5996,8 @@ saveMemory = function(){
         <div><div class="he-candidate-name">${esc(p.name)}</div><div class="he-candidate-meta">${esc(p.meta||closeness)}</div></div>
         <div class="he-candidate-score"><span class="he-priority-pill">${added?'Planned':(i===0?'Most timely':'Worth tending')}</span></div>
       </div>
-      <div class="he-care-sentence v20">${esc(first)} may be worth showing up for this week.</div>
-      <div class="he-reason v20"><span>Why now:</span> ${esc(c.reason||'A small touchpoint could matter.')}</div>
+      <div class="he-care-sentence v20">There is a small way to show up for ${esc(first)} this week.</div>
+      <div class="he-reason v20"><span>Why now:</span> ${esc(c.reason||'Something small would land here.')}</div>
       <div class="he-reason-grid">
         <div class="he-reason-tile"><span>Context</span><b>${esc(eventLabel)}</b></div>
         <div class="he-reason-tile"><span>Last touch</span><b>${esc(timeLabel)}</b></div>
@@ -6033,7 +6037,7 @@ saveMemory = function(){
      other week, and any first run whose promised person can no longer be resolved,
      keeps the ordinary heading rather than rendering half a sentence. */
   window.hearthForwardHeadingText=function(){
-    const generic='Who needs your warmth this week?';
+    const generic='Who is on your mind this week?';
     try{
       if(!window.hearthFirstGathering?.pending?.()) return generic;
       const id=window.hearthFirstGathering.personId?.();
@@ -6255,11 +6259,11 @@ saveMemory = function(){
     if(calendarOn()){
       if(ideaText.includes('call')) return 'Recommended: Sunday evening. Your history suggests calls land better when the week slows down.';
       if(ideaText.includes('dinner') || ideaText.includes('game')) return 'Recommended: Friday or Sunday evening. Hearth is looking for open social windows.';
-      if(ideaText.includes('study')) return 'Recommended: a weekday evening. Calendar context helps avoid class and work blocks.';
-      if(kind==='one') return 'Recommended: Sunday evening. Hearth is using calendar context and past tending rhythm.';
+      if(ideaText.includes('study')) return 'Recommended: a weekday evening. Your calendar helps Hearth stay clear of class and work.';
+      if(kind==='one') return 'Recommended: Sunday evening, from the open time on your calendar.';
       return 'Recommended: this weekend. Hearth can help find a gentle opening once calendar access is connected.';
     }
-    return 'Suggested: this weekend. Turn on calendar context for smarter timing once this becomes a real plan.';
+    return 'Suggested: this weekend. Connect your calendar in You and Hearth can find a time that fits.';
   }
   function setSelectToRecommended(selectId, kind, idea){
     const sel=q(`#${selectId}`);
@@ -6269,7 +6273,7 @@ saveMemory = function(){
     }
     const rec=q(`[data-time-rec-for="${selectId}"]`);
     if(rec) rec.innerHTML=`<b>Suggested time</b> · ${esc(recommendationFor(kind, idea))}`;
-    if(typeof showToast==='function') showToast(calendarOn()?'Suggested using calendar context and relationship history.':'Suggested a gentle default. Calendar context can make this smarter.');
+    if(typeof showToast==='function') showToast(calendarOn()?'Suggested from the open time on your calendar.':'Suggested a gentle default. Connect your calendar in You for a time that fits your week.');
   }
 
   window.heSwipeShowIndexV21=function(index){
@@ -6356,7 +6360,7 @@ saveMemory = function(){
   }
 
   function oneLineReason(c){
-    const reason=(c.reason||'A small touchpoint could matter.').replace(/\s+/g,' ').trim();
+    const reason=(c.reason||'Something small would land here.').replace(/\s+/g,' ').trim();
     return reason.length>82 ? reason.slice(0,79)+'…' : reason;
   }
   /* The triage card carries no actions of its own. Its whole job is to let the user
@@ -6381,8 +6385,8 @@ saveMemory = function(){
         <div class="he-triage-who"><div class="he-candidate-name">${esc(p.name)}</div><div class="he-candidate-meta">${esc(p.meta||closeness)} &middot; ${esc(timeLabel)}</div></div>
         <div class="he-candidate-score"><span class="he-priority-pill">${i===0?'Up first':`${i+1} of ${total}`}</span></div>
       </div>
-      <div class="he-care-sentence v20">${esc(first)} may be worth showing up for this week.</div>
-      <div class="he-reason v20"><span>Why now:</span> ${esc(c.reason||'A small touchpoint could matter.')}</div>
+      <div class="he-care-sentence v20">There is a small way to show up for ${esc(first)} this week.</div>
+      <div class="he-reason v20"><span>Why now:</span> ${esc(c.reason||'Something small would land here.')}</div>
     </div>`;
   }
   function progressDots(total,index){
@@ -6581,7 +6585,7 @@ saveMemory = function(){
 
   window.renderHearthPlanner=function(){
     const box=q('#hearthPlanner'); if(!box) return;
-    /* "Who needs your warmth this week?" is the heading for the queue of people. While
+    /* "Who is on your mind this week?" is the heading for the queue of people. While
        the gather step is up, nobody is on screen yet — so it asked a question this step
        does not answer, above the one it does. The stage carries the flag; the heading
        comes back with the people it belongs to. */
@@ -6786,7 +6790,7 @@ saveMemory = function(){
     syncCalendarState();
     cleanForwardCopy();
     const copy=q('#heCalendarContextCopy');
-    if(copy) copy.textContent = next ? 'Calendar context is on. You can change this anytime in You.' : 'Optional: use calendar context for better timing after you choose who to care for.';
+    if(copy) copy.textContent = next ? 'Your calendar is connected. You can change this anytime in You.' : 'Optional. Connect your calendar and Hearth can suggest a time that fits your week.';
     const btn=q('#heCalendarContextBtn');
     if(btn) btn.textContent = next ? 'Calendar on' : 'Use calendar';
     if(next){
@@ -6797,7 +6801,7 @@ saveMemory = function(){
         setTimeout(()=>{ card.remove(); syncCalendarState(); },230);
       });
     }
-    if(typeof showToast==='function') showToast(next?'Calendar context is on. You can change this anytime in You.':'Calendar context is off.');
+    if(typeof showToast==='function') showToast(next?'Your calendar is connected. You can change this anytime in You.':'Hearth is no longer using your calendar.');
   };
   window.heToggleCalendarContextV20=window.heToggleCalendarContextV22;
 
@@ -7153,7 +7157,7 @@ saveMemory = function(){
     }
     if(pl){ pl.when = String(pl.when||'').toLowerCase().includes('next') ? 'Someday' : 'Next week'; persist(); }
     renderFinish();
-    if(typeof showToast==='function') showToast('Moved later. Hearth will keep it warm without making it feel urgent.');
+    if(typeof showToast==='function') showToast('Moved later. It will still be here.');
   };
   window.heRemoveWarmthPlan=function(planId){
     window.PLANS=(window.PLANS||[]).filter(p=>String(p.id)!==String(planId)); persist();
@@ -7326,7 +7330,7 @@ saveMemory = function(){
   const safe=(fn,fallback)=>{try{return fn()}catch(e){return fallback}};
   function personForPlan(pl){ return safe(()=>PEOPLE.find(p=>String(p.id)===String(pl.personId)), null); }
   function titleForPlan(pl){
-    if(pl && pl.groupActivity) return pl.groupName || safe(()=>CATEGORIES[pl.groupKey], 'your circle') || 'your circle';
+    if(pl && pl.groupActivity) return pl.groupName || safe(()=>CATEGORIES[pl.groupKey], 'your people') || 'your people';
     const p=personForPlan(pl);
     return p ? p.name.split(' ')[0] : 'Someone';
   }
@@ -8899,7 +8903,7 @@ saveMemory = function(){
       window.hearthCalendar.summary=null;
       setTog('permToggleCalendar', false);
       if(typeof applyCalendarLine==='function') applyCalendarLine();
-      showToast('Calendar context off.');
+      showToast('Hearth is no longer using your calendar.');
       return;
     }
     const finish=(ok, granted)=>{
@@ -8912,7 +8916,7 @@ saveMemory = function(){
           showToast(s && window.hearthCalendar.line() ? window.hearthCalendar.line() : 'Calendar connected \u2014 Hearth will time care around your week.');
         });
       } else if(ok){
-        showToast('Calendar context on.');
+        showToast('Your calendar is connected.');
       } else {
         showToast(window.hearthCalendar.available()
           ? 'Hearth needs calendar access \u2014 you can allow it in iOS Settings.'

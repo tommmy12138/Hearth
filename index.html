@@ -307,9 +307,10 @@
     <div id="memoryBook" class="memory-book"></div>
   </section>
 
-  <!-- Stepping back was five taps behind three nested sheets. It belongs here,
-       quietly, on the person it concerns. -->
-  <button type="button" class="edit-remove-link ui" id="personRemoveLink" onclick="openRemovePersonSheet(openPersonId)">Step back from <span id="personRemoveName"></span></button>
+  <!-- Deleting a profile was five taps behind three nested sheets. It belongs here,
+       quietly, on the person it concerns — and it says plainly what it does, while the
+       sheet it opens still offers keeping them at a distance as the first answer. -->
+  <button type="button" class="edit-remove-link ui" id="personRemoveLink" onclick="openRemovePersonSheet(openPersonId)">Delete profile</button>
 </div>
 
 <!-- Edit person sheet: stacks above the profile sheet, but below the detail sheet and the
@@ -335,7 +336,7 @@
     </div>
   </div>
   <button class="save ui" id="editSaveBtn" disabled onclick="saveEditPerson()">Save changes</button>
-  <button type="button" class="edit-remove-link ui" onclick="openRemovePersonSheet(editPersonId)">Step back from <span id="editRemoveName"></span></button>
+  <button type="button" class="edit-remove-link ui" onclick="openRemovePersonSheet(editPersonId)">Delete profile</button>
 </div>
 
 <!-- Show Up sheet: the focused-person choice between reaching out and making time together -->
@@ -352,7 +353,7 @@
      aria-labelledby="removePersonTitle" aria-hidden="true" inert>
   <div class="grab"></div>
   <h2 class="reach-prompt-name showup-title" id="removePersonTitle" tabindex="-1">
-    Step back from <span id="removePersonName"></span>?
+    Delete <span id="removePersonName"></span>’s profile?
   </h2>
   <div class="remove-person-choices">
     <button type="button" class="remove-choice" onclick="confirmArchivePerson()">
@@ -386,7 +387,7 @@
       <span>Sets aside what you just typed and keeps them exactly as they are.</span>
     </button>
   </div>
-  <button type="button" class="reach-prompt-remind" onclick="closeDuplicatePersonSheet()">Go back</button>
+  <button type="button" class="reach-prompt-remind" onclick="closeDuplicatePersonSheet()">Never mind</button>
 </div>
 
 <!-- Speaking to Hearth. Configuration is the deployer's question; this is the user's, and
