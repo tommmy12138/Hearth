@@ -1774,3 +1774,41 @@ Left deliberately for a separate decision: the two calendar vocabularies ("Prepa
 ### Status
 
 Accepted — owner-directed, 2026-08-10.
+
+---
+
+## 2026-08-11 — An activity knows when it belongs, and the calendar opens on a time already held
+
+### Context
+
+Making time with someone asked two questions — "What kind of time?" and "About how long?" — and then handed over an empty grid. The second question made the user do arithmetic about a coffee, and answering it did not stop the calendar from offering lunch at eight in the evening: `openWindows` only ever proposed 5:30pm and 7pm, whatever was being planned. A free hour was being treated as a suitable one.
+
+Three further things did not work as the product claimed. Resize grips were drawn on every lifted block and could not be grabbed at all, because `[aria-hidden="true"] {pointer-events:none!important}` — written for closed overlays — also switched off the one thing they exist for. The day could only be changed by aiming at a number in a row of seven. And `heSuggestTimeV20` toasted "Hearth found a gentle window this weekend" from a function that read nothing, with two identical ternary branches.
+
+### Decision
+
+- An activity carries its own **usual length and its own hours**: coffee is 45 minutes in the morning or mid-afternoon, lunch an hour around midday, dinner 90 minutes in the evening, a call half an hour. Coffee joins the offered activities.
+- The duration question is **removed**. The activity answers it, the step says plainly what Hearth will suggest, and the length is adjusted by stretching the block against the hours.
+- Choosing a time opens the calendar with **the time already held** — the first opening that fits the activity's hours, on the first day Hearth has actually read that has room. The user says yes, moves it, or stretches it.
+- While the calendar is open to **choose** a time, a long press anywhere holds a time, including on top of an existing event. Two things may share an hour and the day already draws them side by side. In Tending, where the point is the week itself, a long press on an event still lifts it.
+- The day is **swiped**: left forward, right back, one day per gesture, losing to vertical scrolling and to any block already in hand.
+- Events are drawn in **their own calendar's colour**, read from the plugin. Hearth's own plans keep the ember and keep saying "Kept by Hearth" in words.
+- `heSuggestTimeV20` says what it did, which is hold the weekend, and points at the calendar for an exact time.
+
+### Rationale
+
+Carrying the load means Hearth arrives with a proposal, not a grid. The activity is the one thing the user has already told us, and it is enough to place a sensible first offer — which is the difference between a calendar that helps and a calendar that asks. A wrong suggestion is cheap because the block moves; a suggestion Hearth pretends to have checked is not, which is why nothing is ever placed on a day Hearth has not read, and why an unread day still offers nothing at all.
+
+### Alternatives considered
+
+Keeping the duration chips and only fixing the hours: still two questions, and still worse than a block shown against the hours it would occupy. Having the caller read the calendar and pass windows in: the cache that knows which days were actually read lives in the surface, so the honest answer is only available there. Deriving colours from a palette of Hearth's own: distinguishable, but it is not the user's week, and the plugin reports the real colours.
+
+### Consequences
+
+`ShowUp.minutes` is now the length of a plan and `duration` is a phrase derived from it; plans record `durationMinutes`. `openWindows` takes the activity's ranges, and `HearthCalendarSurface.open` accepts `prefer` and answers `onPick(start, end)`. Callers that only want a start may ignore the second argument. Reach-out has no activity and no natural length, so it still gets the calendar's own reading of the week.
+
+`IDEAS` in `js/app.js` — a per-intent table of activity suggestions with explanations — remains unreferenced by anything, and is left for a separate decision about whether the Gathering should show that kind of context at all.
+
+### Status
+
+Accepted — owner-directed, 2026-08-11.

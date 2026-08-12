@@ -207,21 +207,64 @@
   const eventsOn = dayStart => (dayCache.get(dayStart) || []);
   const timedEventsOn = dayStart => eventsOn(dayStart).filter(e => !e.allDay);
 
-  /* Evening windows with nothing in them. Same restraint as the rest of Hearth: it
-     offers a few openings rather than tiling the day, and says nothing about whether a
-     given opening is reachable — the events around it are shown so the user can tell. */
-  function openWindows(dayStart, events) {
+  /* Where something could actually go on a day.
+
+     Two questions, not one: is there room, and does the hour suit the thing? A free eight
+     in the evening is not an answer to lunch, and a Hearth that offered one would be
+     confidently useless. So a caller can name the hours an activity belongs in and how long
+     it takes, and the search happens inside those hours. With nothing named, the day offers
+     the same two evening windows it always has.
+
+     Same restraint as the rest of Hearth either way: one opening per range, earliest first,
+     so the user chooses between a few real openings rather than reading a grid of them. And
+     it says nothing about whether an opening is reachable — the events around it are shown,
+     and named in the label, so the user can tell. */
+  const DEFAULT_WINDOWS = [[17.5, 19], [19, 20.5]];
+  const DEFAULT_WINDOW_MINUTES = 90;
+  function openWindows(dayStart, events, prefer) {
+    const ranges = prefer && Array.isArray(prefer.windows) && prefer.windows.length ? prefer.windows : DEFAULT_WINDOWS;
+    const minutes = prefer && Number(prefer.minutes) > 0 ? Number(prefer.minutes) : DEFAULT_WINDOW_MINUTES;
+    const need = minutes * 60000;
+    const step = SNAP_HOURS * 3600000;
     const windows = [];
-    [17.5, 19].forEach(hour => {
-      const start = atHour(dayStart, hour);
-      const end = start + 5400000;
-      if (start < Date.now()) return;
-      if (events.some(e => e.startDate < end && e.endDate > start)) return;
-      const before = events.filter(e => e.endDate <= start).sort((a, b) => b.endDate - a.endDate)[0] || null;
-      const after = events.filter(e => e.startDate >= end).sort((a, b) => a.startDate - b.startDate)[0] || null;
-      windows.push({ start, end, before, after });
+    ranges.forEach(range => {
+      const from = atHour(dayStart, Math.max(0, Math.min(24, Number(range && range[0]))));
+      const until = atHour(dayStart, Math.max(0, Math.min(24, Number(range && range[1]))));
+      if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from) return;
+      /* A range too short for the activity still offers its own start rather than nothing:
+         an hour-and-a-half dinner beginning at half five is what the user asked for, and
+         running past eight is theirs to shorten. */
+      const latest = Math.max(from, until - need);
+      for (let start = from; start <= latest; start += step) {
+        if (start < Date.now()) continue;
+        const end = start + need;
+        if (events.some(e => e.startDate < end && e.endDate > start)) continue;
+        const before = events.filter(e => e.endDate <= start).sort((a, b) => b.endDate - a.endDate)[0] || null;
+        const after = events.filter(e => e.startDate >= end).sort((a, b) => a.startDate - b.startDate)[0] || null;
+        windows.push({ start, end, before, after });
+        return;
+      }
     });
     return windows;
+  }
+
+  /* The first opening that suits, looking forward a day at a time.
+
+     Only ever over days Hearth has actually read — `cacheRange` is what makes the
+     difference between "nothing is on that day" and "we have not looked at that day", and
+     only the first of those is safe to offer someone. Running out of read days ends the
+     search rather than guessing at the ones beyond it. */
+  function firstFittingSlot(prefer, fromDay) {
+    if (!prefer) return null;
+    const span = Math.max(1, Math.min(28, Number(prefer.searchDays) || 14));
+    let day = startOfDay(Number(fromDay) || Date.now());
+    for (let i = 0; i < span; i++) {
+      if (!cacheRange || day < cacheRange.from || day >= cacheRange.to) return null;
+      const found = openWindows(day, timedEventsOn(day), prefer)[0];
+      if (found) return found;
+      day = addDays(day, 1);
+    }
+    return null;
   }
 
   function contextLine(before, after) {
@@ -378,7 +421,13 @@
      does, the structure keeps what it says. */
   function eventRow(e, position, lifted) {
     const when = e.allDay ? 'All day' : `${fmtTime(e.startDate)} to ${fmtTime(e.endDate)}`;
-    return `<div class="hcal-event${position ? ' hcal-block' : ''}${e.hearth ? ' hearth' : ''}${lifted ? ' lifted' : ''}"${position ? ` style="${position}"` : ''}
+    /* The colour this event already has in the user's own calendar, when the plugin reports
+       one. Work stays Work-coloured, so the week reads the way the week reads everywhere
+       else on the phone. It is only ever an addition: the time is in words, and a Hearth
+       plan says "Kept by Hearth" in words too, so nothing here is carried by colour. */
+    const tint = colorForEvent(e);
+    const style = [position, tint ? `--hcal-event-color:${tint}` : ''].filter(Boolean).join(';');
+    return `<div class="hcal-event${position ? ' hcal-block' : ''}${e.hearth ? ' hearth' : ''}${tint ? ' tinted' : ''}${lifted ? ' lifted' : ''}"${style ? ` style="${esc(style)}"` : ''}
       data-hcal-event="${esc(e.id)}"${position ? ' data-hcal-drag' : ''} role="button" tabindex="0"
       aria-label="${esc(`${e.title || 'Busy'}, ${when}${e.location ? ', ' + e.location : ''}${e.hearth ? ', kept by Hearth' : ''}. Open`)}">
       <span class="hcal-event-bar" aria-hidden="true"></span>
@@ -407,7 +456,14 @@
       ${grips()}
     </div>`;
   }
-  const holdTitle = () => (session && session.source === 'gathering' ? 'Holding this time' : 'New event');
+  /* The block says what it is when the caller knows — "Lunch", not "Holding this time" —
+     because the whole point of arriving with a time already held is that the user is
+     looking at their plan on the day rather than at a placeholder. */
+  const holdTitle = () => {
+    const named = session && session.prefer && session.prefer.label;
+    if (named) return named;
+    return session && session.source === 'gathering' ? 'Holding this time' : 'New event';
+  };
 
   /* Open time drawn where it actually sits. A window between two commitments explains
      itself in a way a list at the bottom of the screen never could — you can see what it
@@ -419,7 +475,7 @@
   function openBlock(w, day, slot) {
     const label = w.label || (session.source === 'gathering' ? 'Choose this time' : 'Looks open');
     const line = contextLine(w.before, w.after);
-    return `<button type="button" class="hcal-block hcal-open" data-hcal-pick="${w.start}"
+    return `<button type="button" class="hcal-block hcal-open" data-hcal-pick="${w.start}" data-hcal-pick-end="${w.end}"
       style="${blockPosition(day, w.start, w.end, slot)}"
       aria-label="${esc(`${fmtTime(w.start)} to ${fmtTime(w.end)}, ${longDay(day)}, looks open, choose this time${line ? '. ' + line : ''}`)}">
       <span class="hcal-open-time">${esc(fmtTime(w.start))} – ${esc(fmtTime(w.end))}</span>
@@ -460,9 +516,17 @@
      own reading of the day otherwise. Never both, and never invented. */
   function highlightsFor(day, timed) {
     if (!session) return [];
-    if (Array.isArray(session.highlight)) return session.highlight.filter(w => startOfDay(w.start) === day);
-    if (!session.suggest) return [];
-    return openWindows(day, timed);
+    const offers = Array.isArray(session.highlight)
+      ? session.highlight.filter(w => startOfDay(w.start) === day)
+      // With an activity named, the offered openings are the ones that suit it.
+      : session.suggest ? openWindows(day, timed, session.prefer) : [];
+    /* A time already being held is the answer to "when could this happen", so the same hour
+       is not offered again beside it. Without this, arriving with a held block drew a second
+       identical "Choose this time" next to it and squeezed both into half the day — Hearth
+       appearing to make the same suggestion twice and disagree with itself about the width. */
+    const hold = session.hold;
+    if (!hold) return offers;
+    return offers.filter(w => w.end <= hold.start || w.start >= hold.end);
   }
 
   /* Everything is drawn from the same cache, so changing day is instant and only changing
@@ -524,6 +588,13 @@
        midnight the instant their event finished moving. */
     const restored = q('hearthCalendarScroll');
     if (keepTop != null && restored) restored.scrollTop = keepTop;
+    /* A day that arrived by being pushed comes in from the side it was pushed from, so the
+       gesture is answered by the thing that moved rather than by a silent replacement. */
+    if (session.slideFrom && !reduceMotion()) {
+      const arrived = q('hearthCalendarTimeline');
+      if (arrived) arrived.classList.add(session.slideFrom > 0 ? 'hcal-slide-next' : 'hcal-slide-prev');
+    }
+    session.slideFrom = 0;
     const arriving = session.timelineDay == null;   // opening, rather than moving days
     session.timelineDay = day;
     const later = typeof root.requestAnimationFrame === 'function'
@@ -545,7 +616,10 @@
     try { const height = element.getBoundingClientRect().height; if (height > 0) hourPx = height / 24; } catch (e) {}
     const day = session.selectedDay;
     let hour;
-    if (day === startOfDay(Date.now())) hour = hourOfDay(Date.now());
+    // A time already held is the reason this day is on screen, so it is what the day opens on.
+    const held = session.hold && startOfDay(session.hold.start) === day ? session.hold : null;
+    if (held) hour = hourOfDay(held.start);
+    else if (day === startOfDay(Date.now())) hour = hourOfDay(Date.now());
     else {
       const first = timedEventsOn(day)[0];
       /* An empty day used to open on a bare 8 a.m. grid with the open-time blocks below
@@ -558,6 +632,57 @@
     const behavior = arriving || reduceMotion() ? 'auto' : 'smooth';
     try { scroller.scrollTo({ top, behavior }); } catch (e) { scroller.scrollTop = top; }
   }
+
+  /* The time Hearth would choose, already sitting on the day when the calendar opens.
+
+     Choosing a time used to mean arriving at a grid and finding somewhere yourself, which
+     is the part of planning Hearth exists to carry. The activity already says which hours
+     it belongs in and how long it takes, and the week has just been read — so the block is
+     placed where it would go, and the user says yes, moves it, or stretches it. It is a
+     proposal drawn on the day, not a write: nothing reaches the calendar until the plan is
+     confirmed, and the bar underneath says so.
+
+     Placed once per session, and only from days Hearth actually read. No opening in the
+     activity's hours means nothing is held and the day is left alone — arriving at a
+     made-up time would be worse than arriving at none. */
+  function applyPreferredHold() {
+    if (!session || !session.prefer || session.hold || session.preferSettled) return;
+    if (!session.status || !session.status.ok) return;
+    session.preferSettled = true;
+    const slot = firstFittingSlot(session.prefer, session.selectedDay);
+    if (!slot) return;
+    session.hold = { start: slot.start, end: slot.end };
+    const day = startOfDay(slot.start);
+    if (day !== session.selectedDay) {
+      session.selectedDay = day;
+      // The day it landed on may belong to the month next door.
+      if (startOfMonth(day) !== session.monthStart) session.monthStart = startOfMonth(day);
+      // Treat it as an arrival so the hours open on the held time rather than on this morning.
+      session.timelineDay = null;
+    }
+  }
+
+  /* Each calendar's own colour, so the week looks like the user's week. Read once per
+     session: colours change when someone edits a calendar in Settings, which is not
+     something that happens while a sheet is open. A plugin that does not report colours
+     leaves this empty and every event keeps Hearth's neutral slate. */
+  async function loadCalendarColors() {
+    if (!session || session.calendarColors) return;
+    session.calendarColors = {};
+    const stack = build();
+    if (!stack) return;
+    try {
+      const result = await stack.events.listCalendars();
+      if (!result.ok || !session) return;
+      const map = {};
+      result.calendars.forEach(c => { if (c.color) map[c.id] = c.color; });
+      session.calendarColors = map;
+    } catch (e) { /* A week without colours is still a week. */ }
+  }
+  const colorForEvent = e => {
+    if (!session || !session.calendarColors || !e || e.hearth) return '';
+    return session.calendarColors[String(e.calendarId || '')] || '';
+  };
 
   async function render({ reload = true } = {}) {
     if (!session) return;
@@ -572,6 +697,9 @@
     const result = await loadMonth(month);
     if (!session || session.monthStart !== month) return; // the user moved on
     session.status = result;
+    await loadCalendarColors();
+    if (!session || session.monthStart !== month) return;
+    applyPreferredHold();
     paint(result);
   }
 
@@ -591,6 +719,27 @@
       .filter(w => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > w.start);
   }
 
+  /* What a caller knows about the activity it is finding a time for: how long it lasts, the
+     hours it belongs in, and what to call the block. Anything malformed is dropped rather
+     than guessed at — the same rule as normalizeHighlight, for the same reason. A caller
+     with no usable hours gets no preference at all, and the calendar behaves as it did
+     before, rather than being handed a search over a range that means nothing. */
+  function normalizePrefer(prefer) {
+    if (!prefer || typeof prefer !== 'object') return null;
+    const minutes = Number(prefer.minutes);
+    const windows = (Array.isArray(prefer.windows) ? prefer.windows : [])
+      .map(range => [Number(range && range[0]), Number(range && range[1])])
+      .filter(([from, until]) => Number.isFinite(from) && Number.isFinite(until) && until > from
+        && from >= 0 && until <= 24);
+    if (!windows.length || !Number.isFinite(minutes) || minutes <= 0) return null;
+    return {
+      minutes: Math.min(24 * 60, Math.round(minutes)),
+      windows,
+      label: typeof prefer.label === 'string' ? prefer.label.trim() : '',
+      searchDays: Number(prefer.searchDays) || 14
+    };
+  }
+
   /* Opening never disturbs what is underneath. The Gathering layer keeps its draft, its
      selected people, and its scroll; this sheet simply sits in front of it. */
   function open(options = {}) {
@@ -605,6 +754,10 @@
       // get — Hearth's own reading of the day it is showing.
       highlight: normalizeHighlight(options.highlight),
       suggest: options.suggest !== false,
+      // What the caller is looking for, if it knows: an activity's length and its hours.
+      prefer: normalizePrefer(options.prefer),
+      preferSettled: false,
+      calendarColors: null,
       selectedDay,
       monthStart: startOfMonth(selectedDay),
       timelineDay: null,
@@ -736,20 +889,14 @@
       return;
     }
     const dayButton = event.target.closest && event.target.closest('[data-hcal-day]');
-    if (dayButton && session) {
-      const day = Number(dayButton.dataset.hcalDay);
-      session.selectedDay = day;
-      // A day at either end of the week can belong to the month next door.
-      if (startOfMonth(day) !== session.monthStart) { session.monthStart = startOfMonth(day); render(); return; }
-      render({ reload: false });
-      return;
-    }
+    if (dayButton && session) { goToDay(Number(dayButton.dataset.hcalDay)); return; }
     const pick = event.target.closest && event.target.closest('[data-hcal-pick]');
     if (pick && session) {
       const start = Number(pick.dataset.hcalPick);
+      const end = Number(pick.dataset.hcalPickEnd) || null;
       /* A chosen time goes back to whoever opened the calendar. Nothing is written here:
          in a Gathering this is still a draft, and in Tending it is a starting point. */
-      if (session.onPick) { try { session.onPick(start); } catch (e) {} }
+      if (session.onPick) { try { session.onPick(start, end); } catch (e) {} }
       else if (root.showToast) root.showToast(`Held ${new Date(start).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' })}. Nothing is on your calendar yet.`);
       close();
       return;
@@ -762,6 +909,66 @@
       }).then(() => render());
     }
   });
+
+  /* One way to change day, whether it was asked for by tapping a number in the week or by
+     pushing the day sideways. A day at either end of the week can belong to the month next
+     door, which is the one case that costs a read. */
+  function goToDay(day, { slide = 0 } = {}) {
+    if (!session || !Number.isFinite(day)) return;
+    const target = startOfDay(day);
+    if (target === session.selectedDay) return;
+    session.selectedDay = target;
+    session.slideFrom = slide;
+    if (startOfMonth(target) !== session.monthStart) { session.monthStart = startOfMonth(target); render(); return; }
+    render({ reload: false });
+  }
+
+  /* ── Pushing the day sideways ──────────────────────────────────────────────────────
+
+     A day view whose only exit is a small number in a row of seven is a day view that
+     fights the thumb, and every other day view on the phone answers a sideways push. Left
+     goes forward, right goes back.
+
+     It has to lose gracefully to everything else a finger might be doing here: scrolling
+     the hours, holding a block to lift it, a drag already in flight. So it is claimed only
+     once travel is clearly sideways and clearly further than a stray movement, and never
+     while something is in hand. `touch-action: pan-y` on the scroller is what makes the
+     horizontal part of the gesture arrive here at all rather than being swallowed as a
+     scroll. One day per gesture: a long drag is a decision, not a fast-forward. */
+  const SWIPE_MIN_PX = 52;
+  const SWIPE_RATIO = 1.4;
+  let swipe = null;
+
+  const swipePoint = event => (event.touches && event.touches.length === 1)
+    ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
+    : (event.clientX !== undefined ? { x: event.clientX, y: event.clientY } : null);
+
+  function onSwipeStart(event) {
+    swipe = null;
+    if (!session || session.editor) return;
+    if (event.touches && event.touches.length !== 1) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const inDay = event.target && event.target.closest && event.target.closest('#hearthCalendarScroll');
+    if (!inDay) return;
+    const point = swipePoint(event);
+    if (!point) return;
+    swipe = { x: point.x, y: point.y, spent: false };
+  }
+
+  function onSwipeMove(event) {
+    if (!swipe || swipe.spent || !session || session.editor) return;
+    // Something is being held or dragged; that gesture owns the finger.
+    if (gesture && gesture.armed) { swipe = null; return; }
+    const point = swipePoint(event);
+    if (!point) return;
+    const dx = point.x - swipe.x, dy = point.y - swipe.y;
+    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) return;
+    swipe.spent = true;
+    const forward = dx < 0;
+    goToDay(addDays(session.selectedDay, forward ? 1 : -1), { slide: forward ? 1 : -1 });
+  }
+
+  function onSwipeEnd() { swipe = null; }
 
   /* Open time for a day, for a caller that wants to hand the calendar a highlight rather
      than have it work one out. Answered only from days Hearth has actually read: an
@@ -923,7 +1130,10 @@
     if (!session || !session.hold) return;
     const held = session.hold;
     if (session.onPick) {
-      try { session.onPick(held.start); } catch (e) {}
+      /* The end as well as the start, because the block can be stretched from either grip
+         and a length chosen by dragging it against the hours is a real answer. A caller that
+         only cares when it starts can still ignore the second argument. */
+      try { session.onPick(held.start, held.end); } catch (e) {}
       close();
       return;
     }
@@ -1260,7 +1470,12 @@
       beginDrag(event.clientY);
       return;
     }
-    gesture.kind = block ? 'lift' : 'create';
+    /* With someone waiting for a time, a press on top of something still means "put it
+       here". The user came to choose an hour, not to rearrange their week; two things can
+       share an hour, and the day already draws them side by side. Lifting an existing event
+       is a real calendar write, and it is not what was asked for on this screen. In Tending,
+       where the point is the week itself, a press on an event still lifts it. */
+    gesture.kind = (block && !session.onPick) ? 'lift' : 'create';
     const x = event.clientX, y = event.clientY;
     gesture.timer = root.setTimeout(() => onLongPress(x, y), LONG_PRESS_MS);
   }
@@ -1307,11 +1522,13 @@
       beginDrag(clientY);
       return;
     }
-    // Empty space. Something new, an hour long, centred where the finger is.
-    const hour = Math.max(0, Math.min(24 - NEW_EVENT_HOURS, snapHour(hourAt(clientY, g.metrics) - NEW_EVENT_HOURS / 2)));
+    /* Something new, centred where the finger is — as long as the activity usually lasts
+       when Hearth knows what it is, an hour when it does not. */
+    const lengthHours = session.prefer ? Math.min(24, session.prefer.minutes / 60) : NEW_EVENT_HOURS;
+    const hour = Math.max(0, Math.min(24 - lengthHours, snapHour(hourAt(clientY, g.metrics) - lengthHours / 2)));
     const start = atHour(g.day, hour);
     session.lifted = null;
-    session.hold = { start, end: start + NEW_EVENT_HOURS * 3600000 };
+    session.hold = { start, end: start + lengthHours * 3600000 };
     haptic('light');
     paint(session.status);
     const fresh = doc.querySelector('[data-hcal-hold]');
@@ -1500,6 +1717,18 @@
   }
 
   doc.addEventListener('pointerdown', onPointerDown, true);
+  /* Touch first, because touch is what this is for and WebKit reports a horizontal drag
+     inside a vertical scroller through touch events far more reliably than through pointer
+     ones. Pointer events are bound too so the same gesture works with a trackpad or mouse.
+     All passive: the swipe reads the finger and never fights it for the scroll. */
+  doc.addEventListener('touchstart', onSwipeStart, { passive: true });
+  doc.addEventListener('touchmove', onSwipeMove, { passive: true });
+  doc.addEventListener('touchend', onSwipeEnd, { passive: true });
+  doc.addEventListener('touchcancel', onSwipeEnd, { passive: true });
+  doc.addEventListener('pointerdown', onSwipeStart, { passive: true });
+  doc.addEventListener('pointermove', onSwipeMove, { passive: true });
+  doc.addEventListener('pointerup', onSwipeEnd, { passive: true });
+  doc.addEventListener('pointercancel', onSwipeEnd, { passive: true });
 
   root.HearthCalendarSurface = { open, close, render, stack: build, isOpen: () => !!session, describeOccurrence, findOpenWindows };
 

@@ -185,6 +185,11 @@
           calendars: raw.filter(Boolean).map(c => ({
             id: String(c.id || ''),
             title: String(c.title || c.name || '').trim(),
+            /* The colour the user's own calendar is drawn in. Read so Hearth can show a week
+               that looks like their week — Work green stays green here. Absent on a platform
+               or plugin version that does not report it, in which case Hearth colours nothing
+               rather than inventing a scheme of its own. */
+            color: typeof c.color === 'string' && c.color.trim() ? c.color.trim() : null,
             // Absent means unknown, and unknown is treated as writable until a write says otherwise.
             writable: c.isImmutable === true ? false : true
           })).filter(c => c.id)

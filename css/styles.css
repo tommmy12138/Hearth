@@ -5582,7 +5582,7 @@ body[data-theme="day"] .he-warmth-finish{background:radial-gradient(circle at 88
 .he-calendar-export-head h2{margin:0;font-family:'EB Garamond','Georgia',serif;font-size:1.9375rem;line-height:1.04;letter-spacing:-.02em;color:var(--cream);}
 .he-calendar-export-close{width:44px;height:44px;flex:0 0 44px;border:1px solid var(--line);border-radius:50%;background:var(--tint-4);color:var(--muted);font-size:1.5625rem;line-height:1;cursor:pointer;}
 .he-calendar-export-intro{margin:12px 0 16px;color:var(--muted);font-size:0.8125rem;line-height:1.55;}
-.he-calendar-export-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;}
+.he-calendar-export-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:11px;}
 .he-calendar-export-field{display:flex;min-width:0;flex-direction:column;gap:6px;color:var(--muted);font-size:0.6875rem;font-weight:800;letter-spacing:.02em;}
 .he-calendar-export-field.wide{grid-column:1/-1;}
 .he-calendar-export-field span small,.he-calendar-export-people legend small{color:var(--faint);font-weight:600;}
@@ -5914,6 +5914,16 @@ body[data-theme="day"] .he-calendar-export-card{border-color:rgba(48,38,31,.12);
     color:var(--muted);
   }
   .he-reward-schedule-done b{color:var(--cream);font-weight:800}
+  /* The question, after the explanation above it. Reads as the thing being asked rather
+     than as more of the description, without borrowing the serif title's weight. */
+  .he-reward-schedule-ask{
+    font-family:'Figtree',system-ui,sans-serif;
+    font-size:0.875rem;
+    line-height:1.4;
+    font-weight:800;
+    color:var(--cream);
+    margin-top:2px;
+  }
   .he-reward-schedule-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;}
   .he-reward-schedule-field{display:grid;gap:5px;min-width:0;}
   .he-reward-schedule-field span{
@@ -7017,8 +7027,21 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
    sized in rem, so on a small phone at large text it was eating the entire sheet and
    leaving the hours a bare 21px — the day view collapsing into exactly the wall of
    controls it exists to replace. Everything above now yields before the day does. */
+/* pan-y hands the vertical gesture to the scroller and keeps the horizontal one for
+   Hearth, which is what lets a sideways push change the day instead of being swallowed as
+   a scroll that goes nowhere. The locked state further down still overrides it to `none`
+   while a block is being dragged. */
 .hcal-scroll{flex:1 1 auto;min-height:8.25rem;overflow-y:auto;overscroll-behavior:contain;
-  -webkit-overflow-scrolling:touch;scrollbar-width:none;padding:7px 0 14px}
+  -webkit-overflow-scrolling:touch;scrollbar-width:none;padding:7px 0 14px;touch-action:pan-y}
+/* The day arriving from the side it was pushed from. Short and small on purpose: it is
+   there to say which way the week just moved, not to be a page turn. */
+@keyframes hcalSlideNext{from{opacity:.35;transform:translateX(16px)}to{opacity:1;transform:none}}
+@keyframes hcalSlidePrev{from{opacity:.35;transform:translateX(-16px)}to{opacity:1;transform:none}}
+.hcal-slide-next{animation:hcalSlideNext .2s cubic-bezier(.32,.9,.35,1)}
+.hcal-slide-prev{animation:hcalSlidePrev .2s cubic-bezier(.32,.9,.35,1)}
+@media (prefers-reduced-motion:reduce){
+  .hcal-slide-next,.hcal-slide-prev{animation:none}
+}
 .hcal-scroll::-webkit-scrollbar{display:none}
 /* Short viewports — a small phone, or a large-text one, or a landscape moment. The chrome
    gets quieter so the hours stay. Nothing here is removed: the long date and the all-day
@@ -7066,6 +7089,13 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
   background:color-mix(in srgb,var(--hcal-accent) 9%,transparent)}
 .hcal-event-kept{font-family:"Figtree",sans-serif;font-size:0.6875rem;font-weight:700;
   letter-spacing:.05em;color:var(--hcal-accent);margin-top:2px}
+/* An event in its own calendar's colour, when iOS reported one — the same green Work is
+   drawn in everywhere else on the phone, so the week here reads as the week there. It
+   replaces the neutral accent and nothing else: the bar, the border and the fill already
+   read from --hcal-accent, so no other rule needs to know this happened. Hearth's own plans
+   are excluded where the colour is chosen and keep the ember. The title and the time stay
+   the theme's own text colours, so a pale or a very dark calendar cannot cost legibility. */
+.hcal-event.tinted{--hcal-accent:var(--hcal-event-color,var(--hcal-theirs))}
 
 /* The same event, drawn where it actually falls. Tighter than the flow row, and filled
    against the sheet's own surface rather than tinted through it, so a block reads as a
@@ -7153,6 +7183,14 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
    somewhere to grab and move. */
 .hcal-handle{position:absolute;width:28px;height:28px;display:flex;align-items:center;
   justify-content:center;cursor:ns-resize;touch-action:none;z-index:2}
+/* The grips are hidden from assistive technology on purpose — dragging a pixel handle is
+   not an act a screen reader or a keyboard can perform, and the editor changes the same two
+   times with real fields. But `[aria-hidden="true"] {pointer-events:none!important}`, written
+   for closed overlays, was also switching off the one thing these exist for: the finger.
+   Both grips were painted where they belonged and neither could be grabbed, so stretching a
+   block was impossible and a press on a grip moved the whole block instead. It has to shout
+   back to be heard over that rule. */
+.hcal-handle[aria-hidden="true"]{pointer-events:auto!important}
 .hcal-handle.top{top:0;left:0}
 .hcal-handle.bottom{bottom:0;right:0}
 .hcal-handle::after{content:"";width:11px;height:11px;border-radius:50%;
@@ -7237,7 +7275,7 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
   display:flex;flex-direction:column;gap:10px;padding:12px 2px 18px}
 .hcal-editor-fields::-webkit-scrollbar{display:none}
 .hcal-field{display:flex;flex-direction:column;gap:4px;min-width:0}
-.hcal-field-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.hcal-field-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .hcal-field-label{font-family:"Figtree",sans-serif;font-size:0.6875rem;font-weight:700;
   letter-spacing:.05em;text-transform:uppercase;color:var(--faint)}
 /* Built from the theme's own tokens rather than the literal values the older composer
@@ -7285,6 +7323,18 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .lifecycle-plan-when{max-width:62%;font-family:"Figtree",sans-serif;font-size:.71875rem;line-height:1.4;text-align:right;color:var(--muted)}
 .lifecycle-plan-person{display:flex;align-items:center;gap:12px;min-width:0}
 .lifecycle-plan-person>div,.lifecycle-sheet-head>div{min-width:0}
+/* The same row, as the button that opens the person. It keeps every one of the row's own
+   looks and adds nothing that says "control": the face and the name are already the most
+   obviously tappable thing on the card, and a border or a chevron around them would turn a
+   person into a menu item. Only the press and the focus ring answer back. */
+.lifecycle-plan-person.is-link{
+  width:100%;text-align:left;appearance:none;-webkit-appearance:none;
+  background:transparent;border:0;padding:2px;margin:-2px;border-radius:16px;
+  color:inherit;font:inherit;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;transition:opacity .16s ease,transform .16s ease;
+}
+.lifecycle-plan-person.is-link:active{opacity:.7;transform:scale(.99)}
+.lifecycle-plan-person.is-link:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
 .lifecycle-avatar{flex:0 0 auto}
 .lifecycle-plan-name{font-family:"EB Garamond","Georgia",serif;font-size:1.45rem;line-height:1.08;font-weight:650;color:var(--cream);overflow-wrap:anywhere}
 .lifecycle-plan-phase{margin-top:3px;font-family:"Figtree",sans-serif;font-size:.71875rem;line-height:1.4;color:var(--muted)}
@@ -7342,7 +7392,7 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .lifecycle-field input:disabled{opacity:.55}
 .lifecycle-check{display:flex;align-items:center;gap:10px;min-height:44px;margin:-2px 0 12px;font-family:"Figtree",sans-serif;font-size:.8125rem;color:var(--cream)}
 .lifecycle-check input{width:20px;height:20px;accent-color:var(--ember)}
-.lifecycle-time-fields{display:grid;grid-template-columns:1.25fr 1fr;gap:10px}
+.lifecycle-time-fields{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px}
 .lifecycle-form-error{min-height:1.2em;margin:2px 0 12px;font-family:"Figtree",sans-serif;font-size:.75rem;line-height:1.45;color:var(--ember-soft)}
 .lifecycle-sheet-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
 .lifecycle-sheet-actions .btn{min-height:46px;margin:0}
@@ -7369,3 +7419,58 @@ body[data-theme="day"] .lifecycle-form-error{color:#743119;font-weight:650}
   .lifecycle-plan-card,.lifecycle-overlay,.lifecycle-sheet{transition:none!important}
   .lifecycle-plan-card.is-holding{transform:none}
 }
+
+/* ── Choosing who someone is to you: a selection you cannot miss ──
+
+   The chosen pill used to differ from its neighbours by a slightly warmer fill and nothing
+   else — easy to miss on a bright screen, and carried entirely by colour, so it said
+   nothing at all to anyone who does not see the difference. It now fills, gains an inner
+   ring, thickens its label, and turns its category dot into a check. Four signals, one of
+   which is a shape, on the one question in the add-person form that has no other answer. */
+.cat-pill.sel{
+  border-color:color-mix(in srgb,var(--pill-color,var(--ember)) 72%, var(--line));
+  background:color-mix(in srgb,var(--pill-color,var(--ember)) 28%, transparent);
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--pill-color,var(--ember)) 40%, transparent);
+  color:var(--cream);
+  font-weight:820 !important;
+}
+/* The dot becomes the check. Every circle property the dot set has to be undone here, or
+   an 8px round box tries to hold a glyph. Onboarding hides the dot entirely — see the
+   .ob-cats rules — so the check is switched back on for its selected pill only. */
+.cat-pill.sel::before,
+.ob-cats .cat-pill.sel::before{
+  display:inline-block !important;
+  content:"\2713";
+  width:auto;height:auto;border-radius:0;background:none;box-shadow:none;
+  font-size:0.8125rem;font-weight:900;line-height:1;color:inherit;
+}
+.ob-cats .cat-pill.sel{
+  border-color:rgba(232,111,63,.72);
+  background:rgba(232,111,63,.24);
+  box-shadow:inset 0 0 0 1.5px rgba(232,111,63,.32);
+  font-weight:820;
+}
+body[data-theme="day"] .ob-cats .cat-pill.sel{
+  border-color:rgba(217,101,53,.66);
+  background:rgba(217,101,53,.19);
+  color:#2a1a11;
+}
+
+/* ── Date and time fields that stay inside the screen ──
+
+   iOS draws these as native controls whose inner value box carries its own width, padding
+   and margins, and that box does not shrink for `width:100%` on the input around it. On a
+   390px screen the Starts and Ends boxes ran past the right edge together. The weekly
+   Gathering row had already been fixed this way one component at a time; this is the same
+   fix for every date and time field in Hearth, so the next one inherits it. */
+input[type="date"],input[type="time"]{
+  -webkit-appearance:none;appearance:none;
+  min-width:0;max-width:100%;box-sizing:border-box;
+}
+input[type="date"]::-webkit-date-and-time-value,
+input[type="time"]::-webkit-date-and-time-value{margin:0;text-align:left;min-width:0}
+input[type="date"]::-webkit-datetime-edit,
+input[type="time"]::-webkit-datetime-edit{padding:0;min-width:0;overflow:hidden}
+/* The two-up rows that hold them are fixed where each one is declared — `1fr` becomes
+   `minmax(0,1fr)` there — so this stays a rule about the fields themselves and the
+   narrow-screen rules further down still get the last word about the columns. */
