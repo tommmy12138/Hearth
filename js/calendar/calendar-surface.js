@@ -282,8 +282,33 @@
   const WEEKDAY_INITIALS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
   /* One hour of timeline. JS owns this number because JS is what positions the blocks;
      it is published to CSS as --hcal-hour on the timeline element and every inline
-     position is a calc() against it, so the two can never drift apart. */
+     position is a calc() against it, so the two can never drift apart.
+
+     That one indirection is also what makes the day pinchable: every hour rule, every
+     block, and the timeline's own height are expressions in this variable, so changing it
+     under two fingers moves all of them together without redrawing anything.
+
+     The range is bounded at both ends by what the day still has to be able to say. Below
+     the floor the hour labels start to touch each other and a short event has nowhere to
+     print its name; above the ceiling a day is so tall that scrolling it stops being
+     reading and starts being travel. */
   const HOUR_PX = 56;
+  const HOUR_PX_MIN = 30;
+  const HOUR_PX_MAX = 168;
+  const ZOOM_KEY = 'hearth_calendar_hour_px';
+  /* How close you were looking last time. Kept because a zoom is a preference about how
+     you read a day, not a thing to be re-chosen every time the calendar opens. */
+  function rememberedHourPx() {
+    /* Nothing saved has to be tested before the number is, because `Number(null)` is 0 and
+       zero is a perfectly finite number — clamped, it becomes the floor, so every first
+       open would have arrived fully zoomed out with no one having asked for it. */
+    const raw = storage.read(ZOOM_KEY);
+    if (raw === null || raw === undefined || raw === '') return HOUR_PX;
+    const saved = Number(raw);
+    if (!Number.isFinite(saved) || saved <= 0) return HOUR_PX;
+    return Math.min(HOUR_PX_MAX, Math.max(HOUR_PX_MIN, saved));
+  }
+  const hourPx = () => (session && session.hourPx) || HOUR_PX;
   /* A fifteen-minute event still needs room for its name and its time. This is the space
      a block is guaranteed, and — critically — it is the same space the layout reserves
      when deciding whether two events collide. Those were two different numbers once: the
@@ -390,21 +415,41 @@
     return placed;
   }
 
-  /* The only inline styles in this file, and the only ones that belong there: where a
-     block starts, how long it lasts, and which share of the width it was given are data,
-     not appearance. Everything about how it looks lives in the stylesheet. */
-  function blockPosition(day, start, end, slot) {
+  /* Where a block starts and how far down the day it reaches. One place, because the
+     drawing and the deciding-what-will-fit both have to agree about it. */
+  function drawnSpan(day, start, end) {
     const top = Math.min(24, Math.max(0, start <= day ? 0 : hourOfDay(start)));
     // An event running past midnight, or one whose end fell into the next day, is drawn
     // to the bottom of this day rather than wrapping to an hour it does not occupy here.
     const endsLater = end >= day + 24 * 3600000 || startOfDay(end) !== day;
     const finish = Math.min(24, Math.max(top, endsLater ? 24 : hourOfDay(end)));
+    return { top, hours: Math.max(MIN_BLOCK_HOURS, finish - top) };
+  }
+
+  /* The only inline styles in this file, and the only ones that belong there: where a
+     block starts, how long it lasts, and which share of the width it was given are data,
+     not appearance. Everything about how it looks lives in the stylesheet.
+
+     `height`, not `min-height`. A floor let a block grow to fit its own words, which was
+     invisible at the old fixed hour height and wrong the moment the day could be pinched
+     shut: at half the height an hour-long event still drew itself three-quarters of an
+     hour too tall and printed over the one after it. A block is exactly as tall as the
+     time it takes, and words that will not fit are cut inside it — a plan the user cannot
+     see they have is the one thing this layout must never produce. */
+  function blockPosition(day, start, end, slot) {
+    const { top, hours } = drawnSpan(day, start, end);
     const width = 100 / slot.columns;
     return `top:calc(var(--hcal-hour) * ${round(top)});`
-      + `min-height:calc(var(--hcal-hour) * ${round(Math.max(MIN_BLOCK_HOURS, finish - top))});`
+      + `height:calc(var(--hcal-hour) * ${round(hours)});`
       + `left:${round(slot.column * width)}%;`
       + `width:calc(${round(width)}% - var(--hcal-block-gap, 4px))`;
   }
+
+  /* Whether there is room in the block for more than its name. Below this the time and the
+     badge step aside rather than being sliced in half — the block's own position on the
+     hours already says when it is. */
+  const TIGHT_PX = 46;
+  const isTight = (day, start, end) => drawnSpan(day, start, end).hours * hourPx() < TIGHT_PX;
 
   /* The two grips a lifted block grows, at its start and at its end. Hidden from the
      accessibility tree on purpose: dragging a pixel handle is not an act anyone can
@@ -427,7 +472,7 @@
      because a positioned block carries a title, a time, a place and a badge, and burying
      that inside a button flattens it into one long announcement — the role says what it
      does, the structure keeps what it says. */
-  function eventRow(e, position, lifted) {
+  function eventRow(e, position, lifted, tight) {
     const when = e.allDay ? 'All day' : `${fmtTime(e.startDate)} to ${fmtTime(e.endDate)}`;
     /* The colour this event already has in the user's own calendar, when the plugin reports
        one. Work stays Work-coloured, so the week reads the way the week reads everywhere
@@ -435,7 +480,7 @@
        plan says "Kept by Hearth" in words too, so nothing here is carried by colour. */
     const tint = colorForEvent(e);
     const style = [position, tint ? `--hcal-event-color:${tint}` : ''].filter(Boolean).join(';');
-    return `<div class="hcal-event${position ? ' hcal-block' : ''}${e.hearth ? ' hearth' : ''}${tint ? ' tinted' : ''}${lifted ? ' lifted' : ''}"${style ? ` style="${esc(style)}"` : ''}
+    return `<div class="hcal-event${position ? ' hcal-block' : ''}${e.hearth ? ' hearth' : ''}${tint ? ' tinted' : ''}${lifted ? ' lifted' : ''}${tight ? ' tight' : ''}"${style ? ` style="${esc(style)}"` : ''}
       data-hcal-event="${esc(e.id)}"${position ? ' data-hcal-drag' : ''} role="button" tabindex="0"
       aria-label="${esc(`${e.title || 'Busy'}, ${when}${e.location ? ', ' + e.location : ''}${e.hearth ? ', kept by Hearth' : ''}. Open`)}">
       <span class="hcal-event-bar" aria-hidden="true"></span>
@@ -453,7 +498,7 @@
      colour, and saying in words that it is only being held. Drag it, stretch it, and when
      it sits where the evening actually allows, the bar underneath hands it back. */
   function holdBlock(day, hold, slot) {
-    return `<div class="hcal-block hcal-holdblock lifted" data-hcal-hold data-hcal-drag role="button" tabindex="0"
+    return `<div class="hcal-block hcal-holdblock lifted${isTight(day, hold.start, hold.end) ? ' tight' : ''}" data-hcal-hold data-hcal-drag role="button" tabindex="0"
       style="${blockPosition(day, hold.start, hold.end, slot)}"
       aria-label="${esc(`Time being held, ${fmtTime(hold.start)} to ${fmtTime(hold.end)}, ${longDay(day)}. Open to adjust`)}">
       <span class="hcal-event-bar" aria-hidden="true"></span>
@@ -483,7 +528,7 @@
   function openBlock(w, day, slot) {
     const label = w.label || (session.source === 'gathering' ? 'Choose this time' : 'Looks open');
     const line = contextLine(w.before, w.after);
-    return `<button type="button" class="hcal-block hcal-open" data-hcal-pick="${w.start}" data-hcal-pick-end="${w.end}"
+    return `<button type="button" class="hcal-block hcal-open${isTight(day, w.start, w.end) ? ' tight' : ''}" data-hcal-pick="${w.start}" data-hcal-pick-end="${w.end}"
       style="${blockPosition(day, w.start, w.end, slot)}"
       aria-label="${esc(`${fmtTime(w.start)} to ${fmtTime(w.end)}, ${longDay(day)}, looks open, choose this time${line ? '. ' + line : ''}`)}">
       <span class="hcal-open-time">${esc(fmtTime(w.start))} – ${esc(fmtTime(w.end))}</span>
@@ -504,7 +549,8 @@
       .concat(hold ? [{ start: hold.start, end: hold.end, hold }] : []);
     const blocks = layoutSideBySide(entries)
       .map(slot => slot.entry.event
-        ? eventRow(slot.entry.event, blockPosition(day, slot.entry.start, slot.entry.end, slot), session.lifted === slot.entry.event.id)
+        ? eventRow(slot.entry.event, blockPosition(day, slot.entry.start, slot.entry.end, slot),
+          session.lifted === slot.entry.event.id, isTight(day, slot.entry.start, slot.entry.end))
         : slot.entry.hold
           ? holdBlock(day, slot.entry.hold, slot)
           : openBlock(slot.entry.open, day, slot))
@@ -513,7 +559,7 @@
       <span class="hcal-hour-label">${esc(hourLabel(h))}</span><span class="hcal-hour-rule"></span></div>`).join('');
     return `<div class="hcal-timeline" id="hearthCalendarTimeline" role="group"
         aria-label="${esc(longDay(day))}, hour by hour"
-        style="--hcal-hour:${HOUR_PX}px;height:calc(var(--hcal-hour) * 24)">
+        style="--hcal-hour:${hourPx()}px;height:calc(var(--hcal-hour) * 24)">
       <div class="hcal-hours" aria-hidden="true">${hours}</div>
       <div class="hcal-lane" data-hcal-lane="${day}">${blocks}</div>
       ${nowLine(day)}
@@ -577,19 +623,27 @@
     paintOwed = false;
     if (session.editor) { paintEditor(body); return; }
     const day = session.selectedDay;
-    // Repainting replaces the DOM, so a scroll position has to be carried across by hand.
+    /* Where the day was, kept across everything except arriving.
+
+       Repainting replaces the DOM, so a scroll position has to be carried by hand — and it
+       used to be carried only when the day had not changed, which meant tapping a date in
+       the week or stepping a month threw you back to the top of the day. You are usually
+       reading one part of the week: comparing this Thursday evening with last Thursday's
+       is the ordinary reason to move between days, and a calendar that answers each tap by
+       dropping you at breakfast makes you find your place again every single time. The
+       hour you are looking at now survives changing day, changing month, and coming back
+       out of an opened event.
+
+       Only a day with nothing drawn behind it is positioned: the first day of a session,
+       or one arriving after a panel had the screen. Reading the previous timeline out of
+       the DOM rather than tracking it in a field is what makes that distinction exact. */
     const previous = q('hearthCalendarScroll');
-    let keepTop = previous && session.timelineDay === day ? previous.scrollTop : null;
+    let keepTop = previous && previous.querySelector('.hcal-timeline') ? previous.scrollTop : null;
     /* Coming back out of an opened event, there is no timeline left to read a position
        from — it was replaced. Without the position the editor set aside, closing an event
        at four in the afternoon dropped the day back at this morning. */
-    if (keepTop == null && session.resumeTop != null && session.timelineDay === day) keepTop = session.resumeTop;
+    if (keepTop == null && session.resumeTop != null) keepTop = session.resumeTop;
     session.resumeTop = null;
-    /* A day arrived at by carrying the last one off the screen keeps the hour it was
-       carried at. Landing back at this morning after swiping away from an evening would
-       undo the gesture as fast as the finger made it. */
-    if (keepTop == null && session.carryTop != null) keepTop = session.carryTop;
-    session.carryTop = null;
 
     /* A read in flight is a sentence, and only the first one gets the screen for it.
        After that the hours stay where they are and the month says "Reading…" beside its
@@ -613,11 +667,12 @@
 
     body.innerHTML = `${dayBar(session.monthStart, day, loading && session.drawnOnce)}
       ${weekStrip(day)}
-      <div class="hcal-pager" id="hearthCalendarPager">
+      <div class="hcal-pager${session.dayArriving && !reduceMotion() ? ' hcal-arrive' : ''}" id="hearthCalendarPager">
         <div class="hcal-track" id="hearthCalendarTrack">${dayPane(day, panel, read)}</div>
       </div>
       ${noticeBar()}${holdBar()}`;
 
+    session.dayArriving = false;
     if (panel) { session.timelineDay = null; return; }
     session.drawnOnce = true;
     /* Put the day back where it was in the same task that replaced it, not only in the
@@ -651,8 +706,8 @@
     const element = q('hearthCalendarTimeline');
     if (!scroller || !element || !session) return;
     if (keepTop != null) { scroller.scrollTop = keepTop; return; }
-    let hourPx = HOUR_PX;
-    try { const height = element.getBoundingClientRect().height; if (height > 0) hourPx = height / 24; } catch (e) {}
+    let hour1 = hourPx();
+    try { const height = element.getBoundingClientRect().height; if (height > 0) hour1 = height / 24; } catch (e) {}
     const day = session.selectedDay;
     let hour;
     // A time already held is the reason this day is on screen, so it is what the day opens on.
@@ -667,7 +722,7 @@
       const firstOffer = session.status && session.status.ok ? (highlightsFor(day, timedEventsOn(day))[0] || null) : null;
       hour = first ? hourOfDay(first.startDate) : firstOffer ? hourOfDay(firstOffer.start) : 8;
     }
-    const top = Math.max(0, (hour - 0.75) * hourPx);
+    const top = Math.max(0, (hour - 0.75) * hour1);
     const behavior = arriving || reduceMotion() ? 'auto' : 'smooth';
     try { scroller.scrollTo({ top, behavior }); } catch (e) { scroller.scrollTop = top; }
   }
@@ -797,6 +852,7 @@
       prefer: normalizePrefer(options.prefer),
       preferSettled: false,
       calendarColors: null,
+      hourPx: rememberedHourPx(),   // how far apart the hours are, as last left
       selectedDay,
       monthStart: startOfMonth(selectedDay),
       timelineDay: null,
@@ -805,10 +861,10 @@
       hold: null,        // a time being held for the caller, on the day but not on the calendar
       lifted: null,      // the event currently picked up, which is the one wearing grips
       editor: null,      // the open event, when the day has stepped aside for it
+      dayArriving: false,// the day coming back out from behind an opened event
       notice: null,      // what just happened, and the way to take it back
       staleWhileEditing: false,
       resumeTop: null,   // where the day was when an event took the screen
-      carryTop: null,    // the hour a swipe left off at, to be kept on the day it arrives at
       returnFocus: doc.activeElement
     };
     dayCache = new Map();
@@ -1080,10 +1136,6 @@
     const land = () => {
       if (!session) return;
       if (step) {
-        /* The hour the day was left at, kept for the day that arrives. Read now rather
-           than in the repaint, because the repaint replaces the scroller it lives on. */
-        const scroller = q('hearthCalendarScroll');
-        session.carryTop = scroller ? scroller.scrollTop : null;
         const target = addDays(session.selectedDay, step);
         session.selectedDay = target;
         if (startOfMonth(target) !== session.monthStart) {
@@ -1107,7 +1159,8 @@
     };
     track.addEventListener('transitionend', finish);
     // transitionend never fires when the value did not change — a release with no travel.
-    root.setTimeout(finish, 360);
+    // Comfortably past the CSS duration, so the fallback never cuts the settle short.
+    root.setTimeout(finish, 520);
   }
 
   /* The track back to one day, in the same task that will draw the new one — so the moment
@@ -1116,6 +1169,108 @@
     track.classList.remove('hcal-paging', 'hcal-carrying');
     track.style.transform = '';
     track.querySelectorAll('.hcal-pane-near').forEach(pane => pane.remove());
+  }
+
+  /* ── Pinching the hours ────────────────────────────────────────────────────────────
+
+     How close you want to look at a day is not a fixed thing. A packed Tuesday wants the
+     hours pulled apart far enough that a half-hour has room to say what it is; a quiet
+     Sunday you are only scanning wants the whole evening on the screen at once. Fifty-six
+     pixels an hour was one answer to both.
+
+     Nothing is redrawn while the fingers move. Every hour rule, every block, and the
+     timeline's own height are calc() expressions in `--hcal-hour`, so setting that one
+     variable moves all of them together — which is also why this is smooth rather than a
+     repaint per frame. The hour under the middle of the two fingers is held still, so the
+     day grows around what you were already looking at instead of sliding out from under
+     you.
+
+     A second finger cancels whatever one finger had begun. A press that was on its way to
+     becoming a lift, or a swipe on its way to the next day, is not what someone spreading
+     two fingers apart is asking for. */
+  let pinch = null;
+
+  const spread = touches => {
+    const dx = touches[0].clientX - touches[1].clientX;
+    const dy = touches[0].clientY - touches[1].clientY;
+    return Math.hypot(dx, dy);
+  };
+
+  function onPinchStart(event) {
+    if (pinch || !session || session.editor) return;
+    if (!event.touches || event.touches.length !== 2) return;
+    const inPager = event.target && event.target.closest && event.target.closest('#hearthCalendarPager');
+    if (!inPager) return;
+    // A block already in hand keeps the finger; nothing else does.
+    if (gesture && gesture.armed) return;
+    if (gesture) endGesture();
+    if (page) endPaging();
+    const scroller = q('hearthCalendarScroll');
+    const element = q('hearthCalendarTimeline');
+    if (!scroller || !element) return;
+    const distance = spread(event.touches);
+    if (!(distance > 0)) return;
+    let top;
+    try { top = scroller.getBoundingClientRect().top; } catch (e) { return; }
+    const midpoint = (event.touches[0].clientY + event.touches[1].clientY) / 2;
+    const from = hourPx();
+    pinch = {
+      distance, from, scroller, element,
+      // The hour under the fingers, and where on the screen it currently sits.
+      hour: (scroller.scrollTop + midpoint - top) / from,
+      offset: midpoint - top
+    };
+    listenDuringPinch(true);
+  }
+
+  function onPinchMove(event) {
+    if (!pinch) return;
+    if (!event.touches || event.touches.length !== 2) { onPinchEnd(); return; }
+    const distance = spread(event.touches);
+    if (!(distance > 0)) return;
+    if (event.cancelable) event.preventDefault();
+    const to = Math.min(HOUR_PX_MAX, Math.max(HOUR_PX_MIN, pinch.from * (distance / pinch.distance)));
+    pinch.to = to;
+    pinch.element.style.setProperty('--hcal-hour', to + 'px');
+    retighten(pinch.element);
+    const midpoint = (event.touches[0].clientY + event.touches[1].clientY) / 2;
+    let top;
+    try { top = pinch.scroller.getBoundingClientRect().top; } catch (e) { top = null; }
+    // Hold the hour that was between the fingers exactly where it was.
+    if (top !== null) pinch.scroller.scrollTop = pinch.hour * to - (midpoint - top);
+  }
+
+  /* Which blocks still have room to say more than their name, now that the hours have
+     moved. The renderer works this out for itself on every paint, but a pinch deliberately
+     does not repaint — so while the fingers are moving, the same question is answered from
+     the heights the browser has just laid out. Without it, closing the day up left every
+     block still printing a second line it no longer had room for. */
+  function retighten(element) {
+    element.querySelectorAll('.hcal-block').forEach(block => {
+      let height = 0;
+      try { height = block.getBoundingClientRect().height; } catch (e) { return; }
+      block.classList.toggle('tight', height > 0 && height < TIGHT_PX);
+    });
+  }
+
+  function onPinchEnd() {
+    const held = pinch;
+    pinch = null;
+    if (!held) return;
+    listenDuringPinch(false);
+    if (!session || !held.to) return;
+    session.hourPx = held.to;
+    /* Nothing is repainted. The inline variable the pinch has been writing is the same one
+       the next paint would write, so the day is already correct — and a repaint here would
+       answer letting go with a flicker. */
+    storage.write(ZOOM_KEY, String(Math.round(held.to)));
+  }
+
+  function listenDuringPinch(on) {
+    const bind = on ? 'addEventListener' : 'removeEventListener';
+    doc[bind]('touchmove', onPinchMove, { passive: false, capture: true });
+    doc[bind]('touchend', onPinchEnd, true);
+    doc[bind]('touchcancel', onPinchEnd, true);
   }
 
   /* Everything past the first touch is bound for the life of one gesture and unbound with
@@ -1137,7 +1292,7 @@
   }
 
   function onPageStart(event) {
-    if (page) return;
+    if (page || pinch) return;
     const touch = !!(event.touches);
     // A touch arrives twice, as a pointer and as a touch. The touch is the one to keep.
     if (!touch && event.pointerType === 'touch') return;
@@ -1189,6 +1344,12 @@
     if (page.locked !== 'x') { endPaging(); return; }
     const { dx, velocity } = page;
     listenDuringPaging(false, page.touch);
+    /* A gesture that moved the day sideways ends in the click the browser sends anyway,
+       and if it began on top of an event that click opens it. Carrying the week is not
+       also asking to read Tuesday's dentist appointment. The block drag already claimed
+       the same grace; a swipe needs it for exactly the same reason, and needs it whether
+       it turned the page or sprang back. */
+    lastDragEnd = Date.now();
     settlePaging(dx, velocity);
   }
 
@@ -1417,6 +1578,7 @@
     if (!session) return;
     const wasId = session.editor && session.editor.id;
     session.editor = null;
+    session.dayArriving = true;   // the day is coming back, so let it come back gently
     // A refresh that arrived while the event was open is owed the day now.
     if (session.staleWhileEditing) { session.staleWhileEditing = false; render(); return; }
     paint(session.status);
@@ -1452,7 +1614,7 @@
     // Where the day was, so it is still there when the event closes.
     const scroller = q('hearthCalendarScroll');
     if (scroller) session.resumeTop = scroller.scrollTop;
-    body.innerHTML = `<div class="hcal-editor">
+    body.innerHTML = `<div class="hcal-editor${reduceMotion() ? '' : ' hcal-arrive'}">
       <div class="hcal-editor-bar">
         <button type="button" class="hcal-editor-back" data-hcal-editor-cancel>Cancel</button>
         <h2 class="hcal-editor-heading" id="hearthCalendarEditorHeading" tabindex="-1">${creating ? 'New event' : 'Event'}</h2>
@@ -1670,7 +1832,7 @@
   }
 
   function onPointerDown(event) {
-    if (!session || session.editor || gesture) return;
+    if (!session || session.editor || gesture || pinch) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const target = event.target;
     if (!target || !target.closest) return;
@@ -2033,6 +2195,7 @@
      wants it. Everything that fights for the finger is bound afterwards, per gesture. */
   doc.addEventListener('touchstart', onPageStart, { passive: true });
   doc.addEventListener('pointerdown', onPageStart, { passive: true });
+  doc.addEventListener('touchstart', onPinchStart, { passive: true });
 
   root.HearthCalendarSurface = { open, close, render, stack: build, isOpen: () => !!session, describeOccurrence, findOpenWindows };
 

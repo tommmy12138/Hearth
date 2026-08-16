@@ -7031,7 +7031,8 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 /* min-, not fixed: at large text sizes the circle becomes a pill rather than clipping. */
 .hcal-wday-num{display:flex;align-items:center;justify-content:center;
   min-width:30px;min-height:30px;padding:3px 6px;border-radius:999px;
-  font-size:0.9375rem;font-weight:600;line-height:1;color:var(--cream);transition:transform .12s}
+  font-size:0.9375rem;font-weight:600;line-height:1;color:var(--cream);
+  transition:transform .2s cubic-bezier(.25,.6,.25,1),background .24s ease,color .24s ease}
 .hcal-wday.today .hcal-wday-num{color:var(--hcal-mine);font-weight:800}
 .hcal-wday.on .hcal-wday-num{background:var(--hcal-mine);color:#fff;font-weight:800}
 .hcal-wday.on.today .hcal-wday-num{color:#fff}
@@ -7085,23 +7086,35 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .hcal-pager{flex:1 1 auto;min-height:8.25rem;position:relative;overflow:hidden}
 .hcal-track{display:flex;height:100%;align-items:stretch}
 .hcal-track.hcal-carrying{will-change:transform}
-.hcal-track.hcal-paging{transition:transform .3s cubic-bezier(.32,.72,0,1)}
+/* Slow enough to be watched rather than merely noticed. The old curve arrived almost
+   before the finger had left the glass, which read as the day snapping into place; this
+   one eases out of the gesture and settles. */
+.hcal-track.hcal-paging{transition:transform .42s cubic-bezier(.25,.62,.28,1)}
 .hcal-pane{flex:0 0 100%;width:100%;display:flex;flex-direction:column;min-height:0}
 /* The days either side are a preview of where the gesture is going, not a second day to
    work on. They are inert and hidden from assistive technology in the DOM as well; this
    only keeps them from reading as equally present while they slide past. */
-.hcal-pane.hcal-pane-near{opacity:.55}
+.hcal-pane.hcal-pane-near{opacity:.72}
 @media (prefers-reduced-motion:reduce){
   .hcal-track.hcal-paging{transition:none}
   .hcal-pane.hcal-pane-near{opacity:1}
 }
+/* Arriving, rather than simply being there. Opening an event replaces the whole body of
+   the calendar in one frame, and so does closing it — the hardest cut left on the surface
+   once the day itself stopped jumping. A short fade with a little lift is enough to say
+   which way the layers went. Only these two moments use it: a repaint for a notice or a
+   receipt must never make the day blink. */
+@keyframes hcalArrive{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.hcal-arrive{animation:hcalArrive .26s cubic-bezier(.25,.6,.25,1)}
+@media (prefers-reduced-motion:reduce){.hcal-arrive{animation:none}}
+
 /* The day arriving from the side it was asked for from — tapping a date in the week strip,
    or Today. Short and small on purpose: it is there to say which way the week just moved,
    not to be a page turn. A swipe does not use this; a swipe already moved. */
-@keyframes hcalSlideNext{from{opacity:.35;transform:translateX(16px)}to{opacity:1;transform:none}}
-@keyframes hcalSlidePrev{from{opacity:.35;transform:translateX(-16px)}to{opacity:1;transform:none}}
-.hcal-slide-next{animation:hcalSlideNext .2s cubic-bezier(.32,.9,.35,1)}
-.hcal-slide-prev{animation:hcalSlidePrev .2s cubic-bezier(.32,.9,.35,1)}
+@keyframes hcalSlideNext{from{opacity:.5;transform:translateX(14px)}to{opacity:1;transform:none}}
+@keyframes hcalSlidePrev{from{opacity:.5;transform:translateX(-14px)}to{opacity:1;transform:none}}
+.hcal-slide-next{animation:hcalSlideNext .34s cubic-bezier(.25,.6,.25,1)}
+.hcal-slide-prev{animation:hcalSlidePrev .34s cubic-bezier(.25,.6,.25,1)}
 @media (prefers-reduced-motion:reduce){
   .hcal-slide-next,.hcal-slide-prev{animation:none}
 }
@@ -7178,6 +7191,17 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .hcal-block .hcal-event-meta{font-size:0.6875rem;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hcal-block .hcal-event-kept{font-size:0.625rem;margin-top:1px}
+/* Too short to say everything, because the day has been pinched shut or the event is
+   fifteen minutes long. The name stays; the time steps aside, since the block's position
+   against the hours already says when it is, and half a line of clipped text says less
+   than none. */
+.hcal-block.tight{padding-top:2px;padding-bottom:2px}
+.hcal-block.tight .hcal-event-body{justify-content:center;gap:0}
+.hcal-block.tight .hcal-event-title{-webkit-line-clamp:1}
+.hcal-block.tight .hcal-event-meta,
+.hcal-block.tight .hcal-event-kept{display:none}
+.hcal-block.hcal-open.tight{padding-top:3px;padding-bottom:3px;justify-content:center}
+.hcal-block.hcal-open.tight .hcal-open-label{display:none}
 
 /* Open time, drawn where it sits. Dashed rather than filled, because it is an offer and
    not something already on the day. */
