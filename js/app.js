@@ -2825,7 +2825,6 @@ window.hearthConfirmContactsImport=async function(){
 /* Add detail / special date */
 let detailMode='note';
 let detailEditIndex=null;
-let detailRecording=false, detailTimer=null, detailSeconds=0;
 const DETAIL_PROMPTS = [
   name => `What's your favorite memory with ${name}?`,
   name => `What's something ${name} has been up to lately?`,
@@ -2864,52 +2863,11 @@ function openAddDetail(mode, editIndex=null){
     const nm = p ? p.name.split(' ')[0] : 'them';
     document.getElementById('detailPrompt').textContent = editing ? '' : DETAIL_PROMPTS[Math.floor(Math.random()*DETAIL_PROMPTS.length)](nm);
   }
-  // reset voice state
-  detailRecording=false; detailSeconds=0;
-  if(detailTimer) clearInterval(detailTimer);
-  const vb=document.getElementById('detailVoiceBtn'); if(vb) vb.classList.remove('recording');
-  resetDetailVoiceLabel();
+  /* The detail sheet used to carry a “Tell the Hearth” button that started its own
+     dictation. The hearth is on the screen wherever you are now, so speaking is the same
+     act everywhere and this sheet only needs its field. */
   document.getElementById('detailSheet').classList.add('show');
   checkDetail();
-}
-function resetDetailVoiceLabel(){
-  document.getElementById('detailVoiceLabel').textContent='Tell the Hearth';
-}
-async function toggleDetailVoice(){
-  const btn=document.getElementById('detailVoiceBtn');
-  const label=document.getElementById('detailVoiceLabel');
-  const inp=document.getElementById('detailInput');
-  if(!detailRecording && (!window.hearthSpeech || !window.hearthSpeech.supported())){
-    showToast('Voice isn\u2019t available in this browser \u2014 type it instead.');
-    if(inp) inp.focus();
-    return;
-  }
-  detailRecording=!detailRecording;
-  if(detailRecording){
-    btn.classList.add('recording');
-    detailSeconds=0; label.textContent='Listening… 0:00';
-    detailTimer=setInterval(()=>{ detailSeconds++; const m=Math.floor(detailSeconds/60), s=String(detailSeconds%60).padStart(2,'0'); label.textContent=`Listening… ${m}:${s}`; },1000);
-    window.hearthSpeech.start(function(text, err){
-      if(err){
-        detailRecording=false;
-        btn.classList.remove('recording');
-        clearInterval(detailTimer);
-        resetDetailVoiceLabel();
-        showToast(err==='not-allowed' ? 'Hearth needs microphone access \u2014 you can allow it in Settings, or type instead.' : 'The microphone isn\u2019t available right now \u2014 type instead.');
-        if(inp) inp.focus();
-        return;
-      }
-      if(inp){ inp.value=text; checkDetail(); }
-    });
-  } else {
-    btn.classList.remove('recording');
-    clearInterval(detailTimer);
-    resetDetailVoiceLabel();
-    const spoken=await Promise.resolve(window.hearthSpeech.stop());
-    if(inp && !inp.value.trim() && spoken) inp.value=spoken;
-    checkDetail();
-    if(inp && inp.value.trim()) showToast('Got it \u2014 review and save when ready.');
-  }
 }
 function checkDetail(){
   let ok;
@@ -2932,7 +2890,6 @@ function saveDetail(){
     if(!v){ showToast('Nothing to save yet \u2014 speak or type a line first.'); return; }
     if(detailEditIndex!=null) p.details[detailEditIndex]=v; else p.details.push(v);
   }
-  if(detailTimer) clearInterval(detailTimer); detailRecording=false;
   document.getElementById('detailSheet').classList.remove('show');
   detailEditIndex=null;
   save();
@@ -2948,7 +2905,6 @@ function removeDetailAt(mode, index){
   if(mode==='date') (p.dates||[]).splice(index,1);
   else (p.details||[]).splice(index,1);
   detailEditIndex=null;
-  if(detailTimer) clearInterval(detailTimer); detailRecording=false;
   document.getElementById('detailSheet').classList.remove('show');
   save();
   openPerson(openPersonId);
@@ -3151,45 +3107,6 @@ let personFormPhoto = null;
 let personFormContactRecord = null;
 let personFormEmail = '';
 let personFormOnChange = null; // the mounted form's onChange, for callers outside its closure (photo picking)
-let personFormVoiceRecording=false, personFormVoiceTimer=null, personFormVoiceSeconds=0;
-
-// Wraps window.hearthSpeech exactly as toggleDetailVoice() does, generalized to operate
-// on the button/label/textarea passed in rather than fixed element ids.
-function wirePersonFormVoice(btn, label, textarea){
-  btn.onclick = async ()=>{
-    if(!personFormVoiceRecording && (!window.hearthSpeech || !window.hearthSpeech.supported())){
-      showToast('Voice isn’t available in this browser — type it instead.');
-      if(textarea) textarea.focus();
-      return;
-    }
-    personFormVoiceRecording=!personFormVoiceRecording;
-    if(personFormVoiceRecording){
-      btn.classList.add('recording');
-      personFormVoiceSeconds=0; label.textContent='Listening… 0:00';
-      personFormVoiceTimer=setInterval(()=>{ personFormVoiceSeconds++; const m=Math.floor(personFormVoiceSeconds/60), s=String(personFormVoiceSeconds%60).padStart(2,'0'); label.textContent=`Listening… ${m}:${s}`; },1000);
-      window.hearthSpeech.start(function(text, err){
-        if(err){
-          personFormVoiceRecording=false;
-          btn.classList.remove('recording');
-          clearInterval(personFormVoiceTimer);
-          label.textContent='Tell the Hearth';
-          showToast(err==='not-allowed' ? 'Hearth needs microphone access — you can allow it in Settings, or type instead.' : 'The microphone isn’t available right now — type instead.');
-          if(textarea) textarea.focus();
-          return;
-        }
-        if(textarea){ textarea.value=text; textarea.dispatchEvent(new Event('input',{bubbles:true})); }
-      });
-    } else {
-      btn.classList.remove('recording');
-      clearInterval(personFormVoiceTimer);
-      label.textContent='Tell the Hearth';
-      const spoken=await Promise.resolve(window.hearthSpeech.stop());
-      if(textarea && !textarea.value.trim() && spoken){ textarea.value=spoken; textarea.dispatchEvent(new Event('input',{bubbles:true})); }
-      if(textarea && textarea.value.trim()) showToast('Got it — review and save when ready.');
-    }
-  };
-}
-
 // Gentle starters for "What Hearth should remember" — tapping one drops a prompt
 // into the textarea to finish. Dates have their own section, so no birthday chip here.
 const PERSON_FORM_HINTS = ["Favorite drink?","A snack they love?","A restaurant they love?","What they're into?","Where you met?"];
@@ -3207,8 +3124,6 @@ function renderPersonCaptureForm(container, opts={}){
   const catId=ids.cat||'personFormCatGrid';
   const phoneId=ids.phone||'personFormPhone';
   const detailId=ids.detail||'personFormDetail';
-  const voiceBtnId=ids.voiceBtn||'personFormVoiceBtn';
-  const voiceLabelId=ids.voiceLabel||'personFormVoiceLabel';
   const datesListId=ids.datesList||'personFormDatesList';
   const datesAddId=ids.datesAdd||'personFormDatesAdd';
   const hintsId=ids.hints||'personFormHints';
@@ -3252,11 +3167,7 @@ function renderPersonCaptureForm(container, opts={}){
     </div>
     <div class="field ui">
       <label>What Hearth should remember <span style="text-transform:none;letter-spacing:0;color:var(--faint)">(optional)</span></label>
-      <button class="detail-voice" type="button" id="${voiceBtnId}">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11 a6 6 0 0 0 12 0"/><path d="M12 17 v3"/></svg>
-        <span id="${voiceLabelId}">Tell the Hearth</span>
-      </button>
-      <textarea class="ob-textarea" id="${detailId}" placeholder="What should Hearth remember about them?">${escapeHtml(initial.detail||'')}</textarea>
+      <textarea class="ob-textarea" id="${detailId}" placeholder="Hold the hearth button or write it here.">${escapeHtml(initial.detail||'')}</textarea>
       <div class="pf-hints" id="${hintsId}"></div>
     </div>`;
 
@@ -3265,8 +3176,6 @@ function renderPersonCaptureForm(container, opts={}){
   const detailEl=document.getElementById(detailId);
   const catEl=document.getElementById(catId);
   const contactsBtn=document.getElementById('personFormContactsBtn');
-  const voiceBtn=document.getElementById(voiceBtnId);
-  const voiceLabel=document.getElementById(voiceLabelId);
   const datesListEl=document.getElementById(datesListId);
   const datesAddBtn=document.getElementById(datesAddId);
   const hintsEl=document.getElementById(hintsId);
@@ -3356,7 +3265,6 @@ function renderPersonCaptureForm(container, opts={}){
   if(phoneEl) phoneEl.addEventListener('input', fireChange);
   if(detailEl) detailEl.addEventListener('input', ()=>{ suggestCatIfNeeded(); scanDetailForDates(); fireChange(); });
   if(catEl) renderCatPills(catEl, 'personForm');
-  if(voiceBtn && voiceLabel) wirePersonFormVoice(voiceBtn, voiceLabel, detailEl);
 
   /* Suggestion chips: tapping one drops a starter into the textarea to finish in
      their own words (a direct tap, so focusing the field here is expected). */
@@ -4078,7 +3986,10 @@ go('home');
   }
   function setBackground(open){
     if(open){
-      backgroundState=Array.from(document.body.children).filter(node=>node!==modal&&node.tagName!=='SCRIPT').map(node=>({node,inert:!!node.inert,aria:node.getAttribute('aria-hidden')}));
+      /* #hearthDock is skipped for the same reason #overlay is elsewhere: the hearth is a
+         control over whatever is on screen, and a sweep of the body's children would
+         silence it every time something opened in front of it. */
+      backgroundState=Array.from(document.body.children).filter(node=>node!==modal&&node.id!=='hearthDock'&&node.tagName!=='SCRIPT').map(node=>({node,inert:!!node.inert,aria:node.getAttribute('aria-hidden')}));
       backgroundState.forEach(item=>{item.node.inert=true;item.node.setAttribute('aria-hidden','true');});
     }else{
       backgroundState.forEach(item=>{item.node.inert=item.inert;if(item.aria===null)item.node.removeAttribute('aria-hidden');else item.node.setAttribute('aria-hidden',item.aria);});backgroundState=[];
@@ -4727,8 +4638,6 @@ saveMemory = function(){
   window.addEventListener('DOMContentLoaded', ()=>{
     const meta=document.querySelector('#memorySheet .sheet-meta');
     if(meta) meta.textContent='Save a shared moment to their Memory Book. You can add the story behind it anytime through Hearth.';
-    const label=document.getElementById('memoryVoiceLabel');
-    if(label) label.textContent='Tell the Hearth';
   });
 })();
 
@@ -4781,15 +4690,10 @@ saveMemory = function(){
       return el;
     };
   }
-  // Keep local dictation icons outside memory review unchanged. The review itself is
-  // typed and explicit; conversational speech belongs only to the realtime agent.
+  /* The per-sheet dictation buttons are gone — there is one hearth and it is always on
+     screen — so what is left to keep honest is the memory review, which is typed and
+     explicit and was never a place to speak. */
   function scrubTellIcons(){
-    ['detailVoiceBtn','memoryVoiceBtn'].forEach(id=>{
-      const btn=document.getElementById(id);
-      if(btn) btn.querySelectorAll('svg').forEach(svg=>svg.remove());
-    });
-    const d=document.getElementById('detailVoiceLabel'); if(d) d.textContent='Tell the Hearth';
-    const m=document.getElementById('memoryVoiceLabel'); if(m) m.textContent='Tell the Hearth';
     const f=document.getElementById('fsTellLabel'); if(f) f.textContent='Review memory';
     const hint=document.getElementById('detailHint'); if(hint) hint.textContent='Share only what feels useful. Hearth can use it to make future reminders more thoughtful.';
   }
@@ -5472,8 +5376,9 @@ saveMemory = function(){
 
   // Remove visible micro-icons and retired labels after every render pass.
   window.scrubTellIconsFinal = function(){
-    ['detailVoiceBtn','memoryVoiceBtn','fsTell'].forEach(id=>{ const btn=q('#'+id); if(btn) qa('svg',btn).forEach(svg=>svg.remove()); });
-    ['detailVoiceLabel','memoryVoiceLabel','fsTellLabel'].forEach(id=>{ const el=q('#'+id); if(el && !/Listening|Holding|Save this/.test(el.textContent||'')) el.textContent='Tell the Hearth'; });
+    const tell=q('#fsTell'); if(tell) qa('svg',tell).forEach(svg=>svg.remove());
+    const tellLabel=q('#fsTellLabel');
+    if(tellLabel && !/Save this/.test(tellLabel.textContent||'')) tellLabel.textContent='Review memory';
     qa('body *').forEach(el=>{
       if(el.children.length===0 && el.textContent){
         const t=el.textContent;
@@ -10503,7 +10408,10 @@ saveMemory = function(){
     const groups=[];
     for(let el=capture; el&&el!==document.body; el=el.parentElement){
       if(!el.parentElement) break;
-      groups.push([...el.parentElement.children].filter(sibling=>sibling!==el&&sibling.id!=='overlay'&&sibling.tagName!=='SCRIPT'));
+      /* The hearth is exempt alongside the scrim: it is not background, it is the way to
+         speak, and it is meant to be reachable from in front of this sheet as much as from
+         anywhere else. */
+      groups.push([...el.parentElement.children].filter(sibling=>sibling!==el&&sibling.id!=='overlay'&&sibling.id!=='hearthDock'&&sibling.tagName!=='SCRIPT'));
     }
     return groups.flat();
   }
@@ -10592,7 +10500,7 @@ saveMemory = function(){
     setHearthCaptureStage('review');
     const rest=q('#fsRest');if(rest)rest.textContent='';
     const tell=q('#fsTell');if(tell)tell.classList.remove('recording');
-    const label=q('#fsTellLabel');if(label)label.textContent='Tell the Hearth';
+    const label=q('#fsTellLabel');if(label)label.textContent='Review memory';
     renderConfirm();
   }
   function destination(){

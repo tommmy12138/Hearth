@@ -218,30 +218,9 @@
     <button class="navitem" data-screen="circle" onclick="go('circle')">
       <span class="ni-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 C12 4 8.5 7 8.5 10.3 A3.5 3.5 0 0 0 15.5 10.3 C15.5 8.9 14.7 7.7 14 6.9 14 8.1 13.4 8.8 12.7 8.8 12 8.8 12.9 6.2 12 4Z"/><path d="M5.5 11 C5.5 11 3 13.2 3 15.5 A2.5 2.5 0 0 0 8 15.5 C8 14.5 7.4 13.7 6.9 13.1 6.9 14 6.5 14.5 6 14.5 5.5 14.5 6.1 12.6 5.5 11Z" opacity="0.75"/><path d="M18.5 11 C18.5 11 16 13.2 16 15.5 A2.5 2.5 0 0 0 21 15.5 C21 14.5 20.4 13.7 19.9 13.1 19.9 14 19.5 14.5 19 14.5 18.5 14.5 19.1 12.6 18.5 11Z" opacity="0.75"/></svg></span><span class="ni-label">My Folks</span>
     </button>
-    <button class="navspark" id="navSpark" aria-label="Hearth — hold to talk" aria-pressed="false">
-      <svg class="spark-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <!-- the hearth arch (our logo), framing the fire -->
-        <g class="spark-arch" stroke="url(#sparkArchG)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none">
-          <path d="M7 27 V17 a11 11 0 0 1 22 0 V27"/>
-          <path d="M5 27 H31"/>
-        </g>
-        <defs><linearGradient id="sparkArchG" x1="18" y1="6" x2="18" y2="27" gradientUnits="userSpaceOnUse">
-          <stop stop-color="#ffd27a"/><stop offset=".5" stop-color="#ff8f3c"/><stop offset="1" stop-color="#e8502b"/></linearGradient></defs>
-        <!-- the logo flame, sitting inside the arch — beats as one -->
-        <g class="spark-inner">
-          <path class="spark-flame" d="M18 15.5 c 4.8 3.6 6 6 6 8.4 a6 6 0 0 1 -12 0 c0 -2.4 1.2 -3.6 3 -5.4 .12 2.4 -.72 3 -1.2 3.6 C 16.2 20.2 19.2 16.6 18 15.5Z" fill="#fff3d0"/>
-          <!-- little embers rising from the flame -->
-          <g class="sparks" fill="#ffe3ad">
-            <circle class="sp sp1" cx="18" cy="17" r="1.0"/>
-            <circle class="sp sp2" cx="18" cy="17" r="0.9"/>
-            <circle class="sp sp3" cx="18" cy="16" r="1.0"/>
-            <circle class="sp sp4" cx="18" cy="17" r="0.8"/>
-            <circle class="sp sp5" cx="18" cy="16" r="0.9"/>
-            <circle class="sp sp6" cx="18" cy="17" r="0.8"/>
-          </g>
-        </g>
-      </svg>
-    </button>
+    <!-- The hearth used to sit here. It now lives on its own layer below, so it survives
+         every sheet; this holds the room it occupied so the four items keep their places. -->
+    <span class="nav-gap" aria-hidden="true"></span>
     <button class="navitem" data-screen="tales" onclick="go('tales')">
       <span class="ni-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5 A2.5 2.5 0 0 1 6.5 4 H11 V19 H6.5 A2.5 2.5 0 0 0 4 20.5 Z"/><path d="M20 5.5 A2.5 2.5 0 0 0 17.5 4 H13 V19 H17.5 A2.5 2.5 0 0 1 20 20.5 Z"/></svg></span><span class="ni-label">Tales</span>
     </button>
@@ -249,6 +228,43 @@
       <span class="ni-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.4"/><path d="M5.5 19.5 a6.5 6.5 0 0 1 13 0"/></svg></span><span class="ni-label">You</span>
     </button>
   </nav>
+</div>
+
+<!-- The hearth, on a layer of its own.
+
+     It used to be the middle item of the bottom bar, which meant it went away the moment
+     anything opened on top of the bar — a person, a memory, the calendar, the Gathering.
+     That is precisely when someone is most likely to want to say something, and the
+     established decision is that the hearth is a control over whatever screen the user is
+     already on, never a place they are sent to. So it sits outside the app shell now, at
+     exactly the point in the bar it used to occupy, and stays there while sheets come and
+     go. It steps aside only for the few moments that are not a screen to talk over:
+     onboarding, importing contacts, and a full-screen affirmation. -->
+<div class="hearth-dock" id="hearthDock">
+  <button class="navspark" id="navSpark" aria-label="Hearth — hold to talk" aria-pressed="false">
+    <svg class="spark-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      <!-- the hearth arch (our logo), framing the fire -->
+      <g class="spark-arch" stroke="url(#sparkArchG)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path d="M7 27 V17 a11 11 0 0 1 22 0 V27"/>
+        <path d="M5 27 H31"/>
+      </g>
+      <defs><linearGradient id="sparkArchG" x1="18" y1="6" x2="18" y2="27" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#ffd27a"/><stop offset=".5" stop-color="#ff8f3c"/><stop offset="1" stop-color="#e8502b"/></linearGradient></defs>
+      <!-- the logo flame, sitting inside the arch — beats as one -->
+      <g class="spark-inner">
+        <path class="spark-flame" d="M18 15.5 c 4.8 3.6 6 6 6 8.4 a6 6 0 0 1 -12 0 c0 -2.4 1.2 -3.6 3 -5.4 .12 2.4 -.72 3 -1.2 3.6 C 16.2 20.2 19.2 16.6 18 15.5Z" fill="#fff3d0"/>
+        <!-- little embers rising from the flame -->
+        <g class="sparks" fill="#ffe3ad">
+          <circle class="sp sp1" cx="18" cy="17" r="1.0"/>
+          <circle class="sp sp2" cx="18" cy="17" r="0.9"/>
+          <circle class="sp sp3" cx="18" cy="16" r="1.0"/>
+          <circle class="sp sp4" cx="18" cy="17" r="0.8"/>
+          <circle class="sp sp5" cx="18" cy="16" r="0.9"/>
+          <circle class="sp sp6" cx="18" cy="17" r="0.8"/>
+        </g>
+      </g>
+    </svg>
+  </button>
 </div>
 
 <div class="overlay" id="overlay" onclick="closeSheet()"></div>
@@ -455,11 +471,11 @@
   <div class="sheet-meta ui" id="detailHint">Share only what feels useful. Hearth can use it to make future reminders more thoughtful.</div>
   <div class="field ui" id="detailField">
     <div id="detailPrompt" class="detail-prompt"></div>
-    <button class="detail-voice" id="detailVoiceBtn" onclick="toggleDetailVoice()">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11 a6 6 0 0 0 12 0"/><path d="M12 17 v3"/></svg>
-      <span id="detailVoiceLabel">Tell the Hearth</span>
-    </button>
-    <input id="detailInput" type="text" autocapitalize="sentences" placeholder="…or write it here" oninput="checkDetail()">
+    <!-- There was a "Tell the Hearth" button here, one of several scattered through the
+         app, each starting its own small dictation. There is one hearth now and it is on
+         the screen wherever you are, so the way to speak is the same everywhere and the
+         field only has to say so. -->
+    <input id="detailInput" type="text" autocapitalize="sentences" placeholder="Hold the hearth button or write it here." oninput="checkDetail()">
   </div>
   <div class="field ui" id="dateField" style="display:none">
     <label>What's the occasion?</label>
@@ -544,13 +560,17 @@
   <button type="button" class="story-save ui" id="feedbackSend" onclick="hearthShareFeedback()">Send what I've kept</button>
 </div>
 
-<!-- The calendar. Closed by default; reached by a deliberate tap from Tending or a Gathering. -->
-<div class="sheet hearth-calendar-sheet" id="hearthCalendarSheet" role="dialog" aria-modal="true" aria-labelledby="hearthCalendarTitle" aria-hidden="true" inert>
+<!-- The calendar. Closed by default; reached by a deliberate tap from Tending or a Gathering.
+
+     The whole screen, and nothing above the day but the grab handle. A calendar titled
+     "Your week" and captioned with the gesture that works on it was Hearth explaining a
+     surface everyone already knows, in the two strips of room the hours needed most. The
+     day bar names the month, the week strip names the day, and the sheet is named for
+     assistive technology by its own label rather than by a headline nobody needed to read
+     twice. -->
+<div class="sheet hearth-calendar-sheet" id="hearthCalendarSheet" role="dialog" aria-modal="true" aria-label="Calendar" tabindex="-1" aria-hidden="true" inert>
   <div class="grab"></div>
-  <div class="sheet-name" id="hearthCalendarTitle" tabindex="-1" style="margin-bottom:4px">Your week</div>
-  <div class="sheet-meta ui" id="hearthCalendarSub">What is on your week, and where a little time could go.</div>
   <div id="hearthCalendarBody" class="hcal-body"></div>
-  <button type="button" class="story-save ui" onclick="HearthCalendarSurface.close()">Close</button>
 </div>
 
 <div class="toast ui" id="toast"></div>

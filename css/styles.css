@@ -112,8 +112,30 @@ header{flex:0 0 auto;
 .navitem .ni-ico svg{width:22px;height:22px;display:block}
 .navitem .ni-label{font-size:0.625rem;letter-spacing:.2px;font-weight:700}
 .navitem.active{color:var(--ember); background:var(--tint-8)}
+/* The room the hearth used to take in the bar, kept so the four items either side of it
+   stay exactly where they have always been. */
+.nav-gap{flex:0 0 auto;width:64px;height:1px}
+/* The hearth's own layer. Fixed to the viewport rather than to the app shell, and above
+   the scrim and the sheets, so it is reachable from every screen — which is the whole
+   point of it. Positioned to land precisely where it sat in the bar. The dock itself
+   passes touches through; only the hearth takes them, so the bar underneath still works
+   either side of it. */
+.hearth-dock{position:fixed;left:50%;transform:translateX(-50%);
+    bottom:calc(19px + env(safe-area-inset-bottom));
+    z-index:500;pointer-events:none;line-height:0}
+.hearth-dock .navspark{pointer-events:auto}
+/* A little ground under it. A sheet scrolls its own content past the hearth the way any
+   screen scrolls under a floating control, and without this the two simply collided —
+   a line of someone's form appearing to run through the fire. The fade is the theme's own
+   background, so it darkens in Night and lightens in Day without a second rule, and it
+   reaches far enough to separate the hearth from whatever is passing beneath it while
+   staying short of reading as a panel. */
+.hearth-dock::before{content:"";position:absolute;left:50%;top:50%;
+    width:108px;height:108px;transform:translate(-50%,-50%);border-radius:50%;
+    background:radial-gradient(circle,var(--night) 30%,
+      color-mix(in srgb,var(--night) 62%,transparent) 55%,transparent 76%);
+    pointer-events:none}
 .navspark{flex:0 0 auto; width:64px;height:64px;border-radius:50%;border:none;cursor:pointer;
-    margin-top:-22px;
     background:radial-gradient(circle at 50% 40%, #2a1c12, #140d08);
     box-shadow:0 0 24px rgba(224,113,62,.55), 0 8px 20px -4px rgba(0,0,0,.5);
     display:flex;align-items:center;justify-content:center;
@@ -724,11 +746,6 @@ body[data-theme="day"] .remove-choice{border-color:rgba(48,38,31,.09)}
 .save:active{transform:scale(.98)}
 .save:disabled{opacity:.4;cursor:default}
 .detail-prompt{font-family:"Figtree",sans-serif;font-size:0.90625rem;color:var(--cream);line-height:1.5;margin-bottom:11px}
-.detail-voice{width:100%;font-family:"Figtree",sans-serif;font-size:0.875rem;font-weight:600;color:var(--ember-soft);cursor:pointer;
-    background:rgba(232,116,59,.1);border:1px solid rgba(232,116,59,.32);border-radius:12px;padding:13px;
-    display:flex;align-items:center;justify-content:center;gap:8px;transition:.15s;margin-bottom:10px;}
-.detail-voice:hover{background:rgba(232,116,59,.17)}
-.detail-voice.recording{background:#c0392b;border-color:#c0392b;color:#fff;animation:recPulse 1.2s ease-in-out infinite}
 #screen-home{position:relative}
 /* THE HEARTH ENVIRONMENT
    The established firelight used to be painted inside Tending. It is now one app-level
@@ -808,7 +825,7 @@ body[data-theme="day"] .tending-fire-vignette{background:radial-gradient(130% 92
 .fs-reflect.show{max-height:200px; opacity:1; margin-top:16px}
 @media (hover: none){.navspark:hover{transform:none}
 .person:hover{transform:none;border-color:var(--line);box-shadow:inset 0 1px 0 rgba(243,217,166,.07)}
-.reach-toggle:hover, .reach-do:hover, .hearth-review-add:hover, .contacts-btn:hover, .hint-chip:hover, .detail-voice:hover, .addbar-btn:hover, .sd-add:hover, .story-record:hover, .save:hover{filter:none;background:initial}
+.reach-toggle:hover, .reach-do:hover, .hearth-review-add:hover, .contacts-btn:hover, .hint-chip:hover, .addbar-btn:hover, .sd-add:hover, .story-record:hover, .save:hover{filter:none;background:initial}
 .reach-own:hover, .circle-add:hover, .choose-opt:hover, .ci-btn:hover, .idea:hover, .cat-pill:hover, .photo-pick:hover, .special-days-bar:hover, .intent:hover, .circle-item:hover{border-color:var(--line);color:inherit;background:initial}}
 .person-book-sheet{padding-bottom:28px;max-height:88vh;overflow-y:auto;overscroll-behavior:contain}
 .sheet-compat-hidden{display:none!important}
@@ -1090,8 +1107,6 @@ body.on-hearth .phone::after, body.on-hearth[data-theme="day"] .phone::after{bac
 .reach-prompt{--reach-accent:var(--ember);}
 .reach-prompt-name{color:var(--reach-accent)!important;}
 .reach-ch:active{border-color:var(--reach-accent)!important;background:color-mix(in srgb,var(--reach-accent) 13%,var(--tint-8))!important;}
-.detail-voice svg, .fs-tell-ico{display:none!important;}
-.detail-voice{gap:6px!important;}
 .he-group-card{margin-top:14px;border:1px solid rgba(224,113,62,.22);border-radius:24px;padding:15px;
   background:linear-gradient(145deg,rgba(224,113,62,.07),var(--tint-4) 58%,rgba(152,172,145,.035));
   box-shadow:0 16px 38px rgba(0,0,0,.12);}
@@ -6946,36 +6961,58 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
    ember, for plans it made. --hcal-theirs is --build, the calm slate the theme already
    defines for each mode, for the parts of a week Hearth had no hand in. Colour is never
    the only signal — a Hearth plan also says so in words. */
+/* The whole screen, because a day is the whole thing you came to look at. Two strips of
+   chrome — a headline and a sentence about press-and-hold — were costing the hours the
+   room they needed, on the one surface in Hearth where more hours visible is the entire
+   improvement. What is left is the grab handle, and it is still the way out. */
 .hearth-calendar-sheet{
   --hcal-mine:var(--ember);
   --hcal-theirs:var(--build);
-  max-height:92svh; max-height:92dvh;
+  height:100svh; height:100dvh; max-height:none;
+  padding:env(safe-area-inset-top) 14px calc(4px + env(safe-area-inset-bottom));
   display:flex; flex-direction:column;
   overflow:hidden;              /* the timeline scrolls, the sheet does not */
 }
-.hearth-calendar-sheet > .sheet-name,
-.hearth-calendar-sheet > .sheet-meta,
-.hearth-calendar-sheet > .grab,
-.hearth-calendar-sheet > .story-save{flex:0 0 auto}
-.hcal-body{margin-top:10px;display:flex;flex-direction:column;min-height:0;flex:1 1 auto;position:relative}
+.hearth-calendar-sheet:focus{outline:none}
+.hearth-calendar-sheet > .grab{flex:0 0 auto;margin:7px auto 9px}
+.hcal-body{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;position:relative}
 /* A soft edge where the day runs under the close button, so a day that continues reads as
    continuing rather than as cut off. On the non-scrolling parent, so it stays put while
    the timeline moves under it. */
 .hcal-body::after{content:"";position:absolute;left:0;right:0;bottom:0;height:20px;
   pointer-events:none;background:linear-gradient(to top,var(--night-2),transparent)}
 
-/* The day bar names the month, so the sheet's own title does not need headline size. */
-.hearth-calendar-sheet > .sheet-name{font-size:1.375rem}
-.hearth-calendar-sheet > .sheet-meta{line-height:1.4}
-.hcal-daybar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;
-  gap:8px;margin-bottom:4px}
-.hcal-daybar-lead,.hcal-daybar-trail{display:flex;align-items:center;gap:2px;min-width:0}
+/* Three groups, not a row of six buttons: the way out on the left, the month in the middle
+   with an arrow either side, and the two things you can do to the day on the right. A grid
+   rather than space-between so the month name stays exactly where it is when "Today"
+   appears and disappears — a heading that slides sideways as you leave and return to
+   today is a heading you have to find again each time. */
+.hcal-daybar{flex:0 0 auto;display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;gap:6px;margin-bottom:4px}
+.hcal-daybar-lead{justify-self:start}
+.hcal-daybar-mid{justify-self:center;justify-content:center}
+.hcal-daybar-trail{justify-self:end}
+.hcal-daybar-lead,.hcal-daybar-mid,.hcal-daybar-trail{display:flex;align-items:center;gap:2px;min-width:0}
 .hcal-monthname{font-family:"Figtree",sans-serif;font-size:1.0625rem;font-weight:800;
-  letter-spacing:-.01em;color:var(--cream);min-width:0;overflow-wrap:anywhere}
+  letter-spacing:-.01em;color:var(--cream);min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hcal-nav{flex:0 0 auto;width:36px;height:36px;display:flex;align-items:center;justify-content:center;
   border:0;background:transparent;color:var(--ember);font-size:1.375rem;line-height:1;
   border-radius:50%;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .hcal-nav:active{background:var(--tint-5)}
+/* The way out that is not a gesture. Pulling the sheet down is the main one and the grab
+   handle says so, but a pull is not an act everyone can perform — VoiceOver and a
+   keyboard both need something they can land on and press, and Escape alone is not
+   announced. Quiet, and the same shape as the arrows so it stays a control rather than
+   becoming the loudest thing on the screen. */
+.hcal-close{flex:0 0 auto;width:36px;height:36px;display:flex;align-items:center;
+  justify-content:center;border:0;background:transparent;color:var(--muted);
+  font-size:1.0625rem;line-height:1;border-radius:50%;cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
+.hcal-close:active{background:var(--tint-5);color:var(--cream)}
+/* A month being read, said where the month is named rather than by emptying the screen. */
+.hcal-reading{flex:0 0 auto;font-family:"Figtree",sans-serif;font-size:0.71875rem;
+  font-weight:600;color:var(--faint);padding:0 4px}
 /* Only drawn when the user has wandered off today, so it is an offer rather than a
    permanent control asking to be pressed. */
 .hcal-today{flex:0 0 auto;min-height:32px;padding:6px 12px;border:1px solid var(--line);
@@ -7023,18 +7060,44 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 /* The only thing that scrolls — without this the evening is unreachable. overscroll-behavior
    keeps a flick at the end of the day from becoming a pull on the sheet behind it, and the
    padding gives the midnight label and the last hour somewhere to sit. */
-/* A floor, because a timeline you cannot see is not a timeline. The header above it is
-   sized in rem, so on a small phone at large text it was eating the entire sheet and
-   leaving the hours a bare 21px — the day view collapsing into exactly the wall of
-   controls it exists to replace. Everything above now yields before the day does. */
-/* pan-y hands the vertical gesture to the scroller and keeps the horizontal one for
-   Hearth, which is what lets a sideways push change the day instead of being swallowed as
+/* The floor that keeps a timeline you can see lives on .hcal-pager now, since the pager is
+   what holds the day's height. Everything above it yields before the day does.
+
+   pan-y hands the vertical gesture to the scroller and keeps the horizontal one for
+   Hearth, which is what lets a sideways push carry the day instead of being swallowed as
    a scroll that goes nowhere. The locked state further down still overrides it to `none`
    while a block is being dragged. */
-.hcal-scroll{flex:1 1 auto;min-height:8.25rem;overflow-y:auto;overscroll-behavior:contain;
+.hcal-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
   -webkit-overflow-scrolling:touch;scrollbar-width:none;padding:7px 0 14px;touch-action:pan-y}
-/* The day arriving from the side it was pushed from. Short and small on purpose: it is
-   there to say which way the week just moved, not to be a page turn. */
+.hcal-scroll::-webkit-scrollbar{display:none}
+
+/* ── Days, side by side, moving under the finger ──────────────────────────────────────
+
+   A day used to change by jumping: push far enough sideways and a different day appeared
+   where the last one had been. Nothing moved with the hand, so there was no way to feel
+   whether the push had been taken until it had already happened, and no way to change
+   your mind halfway. Every other day view on the phone carries the day with the finger and
+   snaps when you let go, which is what these three panes are for.
+
+   The neighbours only exist while a swipe is live — the resting state is the single day it
+   always was. `will-change` is set for the same reason: while the track is being carried,
+   and not for the rest of the sheet's life. */
+.hcal-pager{flex:1 1 auto;min-height:8.25rem;position:relative;overflow:hidden}
+.hcal-track{display:flex;height:100%;align-items:stretch}
+.hcal-track.hcal-carrying{will-change:transform}
+.hcal-track.hcal-paging{transition:transform .3s cubic-bezier(.32,.72,0,1)}
+.hcal-pane{flex:0 0 100%;width:100%;display:flex;flex-direction:column;min-height:0}
+/* The days either side are a preview of where the gesture is going, not a second day to
+   work on. They are inert and hidden from assistive technology in the DOM as well; this
+   only keeps them from reading as equally present while they slide past. */
+.hcal-pane.hcal-pane-near{opacity:.55}
+@media (prefers-reduced-motion:reduce){
+  .hcal-track.hcal-paging{transition:none}
+  .hcal-pane.hcal-pane-near{opacity:1}
+}
+/* The day arriving from the side it was asked for from — tapping a date in the week strip,
+   or Today. Short and small on purpose: it is there to say which way the week just moved,
+   not to be a page turn. A swipe does not use this; a swipe already moved. */
 @keyframes hcalSlideNext{from{opacity:.35;transform:translateX(16px)}to{opacity:1;transform:none}}
 @keyframes hcalSlidePrev{from{opacity:.35;transform:translateX(-16px)}to{opacity:1;transform:none}}
 .hcal-slide-next{animation:hcalSlideNext .2s cubic-bezier(.32,.9,.35,1)}
@@ -7042,13 +7105,11 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 @media (prefers-reduced-motion:reduce){
   .hcal-slide-next,.hcal-slide-prev{animation:none}
 }
-.hcal-scroll::-webkit-scrollbar{display:none}
 /* Short viewports — a small phone, or a large-text one, or a landscape moment. The chrome
    gets quieter so the hours stay. Nothing here is removed: the long date and the all-day
    strip stay readable and stay in the accessibility tree, they simply stop taking the
    room the day needs. The week strip keeps its 44px targets throughout. */
 @media (max-height:760px){
-  .hearth-calendar-sheet > .sheet-name{font-size:1.125rem}
   .hcal-daybar{margin-bottom:2px}
   .hcal-dayhead{margin:5px 0 4px;padding-top:5px}
   .hcal-allday{max-height:3.75rem;margin-bottom:5px}
@@ -7270,6 +7331,9 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .hcal-editor-save{color:var(--ember);font-weight:800}
 .hcal-editor-save[disabled]{opacity:.45;cursor:default}
 .hcal-editor-back:active,.hcal-editor-save:active{background:var(--tint-5)}
+/* When the change reaches the calendar, said next to the button that sends it. */
+.hcal-editor-note{flex:0 0 auto;margin:9px 0 0;text-align:center;
+  font-family:"Figtree",sans-serif;font-size:0.71875rem;color:var(--muted);line-height:1.45}
 .hcal-editor-fields{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
   -webkit-overflow-scrolling:touch;scrollbar-width:none;
   display:flex;flex-direction:column;gap:10px;padding:12px 2px 18px}
@@ -7474,3 +7538,24 @@ input[type="time"]::-webkit-datetime-edit{padding:0;min-width:0;overflow:hidden}
 /* The two-up rows that hold them are fixed where each one is declared — `1fr` becomes
    `minmax(0,1fr)` there — so this stays a rule about the fields themselves and the
    narrow-screen rules further down still get the last word about the columns. */
+
+/* ── Room for the hearth ──────────────────────────────────────────────────────────────
+
+   The hearth is fixed to the bottom of the viewport on its own layer now, so it floats
+   over anything that is also anchored to the bottom. Every such surface keeps its last
+   control clear of it: a Save button half under the hearth is a Save button the thumb
+   argues with. These have to come after each surface declares its own padding, which is
+   why they are gathered here rather than beside it. */
+.sheet{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+.hearth-calendar-sheet{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+.reach-prompt{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+/* The Gathering and the memory review are sheets and inherit the rule above; the
+   lifecycle sheet, onboarding, the contacts import, and the group editor all sit on
+   layers above the hearth already and need no room made for them. */
+
+/* The full-screen affirmation is a moment, not a screen to talk over, so it covers the
+   hearth rather than sharing the screen with it. */
+.glow-moment{z-index:520}
+/* Belt and braces: onboarding already covers the whole viewport from a layer above, but
+   the hearth leads nowhere until Hearth is set up, so it is not drawn there at all. */
+body.onboarding-active .hearth-dock{display:none}

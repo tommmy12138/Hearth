@@ -143,7 +143,7 @@
      than a wait. Times land on the quarter hour because nobody means 6:37. */
   const SNAP_HOURS = 0.25;
   const LONG_PRESS_MS = 400;
-  const DRAG_TOLERANCE = 9;      // px of travel that turns a press into a scroll
+  const DRAG_TOLERANCE = 12;     // px of travel that turns a press into a scroll
   const NEW_EVENT_HOURS = 1;
   const NOTICE_MS = 8000;
   const snapHour = h => Math.round(h / SNAP_HOURS) * SNAP_HOURS;
@@ -312,24 +312,32 @@
     return `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'a.m.' : 'p.m.'}`;
   }
 
-  /* Month name, previous, next, a way back to today, and one way to add — and nothing
-     else. A calendar opened from inside a Gathering is not a place to search or file
-     things.
+  /* A way out, the month with an arrow either side, a way back to today, and one way to
+     add — and nothing else. A calendar opened from inside a Gathering is not a place to
+     search or file things.
 
-     The plus is here because press-and-hold is a finger's gesture and not everyone is
-     using one. A keyboard, a switch, or VoiceOver reaches the same act through this
-     button, which lands on the same editor the gesture does. */
-  function dayBar(monthStart, selected) {
+     The close is here because the sheet is the whole screen now and the pull that dismisses
+     it is a gesture. A pull is not something everyone can perform, and Escape is not
+     something a screen reader announces, so there is one control that says it in words.
+
+     The plus is here for the same reason: press-and-hold is a finger's gesture, and a
+     keyboard, a switch, or VoiceOver reaches the same act through this button, which lands
+     on the same editor the gesture does. */
+  function dayBar(monthStart, selected, reading) {
     const today = startOfDay(Date.now());
     const sameYear = new Date(monthStart).getFullYear() === new Date(today).getFullYear();
     return `<div class="hcal-daybar">
       <div class="hcal-daybar-lead">
+        <button type="button" class="hcal-close" data-hcal-close aria-label="Close calendar">✕</button>
+      </div>
+      <div class="hcal-daybar-mid">
         <button type="button" class="hcal-nav" data-hcal-month="-1" aria-label="Previous month">‹</button>
         <div class="hcal-monthname" role="heading" aria-level="2">${esc(sameYear ? monthName(monthStart) : monthLabel(monthStart))}</div>
+        <button type="button" class="hcal-nav" data-hcal-month="1" aria-label="Next month">›</button>
       </div>
       <div class="hcal-daybar-trail">
+        ${reading ? '<span class="hcal-reading" role="status">Reading…</span>' : ''}
         ${selected === today ? '' : '<button type="button" class="hcal-today" data-hcal-today>Today</button>'}
-        <button type="button" class="hcal-nav" data-hcal-month="1" aria-label="Next month">›</button>
         <button type="button" class="hcal-nav hcal-new" data-hcal-new aria-label="New event on ${esc(longDay(selected))}">+</button>
       </div>
     </div>`;
@@ -529,24 +537,45 @@
     return offers.filter(w => w.end <= hold.start || w.start >= hold.end);
   }
 
+  /* One day, whole: its name, anything all-day on it, and the hours themselves. At rest
+     there is a single one of these in the track; while a swipe is in flight there are
+     three, and the two either side are stripped of their ids and their handles by
+     `nearPane` so that only the day you are actually on can be worked on.
+
+     `read` is whether Hearth has an answer about this month at all, and `cacheRange` is
+     whether it has one about this particular day. Both have to be true before the day may
+     say it is empty or offer an hour — a bare grid is honest about a day nobody has looked
+     at yet, and "Nothing on this day" is not. */
+  function dayPane(day, panel, read) {
+    const inCache = !!(cacheRange && day >= cacheRange.from && day < cacheRange.to);
+    const allDay = panel ? [] : eventsOn(day).filter(e => e.allDay);
+    const timed = panel ? [] : timedEventsOn(day);
+    const highlights = !panel && read && inCache ? highlightsFor(day, timed) : [];
+    const empty = !panel && inCache && !allDay.length && !timed.length;
+    return `<div class="hcal-pane">
+      <div class="hcal-dayhead" role="heading" aria-level="3">${esc(longDay(day))}</div>
+      ${allDay.length ? `<div class="hcal-allday">${allDay.map(e => eventRow(e)).join('')}</div>` : ''}
+      ${empty ? '<p class="hcal-dayempty">Nothing on this day.</p>' : ''}
+      <div class="hcal-scroll" id="hearthCalendarScroll">${panel || timeline(day, timed, highlights)}</div>
+    </div>`;
+  }
+
   /* Everything is drawn from the same cache, so changing day is instant and only changing
      month costs a read. The header and the week keep their place while a read is in
      flight rather than blanking the whole sheet. */
   function paint(status) {
     const body = q('hearthCalendarBody');
     if (!body || !session) return;
-    /* Never replace the day out from under a hand. A repaint arriving mid-drag — a receipt
-       timing out, a refresh from elsewhere in the app — detaches the very block the finger
-       is holding, and the rest of the gesture is then measured against a timeline that is
-       no longer the one on screen. The drag ends in a repaint of its own, so whatever asked
-       for this one is honoured a moment later. */
-    if (gesture && gesture.armed) { paintOwed = true; return; }
+    /* Never replace the day out from under a hand. A repaint arriving mid-press — a receipt
+       timing out, a refresh from elsewhere in the app — detaches the very node the touch is
+       being delivered to, and from that moment the browser has nowhere to send the rest of
+       the gesture. Any live press counts, not only one that has become a drag: the four
+       hundred milliseconds before a lift are long enough for a notice to expire. The
+       gesture ends in a repaint of its own, so whatever asked for this one is honoured a
+       moment later. */
+    if (gesture) { paintOwed = true; return; }
     paintOwed = false;
     if (session.editor) { paintEditor(body); return; }
-    /* The line under the title belongs to whatever is on screen. Left saying "press and
-       hold to add" over an open event, it would be describing a gesture that does nothing
-       there — the calmest surface in the app quietly giving a wrong instruction. */
-    setSub(session.subDay);
     const day = session.selectedDay;
     // Repainting replaces the DOM, so a scroll position has to be carried across by hand.
     const previous = q('hearthCalendarScroll');
@@ -556,31 +585,41 @@
        at four in the afternoon dropped the day back at this morning. */
     if (keepTop == null && session.resumeTop != null && session.timelineDay === day) keepTop = session.resumeTop;
     session.resumeTop = null;
+    /* A day arrived at by carrying the last one off the screen keeps the hour it was
+       carried at. Landing back at this morning after swiping away from an evening would
+       undo the gesture as fast as the finger made it. */
+    if (keepTop == null && session.carryTop != null) keepTop = session.carryTop;
+    session.carryTop = null;
 
+    /* A read in flight is a sentence, and only the first one gets the screen for it.
+       After that the hours stay where they are and the month says "Reading…" beside its
+       own name, because emptying the day you are looking at in order to fetch the next
+       month is the calendar losing your place to tell you it is busy.
+
+       Nothing is claimed while it reads. No open time is offered, and a day outside what
+       Hearth has actually read draws its hours bare rather than saying the day is free. */
+    const loading = !!(status && status.reason === 'loading');
+    const read = !!(status && status.ok);
     let panel = '';
     if (status && status.reason === 'no_access') {
       panel = `<div class="hcal-empty"><p>Hearth does not have calendar access yet.</p>
         <button type="button" class="hcal-connect" id="hearthCalendarConnect">Connect calendar</button>
         <p class="hcal-note">iOS asks for full access. Hearth reads times, names, and places on this device, and only ever adds a plan you have reviewed.</p></div>`;
-    } else if (status && status.reason === 'loading') {
+    } else if (loading && !session.drawnOnce) {
       panel = '<div class="hcal-empty" role="status"><p>Reading your calendar…</p></div>';
-    } else if (status && !status.ok) {
+    } else if (status && !status.ok && !loading) {
       panel = '<div class="hcal-empty"><p>Hearth could not read your calendar just now. Nothing was changed.</p></div>';
     }
 
-    const allDay = panel ? [] : eventsOn(day).filter(e => e.allDay);
-    const timed = panel ? [] : timedEventsOn(day);
-    const highlights = panel ? [] : highlightsFor(day, timed);
-
-    body.innerHTML = `${dayBar(session.monthStart, day)}
+    body.innerHTML = `${dayBar(session.monthStart, day, loading && session.drawnOnce)}
       ${weekStrip(day)}
-      <div class="hcal-dayhead" role="heading" aria-level="3">${esc(longDay(day))}</div>
-      ${allDay.length ? `<div class="hcal-allday">${allDay.map(e => eventRow(e)).join('')}</div>` : ''}
-      ${!panel && !allDay.length && !timed.length ? `<p class="hcal-dayempty">Nothing on this day. ${esc(addHint())}</p>` : ''}
-      <div class="hcal-scroll" id="hearthCalendarScroll">${panel || timeline(day, timed, highlights)}</div>
+      <div class="hcal-pager" id="hearthCalendarPager">
+        <div class="hcal-track" id="hearthCalendarTrack">${dayPane(day, panel, read)}</div>
+      </div>
       ${noticeBar()}${holdBar()}`;
 
     if (panel) { session.timelineDay = null; return; }
+    session.drawnOnce = true;
     /* Put the day back where it was in the same task that replaced it, not only in the
        frame afterwards. A second repaint arriving before that frame — a receipt landing on
        a write that returned quickly — would otherwise read a scroll position of zero off
@@ -761,6 +800,7 @@
       selectedDay,
       monthStart: startOfMonth(selectedDay),
       timelineDay: null,
+      drawnOnce: false,  // whether any day has been on screen yet this session
       status: null,
       hold: null,        // a time being held for the caller, on the day but not on the calendar
       lifted: null,      // the event currently picked up, which is the one wearing grips
@@ -768,23 +808,23 @@
       notice: null,      // what just happened, and the way to take it back
       staleWhileEditing: false,
       resumeTop: null,   // where the day was when an event took the screen
+      carryTop: null,    // the hour a swipe left off at, to be kept on the day it arrives at
       returnFocus: doc.activeElement
     };
     dayCache = new Map();
     cacheRange = null;
-    const title = q('hearthCalendarTitle');
-    if (title) title.textContent = session.source === 'gathering' ? 'When could this happen?' : 'Your week';
-    session.subDay = session.source === 'gathering'
-      ? 'Press and hold anywhere open to hold a time. Nothing reaches your calendar until you confirm the plan.'
-      : 'Press and hold to add. Tap anything to open it.';
-    setSub(session.subDay);
     const overlay = q('overlay');
     if (overlay) overlay.classList.add('show');
     sheet.classList.add('show');
     doc.addEventListener('keydown', onKeydown, true);
     root.syncHiddenStates && root.syncHiddenStates();
     render();
-    requestAnimationFrame(() => q('hearthCalendarTitle')?.focus({ preventScroll: true }));
+    /* The sheet itself takes the focus, not anything inside it. Every repaint replaces the
+       day bar, so a heading focused on open would be a heading that stopped existing the
+       moment the month finished reading — and the promise that nothing reaches the calendar
+       unasked is kept where it is acted on now: by the bar under a held time, and by the
+       editor, rather than by a caption over a day. */
+    requestAnimationFrame(() => { try { sheet.focus({ preventScroll: true }); } catch (e) {} });
     return true;
   }
 
@@ -855,7 +895,11 @@
        event you had just moved would open it — the calendar would answer one deliberate
        gesture with two. */
     if (Date.now() - lastDragEnd < 350) return;
+    /* After the editor, so that an open event keeps the screen. Escape steps back one layer
+       at a time for the same reason: a control that discards a half-written event because
+       it is also the way out of the calendar is a control nobody presses twice. */
     if (routeEditorClick(event)) return;
+    if (event.target.closest('[data-hcal-close]')) { close(); return; }
     const newButton = event.target.closest('[data-hcal-new]');
     if (newButton) { openEditorForNew(defaultNewStart(session.selectedDay)); return; }
     const undoButton = event.target.closest('[data-hcal-undo]');
@@ -872,22 +916,21 @@
     if (eventEl) { openEditorForEvent(String(eventEl.dataset.hcalEvent)); return; }
     const monthButton = event.target.closest && event.target.closest('[data-hcal-month]');
     if (monthButton && session) {
-      session.monthStart = addMonths(session.monthStart, Number(monthButton.dataset.hcalMonth));
-      /* Landing on the 1st keeps the month you asked for in view; landing on today keeps
-         "today" selected when you come back to this month. */
-      const today = startOfDay(Date.now());
-      session.selectedDay = startOfMonth(today) === session.monthStart ? today : session.monthStart;
+      const target = addMonths(session.monthStart, Number(monthButton.dataset.hcalMonth));
+      session.monthStart = target;
+      /* The same date, one month over. This used to land on the 1st — so leaving the 20th
+         of August put you on the 1st of September, three weeks from where you had been
+         reading, and coming back put you on the 1st of August rather than the 20th. A month
+         arrow should move a month and nothing else. Clamped to however many days the month
+         it lands in actually has, so the 31st of a thirty-day month is its 30th. */
+      const wanted = new Date(session.selectedDay).getDate();
+      const lastOfMonth = new Date(addMonths(target, 1) - DAY).getDate();
+      session.selectedDay = addDays(target, Math.min(wanted, lastOfMonth) - 1);
       render();
       return;
     }
     const todayButton = event.target.closest && event.target.closest('[data-hcal-today]');
-    if (todayButton && session) {
-      const today = startOfDay(Date.now());
-      session.selectedDay = today;
-      if (startOfMonth(today) !== session.monthStart) { session.monthStart = startOfMonth(today); render(); return; }
-      render({ reload: false });
-      return;
-    }
+    if (todayButton && session) { goToDay(startOfDay(Date.now())); return; }
     const dayButton = event.target.closest && event.target.closest('[data-hcal-day]');
     if (dayButton && session) { goToDay(Number(dayButton.dataset.hcalDay)); return; }
     const pick = event.target.closest && event.target.closest('[data-hcal-pick]');
@@ -910,65 +953,253 @@
     }
   });
 
-  /* One way to change day, whether it was asked for by tapping a number in the week or by
-     pushing the day sideways. A day at either end of the week can belong to the month next
-     door, which is the one case that costs a read. */
-  function goToDay(day, { slide = 0 } = {}) {
+  /* One way to change day when it was asked for rather than carried — a number tapped in
+     the week, or Today. The day arrives from the side it lives on, so the week answers in
+     the same direction the eye just moved. Carrying the day sideways does not come through
+     here: a swipe has already shown its own movement, and animating it a second time on
+     arrival would be the calendar saying it twice.
+
+     A day at either end of the week can belong to the month next door, which is the one
+     case that costs a read. */
+  function goToDay(day) {
     if (!session || !Number.isFinite(day)) return;
     const target = startOfDay(day);
     if (target === session.selectedDay) return;
+    session.slideFrom = target > session.selectedDay ? 1 : -1;
     session.selectedDay = target;
-    session.slideFrom = slide;
     if (startOfMonth(target) !== session.monthStart) { session.monthStart = startOfMonth(target); render(); return; }
     render({ reload: false });
   }
 
-  /* ── Pushing the day sideways ──────────────────────────────────────────────────────
+  /* ── Carrying the day sideways ─────────────────────────────────────────────────────
 
      A day view whose only exit is a small number in a row of seven is a day view that
      fights the thumb, and every other day view on the phone answers a sideways push. Left
      goes forward, right goes back.
 
-     It has to lose gracefully to everything else a finger might be doing here: scrolling
-     the hours, holding a block to lift it, a drag already in flight. So it is claimed only
-     once travel is clearly sideways and clearly further than a stray movement, and never
-     while something is in hand. `touch-action: pan-y` on the scroller is what makes the
-     horizontal part of the gesture arrive here at all rather than being swallowed as a
-     scroll. One day per gesture: a long drag is a decision, not a fast-forward. */
-  const SWIPE_MIN_PX = 52;
-  const SWIPE_RATIO = 1.4;
-  let swipe = null;
+     This used to be a threshold: push far enough and a different day appeared where the
+     last one had been. Two things were wrong with that. Nothing moved with the hand, so
+     there was no way to feel whether the push had registered until it already had, and no
+     way to change your mind halfway. And it was hung off pointer events, which WebKit
+     cancels the instant a scroller so much as looks at a touch — `pointercancel` arrived
+     before the finger had travelled its fifty-two pixels and quietly threw the gesture
+     away, which is why swiping between days did nothing on a phone and worked on a
+     trackpad. Touch is the truth for a finger; the pointer path below is only for a mouse.
 
-  const swipePoint = event => (event.touches && event.touches.length === 1)
+     So: the neighbouring days are built when the gesture commits to being horizontal, the
+     track follows the finger exactly, and letting go either carries it the rest of the way
+     or puts it back. It still has to lose gracefully to everything else a hand might be
+     doing here — scrolling the hours, holding a block to lift it, a drag already in
+     flight — so it locks direction once and never takes a finger that is already holding
+     something. `touch-action: pan-y` on the scroller is what leaves the horizontal part of
+     the gesture available to be claimed at all. */
+  const PAGE_LOCK_PX = 10;        // travel before the gesture commits to a direction
+  const PAGE_COMMIT = 0.22;       // share of the width that carries the day the rest of the way
+  const PAGE_FLICK = 0.4;         // px/ms at release, so a short flick still turns the page
+  let page = null;
+
+  const pagePoint = event => (event.touches && event.touches.length === 1)
     ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
     : (event.clientX !== undefined ? { x: event.clientX, y: event.clientY } : null);
 
-  function onSwipeStart(event) {
-    swipe = null;
+  /* A day either side of this one, ready to be carried in. Stripped of everything that
+     makes a day workable: no ids, because the one `#hearthCalendarScroll` in the document
+     has to stay the day you are actually on; no lane, no drag, no handles, because a
+     preview sliding past is not something to press. `inert` stops the rest, including the
+     focus order and the accessibility tree. */
+  function nearPane(day, read) {
+    const host = doc.createElement('div');
+    host.innerHTML = dayPane(day, '', read);
+    const pane = host.firstElementChild;
+    if (!pane) return null;
+    pane.classList.add('hcal-pane-near');
+    pane.setAttribute('aria-hidden', 'true');
+    pane.setAttribute('inert', '');
+    try { pane.inert = true; } catch (e) {}
+    pane.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+    pane.querySelectorAll('[data-hcal-lane],[data-hcal-drag],[data-hcal-event],[data-hcal-hold],[data-hcal-pick]')
+      .forEach(el => {
+        ['hcalLane', 'hcalDrag', 'hcalEvent', 'hcalHold', 'hcalPick', 'hcalPickEnd']
+          .forEach(key => { delete el.dataset[key]; });
+        el.removeAttribute('tabindex');
+        if (el.getAttribute('role') === 'button') el.removeAttribute('role');
+        if (el.tagName === 'BUTTON') el.disabled = true;
+      });
+    pane.querySelectorAll('.hcal-handle').forEach(el => el.remove());
+    return pane;
+  }
+
+  /* Build the two neighbours and hold the track one pane to the left, so that what was on
+     screen stays exactly where it is and there is a day waiting on either side. Both
+     arrive at the hour the day you are on is showing — landing at midnight because you
+     swiped away from an evening would be the calendar undoing the gesture. */
+  function beginPaging() {
+    const track = q('hearthCalendarTrack');
+    const pager = q('hearthCalendarPager');
+    const centre = q('hearthCalendarScroll');
+    if (!track || !pager || !centre || track.children.length !== 1) return false;
+    let width = 0;
+    try { width = pager.getBoundingClientRect().width; } catch (e) { return false; }
+    if (!(width > 0)) return false;
+    const read = !!(session.status && session.status.ok);
+    const before = nearPane(addDays(session.selectedDay, -1), read);
+    const after = nearPane(addDays(session.selectedDay, 1), read);
+    if (!before || !after) return false;
+    track.insertBefore(before, track.firstChild);
+    track.appendChild(after);
+    track.classList.remove('hcal-paging');
+    track.classList.add('hcal-carrying');
+    track.style.transform = `translate3d(${-width}px,0,0)`;
+    const top = centre.scrollTop;
+    [before, after].forEach(pane => {
+      const scroller = pane.querySelector('.hcal-scroll');
+      if (scroller) scroller.scrollTop = top;
+    });
+    page.width = width;
+    page.track = track;
+    return true;
+  }
+
+  function carryTo(dx) {
+    if (!page || !page.track) return;
+    page.track.style.transform = `translate3d(${-page.width + dx}px,0,0)`;
+  }
+
+  /* Let go. Either the day is carried the rest of the way and the one that arrives becomes
+     the day, or it goes back where it was. Both end in the same repaint, so the track is
+     never left holding three days. */
+  function settlePaging(dx, velocity) {
+    const track = page && page.track;
+    const width = page ? page.width : 0;
+    page = null;
+    if (!track) return;
+    if (!session) { resetTrack(track); return; }
+    const far = Math.abs(dx) > width * PAGE_COMMIT;
+    const thrown = Math.abs(velocity) > PAGE_FLICK && Math.abs(dx) > PAGE_LOCK_PX;
+    const step = (far || thrown) ? (dx < 0 ? 1 : -1) : 0;
+    const land = () => {
+      if (!session) return;
+      if (step) {
+        /* The hour the day was left at, kept for the day that arrives. Read now rather
+           than in the repaint, because the repaint replaces the scroller it lives on. */
+        const scroller = q('hearthCalendarScroll');
+        session.carryTop = scroller ? scroller.scrollTop : null;
+        const target = addDays(session.selectedDay, step);
+        session.selectedDay = target;
+        if (startOfMonth(target) !== session.monthStart) {
+          session.monthStart = startOfMonth(target);
+          render();
+          return;
+        }
+      }
+      render({ reload: false });
+    };
+    if (reduceMotion()) { resetTrack(track); land(); return; }
+    track.classList.add('hcal-paging');
+    track.style.transform = `translate3d(${-width + step * -width}px,0,0)`;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      track.removeEventListener('transitionend', finish);
+      resetTrack(track);
+      land();
+    };
+    track.addEventListener('transitionend', finish);
+    // transitionend never fires when the value did not change — a release with no travel.
+    root.setTimeout(finish, 360);
+  }
+
+  /* The track back to one day, in the same task that will draw the new one — so the moment
+     where three days are on screen and none of them is the right one is never painted. */
+  function resetTrack(track) {
+    track.classList.remove('hcal-paging', 'hcal-carrying');
+    track.style.transform = '';
+    track.querySelectorAll('.hcal-pane-near').forEach(pane => pane.remove());
+  }
+
+  /* Everything past the first touch is bound for the life of one gesture and unbound with
+     it, for the same reason the block drag does it: a permanently attached non-passive
+     `touchmove` on the document would tax every scroll in Hearth for a swipe that only
+     happens inside one sheet. Non-passive is the whole point — without it the browser has
+     already begun scrolling by the time the day could be carried. */
+  function listenDuringPaging(on, touch) {
+    const bind = on ? 'addEventListener' : 'removeEventListener';
+    if (touch) {
+      doc[bind]('touchmove', onPageMove, { passive: false, capture: true });
+      doc[bind]('touchend', onPageEnd, true);
+      doc[bind]('touchcancel', onPageEnd, true);
+    } else {
+      doc[bind]('pointermove', onPageMove, true);
+      doc[bind]('pointerup', onPageEnd, true);
+      doc[bind]('pointercancel', onPageEnd, true);
+    }
+  }
+
+  function onPageStart(event) {
+    if (page) return;
+    const touch = !!(event.touches);
+    // A touch arrives twice, as a pointer and as a touch. The touch is the one to keep.
+    if (!touch && event.pointerType === 'touch') return;
+    if (!touch && event.button !== undefined && event.button !== 0) return;
+    if (touch && event.touches.length !== 1) return;
     if (!session || session.editor) return;
-    if (event.touches && event.touches.length !== 1) return;
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    const inDay = event.target && event.target.closest && event.target.closest('#hearthCalendarScroll');
-    if (!inDay) return;
-    const point = swipePoint(event);
+    if (gesture && gesture.armed) return;      // something is in hand; that gesture owns it
+    const inPager = event.target && event.target.closest && event.target.closest('#hearthCalendarPager');
+    if (!inPager) return;
+    const point = pagePoint(event);
     if (!point) return;
-    swipe = { x: point.x, y: point.y, spent: false };
+    page = { x: point.x, y: point.y, dx: 0, locked: '', width: 0, track: null,
+      lastX: point.x, lastT: Date.now(), velocity: 0, touch };
+    listenDuringPaging(true, touch);
   }
 
-  function onSwipeMove(event) {
-    if (!swipe || swipe.spent || !session || session.editor) return;
-    // Something is being held or dragged; that gesture owns the finger.
-    if (gesture && gesture.armed) { swipe = null; return; }
-    const point = swipePoint(event);
+  function onPageMove(event) {
+    if (!page) return;
+    if (!session || session.editor) { endPaging(); return; }
+    if (page.locked === 'y') return;
+    const point = pagePoint(event);
     if (!point) return;
-    const dx = point.x - swipe.x, dy = point.y - swipe.y;
-    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) return;
-    swipe.spent = true;
-    const forward = dx < 0;
-    goToDay(addDays(session.selectedDay, forward ? 1 : -1), { slide: forward ? 1 : -1 });
+    const dx = point.x - page.x, dy = point.y - page.y;
+    if (!page.locked) {
+      if (Math.abs(dx) < PAGE_LOCK_PX && Math.abs(dy) < PAGE_LOCK_PX) return;
+      if (Math.abs(dy) >= Math.abs(dx)) { page.locked = 'y'; return; }
+      /* Sideways wins over a press that has not become a lift yet: a finger travelling
+         this far is reading the week, not picking something up. */
+      if (gesture && !gesture.armed) endGesture();
+      if (gesture && gesture.armed) { endPaging(); return; }
+      if (!beginPaging()) { endPaging(); return; }
+      page.locked = 'x';
+    }
+    const now = Date.now();
+    if (now > page.lastT) {
+      page.velocity = (point.x - page.lastX) / (now - page.lastT);
+      page.lastX = point.x;
+      page.lastT = now;
+    }
+    /* Resistance at the ends of what has been built, so a long drag is one day rather than
+       a fast-forward through the month. */
+    page.dx = Math.abs(dx) > page.width ? Math.sign(dx) * (page.width + Math.pow(Math.abs(dx) - page.width, 0.6)) : dx;
+    carryTo(page.dx);
+    if (event.cancelable) event.preventDefault();
   }
 
-  function onSwipeEnd() { swipe = null; }
+  function onPageEnd() {
+    if (!page) return;
+    if (page.locked !== 'x') { endPaging(); return; }
+    const { dx, velocity } = page;
+    listenDuringPaging(false, page.touch);
+    settlePaging(dx, velocity);
+  }
+
+  /* Nothing was carried, so nothing has to be put back — only the listeners let go. */
+  function endPaging() {
+    if (!page) return;
+    const held = page;
+    page = null;
+    listenDuringPaging(false, held.touch);
+    if (held.track) resetTrack(held.track);
+  }
 
   /* Open time for a day, for a caller that wants to hand the calendar a highlight rather
      than have it work one out. Answered only from days Hearth has actually read: an
@@ -1010,8 +1241,6 @@
   let paintOwed = false;    // a repaint that arrived while the day was being held
 
   const fmtWhen = ms => new Date(ms).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' });
-  const addHint = () => 'Press and hold to add something.';
-  const setSub = text => { const sub = q('hearthCalendarSub'); if (sub) sub.textContent = String(text || ''); };
 
   /* ── What is drawn, kept in step with what was written ── */
 
@@ -1223,15 +1452,18 @@
     // Where the day was, so it is still there when the event closes.
     const scroller = q('hearthCalendarScroll');
     if (scroller) session.resumeTop = scroller.scrollTop;
-    setSub(creating
-      ? 'Nothing is added to your calendar until you tap Add.'
-      : 'Changes reach your calendar when you tap Done.');
     body.innerHTML = `<div class="hcal-editor">
       <div class="hcal-editor-bar">
         <button type="button" class="hcal-editor-back" data-hcal-editor-cancel>Cancel</button>
         <h2 class="hcal-editor-heading" id="hearthCalendarEditorHeading" tabindex="-1">${creating ? 'New event' : 'Event'}</h2>
         <button type="button" class="hcal-editor-save" data-hcal-editor-save${ed.busy ? ' disabled' : ''}>${creating ? 'Add' : 'Done'}</button>
       </div>
+      <!-- The promise about when a change reaches the calendar, said where the change is
+           actually made. It used to live in a caption above the whole sheet, which meant it
+           was also on screen over the day itself, describing nothing. -->
+      <p class="hcal-editor-note">${creating
+        ? 'Nothing is added to your calendar until you tap Add.'
+        : 'Changes reach your calendar when you tap Done.'}</p>
       <div class="hcal-editor-fields">
         <label class="hcal-field"><span class="hcal-field-label">Title</span>
           <input type="text" class="hcal-input" id="${FIELDS.title}" value="${esc(ed.title)}" placeholder="What is it?" enterkeyhint="done"></label>
@@ -1452,7 +1684,7 @@
     const handle = target.closest('[data-hcal-handle]');
     const isHold = !!(block && block.hasAttribute('data-hcal-hold'));
     gesture = {
-      pointerId: event.pointerId, day: Number(lane.dataset.hcalLane), metrics,
+      pointerId: event.pointerId, day: Number(lane.dataset.hcalLane), metrics, lane,
       startX: event.clientX, startY: event.clientY,
       element: block || null, isHold, eventId: block && !isHold ? String(block.dataset.hcalEvent || '') : '',
       kind: 'press', armed: false, moved: false, timer: null, scroller: null,
@@ -1504,34 +1736,60 @@
     if (scroller) { scroller.classList.add('hcal-locked'); g.scroller = scroller; }
   }
 
+  /* ── Nothing may replace the DOM while a finger is on it ──────────────────────────
+
+     A browser sends the whole of a touch to the node the touch began on. Take that node
+     out of the document and the rest of the gesture goes with it: the path no longer
+     reaches the document, so every `touchmove` and the `touchend` are delivered to nothing.
+     The pointer stream is no help either, because the scroller has usually had it cancelled
+     a moment earlier.
+
+     Lifting a block used to repaint the entire calendar body to draw the grips, which did
+     exactly that. The block picked itself up and then froze: the drag went nowhere, the
+     release was never seen, no write happened, and the day was left holding an event that
+     was still stuck to the finger until the sheet was closed. That is why an event could
+     not be moved or stretched on a phone while both worked perfectly with a mouse — a mouse
+     keeps its pointer, so nothing about it was ever cancelled.
+
+     So the two things a long press produces are made in place instead. The block already on
+     screen grows its grips, and a new held time is inserted into the lane that is already
+     there. Everything else about the day is left exactly as it was drawn, and the release
+     repaints properly once the finger has gone. */
+  function liftInPlace(element) {
+    doc.querySelectorAll('.hcal-block.lifted').forEach(other => {
+      if (other === element) return;
+      other.classList.remove('lifted');
+      other.querySelectorAll('.hcal-handle').forEach(handle => handle.remove());
+    });
+    element.classList.add('lifted');
+    if (!element.querySelector('.hcal-handle')) element.insertAdjacentHTML('beforeend', grips());
+  }
+
   function onLongPress(clientX, clientY) {
     const g = gesture;
     if (!g || g.armed || !session || session.editor) return;
     g.timer = null;
     if (g.kind === 'lift') {
-      if (!g.eventId) { endGesture(); return; }
+      if (!g.eventId || !g.element) { endGesture(); return; }
       session.lifted = g.eventId;
       haptic('light');
-      paint(session.status);
-      /* The repaint replaced the node this press was holding. Find it again — wearing its
-         grips now — so one unbroken press carries straight on into the drag. */
-      const fresh = findBlock(g.eventId);
-      if (!fresh) { endGesture(); return; }
-      g.element = fresh;
+      liftInPlace(g.element);
       g.kind = 'move';
       beginDrag(clientY);
       return;
     }
     /* Something new, centred where the finger is — as long as the activity usually lasts
        when Hearth knows what it is, an hour when it does not. */
+    if (!g.lane) { endGesture(); return; }
     const lengthHours = session.prefer ? Math.min(24, session.prefer.minutes / 60) : NEW_EVENT_HOURS;
     const hour = Math.max(0, Math.min(24 - lengthHours, snapHour(hourAt(clientY, g.metrics) - lengthHours / 2)));
     const start = atHour(g.day, hour);
     session.lifted = null;
     session.hold = { start, end: start + lengthHours * 3600000 };
     haptic('light');
-    paint(session.status);
-    const fresh = doc.querySelector('[data-hcal-hold]');
+    g.lane.querySelectorAll('[data-hcal-hold]').forEach(old => old.remove());
+    g.lane.insertAdjacentHTML('beforeend', holdBlock(g.day, session.hold, { column: 0, columns: 1 }));
+    const fresh = g.lane.querySelector('[data-hcal-hold]');
     if (!fresh) { endGesture(); return; }
     g.element = fresh;
     g.isHold = true;
@@ -1642,6 +1900,15 @@
   function onPointerUp(event) {
     const g = gesture;
     if (!g || (event && event.pointerId !== undefined && event.pointerId !== g.pointerId)) return;
+    finishGesture(g);
+  }
+
+  /* The finger left. Reached from either `pointerup` or `touchend`, whichever the engine
+     still bothers to send — for a touch that WebKit has already cancelled the pointer for,
+     `touchend` is the only one that arrives. Whichever gets here first ends the gesture,
+     and the other finds nothing left to end. */
+  function finishGesture(g) {
+    if (!g || g !== gesture) return;
     if (!g.armed) { endGesture(); return; }   // a plain tap; the click that follows opens it
     const settled = { day: g.day, isHold: g.isHold, eventId: g.eventId, origin: g.origin, current: g.current };
     endGesture();
@@ -1691,19 +1958,61 @@
      every scroll in Hearth — the person list, the memory book, Tending — for a lift that
      happens inside one sheet, and a calendar cannot be allowed to slow down the app it
      lives in. */
-  function onPointerCancel() {
+  function cancelGesture() {
     const wasArmed = !!(gesture && gesture.armed);
     endGesture();
     if (wasArmed && session && !session.editor) paint(session.status);
   }
-  /* The one thing that reliably stops a WebKit scroll the engine has already begun
-     classifying. `touch-action` set after the fact does not apply to a gesture in flight,
-     so a lift has to answer in the language the engine is still listening to. */
+
+  /* A cancelled pointer is not a cancelled finger.
+
+     WebKit fires `pointercancel` the moment a scroller decides it might want a touch — which
+     inside a timeline is almost immediately, before the four hundred milliseconds a lift
+     takes have passed. Taking that at face value threw away the press every time, so on a
+     phone a block could not be picked up, and therefore could not be moved and its grips
+     never appeared to be dragged. Both worked on a trackpad, which is exactly the shape of
+     a bug that survives being tested on a desktop.
+
+     So for a touch the pointer's opinion is ignored entirely and the touch events are the
+     truth: `onTouchMove` below cancels a press that travels too far, and `touchend` ends
+     it. A real mouse has no such second channel, so a cancelled mouse pointer still ends
+     the gesture. */
+  function onPointerCancel(event) {
+    if (event && event.pointerType === 'touch') return;
+    cancelGesture();
+  }
+
+  /* The finger, for a gesture the pointer stream may already have abandoned. Before the
+     press has become a lift this is what notices the hand moving away and lets the scroll
+     have it; afterwards it is both the thing that drives the drag and the one thing that
+     reliably stops a WebKit scroll the engine has already begun classifying — `touch-action`
+     set after the fact does not apply to a gesture in flight, so a lift has to answer in
+     the language the engine is still listening to. */
   function onTouchMove(event) {
-    if (!gesture || !gesture.armed) return;
+    const g = gesture;
+    if (!g) return;
+    const touch = event.touches && event.touches[0];
+    if (!touch) return;
+    if (!g.armed) {
+      // Travel before the hold completes means the day is being read, not rearranged.
+      if (Math.abs(touch.clientX - g.startX) > DRAG_TOLERANCE
+        || Math.abs(touch.clientY - g.startY) > DRAG_TOLERANCE) endGesture();
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
+    g.moved = true;
+    applyDrag(touch.clientY);
+    edgeScroll(touch.clientY);
   }
+
+  function onTouchEnd(event) {
+    const g = gesture;
+    if (!g) return;
+    if (event && event.touches && event.touches.length) return;  // a second finger is still down
+    finishGesture(g);
+  }
+
   // iOS answers a long press with a selection callout. Not while the press means something.
   function onContextMenu(event) { if (gesture && gesture.armed) event.preventDefault(); }
 
@@ -1713,22 +2022,17 @@
     doc[bind]('pointerup', onPointerUp, true);
     doc[bind]('pointercancel', onPointerCancel, true);
     doc[bind]('touchmove', onTouchMove, { passive: false, capture: true });
+    doc[bind]('touchend', onTouchEnd, true);
+    doc[bind]('touchcancel', cancelGesture, true);
     doc[bind]('contextmenu', onContextMenu, true);
   }
 
   doc.addEventListener('pointerdown', onPointerDown, true);
-  /* Touch first, because touch is what this is for and WebKit reports a horizontal drag
-     inside a vertical scroller through touch events far more reliably than through pointer
-     ones. Pointer events are bound too so the same gesture works with a trackpad or mouse.
-     All passive: the swipe reads the finger and never fights it for the scroll. */
-  doc.addEventListener('touchstart', onSwipeStart, { passive: true });
-  doc.addEventListener('touchmove', onSwipeMove, { passive: true });
-  doc.addEventListener('touchend', onSwipeEnd, { passive: true });
-  doc.addEventListener('touchcancel', onSwipeEnd, { passive: true });
-  doc.addEventListener('pointerdown', onSwipeStart, { passive: true });
-  doc.addEventListener('pointermove', onSwipeMove, { passive: true });
-  doc.addEventListener('pointerup', onSwipeEnd, { passive: true });
-  doc.addEventListener('pointercancel', onSwipeEnd, { passive: true });
+  /* Only the first touch is bound for the life of the sheet, and both entry points into a
+     gesture are passive: a press or a swipe reads the finger before it decides whether it
+     wants it. Everything that fights for the finger is bound afterwards, per gesture. */
+  doc.addEventListener('touchstart', onPageStart, { passive: true });
+  doc.addEventListener('pointerdown', onPageStart, { passive: true });
 
   root.HearthCalendarSurface = { open, close, render, stack: build, isOpen: () => !!session, describeOccurrence, findOpenWindows };
 
