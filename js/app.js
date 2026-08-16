@@ -226,7 +226,10 @@ function resetState(){
     'hearth_ai_endpoint_v1','hearth_feedback_v1',
     // Agreeing to be listened to is a permission, and a reset revokes permissions.
     'hearth_realtime_consent_v1',
-    'hearth_occurrences_v1','hearth_calendar_links_v1'
+    'hearth_occurrences_v1','hearth_calendar_links_v1',
+    // Everything Hearth was told in conversation. A reset that left this behind would leave
+    // the most personal store on the device standing.
+    'hearth_life_context_v1'
   ];
   const finish=()=>{
     keys.forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});
@@ -2032,7 +2035,13 @@ function openPerson(id){
   // Details + special dates
   const detEl = document.getElementById('details');
   detEl.innerHTML='';
-  const hasAny = (p.details&&p.details.length) || (p.dates&&p.dates.length);
+  /* What Hearth was told out loud sits in the same list as what the user typed, because to
+     the user it is all just what Hearth knows about this person — the difference in how it
+     arrived is not their problem. It is marked so a spoken fact can be recognised and
+     doubted, and it is read from the canonical store rather than copied into the person
+     record, so a correction made in conversation shows up here without a second write. */
+  const spoken = (window.HearthLifeContext?.forPerson?.(p.id) || []).slice(0, 12);
+  const hasAny = (p.details&&p.details.length) || (p.dates&&p.dates.length) || spoken.length;
   if(!hasAny){
     detEl.innerHTML = `<div class="detail-empty">Nothing here yet. Add a detail or a special date and Hearth's ideas for ${escapeHtml(p.name)} get warmer and more specific.</div>`;
   } else {
@@ -2046,6 +2055,12 @@ function openPerson(id){
       const row=document.createElement('div');
       row.className='detail-row';
       row.innerHTML=`<span class="dr-ico">•</span><span>${escapeHtml(tx)}</span>`;
+      detEl.appendChild(row);
+    });
+    spoken.forEach(note=>{
+      const row=document.createElement('div');
+      row.className='detail-row spoken';
+      row.innerHTML=`<span class="dr-ico">•</span><span>${escapeHtml(note.text)}</span><span class="dr-source">you told Hearth</span>`;
       detEl.appendChild(row);
     });
   }
@@ -2162,6 +2177,9 @@ function deletePersonCascade(id){
     EVENTS=(EVENTS||[]).filter(event=>!Array.isArray(event.people)||event.people.length>0);
     PEOPLE=PEOPLE.filter(person=>String(person.id)!==String(id));
     if(window.HearthMemories&&typeof window.HearthMemories.removeParticipant==='function'&&window.HearthMemories.removeParticipant(id)===false) throw new Error('Memory persistence failed');
+    // Anything Hearth was told about this person goes with them. Removing someone has to
+    // remove what was said about them, or Hearth keeps claims about a person it no longer has.
+    if(window.HearthLifeContext&&typeof window.HearthLifeContext.removeParticipant==='function'&&window.HearthLifeContext.removeParticipant(id)===false) throw new Error('Life context persistence failed');
     const writes={
       hearth_groups_v1:hearthGroupStoreJSON(),
       fireside_people:JSON.stringify(PEOPLE),

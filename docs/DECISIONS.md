@@ -1884,3 +1884,78 @@ Five people produced 3 distinct actions before and 7 after; ten produce 10. The 
 ### Status
 
 Accepted — owner-directed, 2026-08-15.
+
+---
+
+## 2026-08-16 — Hearth keeps what it is told, in a store built for correction
+
+### Context
+
+The agent could read Hearth and change what was on screen, but it could not remember. A
+user who said "Mom really liked that gold necklace we saw" and asked about it a fortnight
+later got nothing back, because nothing had been kept. Everything the agent could write was
+either about the visible screen or a plan.
+
+The nearest existing home for a spoken fact was `person.details` — an array of plain
+strings, editable in My Folks.
+
+### Decision
+
+A durable life-context store (`hearth_life_context_v1`) holds facts, preferences, and life
+events heard in conversation, each carrying provenance, an active/superseded status, and a
+link to whatever replaced it. Memories heard in conversation still become canonical
+Memories; intentions still become open follow-ups in Tending; plans are still Occurrences.
+Only the fact-shaped remainder is new.
+
+Four tools reach it: `resolve_person`, `search_hearth_context`, `remember_life_context`,
+`correct_life_context`. The two reads and the two writes are available wherever the user is
+standing, unlike the planning tools, which stay screen-scoped.
+
+The model proposes what a sentence means. A deterministic policy decides what may be
+written — entities resolved, not a duplicate, specific enough, non-contradictory — and one
+interpreted moment is applied as one transaction across every store it touches.
+
+### Rationale
+
+`person.details` was rejected because a string cannot be corrected. When the user says
+"that was Sarah, not Claire", a correction has to find the earlier claim, retire it, and
+leave a trail explaining the disagreement. Appending around a wrong fact leaves it active,
+and Hearth reads it back later as though it were true.
+
+Remembering is not screen-scoped because the allowlist's subject is action. Opening a
+draft or moving a plan changes what is in front of the user, so requiring it to be in front
+of them is right. Remembering changes nothing visible, writes nothing off the device, and
+is reversible. Scoping it to the screen would only mean Hearth forgets what it was told
+while the user was standing somewhere else — the exact failure the capability exists to
+prevent.
+
+One transaction rather than independent writes, because a sentence that implies a fact and
+a memory failing halfway leaves Hearth holding half a moment with no signal that the other
+half is missing.
+
+### Alternatives considered
+
+- **Extend `person.details`.** Smallest diff, no correction path, and it mixes what the
+  user typed with what a model paraphrased in a field the user edits by hand.
+- **Let the model write each record independently.** Simpler, and it is the shape that
+  produces half-kept moments.
+- **Resolve ambiguous names by choosing the likeliest.** Fewer questions, and a fact filed
+  under the wrong Alex that the user never learns is there to correct.
+- **Deterministic filler filtering.** Rejected as the primary guard: whether a sentence
+  carries durable meaning is semantic. The real guard is that a note must be about a person
+  Hearth can name, which is mechanical and cannot be argued with.
+
+### Consequences
+
+- The first place a model's judgment reaches durable Hearth storage. A note is the model's
+  wording of what was said, not a transcript, so every note appears on the person's page
+  marked as something the user told Hearth, and correction is first-class.
+- Nobody is created or merged from conversation. An unrecognised name is a question.
+- Attention, Opportunity, Gathering composition, and proactive prompting are deliberately
+  **not** part of this change. Deterministic intelligence is worth building on trustworthy
+  stored context and worthless on top of unreliable context.
+- `hearth_life_context_v1` is cleared by Reset Hearth and by removing a person.
+
+### Status
+
+Accepted.

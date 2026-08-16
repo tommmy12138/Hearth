@@ -1,0 +1,435 @@
+/* One thing the user said becoming one change to Hearth.
+
+   "Claire got the internship! We went to Park City last night to celebrate" is a single
+   moment, and it lands in three different places: a fact about Claire, a memory of the
+   night, and the record that the two of them spent time together. The tempting shape is to
+   let the model write each of those on its own. That shape is wrong, and it fails in a way
+   that is quiet rather than loud — the fact saves, the memory does not, and Hearth is left
+   holding half a moment with no idea that the other half is missing. The user finds out
+   weeks later, if ever.
+
+   So a mutation is one object, validated as one object, written as one transaction, and
+   reported once. Either the moment is kept or it is not.
+
+   The division of labour with the model is deliberate and it is the part worth reading.
+   The model decides what a sentence *means* — which of it is durable, whether "we went to
+   Park City" was a memory worth keeping, whether "I should check on her" was a commitment.
+   That judgment is semantic and cannot be reduced to rules without becoming stupid. This
+   file decides what may be *written* — whether the people are resolved, whether it already
+   exists, whether it is specific enough to be worth keeping, whether a correction really
+   contradicts something. That judgment is mechanical and must never be probabilistic,
+   because it governs what ends up permanently attached to someone the user loves.
+
+   Two rules the receipt enforces. Nothing is written about a person Hearth could not
+   identify — a fact filed under the wrong Alex is worse than no fact. And the receipt says
+   what happened, never what was attempted; if the write failed, the caller must not be
+   able to tell the user it was remembered. */
+(function installLifeContextMutation(root, factory) {
+  const api = factory();
+  if (root) root.HearthLifeContextMutation = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function lifeContextMutationFactory() {
+  'use strict';
+
+  const MAX_ITEMS_PER_MUTATION = 6;
+
+  const clean = (value, max = 500) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+  const meaningful = value => String(value ?? '')
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+
+  /* Things people say that are complete sentences and mean nothing durable. This list is
+     not the filler filter — the model's judgment is, and the real guard is that a note
+     must be about someone Hearth can name. This only catches the case where a model
+     proposes an acknowledgment as a fact, which is cheap to check and embarrassing to
+     store. */
+  const ACKNOWLEDGMENTS = new Set([
+    'ok', 'okay', 'yeah', 'yes', 'no', 'sure', 'thanks', 'thank you', 'haha', 'lol',
+    'nice', 'cool', 'right', 'got it', 'sounds good', 'never mind'
+  ]);
+
+  const MIN_MEANINGFUL_WORDS = 2;
+
+  function defaultCreateId(prefix) {
+    const cryptoObject = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
+    if (cryptoObject?.randomUUID) return `${prefix}-${cryptoObject.randomUUID()}`;
+    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  function createLifeContextCoordinator({
+    lifeContext,
+    memories = null,
+    intentions = null,
+    resolver,
+    workingSet = null,
+    journal = null,
+    now = Date.now,
+    createId = defaultCreateId,
+    onTrace = null
+  } = {}) {
+    if (!lifeContext) throw new Error('createLifeContextCoordinator requires a life context store');
+    if (!resolver || typeof resolver.resolve !== 'function') throw new Error('createLifeContextCoordinator requires an entity resolver');
+
+    const trace = (stage, detail) => { if (typeof onTrace === 'function') { try { onTrace(stage, detail); } catch (e) {} } };
+
+    /* A person reference may already be an id (the screen knew who was meant) or a spoken
+       word (the model heard a name). Both end here, and both may end in a question. */
+    function resolvePerson(reference, focusPersonIds) {
+      if (reference && typeof reference === 'object') {
+        if (reference.person_id != null) return resolver.resolve(String(reference.person_id), { focusPersonIds });
+        return resolver.resolve(reference.person_ref, { focusPersonIds });
+      }
+      return resolver.resolve(reference, { focusPersonIds });
+    }
+
+    function resolveGroup(references, focusPersonIds) {
+      const list = Array.isArray(references) ? references : [references];
+      const resolved = [];
+      const questions = [];
+      for (const reference of list) {
+        if (reference == null || String(reference).trim() === '') continue;
+        const result = resolvePerson(reference, focusPersonIds);
+        if (result.status === 'resolved') {
+          resolved.push(result);
+          workingSet?.rememberEntity?.(typeof reference === 'object' ? reference.person_ref : reference, {
+            personId: result.personId, name: result.name
+          });
+        } else {
+          questions.push(result);
+        }
+      }
+      return { resolved, questions };
+    }
+
+    /* Deterministic admission control. Everything here is a mechanical property of the
+       proposal, never an opinion about whether it was worth saying. */
+    function admissible(text) {
+      const value = clean(text);
+      if (!value) return { ok: false, reason: 'empty' };
+      if (ACKNOWLEDGMENTS.has(value.toLocaleLowerCase().replace(/[.!?]+$/, ''))) return { ok: false, reason: 'not_durable' };
+      if (meaningful(value).length < MIN_MEANINGFUL_WORDS) return { ok: false, reason: 'too_vague' };
+      return { ok: true, text: value };
+    }
+
+    const provenanceFor = (mutationId, sessionId, turnId) => ({
+      sourceType: 'conversation',
+      sessionId: sessionId == null ? null : String(sessionId),
+      turnId: turnId == null ? null : String(turnId),
+      mutationId: String(mutationId),
+      createdAt: now()
+    });
+
+    /* Snapshot before touching anything, restore if any part fails. localStorage has no
+       transaction across keys, so this is the safest available equivalent: capture, apply,
+       and put everything back on the first failure. When no journal is wired the write
+       still proceeds, but a partial failure is reported as exactly that rather than
+       silently left in place. */
+    function begin() {
+      const token = journal && typeof journal.snapshot === 'function' ? journal.snapshot() : null;
+      return {
+        token,
+        rollback() {
+          if (!journal || typeof journal.restore !== 'function' || token === null) return false;
+          try { return journal.restore(token) !== false; } catch (e) { return false; }
+        }
+      };
+    }
+
+    /* Apply one interpreted moment.
+
+       `mutationId` is the idempotency boundary. The same turn delivered twice — a
+       reconnect mid-sentence, a tool result replayed — carries the same id, and every
+       record it writes derives its key from that id, so the second delivery finds what the
+       first one wrote instead of writing it again. */
+    function apply(proposal = {}) {
+      const mutationId = clean(proposal.mutationId || createId('mut'), 128);
+      const sessionId = proposal.sessionId == null ? null : clean(proposal.sessionId, 128);
+      const turnId = proposal.turnId == null ? null : clean(proposal.turnId, 128);
+      const focusPersonIds = Array.isArray(proposal.focusPersonIds) ? proposal.focusPersonIds : [];
+      const provenance = provenanceFor(mutationId, sessionId, turnId);
+
+      const notes = (Array.isArray(proposal.notes) ? proposal.notes : []).slice(0, MAX_ITEMS_PER_MUTATION);
+      const memoryItems = (Array.isArray(proposal.memories) ? proposal.memories : []).slice(0, MAX_ITEMS_PER_MUTATION);
+      const intentionItems = (Array.isArray(proposal.intentions) ? proposal.intentions : []).slice(0, MAX_ITEMS_PER_MUTATION);
+
+      const receipt = {
+        ok: false,
+        mutationId,
+        written: { notes: [], memories: [], intentions: [] },
+        duplicates: [],
+        rejected: [],
+        questions: [],
+        people: [],
+        failure: null
+      };
+
+      if (!notes.length && !memoryItems.length && !intentionItems.length) {
+        receipt.rejected.push({ what: 'mutation', reason: 'nothing_proposed' });
+        trace('mutation:empty', { mutationId });
+        return receipt;
+      }
+
+      /* Everything is resolved and admitted before anything is written, so a proposal that
+         names an unknown person does not leave half of itself behind. */
+      const plannedNotes = [];
+      const plannedMemories = [];
+      const plannedIntentions = [];
+      const touched = new Set();
+
+      notes.forEach((item, index) => {
+        const check = admissible(item?.text);
+        if (!check.ok) { receipt.rejected.push({ what: 'note', index, reason: check.reason }); return; }
+        const { resolved, questions } = resolveGroup([item?.person_ref ?? item?.person_id ?? null], focusPersonIds);
+        if (questions.length || !resolved.length) {
+          receipt.rejected.push({ what: 'note', index, reason: 'unresolved_person' });
+          receipt.questions.push(...questions);
+          return;
+        }
+        resolved.forEach(person => touched.add(person.personId));
+        plannedNotes.push({
+          kind: item?.kind || 'fact',
+          personIds: resolved.map(person => person.personId),
+          text: check.text,
+          occurredOn: item?.occurred_on || null,
+          provenance,
+          idempotencyKey: `${mutationId}:note:${index}`
+        });
+      });
+
+      memoryItems.forEach((item, index) => {
+        const check = admissible(item?.text);
+        if (!check.ok) { receipt.rejected.push({ what: 'memory', index, reason: check.reason }); return; }
+        const references = Array.isArray(item?.person_refs) ? item.person_refs : [];
+        const { resolved, questions } = resolveGroup(references, focusPersonIds);
+        if (questions.length) {
+          receipt.rejected.push({ what: 'memory', index, reason: 'unresolved_person' });
+          receipt.questions.push(...questions);
+          return;
+        }
+        if (!resolved.length) { receipt.rejected.push({ what: 'memory', index, reason: 'unresolved_person' }); return; }
+        resolved.forEach(person => touched.add(person.personId));
+        plannedMemories.push({
+          text: check.text,
+          personIds: resolved.map(person => person.personId),
+          occurredOn: item?.occurred_on || null,
+          idempotencyKey: `${mutationId}:memory:${index}`
+        });
+      });
+
+      intentionItems.forEach((item, index) => {
+        const check = admissible(item?.text);
+        if (!check.ok) { receipt.rejected.push({ what: 'intention', index, reason: check.reason }); return; }
+        const { resolved, questions } = resolveGroup([item?.person_ref ?? item?.person_id ?? null], focusPersonIds);
+        if (questions.length || !resolved.length) {
+          receipt.rejected.push({ what: 'intention', index, reason: 'unresolved_person' });
+          receipt.questions.push(...questions);
+          return;
+        }
+        resolved.forEach(person => touched.add(person.personId));
+        plannedIntentions.push({
+          personId: resolved[0].personId,
+          personName: resolved[0].name,
+          text: check.text,
+          idempotencyKey: `${mutationId}:intention:${index}`
+        });
+      });
+
+      if (!plannedNotes.length && !plannedMemories.length && !plannedIntentions.length) {
+        trace('mutation:rejected', { mutationId, rejected: receipt.rejected });
+        return receipt;
+      }
+
+      const transaction = begin();
+      const fail = (stage, reason) => {
+        const restored = transaction.rollback();
+        receipt.ok = false;
+        receipt.failure = { stage, reason, restored };
+        trace('mutation:failed', { mutationId, stage, reason, restored });
+        return receipt;
+      };
+
+      for (const planned of plannedNotes) {
+        const result = lifeContext.record(planned);
+        if (!result.ok) return fail('note', result.reason);
+        if (result.duplicate) receipt.duplicates.push({ what: 'note', id: result.note.id, reason: result.reason });
+        else receipt.written.notes.push(result.note.id);
+      }
+
+      for (const planned of plannedMemories) {
+        if (!memories || typeof memories.create !== 'function') {
+          receipt.rejected.push({ what: 'memory', reason: 'memories_unavailable' });
+          continue;
+        }
+        const at = planned.occurredOn ? new Date(`${planned.occurredOn}T12:00:00`).getTime() : now();
+        const created = memories.create({
+          text: planned.text,
+          factualText: planned.text,
+          reflectionText: '',
+          personIds: planned.personIds,
+          scope: planned.personIds.length > 1 ? 'group' : 'person',
+          ts: Number.isFinite(at) ? at : now(),
+          createdAt: now(),
+          source: 'conversation',
+          kind: 'memory',
+          tone: 'neutral',
+          detailed: false,
+          sourceContext: { sourceType: 'conversation', sessionId, turnId, mutationId },
+          idempotencyKey: planned.idempotencyKey
+        });
+        if (!created) return fail('memory', 'persistence_failed');
+        if (receipt.written.memories.includes(String(created.id))) continue;
+        receipt.written.memories.push(String(created.id));
+      }
+
+      for (const planned of plannedIntentions) {
+        if (!intentions || typeof intentions.add !== 'function') {
+          receipt.rejected.push({ what: 'intention', reason: 'intentions_unavailable' });
+          continue;
+        }
+        const added = intentions.add({
+          personId: planned.personId,
+          personName: planned.personName,
+          text: planned.text,
+          idempotencyKey: planned.idempotencyKey,
+          origin: 'realtime_agent',
+          madeAt: now()
+        });
+        if (!added || added.ok === false) return fail('intention', (added && added.reason) || 'persistence_failed');
+        if (added.duplicate) receipt.duplicates.push({ what: 'intention', id: String(added.id) });
+        else receipt.written.intentions.push(String(added.id));
+      }
+
+      receipt.people = [...touched];
+      receipt.ok = true;
+      const dropped = workingSet?.invalidatePeople?.(receipt.people) || [];
+      trace('mutation:written', {
+        mutationId,
+        written: receipt.written,
+        duplicates: receipt.duplicates,
+        rejected: receipt.rejected,
+        invalidated: dropped
+      });
+      return receipt;
+    }
+
+    /* A correction is not an append.
+
+       Saying "Sarah got the Adobe job, not Claire" while leaving the Claire note active
+       leaves Hearth holding both, and it will happily read the wrong one back. So the
+       earlier claim is retired in the same transaction that records the new one, and the
+       two are linked in both directions — the old note knows what replaced it, the new one
+       knows what it replaced. Nothing is deleted; a correction should be explainable, and
+       an erased mistake explains nothing. */
+    function correct(proposal = {}) {
+      const mutationId = clean(proposal.mutationId || createId('mut'), 128);
+      const sessionId = proposal.sessionId == null ? null : clean(proposal.sessionId, 128);
+      const turnId = proposal.turnId == null ? null : clean(proposal.turnId, 128);
+      const focusPersonIds = Array.isArray(proposal.focusPersonIds) ? proposal.focusPersonIds : [];
+
+      const receipt = {
+        ok: false,
+        mutationId,
+        superseded: [],
+        written: { notes: [] },
+        questions: [],
+        rejected: [],
+        people: [],
+        failure: null
+      };
+
+      /* What is being corrected: named outright, or found by looking. Searching is
+         restricted to the person the user is talking about, so a correction can never
+         reach across the whole store and retire something unrelated. */
+      let targets = [];
+      const explicitIds = Array.isArray(proposal.supersedes_note_ids) ? proposal.supersedes_note_ids : [];
+      if (explicitIds.length) {
+        targets = explicitIds.map(noteId => lifeContext.find(noteId)).filter(Boolean);
+      } else if (proposal.supersedes_query) {
+        const about = resolveGroup([proposal.supersedes_about ?? null], focusPersonIds);
+        if (about.questions.length) {
+          receipt.questions.push(...about.questions);
+          receipt.rejected.push({ what: 'correction_target', reason: 'unresolved_person' });
+          return receipt;
+        }
+        targets = lifeContext.search({
+          personIds: about.resolved.map(person => person.personId),
+          query: proposal.supersedes_query,
+          limit: 3
+        });
+      }
+      targets = targets.filter(note => note && note.status === 'active');
+
+      if (!targets.length && !proposal.replacement) {
+        receipt.rejected.push({ what: 'correction', reason: 'nothing_to_correct' });
+        return receipt;
+      }
+
+      const transaction = begin();
+      const fail = (stage, reason) => {
+        const restored = transaction.rollback();
+        receipt.ok = false;
+        receipt.failure = { stage, reason, restored };
+        trace('correction:failed', { mutationId, stage, reason, restored });
+        return receipt;
+      };
+
+      /* The replacement is written first so the retired note can point at it. If the
+         replacement cannot be admitted, nothing is retired — a correction that only
+         deletes would leave the user with less than they started with. */
+      let replacementId = null;
+      if (proposal.replacement) {
+        const check = admissible(proposal.replacement.text);
+        if (!check.ok) return fail('replacement', check.reason);
+        const { resolved, questions } = resolveGroup(
+          [proposal.replacement.person_ref ?? proposal.replacement.person_id ?? null],
+          focusPersonIds
+        );
+        if (questions.length || !resolved.length) {
+          receipt.questions.push(...questions);
+          return fail('replacement', 'unresolved_person');
+        }
+        const written = lifeContext.record({
+          kind: proposal.replacement.kind || 'fact',
+          personIds: resolved.map(person => person.personId),
+          text: check.text,
+          occurredOn: proposal.replacement.occurred_on || null,
+          supersedes: targets.length ? targets[0].id : null,
+          provenance: provenanceFor(mutationId, sessionId, turnId),
+          idempotencyKey: `${mutationId}:correction`
+        });
+        if (!written.ok) return fail('replacement', written.reason);
+        replacementId = written.note.id;
+        if (!written.duplicate) receipt.written.notes.push(replacementId);
+        resolved.forEach(person => receipt.people.push(person.personId));
+      }
+
+      for (const target of targets) {
+        const result = lifeContext.supersede(target.id, { replacementId });
+        if (!result.ok) return fail('supersede', result.reason);
+        receipt.superseded.push(target.id);
+        target.personIds.forEach(personId => receipt.people.push(personId));
+      }
+
+      receipt.people = [...new Set(receipt.people)];
+      receipt.ok = true;
+      /* A correction can move a claim from one person to another, so the reach of the
+         change is wider than the people named in it. Everything loaded is dropped. */
+      const dropped = workingSet?.invalidateAll?.() || [];
+      trace('correction:written', {
+        mutationId,
+        superseded: receipt.superseded,
+        written: receipt.written,
+        invalidated: dropped
+      });
+      return receipt;
+    }
+
+    return Object.freeze({ apply, correct, admissible });
+  }
+
+  return Object.freeze({ createLifeContextCoordinator, MIN_MEANINGFUL_WORDS, ACKNOWLEDGMENTS });
+});

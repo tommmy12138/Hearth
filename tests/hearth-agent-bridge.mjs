@@ -45,7 +45,8 @@ function fixture() {
   for (const id of [
     'hearthGatheringLayer', 'showUpSheet', 'heCalendarExport', 'sheet', 'talesMemoryBookSheet',
     'memoryDetailSheet', 'talesEvening', 'hearthCapture', 'editPersonSheet',
-    'editSaveBtn', 'navSpark', 'quickCaptureLiveStatus'
+    'editSaveBtn', 'navSpark', 'quickCaptureLiveStatus',
+    'showUpDraft', 'showUpManualDate', 'showUpManualTime'
   ]) add(id);
   add('fsText');
   const suggestedMemory = add('fsSuggestedMemory');
@@ -99,9 +100,18 @@ function fixture() {
     HearthEvents: { on() {}, emit(type) { refreshes.push(`event:${type}`); } },
     HearthStateSync: { refresh(...views) { refreshes.push(`views:${views.join(',')}`); } },
     HearthMemories: {
-      all() {
-        return [{ id: 'memory-1', personIds: ['1'], scope: 'personal', text: 'Maya laughed about the burnt pie.', ts: 1754000000000 }];
-      }
+      records: [{ id: 'memory-1', personIds: ['1'], scope: 'personal', text: 'Maya laughed about the burnt pie.', ts: 1754000000000 }],
+      failCreates: false,
+      all() { return this.records; },
+      create(input) {
+        if (this.failCreates) return null;
+        const existing = this.records.find(item => input.idempotencyKey && item.idempotencyKey === input.idempotencyKey);
+        if (existing) return existing;
+        const record = { ...input, id: `memory-${this.records.length + 1}` };
+        this.records.push(record);
+        return record;
+      },
+      reload() { return this.records; }
     },
     hearthSafeSet(key, value) { localStorage.setItem(key, value); return true; },
     showToast(message) { surfaceCalls.push(`toast:${message}`); },
@@ -130,6 +140,13 @@ function fixture() {
   const context = vm.createContext(globalObject);
   vm.runInContext(fs.readFileSync(new URL('../js/agent/agent-kernel.js', import.meta.url), 'utf8'), context);
   vm.runInContext(fs.readFileSync(new URL('../js/integrations/realtime-agent.js', import.meta.url), 'utf8'), context);
+  for (const module of [
+    '../js/domain/life-context.js',
+    '../js/agent/entity-resolver.js',
+    '../js/agent/session-working-set.js',
+    '../js/agent/life-context-mutation.js',
+    '../js/agent/turn-trace.js'
+  ]) vm.runInContext(fs.readFileSync(new URL(module, import.meta.url), 'utf8'), context);
   vm.runInContext(`
     let PEOPLE = [{id:1,name:'Maya Chen',cat:'friends',details:['Interview this week'],phone:'5551234',email:'maya@example.test',photo:'private-photo'}];
     let PLANS = [{id:'plan-1',personId:1,what:'Call Maya',when:'Sunday',planned:1,done:false,state:'reach_out_later'}];
@@ -390,4 +407,171 @@ test('a failed shared-state write rolls the in-memory plan back', async () => {
   }, { sessionId: 'test-session' });
   assert.equal(plan.ok, true);
   assert.equal(plan.value.activity, 'Call Maya');
+});
+
+/* ── What Hearth was told, reached through the bridge ──────────────────────────────
+   The domain tests in life-context.mjs prove the mutation pipeline. These prove the
+   wiring: that the tools register, that they are reachable from wherever the user is
+   standing rather than only from the screens planning happens on, and that a failure
+   crossing two stores puts everything back. */
+
+/* `let` bindings from a vm script live in the context's lexical scope rather than on the
+   context object, so the app's own arrays have to be read from inside. */
+const evaluate = (setup, expression) => vm.runInContext(expression, setup.context);
+
+const run = (setup, name, args, sessionId = 'test-session') =>
+  setup.globalObject.HearthAgentKernelInstance.tools.execute(
+    { id: `call-${name}`, name, arguments: args, contextRevision: setup.globalObject.HearthAgent.getContext().revision },
+    { sessionId }
+  );
+
+test('something said in passing is kept, and found again by a later question', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const kept = await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-1',
+    notes: [{ person_ref: 'Maya', kind: 'preference', text: 'Maya really liked that gold necklace we saw' }]
+  });
+  assert.equal(kept.ok, true);
+  assert.equal(kept.value.ok, true);
+  assert.equal(kept.value.written.notes.length, 1);
+
+  const found = await run(setup, 'search_hearth_context', { person_ids: ['1'], query: 'necklace' });
+  assert.equal(found.ok, true);
+  assert.equal(found.value.notes.length, 1);
+  assert.match(found.value.notes[0].text, /gold necklace/);
+
+  // And it survives the session: the store is on the same storage the app reloads from.
+  assert.match(setup.storage.get('hearth_life_context_v1'), /gold necklace/);
+});
+
+test('remembering is offered on every screen, and moving a calendar event is not', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  setup.globalObject.go('profile');
+  await new Promise(resolve => setImmediate(resolve));
+
+  const offered = setup.globalObject.HearthAgent.getTools().map(tool => tool.name);
+  assert.equal(offered.includes('remember_life_context'), true);
+  assert.equal(offered.includes('search_hearth_context'), true);
+  assert.equal(offered.includes('resolve_person'), true);
+  assert.equal(offered.includes('commit_occurrence'), false, 'a calendar write still needs the plan in view');
+
+  const kept = await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-you',
+    notes: [{ person_ref: 'Maya', kind: 'fact', text: 'Maya started medical school' }]
+  });
+  assert.equal(kept.value.ok, true);
+});
+
+test('a half-typed draft blocks screen actions but not quiet remembering', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  setup.elements.get('showUpSheet').classList.add('show');
+  setup.elements.get('showUpDraft').value = 'Dinner on Thursday maybe';
+  await new Promise(resolve => setImmediate(resolve));
+
+  const blocked = await run(setup, 'update_plan_draft', { plan_id: 'plan-1', activity: 'Rewritten' });
+  assert.equal(blocked.status, 'unsaved_changes');
+
+  const kept = await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-draft',
+    notes: [{ person_ref: 'Maya', kind: 'fact', text: 'Maya is moving to Denver in spring' }]
+  });
+  assert.equal(kept.ok, true);
+  assert.equal(kept.value.ok, true);
+});
+
+test('a person Hearth cannot identify is a question, and nothing is written', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  const attempted = await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-unknown',
+    notes: [{ person_ref: 'Brian', kind: 'fact', text: 'Brian and I went hiking today' }]
+  });
+  assert.equal(attempted.ok, true, 'the tool ran');
+  assert.equal(attempted.value.ok, false, 'and reported that it kept nothing');
+  assert.equal(attempted.value.rejected[0].reason, 'unresolved_person');
+  assert.equal(setup.storage.get('hearth_life_context_v1'), undefined);
+});
+
+test('a memory that fails to save takes the whole moment back with it', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  setup.globalObject.HearthMemories.failCreates = true;
+
+  const attempted = await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-partial',
+    notes: [{ person_ref: 'Maya', kind: 'life_event', text: 'Maya got the internship' }],
+    memories: [{ person_refs: ['Maya'], text: 'Drove to Park City to celebrate' }]
+  });
+
+  assert.equal(attempted.value.ok, false);
+  assert.equal(attempted.value.failure.stage, 'memory');
+  assert.equal(attempted.value.failure.restored, true);
+
+  const found = await run(setup, 'search_hearth_context', { person_ids: ['1'], query: 'internship' });
+  assert.deepEqual(found.value.notes, [], 'the fact did not survive its own memory failing');
+});
+
+test('a correction stops the earlier version being treated as true', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-a',
+    notes: [{ person_ref: 'Maya', kind: 'life_event', text: 'Maya got the Adobe job' }]
+  });
+  const corrected = await run(setup, 'correct_life_context', {
+    mutation_id: 'turn-b',
+    supersedes_about: 'Maya',
+    supersedes_query: 'Adobe job',
+    replacement: { person_ref: 'Maya', kind: 'life_event', text: 'Maya got the Figma job' }
+  });
+  assert.equal(corrected.value.ok, true);
+  assert.equal(corrected.value.superseded.length, 1);
+
+  const found = await run(setup, 'search_hearth_context', { person_ids: ['1'], query: 'job' });
+  assert.equal(found.value.notes.length, 1);
+  assert.match(found.value.notes[0].text, /Figma/);
+});
+
+test('remembering is reversible, and rolling back restores every store it touched', async () => {
+  const setup = fixture();
+  const transport = { async connect() { return { async send() {}, async close() {} }; } };
+  setup.globalObject.HearthAgent.configure({
+    transport,
+    consent: { granted: true, version: setup.globalObject.HearthAgent.consentVersion }
+  });
+  const session = await setup.globalObject.HearthAgent.start();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const kept = await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-rollback',
+    notes: [{ person_ref: 'Maya', kind: 'fact', text: 'Maya took up bouldering' }],
+    intentions: [{ person_ref: 'Maya', text: 'Ask how the climbing gym is going' }]
+  }, session.sessionId);
+  assert.equal(kept.value.ok, true);
+  assert.ok(kept.rollbackToken, 'an internal write is reversible');
+  assert.equal(evaluate(setup, 'COMMITMENTS.length'), 1);
+
+  const undone = await setup.globalObject.HearthAgent.rollback(kept.rollbackToken);
+  assert.equal(undone.ok, true);
+  assert.equal(undone.value.restored, true);
+  // Both stores go back together: the note and the follow-up were one moment.
+  assert.equal(evaluate(setup, 'COMMITMENTS.length'), 0);
+  const found = await run(setup, 'search_hearth_context', { person_ids: ['1'], query: 'bouldering' }, session.sessionId);
+  assert.deepEqual(found.value.notes, []);
+});
+
+test('a spoken reference resolves without creating or merging anyone', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  const resolved = await run(setup, 'resolve_person', { reference: 'Maya' });
+  assert.equal(resolved.value.status, 'resolved');
+  assert.equal(resolved.value.personId, '1');
+
+  const unknown = await run(setup, 'resolve_person', { reference: 'Brian' });
+  assert.equal(unknown.value.status, 'unresolved');
+  assert.equal(evaluate(setup, 'PEOPLE.length'), 1, 'nobody was created');
 });

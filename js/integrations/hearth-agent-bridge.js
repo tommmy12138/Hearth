@@ -14,7 +14,13 @@
   });
 
   const REMOTE_CONSENT_VERSION = 'realtime-audio-context-v1';
-  const READ_ACTIONS = Object.freeze(['get_current_screen_context', 'find_person', 'get_person_context', 'get_plan', 'get_relevant_hearth_context']);
+  const READ_ACTIONS = Object.freeze([
+    'get_current_screen_context', 'find_person', 'get_person_context', 'get_plan', 'get_relevant_hearth_context',
+    'resolve_person', 'search_hearth_context'
+  ]);
+  /* True wherever the user is standing, because what they are standing on has nothing to do
+     with it. See the life-context tools below for why these two are not screen-scoped. */
+  const AMBIENT_ACTIONS = Object.freeze(['remember_life_context', 'correct_life_context']);
   const ROOT_SCREENS = Object.freeze({
     home: 'hearth_home',
     circle: 'my_folks',
@@ -136,7 +142,7 @@
   const CALENDAR_PROPOSE = Object.freeze(['propose_occurrence', 'propose_occurrence_change']);
   const CALENDAR_EDITS = Object.freeze(['commit_occurrence', 'update_calendar_event', 'cancel_occurrence', 'unlink_calendar_event', 'resolve_calendar_conflict']);
   function availableActions(screen, presentation, hasUnsavedChanges = false) {
-    const common = [...READ_ACTIONS, ...CALENDAR_READS];
+    const common = [...READ_ACTIONS, ...CALENDAR_READS, ...AMBIENT_ACTIONS];
     if (hasUnsavedChanges) return common;
     if (presentation === 'completed_plan_followup') return [...common, 'enrich_completed_memory', 'navigate_to_existing_screen'];
     if (presentation === 'calendar_event_review') return [...common];
@@ -808,6 +814,312 @@
       return { value: { ok: receipt.ok, message: receipt.message, externalWritten: receipt.externalWritten === true } };
     });
 
+  /* ── What Hearth was told ────────────────────────────────────────────────
+     The tools above are all about the screen: what is on it, what may be done to it. They
+     are the right shape for planning and the wrong shape for the thing people actually do
+     with a voice, which is mention something in passing and expect it to still be there
+     next week.
+
+     "Mom really liked that gold necklace" is not about any screen. It arrives while the
+     user is standing somewhere unrelated, it names someone who may not be visible, and the
+     only acceptable behaviour is to quietly keep it and be able to answer "what was that
+     thing Mom liked?" a fortnight later. So these four are deliberately not screen-scoped,
+     and that needs justifying against the allowlist rule the rest of this file follows.
+
+     The allowlist exists so the agent cannot act on something the user is not looking at.
+     Its subject is *action*: opening a draft, moving a plan, navigating. Every one of those
+     changes what is in front of the user, so requiring it to be in front of them is exactly
+     right. Remembering changes nothing in front of the user, writes nothing outside the
+     device, and is reversible. Scoping it to the screen would not make it safer — it would
+     only mean Hearth forgets whatever it was told while the user happened to be somewhere
+     else, which is the failure the feature exists to prevent.
+
+     What does not change: the model still cannot write about a person it could not
+     identify, still cannot reach a calendar, and still cannot approve its own action. */
+  const LIFE_CONTEXT_KEY = 'hearth_life_context_v1';
+  const COMMITMENTS_KEY = 'fireside_commitments';
+  const MEMORIES_KEY = 'fireside_memories_v1';
+
+  const storage = {
+    read(key) { try { return globalObject.localStorage.getItem(key); } catch (e) { return null; } },
+    write(key, value) {
+      if (typeof globalObject.hearthSafeSet === 'function') return globalObject.hearthSafeSet(key, value) !== false;
+      try { globalObject.localStorage.setItem(key, value); return true; } catch (e) { return false; }
+    }
+  };
+
+  /* One conversational moment can touch three stores, and localStorage has no transaction
+     across keys. This is the safest available equivalent: capture every key the mutation
+     could reach, and put all of them back the moment any single write fails. Restoring the
+     strings is not enough on its own — the live arrays and the memory store hold parsed
+     copies, so each is told to re-read. */
+  const journal = {
+    snapshot() {
+      return [LIFE_CONTEXT_KEY, MEMORIES_KEY, COMMITMENTS_KEY].map(key => [key, storage.read(key)]);
+    },
+    restore(token) {
+      if (!Array.isArray(token)) return false;
+      let restored = true;
+      for (const [key, value] of token) {
+        if (value === null) { try { globalObject.localStorage?.removeItem(key); } catch (e) { restored = false; } }
+        else if (storage.write(key, value) === false) restored = false;
+      }
+      try { lifeContextStore?.reload(); } catch (e) { restored = false; }
+      try { globalObject.HearthMemories?.reload?.(); } catch (e) { restored = false; }
+      try {
+        const parsed = JSON.parse(storage.read(COMMITMENTS_KEY) || '[]');
+        if (Array.isArray(parsed)) commitments().splice(0, commitments().length, ...parsed);
+      } catch (e) { restored = false; }
+      requestContextRefresh('life-context:restore');
+      return restored;
+    }
+  };
+
+  const intentionsPort = {
+    /* Tending's open follow-ups already exist and already render. An intention heard in
+       conversation becomes one of those rather than a second parallel list, so "I told
+       Sarah I'd check on her" shows up where the user already looks for it. */
+    add(record) {
+      const list = commitments();
+      const existing = list.find(item => item && item.idempotencyKey && item.idempotencyKey === record.idempotencyKey);
+      if (existing) return { ok: true, id: existing.id, duplicate: true };
+      const entry = {
+        id: `agent-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        personId: record.personId,
+        personName: record.personName,
+        text: record.text,
+        channel: null,
+        made: record.madeAt,
+        createdAt: record.madeAt,
+        status: 'open',
+        outcome: null,
+        origin: record.origin || 'realtime_agent',
+        idempotencyKey: record.idempotencyKey || null
+      };
+      list.unshift(entry);
+      const serialized = JSON.stringify(list);
+      if (storage.write(COMMITMENTS_KEY, serialized) === false || storage.read(COMMITMENTS_KEY) !== serialized) {
+        const index = list.indexOf(entry);
+        if (index !== -1) list.splice(index, 1);
+        return { ok: false, reason: 'persistence_failed' };
+      }
+      globalObject.HearthEvents?.emit?.(globalObject.HearthEvent?.FOLLOWUP_CREATED || 'followup:created', { source: 'agent', personId: record.personId });
+      globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering', 'notifications');
+      requestContextRefresh('life-context:intention');
+      return { ok: true, id: entry.id, duplicate: false };
+    }
+  };
+
+  const trace = globalObject.HearthTurnTrace?.createTurnTrace?.({ limit: 25 }) || null;
+  const workingSet = globalObject.HearthSessionWorkingSet?.createSessionWorkingSet?.({ maxEntries: 24 }) || null;
+  const resolver = globalObject.HearthEntityResolver?.createEntityResolver?.({ getPeople: people, workingSet }) || null;
+  /* The one store the domain module already installed. Creating a second over the same key
+     would give each its own stale copy. */
+  let lifeContextStore = globalObject.HearthLifeContext || null;
+  if (!lifeContextStore) {
+    try {
+      lifeContextStore = globalObject.HearthLifeContextStore?.createLifeContextStore?.({ storage }) || null;
+      if (lifeContextStore) globalObject.HearthLifeContext = lifeContextStore;
+    } catch (error) {
+      console.warn('[Hearth life context]', error);
+    }
+  }
+  const lifeContext = (lifeContextStore && resolver)
+    ? globalObject.HearthLifeContextMutation?.createLifeContextCoordinator?.({
+      lifeContext: lifeContextStore,
+      memories: globalObject.HearthMemories || null,
+      intentions: intentionsPort,
+      resolver,
+      workingSet,
+      journal,
+      onTrace: (stage, detail) => trace?.record(stage, detail)
+    }) || null
+    : null;
+
+  const focusPersonIds = () => {
+    const context = screenContext();
+    return uniqueIds([...context.visible.personIds, ...context.selected.personIds]);
+  };
+  const requireIntelligence = () => {
+    if (!lifeContext || !lifeContextStore || !resolver) throw new Error('Hearth cannot keep new context in this build');
+    return lifeContext;
+  };
+  const sessionIdNow = () => globalObject.HearthAgent?.getStatus?.().sessionId || null;
+
+  const personRefSchema = () => ({ type: 'string', minLength: 1, maxLength: 120 });
+  const noteKindSchema = () => ({ type: 'string', enum: ['fact', 'preference', 'life_event'] });
+  const dateOnlySchema = () => ({ type: 'string', minLength: 10, maxLength: 10, pattern: '^\\d{4}-\\d{2}-\\d{2}$' });
+
+  registerTool('resolve_person', 'Work out who a spoken reference means. Returns one person, several to choose between, or nobody. Never creates or merges anyone.', POLICIES.READ,
+    { type: 'object', properties: { reference: personRefSchema() }, required: ['reference'], additionalProperties: false },
+    ({ reference }) => {
+      if (!resolver) throw new Error('Hearth cannot identify people in this build');
+      const result = resolver.resolve(reference, { focusPersonIds: focusPersonIds() });
+      trace?.record('resolve', { reference, status: result.status, via: result.via || null });
+      if (result.status === 'resolved') workingSet?.rememberEntity(reference, { personId: result.personId, name: result.name });
+      return result;
+    });
+
+  registerTool('search_hearth_context', 'Search what Hearth was told about specific people: facts, preferences, life events, memories, and open intentions. Returns nothing when it knows nothing.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: {
+        person_ids: { type: 'array', items: idField(), maxItems: 6 },
+        query: { type: 'string', minLength: 1, maxLength: 200 },
+        kinds: { type: 'array', items: noteKindSchema(), maxItems: 3 },
+        limit: { type: 'integer', minimum: 1, maximum: 12 }
+      },
+      required: ['person_ids'],
+      additionalProperties: false
+    },
+    ({ person_ids, query, kinds, limit }) => {
+      if (!lifeContextStore) throw new Error('Hearth cannot read saved context in this build');
+      const personIds = uniqueIds(person_ids);
+      const cacheKey = `${personIds.join(',')}|${query || ''}|${(kinds || []).join(',')}|${limit || 8}`;
+      const cached = workingSet?.recall('search', cacheKey);
+      if (cached) { trace?.record('search:cached', { personIds, query: query || null }); return cached; }
+
+      const notes = lifeContextStore.search({ personIds, query: query || '', kinds: kinds || [], limit: limit || 8 })
+        .map(note => ({
+          id: note.id, kind: note.kind, text: note.text,
+          personIds: note.personIds, occurredOn: note.occurredOn,
+          savedAt: new Date(note.createdAt).toISOString()
+        }));
+      const terms = globalObject.HearthLifeContextStore?.meaningfulWords?.(query || '') || [];
+      const relatedMemories = memories()
+        .filter(memory => personIds.some(personId => (memory.personIds || []).map(id).includes(personId)))
+        .filter(memory => !terms.length || terms.some(term => String(memory.text || '').toLocaleLowerCase().includes(term)))
+        .slice(0, 4).map(compactMemory);
+      const openIntentions = commitments()
+        .filter(item => item.status === 'open' && personIds.includes(id(item.personId)))
+        .slice(0, 4)
+        .map(item => ({ id: id(item.id), personId: id(item.personId), text: String(item.text || '').slice(0, 240) }));
+
+      const result = { notes, memories: relatedMemories, intentions: openIntentions, found: notes.length + relatedMemories.length + openIntentions.length };
+      workingSet?.remember('search', cacheKey, result, { personIds });
+      trace?.record('search', { personIds, query: query || null, found: result.found });
+      return result;
+    });
+
+  registerTool('remember_life_context', 'Keep durable life context the user shared: facts, preferences, life events, a memory worth keeping, or something they said they intend to do. Writes nothing outside this device and contacts no one.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        mutation_id: idField(),
+        notes: {
+          type: 'array',
+          maxItems: 6,
+          items: {
+            type: 'object',
+            properties: { person_ref: personRefSchema(), kind: noteKindSchema(), text: textField(), occurred_on: dateOnlySchema() },
+            required: ['person_ref', 'kind', 'text'],
+            additionalProperties: false
+          }
+        },
+        memories: {
+          type: 'array',
+          maxItems: 6,
+          items: {
+            type: 'object',
+            properties: {
+              person_refs: { type: 'array', items: personRefSchema(), maxItems: 8 },
+              text: textField(),
+              occurred_on: dateOnlySchema()
+            },
+            required: ['person_refs', 'text'],
+            additionalProperties: false
+          }
+        },
+        intentions: {
+          type: 'array',
+          maxItems: 6,
+          items: {
+            type: 'object',
+            properties: { person_ref: personRefSchema(), text: textField() },
+            required: ['person_ref', 'text'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['mutation_id'],
+      additionalProperties: false
+    },
+    ({ mutation_id, notes, memories: memoryItems, intentions }) => {
+      // Captured before the write, or undoing it would restore the state it created.
+      const before = journal.snapshot();
+      const receipt = requireIntelligence().apply({
+        mutationId: mutation_id,
+        sessionId: sessionIdNow(),
+        turnId: mutation_id,
+        focusPersonIds: focusPersonIds(),
+        notes: notes || [],
+        memories: memoryItems || [],
+        intentions: intentions || []
+      });
+      requestContextRefresh('life-context:written');
+      globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering');
+      /* The receipt travels back unedited, including its failures. A model that cannot see
+         that the write failed will tell the user it was remembered, and that single
+         sentence is what would make the whole feature untrustworthy.
+
+         Returned bare rather than wrapped: the kernel only unwraps `{value, rollback}` when
+         a rollback is actually attached, so wrapping a failure would bury the receipt one
+         level deeper and hand the model an object with no `ok` on it at all — which reads
+         as success to anything that checks casually. There is nothing to undo here anyway. */
+      if (!receipt.ok) return receipt;
+      return {
+        value: receipt,
+        rollback() {
+          const restored = journal.restore(before);
+          globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering');
+          return { restored, mutationId: receipt.mutationId };
+        }
+      };
+    });
+
+  registerTool('correct_life_context', 'Replace something Hearth was told wrongly. The earlier version stops being treated as true. Use this rather than adding a contradicting note.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        mutation_id: idField(),
+        supersedes_note_ids: { type: 'array', items: idField(), maxItems: 4 },
+        supersedes_about: personRefSchema(),
+        supersedes_query: { type: 'string', minLength: 1, maxLength: 200 },
+        replacement: {
+          type: 'object',
+          properties: { person_ref: personRefSchema(), kind: noteKindSchema(), text: textField(), occurred_on: dateOnlySchema() },
+          required: ['person_ref', 'kind', 'text'],
+          additionalProperties: false
+        }
+      },
+      required: ['mutation_id'],
+      additionalProperties: false
+    },
+    (args) => {
+      const before = journal.snapshot();
+      const receipt = requireIntelligence().correct({
+        mutationId: args.mutation_id,
+        sessionId: sessionIdNow(),
+        turnId: args.mutation_id,
+        focusPersonIds: focusPersonIds(),
+        supersedes_note_ids: args.supersedes_note_ids || [],
+        supersedes_about: args.supersedes_about || null,
+        supersedes_query: args.supersedes_query || null,
+        replacement: args.replacement || null
+      });
+      requestContextRefresh('life-context:corrected');
+      globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering');
+      if (!receipt.ok) return receipt;
+      return {
+        value: receipt,
+        rollback() {
+          const restored = journal.restore(before);
+          globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering');
+          return { restored, mutationId: receipt.mutationId };
+        }
+      };
+    });
+
   const sessionActions = Object.freeze({
     listTools() {
       const allowed = new Set(screenContext().availableActions);
@@ -815,7 +1127,11 @@
     },
     execute(call, execution) {
       const context = screenContext();
-      if (context.unsavedChanges && !READ_ACTIONS.includes(String(call?.name || ''))) {
+      const name = String(call?.name || '');
+      /* A half-typed draft is protected from anything that would touch the screen. Keeping
+         what the user just said is not that: it cannot reach the draft, so refusing it here
+         would only mean Hearth forgets things said while a sheet happens to be open. */
+      if (context.unsavedChanges && !READ_ACTIONS.includes(name) && !AMBIENT_ACTIONS.includes(name)) {
         return Promise.resolve({ ok: false, status: 'unsaved_changes' });
       }
       const allowed = new Set(context.availableActions);
@@ -920,7 +1236,17 @@
     'Use only the typed tools currently available. Never claim an action succeeded until its tool result says it did.',
     'Do not rank relationships, assign guilt, infer hidden feelings as fact, or pressure the user to contact anyone.',
     'Read-only and reversible internal actions may proceed when clearly requested. External communication, invitations, calendar writes, deletion, sharing, and sensitive saved meaning require application-controlled review or confirmation.',
-    'Speak concisely. The screen displays inspectable state; your voice carries only what needs discussion.'
+    'Speak concisely. The screen displays inspectable state; your voice carries only what needs discussion.',
+    '',
+    'The user should be able to talk normally. They never have to name a record type, a screen, or a field.',
+    'When an answer depends on something the user told you before, retrieve it with search_hearth_context and answer from what comes back. Never answer from apparent memory, and never guess. If nothing is found, say plainly that you do not have it.',
+    'Resolve who is meant with resolve_person before writing anything durable. If it returns several people and a durable write would go to the wrong one, ask a short question naming the options. If it returns nobody, ask rather than assume.',
+    'When the user shares durable life context, keep it with remember_life_context: a fact or preference about someone, a life event, a moment worth remembering, or something they said they intend to do. Send one call for one moment, with everything that moment implies.',
+    'Do not keep conversational filler, jokes, acknowledgments, passing moods, or the transcript itself. Remember useful life context, not what was said.',
+    'Do not invent intentions, promises, memories, relationships, events, or facts. "Claire has an interview Tuesday" is an event. It is not a plan to call her afterwards unless the user said so.',
+    'When the user corrects something, use correct_life_context rather than adding a note that contradicts the old one. Leaving both is how you end up repeating something they already fixed.',
+    'Do not narrate what you saved. "Claire got the internship" deserves a human reaction, not an inventory of records. Mention the mechanics only when something failed or when consent requires it.',
+    'Prefer remembering quietly over asking questions, and restraint over action. Most of what you hear should be kept and nothing more.'
   ].join('\n');
 
   const coordinator = realtimeFactory.createRealtimeSessionCoordinator({
@@ -1041,10 +1367,18 @@
       }
       if (origin === 'external_quick_action' && currentRootScreen() !== 'home') globalObject.go?.('home');
       await coordinator.start();
-      return agentStatus();
+      /* A conversation starts knowing nothing it has not looked up. Carrying a previous
+         session's resolutions or loaded context across a restart is how Hearth would
+         answer about the Alex from last time. */
+      const status = agentStatus();
+      workingSet?.begin(status.sessionId);
+      trace?.begin({ sessionId: status.sessionId });
+      return status;
     },
     async stop() {
       await coordinator.stop();
+      trace?.end();
+      workingSet?.begin(null);
       return agentStatus();
     },
     async toggle({ origin = 'in_app_quick_action' } = {}) {
@@ -1055,6 +1389,17 @@
 
   globalObject.HearthAgent = HearthAgent;
   globalObject.HearthAgentKernelInstance = Object.freeze({ context: kernel.context, tools: sessionActions });
+
+  /* A development window onto why the agent did what it did. Read-only, held in memory
+     only, and not wired to any user-facing surface — internal reasons are for whoever is
+     fixing Hearth, never for the person using it. */
+  globalObject.HearthAgentInspector = Object.freeze({
+    turns: () => trace?.list() || [],
+    lastTurn: () => trace?.last() || null,
+    describeTurn: turnId => trace?.describe(turnId) || '',
+    workingSet: () => workingSet?.describe() || null,
+    notes: personId => (personId == null ? (lifeContextStore?.active() || []) : (lifeContextStore?.forPerson(personId) || []))
+  });
 
   /* Adopt whatever was already true at install: a transport declared before this file
      ran, and the consent the user gave on an earlier launch. Neither is enough on its

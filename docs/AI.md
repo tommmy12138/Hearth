@@ -33,7 +33,9 @@ There is no surface where Hearth infers what a memory *meant*. Keyword-derived c
 Two model-backed capabilities exist, both optional, both off by default, and neither in the core loop:
 
 1. **Optional written reflections** — a self-hosted endpoint the user configures, used solely to soften wording on an already-saved card. With nothing configured, everything falls back silently.
-2. **The realtime agent** — Hearth's voice, described below.
+2. **The realtime agent** — Hearth's voice, described below. Since 2026-08-16 it may also keep what it is told: durable facts, preferences, life events, memories, and intentions, written through a policy layer that decides what may be persisted. This is the first place a model's judgment reaches durable storage, so read *What Hearth was told, and how it is held* below before changing it.
+
+That last one narrows a claim made above, and the narrowing should be stated rather than glossed. Hearth still does not infer what a memory meant, and still makes no claim about a relationship it was not told. But a note kept from conversation is the model's wording of what the user said, not a transcript of it, and a paraphrase can be wrong. That is why every note is shown back on the person's page marked as something the user told Hearth, and why correction is a first-class operation rather than an edit. The user must be able to see what Hearth thinks it heard, and to say no.
 
 Two standing consequences:
 
@@ -54,9 +56,25 @@ Every tool the agent can call is registered with a policy the kernel enforces, a
 
 | Tier | Policy | Where it is offered |
 |---|---|---|
-| Reads — screen context, people, plans, occurrences, calendar authorization, free windows | `read` | Wherever the user is. They leave nothing behind |
+| Reads — screen context, people, plans, occurrences, calendar authorization, free windows, who a name means, what Hearth was told | `read` | Wherever the user is. They leave nothing behind |
+| Remembering — keep durable life context, correct something recorded wrongly | `local_reversible` | Wherever the user is. See below |
 | Proposals — draft a plan, change a draft, hold a message, open a memory for review | `local_reversible` | Where planning is what the screen is for. These write nothing external |
 | External writes — commit, move, cancel, unlink, resolve a conflict on a real calendar event | `confirmation_required` | Only where the plan or the week is in front of the user |
+
+Remembering is the one write tier that is not screen-scoped, and the reason is worth stating so it is not mistaken for the allowlist weakening. The allowlist's subject is *action*: opening a draft, moving a plan, navigating all change what is in front of the user, so requiring it to be in front of them is exactly right. Remembering changes nothing in front of the user, writes nothing off the device, and is reversible. Scoping it to the screen would not make it safer — it would only mean Hearth forgets whatever it was told while the user happened to be standing somewhere else, which is the failure the capability exists to prevent.
+
+### What Hearth was told, and how it is held
+
+Durable context heard in conversation — a fact, a preference, a life event — is kept in its own versioned store (`hearth_life_context_v1`) rather than appended to a person's typed details. The reason is correction. A detail is a plain string in an array, and a string cannot be retired: when the user says "wait, that was Sarah, not Claire", there is nothing to supersede and nothing to explain the disagreement, so the wrong claim stays true and Hearth goes on repeating it. A note carries where it came from, whether it is still active, and what replaced it. Nothing is deleted; a correction that erases its own mistake explains nothing.
+
+Moments worth keeping still become canonical Memories, and something the user means to do still becomes an open follow-up in Tending. Those stores already exist and nothing here duplicates them.
+
+Where the model's judgment ends and Hearth's begins is fixed. The model decides what a sentence *means* — which of it is durable, whether a night out was a memory, whether "I should check on her" was a commitment. Hearth decides what may be *written*: whether the people are resolved, whether it already exists, whether it is specific enough, whether a correction really contradicts something. Semantic interpretation may be probabilistic. Persistence behavior may not.
+
+Two consequences follow, and both are enforced rather than asked for:
+
+- **Nothing is written about a person Hearth could not identify.** Two people matching a name equally well is a question, never a coin toss — a fact filed under the wrong Alex is worse than no fact, because the user will not know it is there to correct. No one is created or merged from conversation; both are the user's to do, on purpose, in My Folks.
+- **One moment is one transaction.** A sentence that implies a fact and a memory writes both or neither. Half a moment kept, with no signal that the other half is missing, is a failure the user would find out about weeks later if at all.
 
 ### Rules that do not bend
 

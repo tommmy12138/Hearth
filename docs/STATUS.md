@@ -76,6 +76,22 @@ The realtime agent is **disabled until both a transport and a current-version co
 - Consent is the user's separate answer, granted in a sheet raised the first time they reach for the hearth, stored by version in `hearth_realtime_consent_v1`, withdrawable from the **Talking with Hearth** row in You, and cleared by Reset Hearth. That row appears only in a build where a transport was configured.
 - The harness is closed and exercised against a fake transport: context revisions, stale-call recovery, tool execution, confirmation approval and rejection, and teardown.
 
+### What Hearth was told
+
+Since 2026-08-16 the agent can keep durable life context and find it again. A fact,
+preference, or life event heard in conversation goes to `hearth_life_context_v1`; a moment
+becomes a canonical Memory; an intention becomes an open follow-up in Tending. One
+interpreted moment is applied as one transaction, and a failure anywhere in it puts every
+store back rather than leaving half a moment behind.
+
+The two reads and two writes are reachable wherever the user is standing, unlike the
+planning tools. Nobody is created or merged from conversation, and an unrecognised or
+ambiguous name blocks the write it was for. Active notes appear on the person's page marked
+as something the user told Hearth. See `docs/DECISIONS.md`, 2026-08-16.
+
+Attention scoring, Opportunity, Gathering composition, and proactive prompting from this
+stored context are **not built**. That sequencing is deliberate.
+
 ### Apple Calendar
 
 - Hearth and Apple Calendar are one shared layer, not an export. A reviewed plan becomes a real calendar event; editing it in Hearth edits the event; deleting the event in Apple Calendar lets go of the plan here. First names and the intention are written into the event notes and travel wherever the calendar syncs, and the permission copy says so.
@@ -92,3 +108,4 @@ The realtime agent is **disabled until both a transport and a current-version co
 - Action Button assignment, Siri/Shortcuts discovery, real microphone permissions, interruptions, and physical-device behavior remain unverified until the signed app is installed on an iPhone.
 - EventKit reads, writes, and change observation are verified against a fake adapter and remain unverified on a physical device.
 - No realtime transport has been attached to a live provider in this repository. The harness is verified; the provider integration is not.
+- The life-context lifecycle is verified by driving the tools directly — in Node against fakes, and in a real browser against real storage across a page reload. **No model has ever driven it.** Whether a language model reliably proposes good notes, resolves the right person, and refrains from keeping filler is entirely unverified and cannot be verified without a live transport.
