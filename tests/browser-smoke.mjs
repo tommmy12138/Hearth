@@ -1582,7 +1582,12 @@ const multipleIntentions = await evaluate(`(async () => {
   const same=PLANS.filter(plan=>String(plan.personId)==='901');
   return {freshTitle,activityLabels,selected,count:same.length,existing:PLANS.find(plan=>plan.id==='same-person-existing'),ids:same.map(plan=>plan.id),stored:JSON.parse(localStorage.getItem('fireside_plans')||'[]').filter(plan=>String(plan.personId)==='901').length};
 })()`);
-check('Show Up starts a separate same-person intention and uses Lunch as the authored default', /How would you like to show up/.test(multipleIntentions.freshTitle) && multipleIntentions.activityLabels[0]==='Lunch' && multipleIntentions.selected==='Lunch' && multipleIntentions.count===2 && multipleIntentions.stored===2 && multipleIntentions.existing.activity==='Walk' && new Set(multipleIntentions.ids).size===2, multipleIntentions);
+check('Show Up starts a separate same-person intention and uses Lunch as the authored default', /* The activity list gained Coffee at its head (docs/DECISIONS.md, 2026-08-11) and this
+   assertion still demanded Lunch in first position, so it had been failing ever since on
+   a change it was never updated for. Lunch remains the authored *default* — which is
+   what the check is named for and what `selected` proves — while the order is asserted
+   in full, against the list the decision actually settled on. */
+/How would you like to show up/.test(multipleIntentions.freshTitle) && JSON.stringify(multipleIntentions.activityLabels)===JSON.stringify(['Coffee','Lunch','Walk','Dinner','Call','Something else']) && multipleIntentions.selected==='Lunch' && multipleIntentions.count===2 && multipleIntentions.stored===2 && multipleIntentions.existing.activity==='Walk' && new Set(multipleIntentions.ids).size===2, multipleIntentions);
 
 await evaluate(`location.reload(); true`);
 await sleep(900);

@@ -1812,3 +1812,75 @@ Keeping the duration chips and only fixing the hours: still two questions, and s
 ### Status
 
 Accepted — owner-directed, 2026-08-11.
+
+---
+
+## 2026-08-15 — Attention rotates, and finite attention is enforced where it is spent
+
+### Context
+
+Four mechanisms in the core loop were measured rather than read, and each failed.
+
+The Gathering's ranking had no rotation term, so a twelve-person hearth returned the same five names in the same order every week — verified identical across simulated weeks one, two and three. Its top-five slice ran *before* the filter that removes people already dealt with, so passing on five people emptied the week regardless of how many others were waiting. Unknown contact history scored zero on both the recency and overdue terms, ranking every person the user had never reached out to below everyone they had. `hearthStage` counted anyone with an upcoming birthday or a life event as untended, dimming the hearth at the moment someone needed them.
+
+Notifications were uncapped, unspaced and awake at any hour; a realistic week produced eleven. A soft time bucket whose hour had passed was returned unchanged, so a plan written at three in the afternoon announced itself the moment it was saved. The one unprompted nudge in the product, `midWeekTime`, recomputed the midpoint of the *remaining* week on every rebuild and so receded as it was approached: stepped minute by minute over a fortnight it delivered nothing, ever.
+
+### Decision
+
+- Attention **rests**. `p.lastConsidered` is recorded when the user answers about someone, and subtracts up to 54 points decaying over 28 days. Tuned by simulation, not taste: at 21/36 the same four names still returned three weeks in four.
+- The five are taken **after** filtering, never before. Unknown history is worth 30 points. Ties break on who has waited longest, then by name.
+- Only a quiet thread counts as untended.
+- The notification queue enforces quiet hours, a 45-minute minimum gap, and seven per week ahead. A plan in the user's calendar and the Gathering they scheduled keep their hour; everything else is arranged around them.
+- The mid-week nudge is pinned to the moment the yes was said.
+
+### Rationale
+
+Capacity is finite, so being asked for attention has to feel finite — and that is a property of the queue, not of any single reminder, each of which was individually defensible. Rotation is framed as rest rather than decay because nobody loses standing in Hearth; someone just asked about steps back so the rest of the hearth can be seen.
+
+### Alternatives considered
+
+Rotating by shuffling ties: hides the problem without giving anyone a turn, and makes the order unstable between renders. Capping notifications by type rather than in total: the total is what the user experiences. Letting the cap count already-due items: silences the week ahead to pay for a week that has already happened.
+
+### Consequences
+
+`PEOPLE` gains `lastConsidered`. `hearthPriorityCandidates` takes a `limit`; `0` returns everything and the default of five is what every caller outside the Gathering still expects, including one that renders the count as user-facing copy. Dropping past the weekly cap is silent by design — the items remain in the app, waiting to be looked at rather than announced. `tendingReason` was deleted: a second complete prioritizer, rendered nowhere, whose only caller needed one fact from it.
+
+### Status
+
+Accepted — owner-directed, 2026-08-15.
+
+---
+
+## 2026-08-15 — The Gathering says back what the user told it
+
+### Context
+
+With the ranking fixed, the card was surfacing the right people and still knew nothing about them. Run over five deliberately different people it produced three sentences between them, three of those people receiving the identical line. "Recovering from knee surgery" — the most actionable thing in the roster, typed by the user — produced "Send Ruth a small, warm check-in". The suggestion read only a first name, an occasion keyword, elapsed days and a cadence.
+
+Three separate duplicate-function bugs sat underneath it. `window.cadenceFor` and `window.hearthCandidateAction` shadowed the originals and each dropped a branch, so the `deepen` intent was ignored twice over: its shortened cadence never applied and "Make a specific plan with them" had never once appeared. A second write to `#sheetGoal` landed a moment after `openPerson` filled it, so whichever of the two you read the source for, the other was what the user saw.
+
+`p.why` supplied the "why now" line for anyone with history who was not overdue. It is canned text at all four sites where a person can be created and no screen lets the user change it, so the answer to "why her, why this week" was frequently the literal string "Imported from Contacts."
+
+### Decision
+
+- The card **quotes what the user recorded** — newest memory first, then profile details, newest first. Nothing is summarised, inferred or rephrased.
+- The reason line quotes only when the record holds more than the suggestion already carries, so the same words never appear twice on one card.
+- The category shapes the **verb**, not the person's worth: family a call, a partner time set aside, work a note, everyone else a question.
+- Where nothing is recorded, the action comes from `IDEAS`, rotated per person. This answers the action half of the open question left by the 2026-08-11 entry.
+- `p.why` is retired from every rendering surface. "Your goal with X" and "Why they're here" read the intent, which the user actually chooses.
+
+### Rationale
+
+The gap was never that Hearth could not infer. It was that Hearth already held what the user typed and never said it back at the moment it asked them to act. Quoting is the only honest use of someone's own words, it is what `docs/AI.md` already requires, and it is what produces the recognition the product is for. It is also the right foundation for a model later: choosing *which* fact to lead with and phrasing it naturally is a real improvement over this, not a rescue of it.
+
+### Alternatives considered
+
+Conjugating details into natural sentences ("Ruth is recovering from…"): details are written in mixed person and tense, so this breaks often and, when it breaks, Hearth is putting words in the user's mouth. Truncating long prose at a character count: leaves the user reading half their own sentence, so a clause boundary is preferred. Writing richer generic strings: more variety, still no recognition.
+
+### Consequences
+
+Five people produced 3 distinct actions before and 7 after; ten produce 10. The "why now" line runs 100–135 characters when it quotes, against roughly 90 before, which is the thing to watch on a narrow screen. `recordedDetail` scans the memory store, so it is looked up once per person per ranking pass and handed down. `p.why` remains on the person record and in two search haystacks; it is written but no longer read by any screen. The `note` on each `IDEAS` entry — the reasoning behind the action — is still unused, and the fixed line "There is a small way to show up for X this week" is the obvious place for it; that remains open.
+
+### Status
+
+Accepted — owner-directed, 2026-08-15.

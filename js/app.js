@@ -11,6 +11,22 @@ const INTENTS = {
   deepen:  {name:"Keep close",   desc:"grow closer",   color:"#e2562f"},  // vivid ember — active
   spark:   {name:"Spark",    desc:"just met",      color:"var(--rekindle)"},
 };
+/* Three screens used to answer "why is this person here" and "what is my goal with them"
+   by printing `p.why` — which is canned text written by Hearth at the four places a
+   person can be created, with no screen anywhere that lets the user change it. So a
+   mentor's page answered "What Hearth remembers about Ruth" with the words "Imported
+   from Contacts." The intent is the real field behind both questions: the user picks it,
+   and it already drives cadence and the suggested activity. */
+function intentGoalLine(p){
+  if(p && p.intent==='deepen') return 'Grow closer.';
+  if(p && p.intent==='spark') return 'Just met — see where this goes.';
+  return 'Keep it warm.';
+}
+function intentPresenceLine(p){
+  if(p && p.intent==='deepen') return 'Someone you chose to keep close — and want to grow closer to.';
+  if(p && p.intent==='spark') return 'Someone you met recently and chose to keep close.';
+  return 'Someone you chose to keep close.';
+}
 
 // Warm color per category — drives flame + accent. {solid, soft, light} = base, flame-mid, flame-top.
 let CAT_COLORS = {
@@ -557,8 +573,8 @@ function deleteCustomCategory(key){
 }
 
 function cadenceFor(p){
-  let base = CADENCE[p.cat] || CADENCE._default;
-  if(p.intent==='deepen') base = Math.round(base*0.6);
+  let base = CADENCE[p?.cat] || CADENCE._default || 21;
+  if(p?.intent==='deepen') base = Math.round(base*0.6);
   return base;
 }
 function daysSinceContact(p){
@@ -577,6 +593,16 @@ function softRecencyPhrase(days){
 }
 // Mark a person tended right now (resets the "time since contact" clock)
 function tend(p){ p.lastTended = Date.now(); }
+/* When Hearth last brought someone forward at a Gathering — which is a different fact
+   from when the user last tended them. This one is about Hearth's attention, not the
+   user's: a person who was asked about last week has been asked about, and putting the
+   same name at the top of the same pile seven days later is the same question, not a
+   new one. Nothing here is ever shown to the user; it only decides whose turn it is. */
+function daysSinceConsidered(p){
+  if(p && p.lastConsidered){ return Math.max(0,(Date.now()-p.lastConsidered)/86400000); }
+  return null;
+}
+function considerNow(p){ if(p) p.lastConsidered = Date.now(); }
 // Upcoming date within N days (birthday/anniversary), rolls to this year
 function upcomingDateDays(p){
   if(!p.dates || !p.dates.length) return null;
@@ -592,43 +618,22 @@ function upcomingDateDays(p){
   return best;
 }
 
-// ── The invisible prioritizer for Today ──
-// No "warmth" or "cooling" — people don't lose love, they get busy.
-// We rank reasons to reach out, by urgency then depth:
-//   1. Time-sensitive   — a date that expires (birthday this week)
-//   2. Event-sensitive  — a life event opening a window (AI-gated; empty until real AI)
-//   3. Closeness        — family → friends → others (the steady baseline)
-//   4. Gentle reconnect  — long since you talked; framed warmly, never as guilt
+// No "warmth" or "cooling" — people don't lose love, they get busy. Closeness is a
+// cadence, not a ranking of people: it decides how often a relationship naturally wants
+// tending, and `hearthPriorityCandidates` is the one place that reads it.
 const CLOSENESS = { family:3, special:3, mentors:2, friends:2, professional:1, _default:2 };
 function closenessRank(p){ return CLOSENESS[p.cat] ?? CLOSENESS._default; }
 
-// Returns {tier, score, reason, kind} — the single best reason to reach out, or null.
-function tendingReason(p){
-  // 1. Time-sensitive
-  const up = upcomingDateDays(p);
-  if(up && up.days<=14){
-    const when = up.days===0?'is today':up.days===1?'is tomorrow':`is in ${up.days} days`;
-    return { tier:1, score:1000-up.days, kind:'date',
-      reason:`${up.occ} ${when} — a perfect moment to reach out.` };
-  }
-  // 2. Event-sensitive — reserved for real AI. Only fires if a confident event is stored.
-  if(p.event && p.event.confident){
-    return { tier:2, score:800, kind:'event', reason:p.event.text };
-  }
-  // 3 & 4 combined: closeness baseline, nudged up gently by time since you talked.
+/* `tendingReason` lived here — a second, complete prioritizer with its own four tiers
+   and its own copy, written for a "Today" surface that was never built. Nothing rendered
+   it; its only caller was `hearthStage`, which used it as a counter and needed one fact
+   from it, now asked for directly below. Two ranking engines disagreeing quietly is
+   worse than one, so it is gone. The event tier it reserved (`p.event.confident`) was
+   never written by anything either; the live signal is `personEventSignal`, which reads
+   the dates and events the user actually gave Hearth. */
+function isThreadQuiet(p){
   const days = daysSinceContact(p);
-  const close = closenessRank(p);
-  // gentle reconnect only matters once it's genuinely been a while
-  const hasHistory = Number.isFinite(days);
-  const reconnect = hasHistory && days > cadenceFor(p);
-  const score = close*100 + (reconnect ? Math.min(days,120) : 0);
-  let reason;
-  if(reconnect){
-    reason = `It's been a little while — and you always feel good after talking with ${p.name.split(' ')[0]}.`;
-  } else {
-    reason = p.why || `A good moment to let ${p.name.split(' ')[0]} know you're thinking of them.`;
-  }
-  return { tier: reconnect?4:3, score, kind: reconnect?'reconnect':'closeness', reason };
+  return Number.isFinite(days) && days > cadenceFor(p);
 }
 
 let openPersonId = null;
@@ -1064,6 +1069,11 @@ function answerIntention(outcome){
   const c=hhActiveIntention; if(!c) return;
   if(outcome==='waiting'){
     c.status='waiting'; c.outcome='waiting_for_reply'; c.closed=Date.now(); saveExtras();
+    /* Waiting to hear back means the user did reach out. Leaving the clock alone here
+       had Hearth bringing that person forward days later as someone it had been a while
+       with — asking again about a message still sitting unanswered. */
+    const waitingFor=PEOPLE.find(x=>String(x.id)===String(c.personId));
+    if(waitingFor){ tend(waitingFor); save(); }
     const card=tendingFollowUpCard();
     if(card) card.innerHTML='<div class="tf-card"><p class="tf-q">Hearth can hold the waiting.</p><div class="tf-sub">Nothing else is needed right now.</div><div class="tf-opts"><button type="button" class="tf-btn ghost" onclick="finishIntention()">Done</button></div></div>';
     return;
@@ -1233,6 +1243,98 @@ function personEventSignal(p){
   });
   return best;
 }
+/* ── Recall ───────────────────────────────────────────────────────────────────────
+   The card that asks the user to show up for someone knew almost nothing about them:
+   a first name, a keyword from an occasion, and how many days had passed. Everything
+   the user had actually typed — that Ruth is recovering from knee surgery, that Dev
+   keeps sending papers — sat in `details` and in their memory book, read by the profile
+   sheet and by nothing else. Five very different people produced three sentences
+   between them, three of them identical.
+
+   So the card now says back what the user already told it. Nothing here interprets,
+   summarises or rephrases: it quotes, which is the only honest thing Hearth can do with
+   someone's own words and, as it happens, the thing that actually lands. A model could
+   later choose *which* fact to lead with and phrase it more naturally; it would be
+   improving this, not replacing it. See docs/AI.md — "Hearth states what it recorded
+   and does not interpret what it did not see." */
+function cleanRecorded(value){
+  const text=String(value==null?'':value).replace(/\s+/g,' ').trim();
+  return text.length>=3 ? text : '';
+}
+function trimRecorded(text,max){
+  if(text.length<=max) return text;
+  return text.slice(0,max-1).replace(/\s+\S*$/,'')+'…';
+}
+// Memories first: they are newer and more specific than the line typed when the person
+// was added. Details are searched newest-first, since editing a person appends.
+function recordedDetail(p){
+  const memory=(typeof personMemories==='function' ? (personMemories(p)||[])[0] : null);
+  const fromMemory=cleanRecorded(memory&&memory.text);
+  if(fromMemory) return {text:fromMemory, source:'memory'};
+  const details=Array.isArray(p&&p.details)?p.details:[];
+  for(let i=details.length-1;i>=0;i--){
+    const fromDetail=cleanRecorded(details[i]);
+    if(fromDetail) return {text:fromDetail, source:'detail'};
+  }
+  return null;
+}
+/* A fragment short enough to sit inside an action that the user will later read back as
+   the title of their own plan. The last sentence, because details are appended over time
+   and the newest line is the one most likely to still be true. Split without lookbehind
+   — older iOS WebViews do not have it. */
+/* Long prose — a saved memory especially — reads badly cut at a character count, which
+   leaves the user staring at half of their own sentence. Prefer a natural break. */
+function firstClause(text,max){
+  if(text.length<=max) return text;
+  let best='';
+  [', ',' and ',' but ',' so ','; ',' — '].forEach(token=>{
+    const at=text.indexOf(token);
+    if(at>=20 && at<=max && at>best.length) best=text.slice(0,at);
+  });
+  return best || trimRecorded(text,max);
+}
+/* `record` is passed in by callers that already have it. `recordedDetail` scans the
+   memory store, and the ranking pass runs over every person in the hearth, so looking it
+   up once and handing it down keeps a Contacts-sized list cheap to render. */
+function recordedTopic(p, record){
+  if(record===undefined) record=recordedDetail(p);
+  if(!record) return '';
+  const sentences=record.text.split(/[.!?]+\s+/).filter(Boolean);
+  const last=(sentences[sentences.length-1]||record.text).replace(/[.!?]+$/,'').trim();
+  return firstClause(last,70).trim();
+}
+function recallClause(record){
+  const lead = record.source==='memory' ? 'You kept this' : 'You wrote this down';
+  return `${lead}: “${trimRecorded(record.text,110)}”`;
+}
+/* The suggested activity always carries the newest sentence of the record, so the "why
+   now" line quotes only when the record holds more than that. Otherwise a person whose
+   note is a single sentence would read their own words twice inside three lines. */
+function recallAddsContext(record, topic){
+  if(!record || !topic) return false;
+  return record.text.replace(/[.!?]+$/,'').trim() !== topic;
+}
+/* The category shapes the verb, not the worth of the person: family gets a call, a
+   partner gets time set aside, work gets a note, everyone else gets a question. */
+const RECALL_OPENERS = {
+  family:       (first,topic)=>`Call ${first} and ask about “${topic}”`,
+  special:      (first,topic)=>`Make time with ${first} and ask about “${topic}”`,
+  professional: (first,topic)=>`Send ${first} a note about “${topic}”`,
+  _default:     (first,topic)=>`Ask ${first} about “${topic}”`,
+};
+/* Where the user has recorded nothing, the fallback was one of three flat strings, and
+   `IDEAS` — a per-intent table of warm, specific actions, each with the reasoning behind
+   it — has sat unreferenced since it was written. docs/DECISIONS.md (2026-08-11) left its
+   use as an open question; this answers the action half of it. Rotated per person so two
+   people with the same intent do not read the same line. The `note` half of each entry is
+   still unused — see the decision entry for that. */
+function intentIdeaAction(p){
+  const list=IDEAS[p&&p.intent] || IDEAS.maintain;
+  if(!Array.isArray(list) || !list.length) return '';
+  const idea=heReasonVariant(list, p&&p.id);
+  const action=String((idea&&idea.action)||'').trim();
+  return action ? action.charAt(0).toUpperCase()+action.slice(1) : '';
+}
 function hearthCandidateAction(p,c){
   const first=p.name.split(' ')[0];
   const label=(c.event?.label||'').toLowerCase();
@@ -1241,19 +1343,85 @@ function hearthCandidateAction(p,c){
   if(label.includes('promotion') || label.includes('new job')) return `Congratulate ${first} and ask how it feels`;
   if(label.includes('funeral') || label.includes('grief') || label.includes('death')) return `Check in gently with no pressure to respond`;
   if(label.includes('move')) return `Call and ask how the new place feels`;
+  // An occasion the user named themselves, which the keyword list above cannot know.
+  if(c.event?.label) return `Reach out to ${first} about ${String(c.event.label).toLowerCase()}`;
+  const topic=c && c.topic!==undefined ? c.topic : recordedTopic(p);
+  if(topic){
+    if(p.intent==='deepen') return `Make a specific plan with ${first} — you noted “${topic}”`;
+    return (RECALL_OPENERS[p.cat]||RECALL_OPENERS._default)(first,topic);
+  }
+  // Nothing recorded yet, so Hearth has nothing of the user's to say back. A quiet
+  // thread is the one state specific enough to name on its own; otherwise the intent
+  // the user chose picks the action, and the flat line is only a last resort.
   if(c.days > cadenceFor(p)) return `Reach out and ask how ${first} has really been`;
-  if(p.intent==='deepen') return `Make a specific plan with ${first}`;
-  return `Send ${first} a small, warm check-in`;
+  return intentIdeaAction(p) || `Send ${first} a small, warm check-in`;
 }
 function connectionRecencyPhrase(days){
-  if(!Number.isFinite(days)) return 'Nothing written down yet';
+  /* "Nothing written down yet" described contact, but sits on the same card as "You
+     wrote this down: …" whenever the user has recorded something about a person they
+     have not yet reached out to — so the card flatly contradicted itself. This line is
+     about moments together; what is written down is the reason's business. */
+  if(!Number.isFinite(days)) return 'No moment recorded yet';
   if(days<=2) return 'Recently tended';
   if(days<=6) return 'A few days since you connected';
   if(days<=13) return 'About a week since you connected';
   if(days<=29) return 'A few weeks since you connected';
   return 'A little while since you connected';
 }
-function hearthPriorityCandidates(preferredPersonId=null){
+/* How long someone rests after Hearth has brought them forward, and how strongly. The
+   weight matches the full spread of `closeness*18` (18 to 54) on purpose: a name asked
+   about last week should give way to one that has not come up at all, whoever they are.
+   It is nowhere near enough to bury a date or a life event, which score in the hundreds.
+   Tuned by simulation — at 21/36 a twelve-person hearth still returned to the same four
+   names three weeks in four; at 28/54 everyone gets a turn inside six weeks. */
+const REST_DAYS = 28;
+const REST_WEIGHT = 54;
+/* Someone Hearth has nothing written down for is not someone with nothing to say. This
+   is what unknown history is worth — roughly a seven-week measured gap, so a person the
+   user has never reached out to competes with one they have, instead of losing to
+   everybody by default. */
+const UNKNOWN_HISTORY_SCORE = 30;
+/* One sentence per situation, shared by everyone who scored alike, taught the user
+   inside of three weeks that Hearth was not really looking at anyone. These say the same
+   true thing in different words, chosen by person rather than at random so a name keeps
+   its own sentence from one week to the next. */
+const HE_BEGIN_REASONS = [
+  first => `You chose to keep ${first} close. This is a good week to begin.`,
+  // Careful here: this branch means no *contact history*, which is not the same as
+  // nothing recorded. The user may well have written plenty about them, and a line
+  // claiming otherwise is Hearth being wrong about its own contents.
+  first => `You and ${first} haven't had a moment in Hearth yet. This week is a good place for the first one.`,
+  first => `${first} is here because you put them here, and nothing has been asked of you since.`,
+];
+const HE_THREAD_REASONS = [
+  first => `It's been a little while since you last connected. Nothing is wrong — this is simply a good week to keep the thread warm.`,
+  first => `${first} has been on your mind. Life has been full; the thread is still there.`,
+  first => `Some weeks fill up. This one has room in it, and ${first} is an easy place to put some.`,
+];
+const HE_STEADY_REASONS = [
+  first => `${first} is close enough to keep intentionally warm, even when nothing dramatic is happening.`,
+  first => `Nothing is pressing with ${first}. That is usually the easiest kind of week to show up in.`,
+  first => `No occasion and nothing to worry about — just ${first}, and a week with some room in it.`,
+];
+function heReasonVariant(list, personId){
+  const key=String(personId==null?'':personId);
+  let hash=0;
+  for(let i=0;i<key.length;i++) hash=(hash*31+key.charCodeAt(i))>>>0;
+  return list[hash%list.length];
+}
+/* Where nothing is recorded the situation carries the whole sentence. Where something
+   is, it steps aside to a short clause so the user's own words are what they read. */
+function heSituationLine(p, {overdue, hasHistory, brief}){
+  const first=p.name.split(' ')[0];
+  if(overdue) return brief ? `Some weeks fill up.` : heReasonVariant(HE_THREAD_REASONS,p.id)(first);
+  if(!hasHistory) return brief ? `You and ${first} haven't had a moment in Hearth yet.` : heReasonVariant(HE_BEGIN_REASONS,p.id)(first);
+  return brief ? `Nothing is pressing with ${first}.` : heReasonVariant(HE_STEADY_REASONS,p.id)(first);
+}
+/* `limit` of 0 or less returns the whole ranked list. The default of five is what every
+   caller outside the Gathering expects — one of them renders the count as "N small ways
+   to tend the week ahead", and finite attention is the point. The Gathering asks for all
+   of them so it can drop the people it has already handled *before* taking its five. */
+function hearthPriorityCandidates(preferredPersonId=null, limit=5){
   const ranked=PEOPLE.filter(p=>!p.archived).map(p=>{
     const ev=personEventSignal(p);
     const rawDays=daysSinceContact(p);
@@ -1262,8 +1430,16 @@ function hearthPriorityCandidates(preferredPersonId=null){
     const overdue=Number.isFinite(days) && days>cadenceFor(p);
     const timelyScore = ev ? Math.max(0,120-Math.max(0,ev.days)*5) : 0;
     const eventScore = ev ? ev.weightScore : 0;
-    const recencyScore=Number.isFinite(days)?Math.min(days,90)*0.55:0;
-    const score = timelyScore + eventScore + close*18 + recencyScore + (overdue?22:0);
+    const recencyScore=Number.isFinite(days)?Math.min(days,90)*0.55:UNKNOWN_HISTORY_SCORE;
+    /* Rest, not decay. Nobody loses standing here — someone Hearth has just asked about
+       simply steps back so the rest of the hearth can be seen, and returns to full
+       weight over four weeks. Without it the same names arrived in the same order every
+       single week, which teaches the user that Hearth is not really looking. */
+    const consideredDays=daysSinceConsidered(p);
+    const restScore=Number.isFinite(consideredDays)
+      ? -REST_WEIGHT*Math.max(0,1-(consideredDays/REST_DAYS))
+      : 0;
+    const score = timelyScore + eventScore + close*18 + recencyScore + (overdue?22:0) + restScore;
     const first=p.name.split(' ')[0];
     let reason;
     /* The category used to be spliced into this sentence — "Because Sofia is Mentors,
@@ -1272,25 +1448,43 @@ function hearthPriorityCandidates(preferredPersonId=null){
        the whole Gathering is built around, and any category the user writes themselves
        could break it again. The label was restating something the card already shows,
        so the sentence keeps the part that is actually a reason: the event, and the week. */
+    /* `p.why` used to supply this line whenever someone had history and was not overdue.
+       It is canned text at every one of its four assignment sites and no screen ever
+       lets the user change it, so the answer to "why her, why this week" was frequently
+       the literal string "Imported from Contacts." It is gone from here entirely. */
+    const hasHistory=Number.isFinite(days);
+    const record=recordedDetail(p);
+    const topic=recordedTopic(p,record);
+    const quoteHere=recallAddsContext(record,topic);
     if(ev) reason = `${ev.text} — a good week to make a little room for ${first}.`;
-    else if(overdue) reason = `It's been a little while since you last connected. Nothing is wrong — this is simply a good week to keep the thread warm.`;
-    // Someone with no history yet. p.why is a profile blurb, not a reason for
-    // this week, so say the honest thing instead of borrowing it.
-    else if(!Number.isFinite(days)) reason = `You chose to keep ${first} close. This is a good week to begin.`;
-    else reason = p.why || `${first} is close enough to keep intentionally warm, even when nothing dramatic is happening.`;
+    else if(quoteHere) reason = `${heSituationLine(p,{overdue,hasHistory,brief:true})} ${recallClause(record)}`;
+    else reason = heSituationLine(p,{overdue,hasHistory,brief:false});
+    /* The same reason in one line, for surfaces that have one. Built from the topic
+       rather than the whole record so it survives a row without being cut. */
+    const shortReason = ev ? ev.text
+      : record ? `${record.source==='memory'?'You kept this':'You wrote this down'}: “${topic}”`
+      : reason;
     const chips=[];
     if(ev) chips.push(`Timely: ${ev.label}`, `Weight: ${ev.weight}`);
     chips.push(`Closeness: ${CATEGORIES[p.cat]||'Personal'}`);
     chips.push(connectionRecencyPhrase(days));
-    return {p, event:ev, days, score, reason, chips, suggested:hearthCandidateAction(p,{event:ev,days})};
-  }).sort((a,b)=>b.score-a.score);
+    return {p, event:ev, days, score, reason, shortReason, chips, consideredAt:p.lastConsidered||0, suggested:hearthCandidateAction(p,{event:ev,days,topic})};
+  /* Ties used to fall back on the order people happened to be added in, which for a new
+     hearth — where everyone scores on closeness alone — meant a fixed running order that
+     never changed. Whoever has waited longest for a turn goes first, then by name so the
+     result is the same on every render rather than depending on the sort's internals. */
+  }).sort((a,b)=>
+    (b.score-a.score)
+    || (a.consideredAt-b.consideredAt)
+    || String(a.p.name||'').localeCompare(String(b.p.name||''))
+  );
   // The first guided Gathering delivers the person onboarding just promised,
   // even if a subsequent Contacts import created several stronger candidates.
   const preferredIndex=preferredPersonId===null||preferredPersonId===undefined
     ? -1
     : ranked.findIndex(candidate=>String(candidate.p.id)===String(preferredPersonId));
   if(preferredIndex>0) ranked.unshift(ranked.splice(preferredIndex,1)[0]);
-  return ranked.slice(0,5);
+  return limit>0 ? ranked.slice(0,limit) : ranked;
 }
 function lastWeekReflectionItems(){
   const weekAgo=Date.now()-7*86400000;
@@ -1592,7 +1786,7 @@ function renderBookCover(p, mems){
   const rememberRows=[];
   // "Relationship intention" read as something the user wrote. These are Hearth's own
   // words, so the label says so rather than putting them in the user's mouth.
-  rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Why they're here</b><br>${escapeHtml(p.why || 'Someone you chose to keep close.')}</span></div>`);
+  rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Why they're here</b><br>${escapeHtml(intentPresenceLine(p))}</span></div>`);
   if(up){
     rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>${escapeHtml(up.occ)}</b><br>${escapeHtml(up.label)} — a thoughtful note or call may land beautifully.</span></div>`);
   }
@@ -1826,9 +2020,9 @@ function openPerson(id){
   sa.onclick = ()=>document.getElementById('photoInput').click();
   document.getElementById('sheetRing').style.boxShadow = `0 0 14px ${cc.solid}`;
 
-  // Goal / why — always visible
+  // The relationship intention — always visible, and the only writer of this element.
   const goalEl = document.getElementById('sheetGoal');
-  goalEl.innerHTML = `<span class="sg-label">Your goal with ${escapeHtml(p.name)}</span>${escapeHtml(p.why||'')}`;
+  goalEl.innerHTML = `<span class="sg-label">Your goal with ${escapeHtml(p.name)}</span>${escapeHtml(intentGoalLine(p))}`;
 
   // Memory book — the history of caring
   const mbNameEl = document.getElementById('mbName');
@@ -3299,8 +3493,13 @@ const HEARTH_STAGES = [
   { key:3, name:"A radiant hearth", line:"Your hearth is radiant — this is what real, steady warmth looks like." },
 ];
 function hearthStage(){
-  // consistency of showing up drives the stage — never who's "cold"
-  const tended = PEOPLE.filter(p=>{ const r=tendingReason(p); return !r || r.tier===3; }).length;
+  /* Consistency of showing up drives the stage — never who's "cold". This used to ask a
+     whole four-tier prioritizer a yes/no question, and read the answer wrong: anyone
+     with a birthday coming up or a life event to be near counted as *un*tended, so the
+     picture dimmed at exactly the moment someone needed you. A quiet thread is the only
+     thing that is actually the absence of tending. Archived people have been stepped
+     back from, so they are not evidence either way. */
+  const tended = PEOPLE.filter(p=>!p.archived && !isThreadQuiet(p)).length;
   const month=new Date().toISOString().slice(0,7);
   const storiesThisMonth = savedMemoryRecords().filter(s=>Number.isFinite(Number(s.ts))&&new Date(Number(s.ts)).toISOString().startsWith(month)).length;
   let stage = 0;
@@ -3431,21 +3630,10 @@ function dismissDetectedSpark(){
   document.getElementById('detectSheet').classList.remove('show');
   setTimeout(nextDetectedSpark, 300);
 }
-function commitFeedback(id, outcome){
-  const c=COMMITMENTS.find(x=>String(x.id)===String(id)); if(!c) return;
-  c.status='closed'; c.outcome=outcome; c.closed=Date.now(); c.completedAt=c.closed;
-  const p=PEOPLE.find(x=>x.id===c.personId);
-  if(p){
-    if(outcome==='good' || outcome==='okay'){ tend(p); }  // resets time-since-contact
-    // "not" — nothing changes, no scolding
-  }
-  saveExtras(); save();
-  const msg = outcome==='good' ? `Lovely. ${p?p.name.split(' ')[0]:'They'} will feel that.`
-            : outcome==='okay' ? `That counts. Showing up is the whole thing.`
-            : `No worries — it'll keep. Hearth is still here when you're ready.`;
-  renderHearth(); renderPeople();
-  showToast(msg);
-}
+/* `commitFeedback` stood here — a third way to answer "how did it go", on a good/okay/not
+   scale that no screen ever offered. It had no caller anywhere in the app or the markup.
+   The two live answers are `answerIntention` and `answerReachOutPlan`, which share their
+   wording deliberately. */
 function eventReflect(ts, kind){
   const ev=EVENTS.find(e=>String(e.ts)===String(ts)); if(!ev) return;
   ev.reflected=true;
@@ -4635,21 +4823,13 @@ saveMemory = function(){
       scrubTellIcons();
     };
   }
-  // Remove visible relationship status chips. Keep internal compatibility only.
-  window.cadenceFor = function(p){ return (CADENCE && (CADENCE[p?.cat] || CADENCE._default)) || 21; };
-  if(typeof hearthCandidateAction === 'function'){
-    window.hearthCandidateAction = function(p,c){
-      const first=p.name.split(' ')[0];
-      const label=(c.event?.label||'').toLowerCase();
-      if(label.includes('birthday')) return `Send ${first} a voice note for their birthday`;
-      if(label.includes('wedding')) return `Send a warm note before the wedding`;
-      if(label.includes('promotion') || label.includes('new job')) return `Congratulate ${first} and ask how it feels`;
-      if(label.includes('funeral') || label.includes('grief') || label.includes('death')) return `Check in gently with no pressure to respond`;
-      if(label.includes('move')) return `Call and ask how the new place feels`;
-      if(c.days > cadenceFor(p)) return `Reach out and ask how ${first} has really been`;
-      return `Send ${first} a small, warm check-in`;
-    };
-  }
+  /* Two near-copies of `cadenceFor` and `hearthCandidateAction` sat here, added while
+     removing visible relationship status chips and described as "internal compatibility
+     only". Both silently overrode the originals and both dropped a branch on the way, so
+     the `deepen` intent — the one thing a user says explicitly about wanting a
+     relationship to grow — was ignored twice over: the shortened cadence never applied,
+     and "Make a specific plan with them" never once appeared. Deleted; the originals
+     carry the null-safety these had added. */
   if(typeof openPerson === 'function'){
     const _openPersonFinal = openPerson;
     window.openPerson = function(id){
@@ -4657,7 +4837,10 @@ saveMemory = function(){
       const p=PEOPLE.find(x=>String(x.id)===String(id));
       if(p){
         const meta=document.getElementById('sheetMeta'); if(meta) meta.textContent=p.meta||'Someone important';
-        const goal=document.getElementById('sheetGoal'); if(goal) goal.innerHTML=`<span class="sg-label">What Hearth remembers about ${escapeHtml(p.name)}</span>${escapeHtml(p.why || 'Keep this relationship warm and present.')}`;
+        /* A second write to #sheetGoal used to sit here, landing a moment after
+           `openPerson` had already filled it and replacing the intention with `p.why`.
+           Whichever of the two you read the source for, the other one was what the user
+           saw. `openPerson` is now the only writer. */
         const coverMeta=document.querySelector('#personBookCover .cover-meta'); if(coverMeta) coverMeta.textContent=p.meta||'Someone important';
       }
       scrubTellIcons();
@@ -4777,6 +4960,8 @@ saveMemory = function(){
     pl.reflectionPromptDisposition=outcome;
     if(outcome==='waiting'){
       setPlanState(pl,'waiting_for_reply');
+      // The reaching out happened; only the reply hasn't. Same reason as answerIntention.
+      tend(p); save();
       savePlans(); renderPeople();
       const card=tendingFollowUpCard();
       if(card) card.innerHTML='<div class="tf-card"><p class="tf-q">Hearth can hold the waiting.</p><div class="tf-sub">Nothing else is needed right now.</div><div class="tf-opts"><button type="button" class="tf-btn ghost" onclick="closeFollowUp()">Done</button></div></div>';
@@ -5974,7 +6159,9 @@ saveMemory = function(){
   };
   window.hePlanPersonV20=function(personId){
     const p=(window.PEOPLE||[]).find(x=>String(x.id)===String(personId)); if(!p) return;
-    const c=safe(()=>hearthPriorityCandidates().find(x=>String(x.p.id)===String(personId)), null) || {suggested:`Reach out to ${p.name}`, reason:'Chosen during Hearth Gathering.'};
+    // Searched across everyone, not just this week's five — otherwise a person who was
+    // planned for from further down the list lost their own sentence to the fallback.
+    const c=safe(()=>hearthPriorityCandidates(null,0).find(x=>String(x.p.id)===String(personId)), null) || {suggested:`Reach out to ${p.name}`, reason:'Chosen during Hearth Gathering.'};
     const action=(q(`#heOneAction-${personId}`)?.value||c.suggested||`Reach out to ${p.name}`).trim();
     const when=q(`#heOneWhen-${personId}`)?.value || 'This weekend';
     const existing=safe(()=>activePlans().find(pl=>String(pl.personId)===String(personId) && !pl.groupActivity), null);
@@ -6036,7 +6223,7 @@ saveMemory = function(){
   };
 
   function oneComposerMarkup(p){
-    const c=safe(()=>hearthPriorityCandidates().find(x=>String(x.p.id)===String(p.id)), null) || {suggested:`Reach out to ${p.name}`};
+    const c=safe(()=>hearthPriorityCandidates(null,0).find(x=>String(x.p.id)===String(p.id)), null) || {suggested:`Reach out to ${p.name}`};
     return `<div class="he-composer-label">One-on-one care</div>
       <div class="he-composer-grid">
         <textarea class="he-composer-textarea" id="heOneAction-${esc(p.id)}">${esc(c.suggested||`Reach out to ${p.name}`)}</textarea>
@@ -6086,31 +6273,11 @@ saveMemory = function(){
       </div>`;
   }
 
-  function candidateCardMarkup(c,i,existing){
-    const p=c.p, cc=(typeof catColors==='function'?catColors(p):{solid:'#e0713e',soft:'#f0a167'}), added=existing.has(String(p.id));
-    const first=(p.name||'Someone').split(' ')[0];
-    const eventLabel=c.event?c.event.label:'No major event';
-    const timeLabel=c.event?(c.event.days<0?'just happened':c.event.days===0?'today':c.event.days===1?'tomorrow':'in '+c.event.days+' days'):(Number.isFinite(c.days)?`${c.days} days`:'Not recorded yet');
-    const closeness=(window.CATEGORIES&&CATEGORIES[p.cat])||'Personal';
-    return `<div class="he-candidate v20 ${i<2?'priority':''} ${added?'he-added':''}" id="heCandidate-${esc(p.id)}" style="--person-accent:${esc(cc.solid)}">
-      <div class="he-candidate-head">
-        <div class="avatar sm" style="${typeof avatarBG==='function'?avatarBG(p,cc):`background:${cc.solid}`}">${typeof avatarInner==='function'?avatarInner(p):esc(first[0]||'?')}</div>
-        <div><div class="he-candidate-name">${esc(p.name)}</div><div class="he-candidate-meta">${esc(p.meta||closeness)}</div></div>
-        <div class="he-candidate-score"><span class="he-priority-pill">${added?'Planned':(i===0?'Most timely':'Worth tending')}</span></div>
-      </div>
-      <div class="he-care-sentence v20">There is a small way to show up for ${esc(first)} this week.</div>
-      <div class="he-reason v20"><span>Why now:</span> ${esc(c.reason||'Something small would land here.')}</div>
-      <div class="he-reason-grid">
-        <div class="he-reason-tile"><span>Context</span><b>${esc(eventLabel)}</b></div>
-        <div class="he-reason-tile"><span>Last touch</span><b>${esc(timeLabel)}</b></div>
-      </div>
-      <div class="he-care-actions">
-        <button type="button" class="he-care-choice primary-choice" data-style="one" onclick="heChooseCareStyle(${Number(p.id) || `'${esc(p.id)}'`},'one')"><b>One-on-one</b><span>Message, call, visit, or meal.</span></button>
-        <button type="button" class="he-care-choice" data-style="group" onclick="heChooseCareStyle(${Number(p.id) || `'${esc(p.id)}'`},'group')"><b>Gather people</b><span>Dinner, game night, group call.</span></button>
-      </div>
-      <div class="he-care-composer" id="heCareComposer-${esc(p.id)}"></div>
-    </div>`;
-  }
+  /* `candidateCardMarkup` stood here: the v20 Gathering card, with its own head, its own
+     "Why now" line, a Context/Last touch tile pair and the two care-style buttons. The
+     Gathering has drawn `swipeCard` for a long time and nothing ever called this. It was
+     also the only place in the product still printing a raw day count, which is how it
+     came to be mistaken for a live surface — see docs/COPY.md. */
 
 
   if(typeof window.heForwardMarkup !== 'function'){
@@ -6204,8 +6371,19 @@ saveMemory = function(){
     return new Set(active);
   }
   window.HE_SWIPE_SKIPPED = loadSkippedPeople();
+  /* Answering about someone — either way — is the moment Hearth spent its attention on
+     them, so it is recorded on the answer rather than on the render. A card that merely
+     scrolled past has not asked the user anything. See `daysSinceConsidered`: this is
+     what lets the rest of the hearth get a turn instead of the same five names. */
+  function markConsidered(personId){
+    const person=(window.PEOPLE||[]).find(p=>String(p.id)===String(personId));
+    if(!person || typeof considerNow!=='function') return;
+    considerNow(person);
+    safe(()=>save&&save());
+  }
   window.hearthRememberSwipeSkip=function(personId){
     const id=String(personId);
+    markConsidered(id);
     window.HE_SWIPE_SKIPPED.add(id);
     const stored=safe(()=>JSON.parse(localStorage.getItem(SWIPE_SKIP_KEY)||'{}'),{}) || {};
     stored[id]=Date.now()+(7*86400000);
@@ -6235,10 +6413,18 @@ saveMemory = function(){
   window.HE_SWIPE_KEPT = loadKeptPeople();
   window.hearthRememberSwipeKeep=function(personId){
     const id=String(personId);
+    markConsidered(id);
     window.HE_SWIPE_KEPT.add(id);
     const stored=safe(()=>JSON.parse(localStorage.getItem(SWIPE_KEEP_KEY)||'{}'),{}) || {};
     stored[id]=Date.now()+(7*86400000);
     safe(()=>localStorage.setItem(SWIPE_KEEP_KEY,JSON.stringify(stored)));
+  };
+  /* When this week's yes was said. The mid-week nudge is pinned to it so the moment it
+     names is fixed, rather than being re-derived from "now" and sliding out of reach. */
+  window.hearthSwipeKeptAt=function(personId){
+    const stored=safe(()=>JSON.parse(localStorage.getItem(SWIPE_KEEP_KEY)||'{}'),{}) || {};
+    const expiry=Number(stored[String(personId)]);
+    return Number.isFinite(expiry) ? expiry-(7*86400000) : null;
   };
   window.hearthForgetSwipeKeep=function(personId){
     const id=String(personId);
@@ -6275,10 +6461,14 @@ saveMemory = function(){
   function plannedPeopleSet(){
     return currentPlans().reduce((set,pl)=>{ if(pl.personId && !pl.groupActivity) set.add(String(pl.personId)); if(pl.centeredPersonId) set.add(String(pl.centeredPersonId)); return set; }, new Set());
   }
+  /* The whole ranked hearth, not the top five. The five are taken further down, *after*
+     the people who have already been dealt with are removed — see `visibleCandidates`.
+     Taking them first meant that passing on five people emptied the Gathering for the
+     week no matter how many others were waiting, and told the user there was no one. */
   function candidatesAll(){
     let preferredId=null;
     try{ if(window.hearthFirstGathering?.pending?.()) preferredId=window.hearthFirstGathering.personId?.(); }catch(e){}
-    return safe(()=>hearthPriorityCandidates(preferredId),[]) || [];
+    return safe(()=>hearthPriorityCandidates(preferredId,0),[]) || [];
   }
   // Anyone a group plan already carries this week is cared for, so asking about them
   // one at a time would be asking a question the user has answered.
@@ -6289,8 +6479,11 @@ saveMemory = function(){
       return set;
     }, new Set());
   }
+  /* How many people the Gathering will ask about in one sitting. Capacity is finite, so
+     attention has to feel finite — this is the number that makes a week answerable. */
+  const HE_WEEKLY_ASK = 5;
   // Still awaiting a yes or no. Anyone already triaged — passed, kept, planned, or
-  // carried by a group plan — has left the queue.
+  // carried by a group plan — has left the queue, and only then are five taken.
   function visibleCandidates(){
     const planned=plannedPeopleSet();
     const grouped=groupCoveredPeople();
@@ -6298,7 +6491,8 @@ saveMemory = function(){
       && !planned.has(String(c.p.id))
       && !grouped.has(String(c.p.id))
       && !window.HE_SWIPE_SKIPPED.has(String(c.p.id))
-      && !window.HE_SWIPE_KEPT.has(String(c.p.id)));
+      && !window.HE_SWIPE_KEPT.has(String(c.p.id)))
+      .slice(0,HE_WEEKLY_ASK);
   }
   /* ── The person onboarding promised, already on the yes pile ──
      Onboarding's last screen says "Let's plan something for {First} this week", and the
@@ -6384,9 +6578,6 @@ saveMemory = function(){
     window.HE_SWIPE_INDEX=Math.max(0,Math.min(index,all.length-1));
     if(typeof renderHearthPlanner==='function') renderHearthPlanner();
   };
-  window.heTogglePriorityListV21=function(){
-    const list=q('#heSwipePriorityListV21'); if(list) list.classList.toggle('show');
-  };
   window.heOpenGroupRouteV21=function(){
     const comp=q('#heGroupRouteComposerV21');
     if(comp){ comp.classList.add('show'); comp.closest('.he-group-route-v21')?.classList.add('open'); setTimeout(()=>comp.focus({preventScroll:true}),60); }
@@ -6421,16 +6612,11 @@ saveMemory = function(){
       renderHearthPlanner();
     },190);
   };
-  window.heSwipePlanCurrentV21=function(){
-    const all=visibleCandidates();
-    const c=all[window.HE_SWIPE_INDEX] || all[0];
-    const card=q('#heSwipeCurrentCardV21');
-    if(!c || !c.p) return;
-    if(card) card.classList.add('planning');
-    if(typeof heChooseCareStyle==='function') heChooseCareStyle(c.p.id,'one');
-    const comp=q(`#heCareComposer-${CSS.escape(String(c.p.id))}`);
-    if(comp) setTimeout(()=>comp.querySelector('input,select,textarea,button')?.focus({preventScroll:true}),80);
-  };
+  /* An earlier `heSwipePlanCurrentV21` stood here, opening the one-on-one composer on the
+     triage card. It was replaced further down by the version that simply records the yes
+     and advances — the triage card carries no actions of its own — so this body had not
+     run in a long time. Deleting it leaves `heChooseCareStyle` and the two composer
+     builders with no caller; see the note on them. */
 
   const oldChoose=window.heChooseCareStyle;
   if(typeof oldChoose==='function'){
@@ -6461,9 +6647,24 @@ saveMemory = function(){
     };
   }
 
+  /* The pile row has one line. Truncating the full "why now" sentence cut it mid-quote —
+     leaving the generic opener standing and dropping the recorded detail, which is the
+     only part of the sentence that is about this person. `shortReason` is the same fact
+     said in the space available, so the row keeps what the card was worth reading for. */
   function oneLineReason(c){
-    const reason=(c.reason||'Something small would land here.').replace(/\s+/g,' ').trim();
+    const reason=((c&&(c.shortReason||c.reason))||'Something small would land here.').replace(/\s+/g,' ').trim();
     return reason.length>82 ? reason.slice(0,79)+'…' : reason;
+  }
+  /* The pile asks a different question from the card that fed it. Triage was "is this
+     person this week", answered against "why now"; by the time someone is on the pile
+     that is settled, and the only thing left to decide is what to actually do. So the
+     row carries the suggested action rather than repeating the reason — which also
+     stops the recorded detail being quoted twice in the same row, once as the reason it
+     came up and once inside the suggestion drawn from it. */
+  function pileRowLine(c){
+    const line=((c&&c.suggested)||'').replace(/\s+/g,' ').trim();
+    if(!line) return oneLineReason(c);
+    return line.length>82 ? line.slice(0,79)+'…' : line;
   }
   /* The triage card carries no actions of its own. Its whole job is to let the user
      recognise a person and answer one question — this week, or not. Everything about
@@ -6495,9 +6696,8 @@ saveMemory = function(){
     const max=Math.min(total,8);
     return Array.from({length:max}).map((_,i)=>`<span class="he-swipe-dot ${i<index?'done':i===index?'active':''}"></span>`).join('');
   }
-  function priorityListMarkup(all){
-    return `<div id="heSwipePriorityListV21" class="he-swipe-list">${all.map((c,i)=>`<div class="he-swipe-list-row"><div><div class="he-swipe-list-name">${esc(c.p.name)}</div><div class="he-swipe-list-why">${esc(oneLineReason(c))}</div></div><button class="he-swipe-list-go" type="button" onclick="heSwipeShowIndexV21(${i})">View</button></div>`).join('')}</div>`;
-  }
+  /* `priorityListMarkup` stood here — a full-pile list toggled by `heTogglePriorityList`.
+     Nothing rendered it. `oneLineReason`, which it used, is still live in the pile row. */
   function groupRouteMarkup(){
     const key=Object.keys(window.CATEGORIES||{})[0] || 'friends';
     const people=peopleForCategory(key).slice(0,8);
@@ -6529,7 +6729,7 @@ saveMemory = function(){
       const first=(p.name||'Someone').split(' ')[0];
       return `<div class="he-showup-row" style="--person-accent:${esc(cc.solid)}">
         <div class="he-showup-avatar" style="${typeof avatarBG==='function'?avatarBG(p,cc):`background:${cc.solid}`}">${typeof avatarInner==='function'?avatarInner(p):esc(first[0]||'?')}</div>
-        <div class="he-showup-who"><div class="he-showup-name">${esc(p.name)}</div><div class="he-showup-why">${esc(oneLineReason(c))}</div></div>
+        <div class="he-showup-who"><div class="he-showup-name">${esc(p.name)}</div><div class="he-showup-why">${esc(pileRowLine(c))}</div></div>
         <div class="he-showup-actions">
           <button class="he-showup-aside" type="button" onclick="heSetAsideFromPileV21(${jsArg(p.id)})" aria-label="Not this week for ${esc(first)}">Not this week</button>
           <button class="he-showup-go" type="button" onclick="heShowUpFromPileV21(${jsArg(p.id)})" aria-label="Show up for ${esc(first)}">Show up</button>
@@ -6813,10 +7013,10 @@ saveMemory = function(){
     setTimeout(()=>comp.focus({preventScroll:true}),70);
   };
 
-  window.heTogglePriorityListV21=function(){
-    const list=qs('#heSwipePriorityListV21');
-    if(list) list.classList.toggle('show');
-  };
+  /* Two `heTogglePriorityListV21` definitions stood here and just above, the later
+     shadowing the earlier. Both toggled `#heSwipePriorityListV21`, which was built only
+     by `priorityListMarkup` — itself never rendered — so neither could ever find its
+     element. The click branch that reached them went with them. */
 
   /* This runs in the capture phase and stops the event, so anything it matches never
      reaches its own onclick. The gather step's continue button borrows the same
@@ -6831,12 +7031,10 @@ saveMemory = function(){
     const skip=target.closest('.he-swipe-control.skip');
     const plan=target.closest('.he-swipe-control.plan');
     const group=target.closest('.he-swipe-link.strong,.he-group-route-btn');
-    const all=target.closest('.he-swipe-link:not(.strong)');
     if(next){ e.preventDefault(); e.stopPropagation(); window.heGatherContinueV21(); return; }
     if(skip){ e.preventDefault(); e.stopPropagation(); window.heSwipeSkipCurrentV21(); return; }
     if(plan){ e.preventDefault(); e.stopPropagation(); window.heSwipePlanCurrentV21(); return; }
     if(group){ e.preventDefault(); e.stopPropagation(); window.heOpenGroupRouteV21(group); return; }
-    if(all){ e.preventDefault(); e.stopPropagation(); window.heTogglePriorityListV21(); }
   }, true);
 })();
 
@@ -7697,6 +7895,12 @@ saveMemory = function(){
     window.scheduleGentleNotifications&&window.scheduleGentleNotifications();
   };
 
+  /* A soft time bucket whose hour has already gone by used to be handed back unchanged —
+     so a plan written down at three in the afternoon was "due" the moment it was saved,
+     and Hearth announced the thing the user had just finished telling it. A passed slot
+     waits a couple of hours instead; if that lands at night, `outOfQuietHours` below
+     moves it to a kinder one. */
+  function notImmediately(ts){ return Math.max(ts, Date.now()+2*60*60*1000); }
   function planDueTime(pl){
     if(pl.remindAt) return pl.remindAt;
     if(pl.planKind==='reach_out_intention' && typeof pl.whenTimestamp==='number'){
@@ -7707,21 +7911,87 @@ saveMemory = function(){
     }
     const set=(offset,h)=>{const x=new Date(); x.setDate(x.getDate()+offset); x.setHours(h,0,0,0); return x.getTime();};
     const w=pl.when||'Today';
-    if(w==='Tonight') return set(0,18);
+    if(w==='Tonight') return notImmediately(set(0,18));
     if(w==='Tomorrow') return set(1,10);
     if(w==='This weekend') { const day=new Date().getDay(); return set((6-day+7)%7 || 1,10); }
     if(w==='Next week') return set(7,10);
-    return set(0,10);
+    return notImmediately(set(0,10));
   }
   function followupDueTime(c){ return c.remindAt || ((c.made||Date.now()) + 24*60*60*1000); }
-  /* Roughly halfway to the next Gathering, at an hour with room in it — late enough that
-     the week has settled, early enough that acting on it is still easy. */
-  function midWeekTime(){
-    let next=Date.now()+7*86400000;
-    try{ if(typeof nextHearthEveningDate==='function') next=nextHearthEveningDate().getTime(); }catch(e){}
-    const midpoint=new Date(Date.now()+Math.max(0,(next-Date.now()))/2);
-    midpoint.setHours(18,30,0,0);
-    return midpoint.getTime()<=Date.now()+3600000 ? Date.now()+24*60*60*1000 : midpoint.getTime();
+  /* Roughly halfway between the yes and the next Gathering, at an hour with room in it —
+     late enough that the week has settled, early enough that acting on it is still easy.
+
+     Pinned to the moment the yes was said, not re-derived from "now". The old version
+     measured the midpoint of whatever was *left* of the week on every rebuild, so the
+     target slid forward each time it was approached and the guard below it pushed the
+     time another day out at exactly the moment it came due. Stepped minute by minute
+     over a fortnight it produced zero deliveries: the one unprompted nudge in the
+     product could not fire. Being absolute also keeps the delivered-once key stable. */
+  function midWeekTime(keptAt){
+    const said=Number.isFinite(keptAt)?keptAt:Date.now();
+    const at=new Date(said+3.5*86400000);
+    at.setHours(18,30,0,0);
+    return at.getTime();
+  }
+
+  /* ── How often Hearth is allowed to speak ────────────────────────────────────────
+     Every reminder below is something the user asked for, and all of them together were
+     still uncapped, unspaced, and awake at any hour: a week where you say yes to five
+     people and make plans for them could produce eleven, several able to land in the
+     same minute. Capacity is finite, so being asked for attention has to feel finite
+     too. Three rules, applied in that order — nothing at night, nothing on top of
+     anything else, and never more than a handful in a week. Nothing is lost by being
+     dropped here; it is all still in the app, waiting to be looked at rather than
+     announced. */
+  const QUIET_START_HOUR=21;
+  const QUIET_END_HOUR=8;
+  const MIN_GAP_MS=45*60*1000;
+  const WEEKLY_LIMIT=7;
+  /* Two things keep their hour because the user chose it themselves: a plan they put in
+     their calendar, and the evening they set aside for the Gathering. A reminder that
+     arrives after the thing it is about is not a reminder, and quiet hours are Hearth's
+     idea of a late night, not the user's. Everything else is arranged around these. */
+  const UNMOVABLE=new Set(['confirmed_plan','gathering']);
+  // When two want the same moment, the one about something already agreed goes first.
+  const SPEAKING_ORDER=['gathering','confirmed_plan','followup','promise','on_your_mind'];
+
+  function outOfQuietHours(ts){
+    const at=new Date(ts);
+    const hour=at.getHours();
+    if(hour>=QUIET_END_HOUR && hour<QUIET_START_HOUR) return ts;
+    if(hour>=QUIET_START_HOUR) at.setDate(at.getDate()+1);
+    at.setHours(QUIET_END_HOUR,30,0,0);
+    return at.getTime();
+  }
+  function paceQueue(items){
+    const paced=items.slice().sort((a,b)=>(a.scheduledFor||0)-(b.scheduledFor||0));
+    let previous=null;
+    paced.forEach(item=>{
+      if(!UNMOVABLE.has(item.type)){
+        item.scheduledFor=outOfQuietHours(item.scheduledFor||Date.now());
+        if(previous!==null && item.scheduledFor<previous+MIN_GAP_MS){
+          item.scheduledFor=outOfQuietHours(previous+MIN_GAP_MS);
+        }
+      }
+      previous=Math.max(previous===null?0:previous,item.scheduledFor||0);
+    });
+    return paced.sort((a,b)=>(a.scheduledFor||0)-(b.scheduledFor||0));
+  }
+  /* The limit governs the week ahead only. Anything already due has either been said or
+     is waiting to be said on the user's return, and counting those against the allowance
+     would silence the week to pay for a week that has already happened. */
+  function withinWeeklyLimit(items){
+    const now=Date.now();
+    const horizon=now+7*86400000;
+    const ahead=item=>{const at=item.scheduledFor||0; return at>now && at<=horizon;};
+    const soon=items.filter(ahead);
+    if(soon.length<=WEEKLY_LIMIT) return items;
+    const rank=item=>{const i=SPEAKING_ORDER.indexOf(item.type); return i<0?SPEAKING_ORDER.length:i;};
+    const kept=new Set(soon.slice()
+      .sort((a,b)=>rank(a)-rank(b) || (a.scheduledFor||0)-(b.scheduledFor||0))
+      .slice(0,WEEKLY_LIMIT)
+      .map(item=>item.id));
+    return items.filter(item=>!ahead(item) || kept.has(item.id));
   }
   function notificationTitleBody(item){
     if(item.type==='confirmed_plan'){
@@ -7778,16 +8048,17 @@ saveMemory = function(){
       kept.forEach(id=>{
         if(plannedIds.has(String(id))) return;
         const p=personForId(id); if(!p || p.archived) return;
+        const keptAt=typeof window.hearthSwipeKeptAt==='function' ? window.hearthSwipeKeptAt(id) : null;
         q.push({
           id:'on_your_mind_'+id, type:'on_your_mind', personId:p.id,
-          scheduledFor:midWeekTime(),
+          scheduledFor:midWeekTime(keptAt),
           title:`${firstName(p.name)} is still on your mind`,
           body:'No plan needed — a message is plenty, and letting it wait is fine too.',
           status:'scheduled'
         });
       });
     }
-    return q.sort((a,b)=>(a.scheduledFor||0)-(b.scheduledFor||0));
+    return withinWeeklyLimit(paceQueue(q));
   };
 
   window.scheduleGentleNotifications=function(){
@@ -9144,9 +9415,13 @@ saveMemory = function(){
       const when=upcoming.days===0?'today':upcoming.days===1?'tomorrow':`in ${upcoming.days} days`;
       return `${esc(personFirst(p))}’s ${esc((upcoming.occ||'special day').toLowerCase())} is ${when}.`;
     }
-    if(Array.isArray(p.details) && p.details[0]) return `You noted: “${esc(p.details[0])}”`;
-    const lastMemory=Array.isArray(p.memories) ? p.memories[p.memories.length-1] : null;
-    if(lastMemory && lastMemory.text) return `You remembered: “${esc(lastMemory.text)}”`;
+    /* This sheet already quoted the user back, which is the same idea the Gathering card
+       now runs on — but from a different record: `details[0]` is the *oldest* note, and
+       `p.memories` is a raw array the canonical memory store no longer owns. So tapping
+       "Show up" from a card quoting one thing could open a sheet quoting another, about
+       the same person, a second later. Both surfaces now read `recordedDetail`. */
+    const record=typeof recordedDetail==='function' ? recordedDetail(p) : null;
+    if(record) return `${record.source==='memory'?'You remembered':'You noted'}: “${esc(record.text)}”`;
     return '';
   }
   function fmtTime(d){
@@ -10047,6 +10322,11 @@ saveMemory = function(){
     pl.reflectionMeetingHappenedAt=Date.now();
     pl.reflectionPromptDisposition='happened';
     savePlans();
+    /* Saying the time together happened is the clearest evidence Hearth ever gets that
+       these two people saw each other, and it was the one confirmation that left the
+       clock untouched — so the week after an evening with someone, the Gathering could
+       still bring them forward as a thread gone quiet. */
+    if(typeof tend==='function'){ tend(p); if(typeof save==='function') save(); }
     showPlanMemoryQuestion(pl,p);
   };
   window.reflectOnPlanRemember=function(planId){

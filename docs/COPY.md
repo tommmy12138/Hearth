@@ -72,7 +72,13 @@ The first line in each list states the same fact. Only the framing differs.
 
 Elapsed time is a legitimate **input** to what Hearth surfaces. It is almost never legitimate as **output**. Do not put a duration in front of the user as a measure of their attention.
 
-> **Closed 2026-07-27.** The Tales book cards once rendered a raw count — `"47 days since last touch"`. They now use `softRecencyPhrase`, which returns *"you talked recently"*, *"it's been a couple weeks"*, or *"it's been a while"*. No surface in the product puts a duration in front of the user as a measure of their attention. Verified by reading every caller of `daysSinceContact`.
+> **Closed 2026-07-27.** The Tales book cards once rendered a raw count — `"47 days since last touch"`. They now use `softRecencyPhrase`, which returns *"you talked recently"*, *"it's been a couple weeks"*, or *"it's been a while"*.
+>
+> **Still closed — re-verified in a browser 2026-08-15.** A raw `"${c.days} days"` was found in `candidateCardMarkup`, which builds a "Last touch" tile for a Gathering card. It was briefly believed to be a live regression against this rule and is not: `candidateCardMarkup` is defined once and called from nowhere. The card the Gathering actually renders is `swipeCard`, which has always used `connectionRecencyPhrase`. Nothing reached a user. The dead copy was corrected in place rather than left as a trap for whoever revives it.
+>
+> The remaining `${days} days` templates in `js/app.js` are all countdowns toward an occasion — the next Gathering, a birthday, a saved date. Those stay: that number describes the event, not the user's attention.
+>
+> Two lessons, and the second is the one that cost time. Auditing by caller misses surfaces that read a derived copy — elapsed time reaches templates as `c.days`, not only through `daysSinceContact` — so **grep the rendering, not the function**. And a grep hit is not a live surface: check that the function is called before recording a regression. The check that settles it is running the app, which is what this entry is now based on.
 
 ### Speak about capacity, not effort
 
