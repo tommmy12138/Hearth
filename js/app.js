@@ -83,7 +83,19 @@ function hearthFindLikelyDuplicate(candidate, list){
     : (v=>String(v||'').toLocaleLowerCase().trim());
   const nameKey=norm(candidate&&candidate.name);
   const phoneKey=hearthPhoneDigits(candidate&&candidate.phone);
-  return (Array.isArray(list)?list:[]).find(p=>{
+  /* The strongest evidence there is, and it was missing. Picking the same person out of
+     Contacts twice matched on nothing when their Hearth name had been edited since — Daniel
+     saved as "Danny" is the same Apple contact and was becoming a second Hearth Person with
+     none of the first one's history. A system identifier beats a name, so it is checked
+     first and an archived match still counts: two records pointing at one contact is the
+     duplicate, whether or not one of them is currently on the shelf. */
+  const contactKey=String((candidate&&(candidate.contactId||candidate.contactRecord?.contactId))||'').trim();
+  const list0=Array.isArray(list)?list:[];
+  if(contactKey){
+    const linked=list0.find(p=>p&&String(p.contactId||'')===contactKey);
+    if(linked) return linked;
+  }
+  return list0.find(p=>{
     if(!p||p.archived) return false;
     if(nameKey&&norm(p.name)===nameKey) return true;
     if(phoneKey&&hearthPhoneDigits(p.phone)===phoneKey) return true;
@@ -234,6 +246,11 @@ function resetState(){
     // So is agreeing that what you type may be reasoned about remotely.
     'hearth_conversation_consent_v1',
     'hearth_occurrences_v1','hearth_calendar_links_v1',
+    /* The searchable index of the user's address book, and the note that it has been built
+       once. Deliberately absent from HEARTH_KEYS: a Hearth backup must never carry a copy
+       of someone's contacts into a file they might send somewhere, and the index costs
+       nothing to rebuild from Contacts on the device that has permission for it. */
+    'hearth_contact_directory_v1','hearth_contact_directory_migrated_v1',
     // Everything Hearth was told in conversation. A reset that left this behind would leave
     // the most personal store on the device standing.
     'hearth_life_context_v1'
@@ -882,11 +899,13 @@ function archivedItem(p){
     </div>`;
   return el;
 }
-// Bring someone back from a distance — they simply return to My Folks, Tending, and Hearth Gathering.
+// Bring someone back from a distance — they simply return to My Folks, Tending, and Hearth
+// Gathering. Through the domain, for the same reason archiving is: one operation, one place
+// that knows what coming back involves.
 function restorePerson(id){
   const p = PEOPLE.find(x=>x.id===id); if(!p) return;
-  p.archived=false; p.archivedAt=null;
-  save();
+  const outcome = window.hearthRestorePerson(id);
+  if(!outcome || outcome.ok === false) return;
   renderCircle();
   showToast(`<b>${p.name.split(' ')[0]}</b> is close again.`);
 }
@@ -1004,6 +1023,7 @@ function go(screen){
   if(screen==='home') renderFollowUp();
   if(screen==='tales'){ renderHearth(); renderTalesLibrary(); renderHearthEvening(); renderHearthPlanner(); }
   if(screen==='profile' && window.hearthCalendar){ window.hearthCalendar.refresh().then(()=>{ if(window.applyCalendarLine) window.applyCalendarLine(); }); }
+  if(screen==='profile') window.renderContactAccessRow&&window.renderContactAccessRow();
   if(screen==='profile') renderGatheringSetting();
 }
 
@@ -2276,11 +2296,17 @@ function closeRemovePersonSheet(){
   if(returnTarget && typeof returnTarget.focus==='function') returnTarget.focus();
   removePersonReturnFocus = null;
 }
+/* Letting someone go, through the one domain operation that means it.
+
+   This used to set `archived` by hand, which meant the sheet and `hearthDemotePerson` were two
+   different ways to reach the same state — and only the second recorded why, on the rarer path.
+   Everything about what archiving preserves (memories, history, identity links, the user's
+   actual Apple contact) now lives in one place that both callers go through. */
 function confirmArchivePerson(){
   const p = PEOPLE.find(x=>x.id===removePersonId);
   if(!p){ closeRemovePersonSheet(); return; }
-  p.archived = true; p.archivedAt = Date.now();
-  save();
+  const outcome = window.hearthDemotePerson(p.id, 'Let go from My Folks');
+  if(!outcome || outcome.ok === false){ closeRemovePersonSheet(); return; }
   closeRemovePersonSheet();
   closeSheet();
   go('circle');
@@ -2456,7 +2482,7 @@ async function hearthNativePickContact(){
         showToast('Hearth needs contact access \u2014 you can allow it in iOS Settings, or add them by hand.');
         return null;
       }
-      // No `note` here either — see the entitlement note in hearthLoadContactsImportPreview().
+      // No `note` here either — see the entitlement note in the directory's refresh().
       const res=await C.pickContact({projection:{name:true,organization:true,birthday:true,phones:true,emails:true,urls:true,postalAddresses:true,image:true}});
       const c=res&&res.contact;
       if(!c) return null;
@@ -2488,22 +2514,10 @@ async function hearthNativePickContact(){
   return null;
 }
 
-/* Explicit whole-address-book import. Nothing is written until the native permission
-   result and a visible count preview have both been accepted. */
-let hearthPendingContactsImport=null;
+/* Shared by the single-contact picker above and the contact-access sheet below. */
 let hearthContactsImportReturnFocus=null;
-let hearthContactsImportSaving=false;
 function hearthContactName(contact){
   return String(contact?.name?.display||[contact?.name?.given,contact?.name?.middle,contact?.name?.family].filter(Boolean).join(' ')||'').trim();
-}
-function hearthNormalizeContactEmail(value){ return String(value||'').trim().toLocaleLowerCase(); }
-function hearthContactPhoneKeys(value){
-  const digits=hearthPhoneDigits(value); if(!digits) return [];
-  const keys=new Set([digits]);
-  if(digits.startsWith('00')&&digits.length>10) keys.add(digits.slice(2));
-  if(digits.length===11&&digits.startsWith('1')) keys.add(digits.slice(1));
-  if(digits.length>10) keys.add(digits.slice(-10));
-  return [...keys];
 }
 function hearthContactImportRecord(contact){
   const name=hearthContactName(contact); if(!name) return null;
@@ -2537,17 +2551,6 @@ function hearthContactImportRecord(contact){
     contactPhones:phones,contactEmails:emails,contactUrls:urls,contactAddresses:addresses,
     contactOrganization:organization,contactNote:contact.note?String(contact.note):'',contactBirthday:birthday
   };
-}
-function hearthFindImportedContactMatch(candidate){
-  const candidatePhones=new Set([candidate.phone,...(candidate.contactPhones||[]).map(item=>item.number)].flatMap(hearthContactPhoneKeys));
-  const candidateEmails=new Set([candidate.email,...(candidate.contactEmails||[]).map(item=>item.address)].map(hearthNormalizeContactEmail).filter(Boolean));
-  return (PEOPLE||[]).find(person=>{
-    if(candidate.contactId&&String(person.contactId||'')===candidate.contactId) return true;
-    const personPhones=[person.phone,...(person.contactPhones||[]).map(item=>item.number)].flatMap(hearthContactPhoneKeys);
-    if(personPhones.some(phone=>candidatePhones.has(phone))) return true;
-    const personEmails=[person.email,...(person.contactEmails||[]).map(item=>item.address)].map(hearthNormalizeContactEmail).filter(Boolean);
-    return personEmails.some(email=>candidateEmails.has(email));
-  })||null;
 }
 function hearthContactsImportElements(){
   return {overlay:document.getElementById('contactsImportOverlay'),sheet:document.getElementById('contactsImportSheet'),title:document.getElementById('contactsImportTitle'),body:document.getElementById('contactsImportBody'),actions:document.getElementById('contactsImportActions')};
@@ -2591,15 +2594,6 @@ function hearthSetContactsImportOpen(open){
 let hearthContactsImportToken=0;
 const HEARTH_CONTACTS_READ_TIMEOUT_MS=25000;
 const HEARTH_CONTACTS_SLOW_NOTICE_MS=5000;
-const HEARTH_CONTACT_PHOTO_BUDGET_MS=8000;
-// Per contact, so one unresolved bridge call cannot stall the whole pass.
-const HEARTH_CONTACT_PHOTO_CALL_MS=1500;
-/* And a budget in room, not only in time. Photos share localStorage with every person,
-   plan, memory and setting Hearth keeps, so they get a small part of it rather than as
-   much as a fast device can fetch in eight seconds. At avatar size this is a few hundred
-   faces; the rest arrive as initials, and the next import picks up where this one
-   stopped — hearthAttachContactPhotos only asks about people who have no photo yet. */
-const HEARTH_CONTACT_PHOTO_BYTE_BUDGET=1200*1024;
 function hearthSayContactsImport(token,{title,body,actions}={}){
   if(token!==hearthContactsImportToken) return false;
   const ui=hearthContactsImportElements();
@@ -2618,248 +2612,345 @@ function hearthContactsReadWithLimit(promise,ms){
     );
   });
 }
-/* Photos are read one contact at a time, after consent, and never during the preview.
-   Asking iOS for every photo in the same bridge message as every other field means one
-   WKWebView payload carrying the whole address book's image data — slow enough to look
-   frozen on a large book, and big enough to fail outright. One small message per contact
-   cannot hit that cliff, can be counted honestly, and can stop at a budget. Anyone the
-   budget doesn't reach simply arrives without a photo, which costs nothing: Hearth draws
-   an initial instead, and the next import can pick the photo up. */
-async function hearthAttachContactPhotos(records,onProgress){
-  const C=window.Capacitor?.Plugins?.Contacts;
-  if(!C||typeof C.getContact!=='function'||!Array.isArray(records)) return 0;
-  const wanted=records.filter(record=>record&&record.contactId&&!record.photo&&!hearthFindImportedContactMatch(record)?.photo);
-  if(!wanted.length) return 0;
-  const deadline=Date.now()+HEARTH_CONTACT_PHOTO_BUDGET_MS;
-  let read=0,found=0,spent=0;
-  for(const record of wanted){
-    if(Date.now()>deadline) break;
-    if(spent>=HEARTH_CONTACT_PHOTO_BYTE_BUDGET) break;
-    try{
-      /* Bounded per call, not only between calls. The budget below is checked when a
-         contact finishes — so a single `getContact` that never settles never reached it,
-         and left the sheet on a disabled "Importing…" with Escape and the backdrop both
-         refusing to close, recoverable only by relaunching Hearth. With each call capped,
-         the whole pass is bounded by the budget plus one contact. */
-      const result=await hearthContactsReadWithLimit(
-        C.getContact({contactId:record.contactId,projection:{image:true}}),
-        HEARTH_CONTACT_PHOTO_CALL_MS);
-      const raw=result?.contact?.image?.base64String;
-      if(raw){
-        const photo=await hearthAvatarFromDataURL(String(raw).startsWith('data:')?String(raw):`data:image/png;base64,${raw}`);
-        if(photo && spent+photo.length<=HEARTH_CONTACT_PHOTO_BYTE_BUDGET){ record.photo=photo; spent+=photo.length; found++; }
-      }
-    }catch(error){ /* One contact without a photo is not a failed import. */ }
-    read++;
-    if(typeof onProgress==='function'&&(read===wanted.length||read%25===0)) onProgress(read,wanted.length);
-  }
-  return found;
-}
 window.hearthCloseContactsImport=function(){
-  if(hearthContactsImportSaving) return;
   hearthContactsImportToken++;
-  hearthPendingContactsImport=null; hearthSetContactsImportOpen(false);
+  hearthSetContactsImportOpen(false);
 };
+/* ── Contact access ──────────────────────────────────────────────────────────────────
+   Permission to recognise people, which is not permission to tend them.
+
+   What used to be here read the whole address book and made a Hearth Person of every entry.
+   Four hundred contacts became four hundred rows in My Folks, four hundred books in Tales,
+   and four hundred candidates for the Gathering — the dentist and a recruiter from 2019
+   sitting in the same list as the people the user actually meant to hold. The mistake was in
+   the mental model rather than the code: "Hearth may read my contacts" had been implemented
+   as "Hearth should tend everyone in my contacts".
+
+   Now access builds an index that lets Hearth work out who "Daniel Chen" means. Nobody arrives
+   in My Folks from it. People cross that line one at a time, when something in the user's life
+   makes them matter, and that crossing is a separate operation with its own reason.
+
+   Contacts is also no longer the identity system — it is one provider registered with it. See
+   `js/domain/identity-registry.js` for the shape every source normalizes into,
+   `js/integrations/apple-contacts-provider.js` for this one, and
+   `js/domain/person-lifecycle.js` for the single road from an identity to a Hearth Person.
+   Everything in this section below is the Apple Contacts *surface* — the row in You, the
+   permission sheet — which is legitimately Apple-specific and stays named for it. */
+const HEARTH_CONTACT_DETAIL_TIMEOUT_MS=6000;
+
+/* The Contacts plugin, with the read limits that were learned the hard way kept in place:
+   a bridge call that never settles is indistinguishable from a frozen app, and a very large
+   address book can genuinely take seconds. */
+function hearthContactsBridge(){
+  const C=window.Capacitor?.Plugins?.Contacts;
+  if(!C||typeof C.getContacts!=='function') return null;
+  return {
+    checkPermissions:()=>typeof C.checkPermissions==='function'?C.checkPermissions():Promise.resolve({contacts:'prompt'}),
+    requestPermissions:()=>C.requestPermissions(),
+    getContacts:options=>hearthContactsReadWithLimit(C.getContacts(options),HEARTH_CONTACTS_READ_TIMEOUT_MS),
+    getContact:options=>typeof C.getContact==='function'
+      ? hearthContactsReadWithLimit(C.getContact(options),HEARTH_CONTACT_DETAIL_TIMEOUT_MS)
+      : Promise.resolve(null)
+  };
+}
+
+/* The one place a Hearth Person is built from an identity rather than from the add form.
+
+   It deliberately produces a sparse record: a name, a category guess, and whatever contact
+   method came with them. No details, no dates, no imported prose. Everything else about this
+   person will arrive because the user said it, which is the difference between a relationship
+   Hearth is helping with and a row copied out of an address book.
+
+   Returns the record without filing it. The lifecycle service adds it to the roster and takes
+   it back out again if the write fails, so a person is never visible in My Folks while being
+   absent from storage. The identity link itself is attached by the lifecycle rather than here,
+   so that there is exactly one place that knows how a link is written. */
+function hearthCreatePersonRecord({name,identity=null,contactId='',phone='',email='',organization='',why='',provenance=null}={}){
+  const cleaned=String(name||'').replace(/\s+/g,' ').trim();
+  if(!cleaned) return null;
+  const cat=hearthInferCat(cleaned,[organization,why].filter(Boolean).join(' '))||'friends';
+  const person={
+    id:nextId++, name:cleaned, cat, meta:CATEGORIES[cat]||'Someone who matters',
+    intent:'maintain', why:String(why||'').slice(0,240)||'Someone you wanted Hearth to hold onto.',
+    warmth:1, details:[], dates:[],
+    phone:String(phone||''), email:String(email||''),
+    createdAt:new Date().toISOString()
+  };
+  if(organization) person.contactOrganization={company:organization,jobTitle:'',department:''};
+  if(contactId) person.contactId=String(contactId);
+  if(provenance?.source) person.createdVia=String(provenance.source).slice(0,40);
+  return person;
+}
+
+/* The identity stack, and the only wiring between its halves.
+
+   `registry` never learns what a Hearth Person is, and neither does any provider under it.
+   `people` is the single road across. Three layers rather than two now, because Apple Contacts
+   had been standing in for all three and that is what made it impossible to add a second source
+   without touching person resolution.
+
+   Built on first use rather than at parse time, the way the calendar stack is: `js/app.js`
+   loads before every module under `js/domain/`, so anything that reaches for one of them
+   while this file is still being read finds nothing there. */
+let hearthIdentityServices;
+function hearthIdentity(){
+  if(hearthIdentityServices!==undefined) return hearthIdentityServices;
+  const registryFactory=window.HearthIdentityRegistry;
+  const appleFactory=window.HearthAppleContactsProvider;
+  const lifecycleFactory=window.HearthPersonLifecycle;
+  if(!registryFactory||!appleFactory||!lifecycleFactory) return (hearthIdentityServices=null);
+  const storage={
+    read:key=>{ try{ return localStorage.getItem(key); }catch(e){ return null; } },
+    write:(key,value)=>hearthSafeSet(key,value)!==false
+  };
+  const appleContacts=appleFactory.createAppleContactsProvider({getPlugin:hearthContactsBridge,storage});
+  const registry=registryFactory.createIdentityRegistry({providers:[appleContacts]});
+  const people=lifecycleFactory.createPersonLifecycle({
+    registry,
+    list:()=>PEOPLE,
+    persist:()=>save()!==false,
+    createPerson:hearthCreatePersonRecord
+  });
+  hearthIdentityServices={
+    registry, people, appleContacts,
+    AUTHORIZATION:appleFactory.AUTHORIZATION, MATCH:registryFactory.MATCH, PROVIDER:registryFactory.PROVIDER
+  };
+  return hearthIdentityServices;
+}
+Object.defineProperty(window,'HearthIdentity',{get:hearthIdentity,configurable:true});
+
+/* Existing Hearth People are not touched by any of this.
+
+   Someone whose My Folks was filled by the old import still has every one of those people,
+   with every memory, plan and detail attached to them. Deleting a person because the
+   architecture changed underneath them is not a migration; it is losing their data and
+   calling it progress. What changes is only what happens next: access no longer creates
+   anyone.
+
+   Migration does two things, both additive. It hands the Apple Contacts provider the contact
+   links Hearth already holds, so the identities it has been carrying all along survive until the
+   index is next built from Contacts itself. And it writes down `identities[]` for anyone who
+   only had a bare `contactId`, so the generalized link list is real state rather than something
+   derived forever. Both are idempotent: the first is flagged, the second only ever fills a gap. */
+function hearthMigrateIdentities(){
+  const MIGRATED_KEY='hearth_contact_directory_migrated_v1';
+  const services=window.HearthIdentity;
+  if(!services) return null;
+  let seeded=null;
+  let alreadySeeded=true;
+  try{ alreadySeeded=!!localStorage.getItem(MIGRATED_KEY); }catch(e){ alreadySeeded=true; }
+  if(!alreadySeeded){
+    const linked=(PEOPLE||[]).filter(person=>person&&person.contactId).map(person=>({
+      contactId:String(person.contactId),
+      name:String(person.name||''),
+      phones:[person.phone,...((person.contactPhones||[]).map(item=>item?.number))].filter(Boolean),
+      emails:[person.email,...((person.contactEmails||[]).map(item=>item?.address))].filter(Boolean),
+      organization:person.contactOrganization?.company||''
+    }));
+    /* Seeded as `notRequested`, not as granted. These links prove Hearth once had access, not
+       that it still does — and a provider that claimed readable access it had not checked would
+       answer lookups from a cache the user may have revoked. The first real refresh replaces
+       this with whatever iOS actually says. */
+    if(linked.length) services.appleContacts.seed(linked,{status:services.AUTHORIZATION.NOT_REQUESTED});
+    try{ localStorage.setItem(MIGRATED_KEY,String(Date.now())); }catch(e){}
+    seeded=linked.length;
+  }
+  const filled=services.people.backfillIdentities();
+  return {seeded,filled};
+}
+
+/* Keeping the index usable without ever making it the user's problem.
+
+   Refreshed when Hearth opens and when it comes back to the foreground, and only when it is
+   actually stale — the directory itself decides that. A revoked permission empties the index
+   on the same pass, and `reconcile` then marks any Hearth Person whose contact has gone
+   without disturbing the person. */
+async function hearthRefreshContactDirectory({force=false}={}){
+  const services=window.HearthIdentity;
+  if(!services) return null;
+  const result=await services.appleContacts.refresh({force});
+  try{ services.people.reconcile(); }catch(e){}
+  try{ localStorage.setItem('hearth_perm_contacts',services.appleContacts.canRead()?'on':'off'); }catch(e){}
+  if(typeof window.renderContactAccessRow==='function') window.renderContactAccessRow();
+  return result;
+}
+
+/* What the You row says. One sentence about what access is for, and one about what it is
+   not, because the second is the promise that was previously broken. */
+window.renderContactAccessRow=function(){
+  const row=document.getElementById('contactAccessRow');
+  const sub=document.getElementById('contactAccessSub');
+  const value=document.getElementById('contactAccessValue');
+  if(!row||!sub||!value) return;
+  const services=window.HearthIdentity;
+  const state=services?services.appleContacts.describe():{authorization:'unavailable',indexed:0};
+  const A=services?services.AUTHORIZATION:{};
+  if(!services||state.authorization===A.UNAVAILABLE&&!hearthContactsBridge()){
+    sub.textContent='Contacts aren’t available in this build. You can still add people to Hearth by hand.';
+    value.textContent='—';
+    return;
+  }
+  if(state.authorization===A.GRANTED||state.authorization===A.LIMITED){
+    sub.textContent=`Hearth can recognise the people you mention${state.indexed?` — ${state.indexed} ${state.indexed===1?'name it can place':'names it can place'}`:''}. No one is added to My Folks unless you or Hearth have a reason.`
+      +(state.authorization===A.LIMITED?' You’ve shared some of your contacts, not all.':'');
+    value.textContent='On';
+    return;
+  }
+  if(state.authorization===A.DENIED){
+    sub.textContent='Contacts are turned off for Hearth in iOS Settings. Hearth works without them — you can add people by hand.';
+    value.textContent='Off';
+    return;
+  }
+  sub.textContent='Let Hearth recognise the people you mention by name. Your contacts aren’t added to My Folks.';
+  value.textContent='Allow';
+};
+
 window.hearthOpenContactsImport=function(){
   const {title,body,actions}=hearthContactsImportElements(); if(!title||!body||!actions) return;
   hearthContactsImportToken++;
   hearthContactsImportReturnFocus=document.activeElement;
-  title.textContent='Import all Contacts?';
-  /* Every field named here is a field the projection below actually asks iOS for.
-     Notes are deliberately absent: reading them needs an Apple-granted entitlement
-     Hearth does not have, and asking for them anyway failed the whole read. */
-  body.textContent='Hearth reads what’s saved in Contacts on this device — names, numbers, email addresses, birthdays, where people work, addresses, websites, and photos. It all stays in your Hearth. No one is contacted, and you’ll see how many people were found before anything is added.';
-  actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthLoadContactsImportPreview()"><b>Continue to Contacts</b><span>iOS will ask what Hearth may access.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b><span>Nothing will be imported.</span></button>';
+  const services=window.HearthIdentity;
+  const state=services?services.appleContacts.describe():null;
+  const A=services?services.AUTHORIZATION:{};
+
+  // Already granted: the honest thing to show is what Hearth can do with it, and the way out.
+  if(state&&(state.authorization===A.GRANTED||state.authorization===A.LIMITED)){
+    title.textContent='Hearth can recognise your contacts';
+    body.textContent=`When you mention someone by name, Hearth can work out who you mean${state.indexed?` — it can place ${state.indexed} ${state.indexed===1?'name':'names'} right now`:''}. Nobody is in My Folks because of this. People join your Hearth when you add them, or when something you say makes it clear they belong there.${state.authorization===A.LIMITED?' You’ve shared some of your contacts rather than all of them, which is entirely fine.':''}`;
+    actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthForgetContactAccess()"><b>Stop using my contacts</b><span>Hearth forgets the names. Everyone already in My Folks stays.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>';
+    hearthSetContactsImportOpen(true);
+    return;
+  }
+
+  title.textContent='Let Hearth recognise your contacts?';
+  /* The promise this whole change exists to keep, said before the system sheet appears.
+     Every field named here is a field the directory actually asks iOS for. */
+  body.textContent='Hearth reads the names in your contacts, with the numbers and email addresses attached to them, so that when you mention someone it knows who you mean. Your contacts are not added to My Folks, and nothing about them leaves this device. People join your Hearth one at a time — when you add them, or when something you tell Hearth makes it clear they belong there.';
+  actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthGrantContactAccess()"><b>Continue</b><span>iOS will ask what Hearth may see.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b><span>Hearth works without this.</span></button>';
   hearthSetContactsImportOpen(true);
 };
-window.hearthLoadContactsImportPreview=async function(){
+
+/* Asking iOS, then building the index. Nothing is created in Hearth on this path, and the
+   sheet says the count so the user can see for themselves that a number of recognisable
+   names is not a number of new people. */
+window.hearthGrantContactAccess=async function(){
+  const services=window.HearthIdentity;
   const {title,body,actions}=hearthContactsImportElements();
-  const C=window.Capacitor?.Plugins?.Contacts;
-  if(!C?.requestPermissions||!C?.getContacts){
-    title.textContent='Contacts aren’t available here'; body.textContent='Nothing was imported. You can still add people one at a time.';
-    actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>';
+  if(!services||!hearthContactsBridge()){
+    if(title) title.textContent='Contacts aren’t available here';
+    if(body) body.textContent='Nothing was read. You can still add people to Hearth one at a time.';
+    if(actions) actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>';
     hearthFocusContactsImportTitle();
     return;
   }
   const token=++hearthContactsImportToken;
-  hearthPendingContactsImport=null;
-  title.textContent='Reading Contacts…'; body.textContent='Nothing is being added yet.';
-  /* A wait with no way out is its own kind of broken. There is always something to
-     leave by, and after a few seconds the sheet says it is still working — which is
-     true, and is all Hearth can honestly claim while iOS holds the read. */
-  actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b><span>Nothing will be imported.</span></button>';
+  const A=services.AUTHORIZATION;
+  hearthSayContactsImport(token,{
+    title:'Reading names…',
+    body:'Nothing is being added to My Folks.',
+    actions:'<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b></button>'
+  });
   hearthFocusContactsImportTitle();
-  const stillReading=setTimeout(()=>hearthSayContactsImport(token,{body:'Still reading. A large address book can take a moment, and nothing is being added yet.'}),HEARTH_CONTACTS_SLOW_NOTICE_MS);
-  const leaveActions='<button type="button" class="remove-choice" onclick="hearthLoadContactsImportPreview()"><b>Try again</b></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b><span>Nothing will be imported.</span></button>';
-  try{
-    const permission=await C.requestPermissions();
-    if(token!==hearthContactsImportToken){ clearTimeout(stillReading); return; }
-    const status=permission?.contacts;
-    // Not a failure to explain away: nothing was read, and the way back is in Settings.
-    if(status!=='granted'&&status!=='limited'){
-      clearTimeout(stillReading);
-      hearthSayContactsImport(token,{
-        title:'Hearth doesn’t have access to Contacts',
-        body:'Nothing was read, and nothing was added. You can allow Contacts for Hearth in iOS Settings, or add people one at a time.',
-        actions:'<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>'
-      });
-      hearthFocusContactsImportTitle();
-      return;
-    }
-    /* The light fields only. Photos come one at a time after the import is agreed to —
-       see hearthAttachContactPhotos() for why they cannot ride along with this read.
-       No `note`: since iOS 13, CNContactNoteKey requires the com.apple.developer.contacts.notes
-       entitlement, which Apple grants only on request. Asking without it makes CNContactStore
-       refuse the entire enumeration, and the plugin returns an empty array rather than an
-       error — so every import silently found zero contacts. */
-    const result=await hearthContactsReadWithLimit(
-      C.getContacts({projection:{name:true,organization:true,birthday:true,phones:true,emails:true,urls:true,postalAddresses:true}}),
-      HEARTH_CONTACTS_READ_TIMEOUT_MS
-    );
-    clearTimeout(stillReading);
-    if(token!==hearthContactsImportToken) return;
-    // An empty address book is an answer. A reply with no contacts field at all is not.
-    const returned=result&&typeof result==='object'?result.contacts:null;
-    if(returned==null) throw new Error('contacts-response-shape');
-    const raw=Array.isArray(returned)?returned:Object.values(returned);
-    const records=raw.map(hearthContactImportRecord).filter(Boolean);
-    const matches=records.filter(hearthFindImportedContactMatch).length;
-    hearthPendingContactsImport={records,status};
-    /* The plugin answers a failed read and an empty address book the same way: an empty
-       list. So an empty result may not claim the address book is empty — it can only say
-       what Hearth actually knows, and leave the way back open. */
-    hearthSayContactsImport(token,records.length?{
-      title:`${records.length} contact${records.length===1?'':'s'} found`,
-      body:`${matches} already ${matches===1?'matches':'match'} someone in Hearth and will be updated without replacing what you added. ${records.length-matches} ${records.length-matches===1?'person':'people'} will be added to My Folks.${status==='limited'?' This includes only the contacts you allowed.':''}`,
-      actions:`<button type="button" class="remove-choice" onclick="hearthConfirmContactsImport()"><b>Import ${records.length} contact${records.length===1?'':'s'}</b><span>Keep their available details privately in Hearth.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Cancel</b><span>Nothing will be imported.</span></button>`
-    }:{
-      title:'Hearth didn’t find anyone to import',
-      body:`Nothing was added.${status==='limited'?' Hearth can only see the contacts you allowed — you can allow more in iOS Settings.':' If there are people in Contacts, you can try again in a moment, or add them one at a time.'}`,
-      actions:leaveActions
+  const slow=setTimeout(()=>hearthSayContactsImport(token,{body:'Still reading. A large address book can take a moment, and nothing is being added to My Folks.'}),HEARTH_CONTACTS_SLOW_NOTICE_MS);
+  const status=await services.appleContacts.requestAccess();
+  if(token!==hearthContactsImportToken){ clearTimeout(slow); return; }
+  if(status!==A.GRANTED&&status!==A.LIMITED){
+    clearTimeout(slow);
+    hearthSayContactsImport(token,{
+      title:'Hearth doesn’t have access to Contacts',
+      body:'Nothing was read, and nothing was added. You can allow Contacts for Hearth in iOS Settings, or simply add people by hand — Hearth works either way.',
+      actions:'<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>'
     });
     hearthFocusContactsImportTitle();
-  }catch(error){
-    clearTimeout(stillReading);
-    if(token!==hearthContactsImportToken) return;
-    hearthPendingContactsImport=null;
-    /* Enough to diagnose, and only that. What Contacts held must never reach a log. */
-    const detail=error&&error.message?String(error.message):String(error);
-    console.warn('[Hearth contacts import] read failed:',detail);
-    if(/permission/i.test(detail)){
-      hearthSayContactsImport(token,{
-        title:'Hearth doesn’t have access to Contacts',
-        body:'Nothing was read, and nothing was added. You can allow Contacts for Hearth in iOS Settings, or add people one at a time.',
-        actions:'<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>'
-      });
-    }else if(error&&error.hearthTimeout){
-      hearthSayContactsImport(token,{
-        title:'Contacts is taking longer than expected',
-        body:'Nothing was read, and nothing was added. A very large address book can take more than Hearth waited for — you can try again, or add people one at a time.',
-        actions:leaveActions
-      });
-    }else{
-      hearthSayContactsImport(token,{
-        title:'Hearth couldn’t read Contacts',
-        body:'Nothing was read, and nothing was added. You can try again in a moment, or add people one at a time.',
-        actions:leaveActions
-      });
-    }
-    hearthFocusContactsImportTitle();
+    window.renderContactAccessRow();
+    return;
   }
-};
-window.hearthConfirmContactsImport=async function(){
-  const batch=hearthPendingContactsImport?.records; if(!Array.isArray(batch)) return;
-  if(hearthContactsImportSaving) return;
-  hearthContactsImportSaving=true;
-  const importUI=hearthContactsImportElements();
-  if(importUI.title) importUI.title.textContent='Importing contacts…';
-  if(importUI.body) importUI.body.textContent='Keep Hearth open while this finishes.';
-  if(importUI.actions) importUI.actions.innerHTML='<button type="button" class="remove-choice" disabled><b>Importing…</b></button>';
-  /* The photos the consent sheet promised, gathered now that the import is agreed to.
-     The count is real — it is the contacts Hearth has actually asked iOS about — so the
-     sheet never claims progress it isn't measuring. Nothing is written until this is
-     done, so the snapshot below still covers everything that follows. */
-  await hearthAttachContactPhotos(batch,(read,total)=>{
-    if(importUI.body) importUI.body.textContent=`Looking for photos — ${read} of ${total} so far. Keep Hearth open while this finishes.`;
-  });
-  if(importUI.body) importUI.body.textContent='Keep Hearth open while this finishes.';
-  const snapshot=JSON.stringify(PEOPLE), previousNextId=nextId;
-  let added=0,updated=0;
-  /* Everyone this pass gave a photo to, so the photos can be given back if they are what
-     stands between the address book and the room to hold it. Only people whose photo was
-     empty before are listed, so letting go of one never erases a photo the user chose. */
-  const photographed=[];
-  batch.forEach(candidate=>{
-    const existing=hearthFindImportedContactMatch(candidate);
-    if(existing){
-      existing.contactId=existing.contactId||candidate.contactId;
-      if(!existing.photo&&candidate.photo) photographed.push(existing);
-      existing.phone=existing.phone||candidate.phone; existing.email=existing.email||candidate.email; existing.photo=existing.photo||candidate.photo;
-      existing.details=[...new Set([...(existing.details||[]),...candidate.details])];
-      candidate.dates.forEach(date=>{ if(!(existing.dates||[]).some(item=>item.occ==='Birthday'&&item.when.slice(5)===date.when.slice(5))) (existing.dates||(existing.dates=[])).push(date); });
-      ['contactPhones','contactEmails','contactUrls','contactAddresses'].forEach(key=>{ existing[key]=candidate[key]; });
-      ['contactOrganization','contactNote','contactBirthday'].forEach(key=>{ if(candidate[key]) existing[key]=candidate[key]; });
-      existing.contactsImportedAt=Date.now(); updated++; return;
-    }
-    const cat=hearthInferCat(candidate.name,candidate.details.join(' '))||'friends';
-    const person={id:nextId++,name:candidate.name,cat,meta:CATEGORIES[cat]||'Someone who matters',intent:'maintain',why:'Imported from Contacts.',warmth:1,
-      details:candidate.details,dates:candidate.dates,phone:candidate.phone,email:candidate.email,photo:candidate.photo,contactId:candidate.contactId,
-      contactPhones:candidate.contactPhones,contactEmails:candidate.contactEmails,contactUrls:candidate.contactUrls,contactAddresses:candidate.contactAddresses,
-      contactOrganization:candidate.contactOrganization,contactNote:candidate.contactNote,contactBirthday:candidate.contactBirthday,contactsImportedAt:Date.now(),createdAt:new Date().toISOString()};
-    if(person.photo) photographed.push(person);
-    PEOPLE.unshift(person);
-    added++;
-  });
-  const rollback=()=>{
-    PEOPLE=JSON.parse(snapshot); nextId=previousNextId;
-    try{ localStorage.setItem('fireside_people',snapshot); }catch(e){}
-    hearthContactsImportSaving=false; hearthPendingContactsImport=null;
-    renderPeople(); showToast('Contacts could not be saved. Nothing was imported.');
-    if(importUI.title) importUI.title.textContent='Contacts were not imported';
-    if(importUI.body) importUI.body.textContent='Hearth restored everyone who was here before. You can try again later.';
-    if(importUI.actions) importUI.actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>';
-    hearthFocusContactsImportTitle();
-  };
-  /* Written without letting hearthSafeSet speak for itself. A first attempt that does not
-     fit is not news the user needs — it is answered here by letting go of the photos and
-     writing again — and "Hearth is out of room" followed a moment later by "300 people
-     added" is two contradictory sentences about one act. A failure that survives the
-     retry is reported by rollback(), which knows what actually happened. */
-  const writePeople=()=>{
-    const warned=hearthQuotaWarned;
-    hearthQuotaWarned=true;
-    window.__hearthSkipNativeMirrorOnce='fireside_people';
-    const ok=save();
-    if(window.__hearthSkipNativeMirrorOnce==='fireside_people') delete window.__hearthSkipNativeMirrorOnce;
-    // A write that landed has cleared the flag itself; one that did not leaves it as it
-    // was, so the next thing to run out of room is still free to say so.
-    hearthQuotaWarned=ok?false:warned;
-    return ok;
-  };
-  let saved=writePeople();
-  /* A whole address book of faces does not fit beside everything else Hearth keeps, and a
-     person is the point of this while their photo is a nicety. So the photos are the first
-     thing given up, and only then does the import admit it cannot be done — which is what
-     used to happen instead: a read that found everyone, and nobody added. */
-  let photosKept=true;
-  if(saved===false&&photographed.length){
-    photographed.forEach(person=>{ person.photo=null; });
-    photosKept=false;
-    saved=writePeople();
-  }
-  if(saved===false){ rollback(); return; }
-  const Preferences=window.Capacitor?.Plugins?.Preferences;
-  if(Preferences?.set){
-    try{ await Preferences.set({key:'mirror_fireside_people',value:JSON.stringify(PEOPLE)}); }
-    catch(error){ rollback(); try{ await Preferences.set({key:'mirror_fireside_people',value:snapshot}); }catch(e){} return; }
-  }
+  const result=await services.appleContacts.refresh({force:true,knownStatus:status});
+  clearTimeout(slow);
+  if(token!==hearthContactsImportToken) return;
   try{ localStorage.setItem('hearth_perm_contacts','on'); }catch(e){}
-  hearthContactsImportSaving=false;
-  hearthCloseContactsImport(); renderPeople();
-  // Says what was left out as well as what arrived, without making it sound like a loss.
-  showToast(`${added} ${added===1?'person':'people'} added${updated?` and ${updated} updated`:''} from Contacts.`
-    +(photosKept?'':'<br>Photos were left out to make room — everyone is here.'));
+  window.renderContactAccessRow();
+  const retry='<button type="button" class="remove-choice" onclick="hearthGrantContactAccess()"><b>Try again</b></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b></button>';
+  /* A read that fails and an address book with nobody in it look the same from here, so an
+     empty result never claims the address book is empty — only that Hearth found no names. */
+  hearthSayContactsImport(token,result.ok&&result.count?{
+    title:'Hearth can recognise your people now',
+    body:`${result.count} ${result.count===1?'name':'names'} Hearth can place when you mention them. None of them were added to My Folks — that stays yours to decide, and Hearth will suggest someone only when what you say makes it clear they belong there.${status===A.LIMITED?' This is the part of your contacts you chose to share.':''}`,
+    actions:'<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>'
+  }:{
+    title:'Hearth didn’t find any names',
+    body:`Nothing was added.${status===A.LIMITED?' Hearth can only see the contacts you allowed — you can share more in iOS Settings.':' If there are people in Contacts, you can try again in a moment.'}`,
+    actions:retry
+  });
+  hearthFocusContactsImportTitle();
 };
+
+/* Handing it back. The index goes; the relationships do not.
+
+   Someone promoted out of Contacts last month is a Hearth Person now, with their own
+   memories and plans, and withdrawing access has nothing to say about them. */
+window.hearthForgetContactAccess=function(){
+  const services=window.HearthIdentity;
+  if(!services) return;
+  services.appleContacts.forget();
+  try{ localStorage.setItem('hearth_perm_contacts','off'); }catch(e){}
+  window.renderContactAccessRow();
+  hearthCloseContactsImport();
+  showToast('Hearth won’t use your contacts to recognise names. Everyone in My Folks is still here.');
+};
+
+/* Letting someone go from Hearth without touching the address book.
+
+   The inverse of promotion, and it reuses what My Folks has always meant by this: they leave
+   Tending, the Gathering and the roster, everything saved with them stays exactly where it
+   is, and one tap brings them back. Their Apple contact is not Hearth's to delete. */
+window.hearthDemotePerson=function(personId,reason){
+  const services=window.HearthIdentity;
+  /* No identity stack means no domain to route through, and the person still has to be able to
+     leave. This is the same archival the sheet has always performed, and it is the only place
+     outside the domain that writes the flag — kept because a build without the identity modules
+     must not lose the ability to let someone go. */
+  if(!services){
+    const person=(PEOPLE||[]).find(entry=>String(entry.id)===String(personId));
+    if(!person) return {ok:false,reason:'person_not_found'};
+    if(person.archived) return {ok:true,personId:String(person.id),name:person.name,changed:false};
+    person.archived=true; person.archivedAt=Date.now();
+    if(reason) person.archivedReason=String(reason).slice(0,240);
+    if(save()===false){ person.archived=false; delete person.archivedAt; delete person.archivedReason; return {ok:false,reason:'persistence_failed'}; }
+    return {ok:true,personId:String(person.id),name:person.name,changed:true,contactPreserved:true};
+  }
+  const result=services.people.demote(personId,{reason:reason||''});
+  if(result.ok){ renderCircle(); if(typeof renderPeople==='function') renderPeople(); }
+  return result;
+};
+
+/* Bringing someone back, through the same domain operation for the same reason. */
+window.hearthRestorePerson=function(personId){
+  const services=window.HearthIdentity;
+  if(!services){
+    const person=(PEOPLE||[]).find(entry=>String(entry.id)===String(personId));
+    if(!person) return {ok:false,reason:'person_not_found'};
+    person.archived=false; person.archivedAt=null; save();
+    return {ok:true,personId:String(person.id),name:person.name,changed:true};
+  }
+  return services.people.restore(personId);
+};
+
+/* Boot, and every return to the foreground.
+
+   Access can be revoked in iOS Settings while Hearth is in the background, so the index is
+   re-read on the way back in rather than trusted from launch. Nothing here blocks anything:
+   an index that is a few seconds out of date costs a lookup, not a person. */
+(function(){
+  function wake(){
+    if(!window.HearthIdentity) return;
+    hearthMigrateIdentities();
+    hearthRefreshContactDirectory().catch(()=>{});
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',wake);
+  else wake();
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') wake(); });
+})();
 
 /* Add detail / special date */
 let detailMode='note';

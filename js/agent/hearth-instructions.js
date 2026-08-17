@@ -7,7 +7,7 @@
    until a model tells a user their calendar was updated when it was not. So the instruction
    is here, the whitelist is here, and every transport reads both.
 
-   The whitelist is the more important half. Thirty-four tools are registered, and a tool
+   The whitelist is the more important half. Thirty-seven tools are registered, and a tool
    being registered is not a decision that a conversation may use it. Each name below earned
    its place by having a conversational use case somebody can describe; everything absent is
    absent on purpose, and §"What is deliberately not here" says why. */
@@ -23,6 +23,7 @@
      told me" about something Hearth is holding. */
   const READ_TOOLS = Object.freeze([
     'resolve_person',
+    'search_identities',
     'get_person_context',
     'search_hearth_context',
     'get_recent_interactions',
@@ -32,6 +33,19 @@
     'check_calendar_availability',
     'get_calendar_authorization_status',
     'list_calendar_attention'
+  ]);
+
+  /* Starting to hold a relationship. Local, reversible — archiving is one tap in My Folks —
+     and neither of them contacts anybody or touches the user's address book.
+
+     These are the only two tools in Hearth that create a person, and they exist because the
+     alternative was worse in both directions: for a long time nothing could, so "I really
+     want to reconnect with Eric" ended in Hearth explaining that the user would have to go
+     and add him by hand; and before that, granting contact access created four hundred
+     people nobody asked for. One at a time, with a reason, is the middle. */
+  const PERSON_TOOLS = Object.freeze([
+    'promote_identity_to_person',
+    'add_hearth_person'
   ]);
 
   /* Keeping and correcting. Local, reversible, and none of them touches anything outside
@@ -99,7 +113,7 @@
      on deliberately — see docs/AI.md and the EventKit gate. */
   function conversationTools({ calendarWrites = false } = {}) {
     return [
-      ...READ_TOOLS, ...CAPTURE_TOOLS, ...CORRECTION_TOOLS, ...PLANNING_TOOLS,
+      ...READ_TOOLS, ...PERSON_TOOLS, ...CAPTURE_TOOLS, ...CORRECTION_TOOLS, ...PLANNING_TOOLS,
       ...(calendarWrites ? CALENDAR_WRITE_TOOLS : [])
     ];
   }
@@ -120,8 +134,16 @@
     '## Who is meant',
     'Before writing anything durable about a person, resolve who they are with resolve_person.',
     'If it returns several people, ask which one, naming them. Do not pick the likelier one — a fact filed under the wrong Alex is worse than no fact, because the user will not know it is there to correct.',
-    'If it returns nobody, say so plainly and ask. You cannot create a person, and you must not imply you have.',
     'In continuing conversation, "him", "her", "they" mean whoever was just being discussed. If that is genuinely more than one person, ask.',
+    '',
+    '## People Hearth knows of, and people Hearth holds',
+    'Hearth holds a small number of relationships. The user\'s contacts are a much larger list of names Hearth can merely recognise. Finding someone in contacts does not mean Hearth is helping with them.',
+    'When resolve_person finds nobody, it may report identities of that name. That is an identity, not a relationship — say who you think they mean, and do not treat them as someone Hearth already holds.',
+    'Start holding someone only when the conversation gives a reason to: the user misses them, wants to see or contact them, promised them something, is planning something with them, or told you something about them worth keeping. Then call promote_identity_to_person with the identity_key, or add_hearth_person if Hearth could not recognise them at all.',
+    'search_identities answering "empty" is not the same as "unavailable". Empty means Hearth is allowed to look and there is nobody stored to find — never ask the user for access they have already given. Unavailable means Hearth cannot look, so say that rather than telling them someone is not in their contacts.',
+    'Do not start holding someone who was simply mentioned. A dentist, a colleague named in passing, someone in an anecdote — resolve them if it helps you answer, and leave it there. Most people who come up in conversation should stay where they are.',
+    'When identity is uncertain, ask before starting to hold anyone. Two contacts sharing a name is a question, never a guess — name what tells them apart, like where they work. When identity is clear, do not ask permission to help: someone saying they miss a person and want to reach out has already answered that.',
+    'You cannot delete anyone, and you cannot change the user\'s address book. Nothing you do here touches their contacts.',
     '',
     '## What deserves keeping',
     'Conversation is not a database. Most of what people say in passing should simply be heard.',
@@ -168,7 +190,7 @@
   ].join('\n');
 
   return Object.freeze({
-    READ_TOOLS, CAPTURE_TOOLS, CORRECTION_TOOLS, PLANNING_TOOLS, CALENDAR_WRITE_TOOLS,
+    READ_TOOLS, PERSON_TOOLS, CAPTURE_TOOLS, CORRECTION_TOOLS, PLANNING_TOOLS, CALENDAR_WRITE_TOOLS,
     WITHHELD_TOOLS,
     conversationTools,
     CONVERSATION_INSTRUCTIONS, REALTIME_INSTRUCTIONS

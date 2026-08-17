@@ -152,7 +152,7 @@ transport. Realtime speech will be the second and will reuse it rather than dupl
 - **Gates:** disabled unless both an endpoint and a current-version consent
   (`conversation-text-context-v1`) exist. Its own consent version, because typed conversation
   sends different things than a screen summary.
-- **Tools:** 20 of the 34 registered. Reads, keeping, correcting, and Hearth-side planning.
+- **Tools:** 23 of the 37 registered. Reads, keeping, correcting, and Hearth-side planning.
   Nine screen-driving or duplicate tools are withheld with a stated reason each; the five
   calendar-write tools are withheld pending device verification.
 - **The model never sees a confirmation token.** It is stripped and held in the runtime's own
@@ -171,6 +171,59 @@ communication, screenless authorization, realtime voice.
 - Hearth never adds attendees and never sends invitations.
 - The agent reaches the same command layer a tap reaches. Calendar reads are free, proposals are local and reversible, and every external write is `confirmation_required` and answered by the user, never by spoken assent. `HearthCommands` refuses outright when no confirmer is wired, so a missing gate fails closed.
 - The local calendar-file export remains alongside the write path (2026-07-22), for plans holding an exact time.
+
+### Identity, and who Hearth actually holds
+
+Three layers since 2026-08-17, and the separation is the point. Apple Contacts is one identity
+provider, not the identity system.
+
+- **A provider answers for one source** and owns its permission, cache, and read failures.
+  `js/integrations/apple-contacts-provider.js` is the only real one; a `manual` identity is
+  minted directly for someone Hearth cannot recognise from anywhere.
+- **The Identity Registry** (`js/domain/identity-registry.js`) normalizes every source into one
+  record — display name, aliases, phones, emails, handle, organization — and searches across
+  providers one evidence rung at a time, so stronger evidence in one source beats weaker
+  evidence in another. It has never heard of a Hearth Person.
+- **The Person Lifecycle** (`js/domain/person-lifecycle.js`) is the only crossing: promote, add,
+  link, unlink, demote, restore, reconcile.
+- **Granting access is not a roster.** The Apple index — names, normalized phone and email keys,
+  organization — lives under `hearth_contact_directory_v1` and exists so Hearth can work out who
+  "Daniel Chen" means. Nobody in it appears in My Folks, Tales, Tending, the Gathering, a plan, a
+  memory, or a notification, and granting access creates no Hearth People at all.
+- **What the index deliberately does not hold:** photos, notes, addresses, birthdays. Those stay
+  in Contacts. One contact is read in full only at the moment a person is being made of them. The
+  projection must never ask for `note` — see the 2026-08-09 entitlement finding.
+- **A Hearth Person holds `identities[]`** — zero or more, from any provider — and requires none.
+  `contactId` remains as a mirror of the Apple link because much of `js/app.js` reads it; it is
+  written in exactly one place and is transitional.
+- **Promotion is the only crossing**, and it takes a stated reason that is stored on the person.
+  `promote_identity_to_person` for someone a provider knows, `add_hearth_person` for someone none
+  does. Both are `local_reversible` and ambient — reachable from any screen — because "I miss
+  Eric and want to reach out" has nothing to do with where the user is standing.
+- **Resolution is ordered.** Hearth People first, always. Providers only once they come back
+  unresolved — never to break a tie among Hearth People. `resolve_person` attaches identity
+  candidates to an unresolved result so both arrive in one call. More than one survivor is a
+  question, never a guess.
+- **Dedup is deterministic and knows how sure it is.** An identity link, then normalized phone,
+  then normalized email are treated as proof and link rather than duplicate. A matching *name* is
+  only a possible duplicate and is returned for the user to answer; `confirm_possible_duplicate`
+  is how they say it is genuinely someone else.
+- **The index is a cache and is treated as one.** Rebuilt when stale (12h) and on return to the
+  foreground, emptied the instant access is withdrawn, absent from backup so an exported Hearth
+  never carries an address book, and cleared by Reset Hearth.
+- **Empty is not unavailable.** A readable source holding nobody answers `empty`; a source Hearth
+  may not read answers `unavailable`. The model is told the difference so it never asks for
+  access the user has already given.
+- **Archiving has one domain operation.** The person sheet, the restore tap, and the agent all go
+  through `demote`/`restore`, so the reason is recorded whoever does it, identity links survive,
+  and no provider is touched.
+- **Contact changes and deletions never reach relationship data.** A changed contact updates
+  identity fields only; a deleted one marks the link missing and keeps the person, their memories
+  and their history, remembering the id so restoring the contact restores the link. Removing
+  someone from Hearth never touches Contacts.
+- **Migration deletes nobody and is idempotent.** People a previous bulk import created remain
+  Hearth People with everything attached to them; their contact links seed the provider index,
+  and `identities[]` is backfilled once from whatever they already carried.
 
 ### Optional written reflections
 

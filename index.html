@@ -155,7 +155,10 @@
       <div class="settings-group-label ui">Connected</div>
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
       <div class="prow ui" ><span>Calendar<span class="prow-sub">Hearth reads your week to find open time. Plans you approve become real events in your calendar, carrying first names and your intention wherever your calendar syncs. No one is invited, and deleting the event there lets go of the plan here.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
-      <button type="button" class="prow ui prow-action" onclick="hearthOpenContactsImport()"><span>Import contacts<span class="prow-sub">Preview your Contacts before anything is added to My Folks.</span></span><span class="pval">Import</span></button>
+      <!-- Not an import. Access lets Hearth work out who the user means when they say a
+           name; it adds nobody to My Folks. The row is written so that the promise is the
+           thing you read, because the previous version of this feature broke it. -->
+      <button type="button" class="prow ui prow-action" id="contactAccessRow" onclick="hearthOpenContactsImport()"><span>Contacts<span class="prow-sub" id="contactAccessSub">Let Hearth recognise the people you mention by name. Your contacts aren’t added to My Folks.</span></span><span class="pval" id="contactAccessValue">Allow</span></button>
 
       <div class="settings-group-label ui">Your weekly Gathering</div>
       <div class="connected-note ui">The quiet hour when Hearth brings your week back to you. Move it whenever your weeks change.</div>
@@ -440,7 +443,7 @@
 <div class="reach-overlay" id="contactsImportOverlay"></div>
 <div class="reach-prompt showup-prompt" id="contactsImportSheet" role="dialog" aria-modal="true" aria-labelledby="contactsImportTitle" aria-hidden="true" inert>
   <div class="grab"></div>
-  <h2 class="reach-prompt-name showup-title" id="contactsImportTitle" tabindex="-1">Import your contacts?</h2>
+  <h2 class="reach-prompt-name showup-title" id="contactsImportTitle" tabindex="-1">Let Hearth recognise your contacts?</h2>
   <div class="reach-prompt-text" id="contactsImportBody" role="status" aria-live="polite"></div>
   <div class="remove-person-choices" id="contactsImportActions"></div>
 </div>
@@ -650,6 +653,9 @@
 <script src="js/domain/life-context.js"></script>
 <script src="js/domain/commitment.js"></script>
 <script src="js/domain/person-identity.js"></script>
+<script src="js/domain/identity-registry.js"></script>
+<script src="js/integrations/apple-contacts-provider.js"></script>
+<script src="js/domain/person-lifecycle.js"></script>
 <script src="js/agent/entity-resolver.js"></script>
 <script src="js/agent/session-working-set.js"></script>
 <script src="js/agent/life-context-mutation.js"></script>

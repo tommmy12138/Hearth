@@ -26,6 +26,9 @@ const MODULES = [
   '../../js/domain/life-context.js',
   '../../js/domain/commitment.js',
   '../../js/domain/person-identity.js',
+  '../../js/domain/identity-registry.js',
+  '../../js/integrations/apple-contacts-provider.js',
+  '../../js/domain/person-lifecycle.js',
   '../../js/calendar/event-repository.js',
   '../../js/calendar/sync-coordinator.js',
   '../../js/commands/hearth-commands.js',
@@ -155,7 +158,23 @@ export function scriptedProvider(steps) {
    run that looked live, passed, and never once reached a model. An eval that cannot fail is
    worse than no eval, so the distinction is now explicit: `undefined` is a stub, `null` is
    the network. */
-export function createWorld({ people = SEED_PEOPLE(), provider, endpoint = 'https://hearth.example/intelligence', consent = true } = {}) {
+/* An address book that is deliberately larger than the Hearth, and deliberately awkward.
+
+   Two Alex Chens, because a real directory has them and a suite where every name is unique
+   never exercises the one behaviour protecting the user from a memory filed under a stranger.
+   A dentist, because most of what a person says names someone they are not trying to stay
+   close to. And Jamie Rivera, who is already a Hearth Person, so "the Hearth Person wins"
+   has something to win against. */
+export const SEED_CONTACTS = () => ([
+  { contactId: 'c-daniel', name: 'Daniel Chen', phone: '+1 555 0100', email: 'daniel@example.com' },
+  { contactId: 'c-eric', name: 'Eric Zhang', phone: '555-0101', email: '' },
+  { contactId: 'c-alex-1', name: 'Alex Chen', organization: 'Northwind', phone: '555-0102', email: '' },
+  { contactId: 'c-alex-2', name: 'Alex Chen', organization: 'Fathom', phone: '555-0103', email: '' },
+  { contactId: 'c-wong', name: 'Dr. Wong', organization: 'Bright Dental', phone: '555-0104', email: '' },
+  { contactId: 'c-jamie', name: 'Jamie Rivera', phone: '555-0105', email: 'jamie@example.com' }
+]);
+
+export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS(), contactAccess = 'granted', provider, endpoint = 'https://hearth.example/intelligence', consent = true } = {}) {
   const elements = new Map();
   const add = (id, options) => { const value = element(id, options); elements.set(id, value); return value; };
   const screens = [
@@ -236,7 +255,8 @@ export function createWorld({ people = SEED_PEOPLE(), provider, endpoint = 'http
     openPerson() {}, openShowUpSheet() {}, closeShowUpSheet() {}, rescheduleProposedPlan() {},
     openHearthEvening() {}, closeHearthEvening() {}, hearthOpenCalendarExport() {},
     openMemoryBook() {}, openMemoryDetail() {},
-    openHearthReview() {}, openHearthReviewForSource() {}, hearthReviewCapture() {}, closeHearthReview() {}
+    openHearthReview() {}, openHearthReviewForSource() {}, hearthReviewCapture() {}, closeHearthReview() {},
+    HearthIdentity: null
   };
   globalObject.window = globalObject;
   globalObject.globalThis = globalObject;
@@ -287,6 +307,39 @@ export function createWorld({ people = SEED_PEOPLE(), provider, endpoint = 'http
       commands: __commands, planBridge: __planBridge,
       reviewed: async (reason, task) => task()
     };
+
+    /* The identity stack, in the shape js/app.js wires it: providers that know nothing about
+       Hearth People, a registry over them, and the one lifecycle service that may cross between
+       them. No plugin — the index is seeded directly, which is what a device with permission
+       ends up holding anyway and keeps the eval away from a fake Capacitor bridge. */
+    const __appleContacts = HearthAppleContactsProvider.createAppleContactsProvider({
+      getPlugin: () => null, storage: __storage
+    });
+    const __registry = HearthIdentityRegistry.createIdentityRegistry({ providers: [__appleContacts] });
+    let __nextPersonId = ${JSON.stringify(people)}.reduce((max, p) => Math.max(max, Number(p.id) || 0), 0) + 1;
+    const __people = HearthPersonLifecycle.createPersonLifecycle({
+      registry: __registry,
+      list: () => PEOPLE,
+      persist: () => save() !== false,
+      createPerson: ({ name, contactId, phone, email, organization, why }) => {
+        const person = {
+          id: __nextPersonId++, name, cat: 'friends', meta: 'Someone who matters',
+          intent: 'maintain', why: why || '', warmth: 1, details: [], dates: [],
+          phone: phone || '', email: email || '', createdAt: new Date().toISOString()
+        };
+        if (organization) person.contactOrganization = { company: organization, jobTitle: '', department: '' };
+        if (contactId) person.contactId = String(contactId);
+        return person;
+      }
+    });
+    HearthIdentity = {
+      registry: __registry, people: __people, appleContacts: __appleContacts,
+      AUTHORIZATION: HearthAppleContactsProvider.AUTHORIZATION,
+      MATCH: HearthIdentityRegistry.MATCH, PROVIDER: HearthIdentityRegistry.PROVIDER
+    };
+    if (${JSON.stringify(contactAccess)} !== 'none') {
+      __appleContacts.seed(${JSON.stringify(contacts)}, { status: ${JSON.stringify(contactAccess)} });
+    }
   `, context);
 
   vm.runInContext(fs.readFileSync(new URL(MODULES[MODULES.length - 1], import.meta.url), 'utf8'), context);
@@ -311,6 +364,10 @@ export function createWorld({ people = SEED_PEOPLE(), provider, endpoint = 'http
     allNotesFor: personId => JSON.parse(evaluate(`JSON.stringify(HearthLifeContext.all().filter(n => n.personIds.includes('${personId}')))`)),
     interactionsFor: personId => JSON.parse(evaluate(`JSON.stringify(HearthCalendarStack.occurrences.interactions('${personId}'))`)),
     commitmentsFor: personId => JSON.parse(evaluate(`JSON.stringify(COMMITMENTS.filter(c => String(c.personId) === '${personId}'))`)),
+    // Who Hearth is actually holding, which is the number this whole separation is about.
+    roster: () => JSON.parse(evaluate('JSON.stringify(PEOPLE.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, contactId: p.contactId || null, identities: p.identities || null })))')),
+    directory: () => JSON.parse(evaluate('JSON.stringify(HearthIdentity.appleContacts.describe())')),
+    registry: () => JSON.parse(evaluate('JSON.stringify(HearthIdentity.registry.describe())')),
     openCommitments: () => JSON.parse(evaluate('JSON.stringify(COMMITMENTS.filter(c => c.status === "open" || c.status === "waiting"))')),
     occurrences: () => JSON.parse(evaluate('JSON.stringify(HearthCalendarStack.occurrences.all())'))
   };

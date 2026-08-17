@@ -191,12 +191,13 @@ const onboardingRealPeople = await evaluate(`(async () => {
   };
   const draftBefore = JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}');
   window.Capacitor={Plugins:{Contacts:{
+    checkPermissions:async()=>({contacts:'prompt'}),
     requestPermissions:async()=>({contacts:'denied'}),
     getContacts:async()=>({contacts:[]})
   }}};
   hearthOpenContactsImport();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  await hearthLoadContactsImportPreview();
+  await hearthGrantContactAccess();
   const deniedTitle=document.getElementById('contactsImportTitle')?.textContent||'';
   const deniedTitleFocused=document.activeElement===document.getElementById('contactsImportTitle');
   hearthCloseContactsImport();
@@ -208,9 +209,11 @@ const onboardingRealPeople = await evaluate(`(async () => {
     peopleIds:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').peopleIds||[],
   };
   window.Capacitor={Plugins:{Contacts:{
+    checkPermissions:async()=>({contacts:'prompt'}),
     requestPermissions:async()=>({contacts:'granted'}),
     getContacts:async()=>({contacts:[{contactId:'onboarding-import-1',name:{display:'Imported Person'},phones:[],emails:[]}]})
   }}};
+  const peopleBeforeAccess=(window.PEOPLE||[]).length;
   hearthOpenContactsImport();
   await new Promise(resolve => requestAnimationFrame(resolve));
   const onboardingLayer=Number(getComputedStyle(document.getElementById('hearthOnboarding')).zIndex)||0;
@@ -221,8 +224,8 @@ const onboardingRealPeople = await evaluate(`(async () => {
     onboardingInert:document.getElementById('hearthOnboarding')?.inert===true,
     stacked:sheetLayer>overlayLayer&&overlayLayer>onboardingLayer,
   };
-  await hearthLoadContactsImportPreview();
-  await hearthConfirmContactsImport();
+  await hearthGrantContactAccess();
+  hearthCloseContactsImport();
   await new Promise(resolve => requestAnimationFrame(resolve));
   const draftAfter = JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}');
   const importResult={
@@ -230,7 +233,10 @@ const onboardingRealPeople = await evaluate(`(async () => {
     peopleIds:draftAfter.peopleIds||[],
     closed:!document.getElementById('contactsImportSheet')?.classList.contains('show'),
     onboardingRestored:document.getElementById('hearthOnboarding')?.inert===false,
+    // The point of the whole change: access indexes the name and adds nobody.
     importedCount:(window.PEOPLE||[]).filter(person=>person.contactId==='onboarding-import-1').length,
+    peopleUnchanged:(window.PEOPLE||[]).length===peopleBeforeAccess,
+    recognisable:window.HearthIdentity.registry.search('Imported Person').status,
     stillStepThree:Boolean(document.querySelector('.ob-group-edit')),
   };
   document.querySelector('.ob-group-edit').click();
@@ -298,13 +304,16 @@ const onboardingRealPeople = await evaluate(`(async () => {
 check('People kept during onboarding are stored immediately', onboardingRealPeople.storedDuringOnboarding === 2 && onboardingRealPeople.storedName === 'Second Person', onboardingRealPeople);
 check('A saved onboarding Group survives relaunch without duplication', onboardingRealPeople.groupAfterReload.rows===1 && onboardingRealPeople.groupAfterReload.groups===1 && onboardingRealPeople.groupAfterReload.draftGroups===1, onboardingRealPeople.groupAfterReload);
 check('Onboarding step 3 ends on one action, with no whole-Contacts import beside it', !onboardingRealPeople.importEntry.control && onboardingRealPeople.importEntry.primary.trim() === 'Continue with Draft and Second' && onboardingRealPeople.importEntry.primaryCount===1 && onboardingRealPeople.importEntry.choices===0, onboardingRealPeople.importEntry);
-check('A Contacts import opened during onboarding presents above it and inerts it', onboardingRealPeople.importPresentation.title === 'Import all Contacts?' && onboardingRealPeople.importPresentation.onboardingInert && onboardingRealPeople.importPresentation.stacked, onboardingRealPeople.importPresentation);
+check('The contact-access sheet presents above onboarding and inerts it', onboardingRealPeople.importPresentation.title === 'Let Hearth recognise your contacts?' && onboardingRealPeople.importPresentation.onboardingInert && onboardingRealPeople.importPresentation.stacked, onboardingRealPeople.importPresentation);
 /* Denial now names itself. It used to share one sentence with a plugin throw and a
    malformed payload, which told neither the user nor us which of the three happened. */
 check('Denied Contacts access names itself and leaves the onboarding draft alone', onboardingRealPeople.deniedExit.title === 'Hearth doesn’t have access to Contacts' && onboardingRealPeople.deniedExit.titleFocused && onboardingRealPeople.deniedExit.step===3 && onboardingRealPeople.deniedExit.peopleIds.length===2, onboardingRealPeople.deniedExit);
-check('A Contacts import returns onboarding to the preserved step and draft', onboardingRealPeople.importResult.closed && onboardingRealPeople.importResult.onboardingRestored && onboardingRealPeople.importResult.stillStepThree && onboardingRealPeople.importResult.step===3 && onboardingRealPeople.importResult.peopleIds.length===2 && onboardingRealPeople.importResult.importedCount===1 && onboardingRealPeople.draftPreserved, onboardingRealPeople.importResult);
-check('Bulk-imported Contacts are not proposed as onboarding Group members', onboardingRealPeople.onboardingGroupCandidates.length===2 && !onboardingRealPeople.onboardingGroupCandidates.includes('Imported Person'), onboardingRealPeople.onboardingGroupCandidates);
-check('My Folks offers Groups only, with the confusable category action gone', /Book club/.test(onboardingRealPeople.myFolksBefore.card) && !onboardingRealPeople.myFolksBefore.actions.includes('Add a category') && onboardingRealPeople.myFolksBefore.actions.includes('Create group') && onboardingRealPeople.myFolksCandidates===3 && onboardingRealPeople.myFolksAfter.editorClosed && onboardingRealPeople.myFolksAfter.focusedCard && onboardingRealPeople.myFolksAfter.stored==='Sunday book club' && /Sunday book club/.test(onboardingRealPeople.myFolksAfter.card), onboardingRealPeople);
+check('Granting contact access adds nobody, and returns onboarding to its preserved step', onboardingRealPeople.importResult.closed && onboardingRealPeople.importResult.onboardingRestored && onboardingRealPeople.importResult.stillStepThree && onboardingRealPeople.importResult.step===3 && onboardingRealPeople.importResult.peopleIds.length===2 && onboardingRealPeople.importResult.importedCount===0 && onboardingRealPeople.importResult.peopleUnchanged && onboardingRealPeople.importResult.recognisable==='resolved' && onboardingRealPeople.draftPreserved, onboardingRealPeople.importResult);
+/* Stronger than it used to be. This asserted that bulk-imported contacts were filtered out
+   of the group picker; there is no bulk import now, so it asserts the reason: an authorized
+   contact is not a Hearth Person and therefore is not anywhere a Hearth Person appears. */
+check('Contacts Hearth may recognise are not offered as Group members', onboardingRealPeople.onboardingGroupCandidates.length===2 && !onboardingRealPeople.onboardingGroupCandidates.includes('Imported Person'), onboardingRealPeople.onboardingGroupCandidates);
+check('My Folks offers Groups only, with the confusable category action gone', /Book club/.test(onboardingRealPeople.myFolksBefore.card) && !onboardingRealPeople.myFolksBefore.actions.includes('Add a category') && onboardingRealPeople.myFolksBefore.actions.includes('Create group') && onboardingRealPeople.myFolksCandidates===2 && onboardingRealPeople.myFolksAfter.editorClosed && onboardingRealPeople.myFolksAfter.focusedCard && onboardingRealPeople.myFolksAfter.stored==='Sunday book club' && /Sunday book club/.test(onboardingRealPeople.myFolksAfter.card), onboardingRealPeople);
 check('My Folks archives a Group without deleting its record or people', onboardingRealPeople.myFolksArchive.visible && onboardingRealPeople.myFolksArchive.active===0 && onboardingRealPeople.myFolksArchive.archived===1 && onboardingRealPeople.myFolksArchive.cardGone, onboardingRealPeople.myFolksArchive);
 check('Finishing onboarding preserves adjacent saved state', onboardingRealPeople.commitmentsKept === 1, onboardingRealPeople);
 check('Onboarding hands off into the first Hearth Gathering', onboardingRealPeople.onboarded === 'true' && onboardingRealPeople.firstGathering === 'pending' && onboardingRealPeople.stage === 'forward', onboardingRealPeople);
@@ -325,7 +334,11 @@ const gatheringControls = await evaluate(`(() => {
   };
 })()`);
 check('Gathering choices are reachable without a swipe', gatheringControls.controlsVisible && gatheringControls.labels.length === 2, gatheringControls);
-check('A brand-new person gets a true reason, not a setup note', /good week to begin/.test(gatheringControls.whyNow) && !/first Hearth setup/.test(gatheringControls.whyNow), gatheringControls);
+/* Any of the three begin-reasons is correct — HE_BEGIN_REASONS picks one per person so a
+   name keeps its own sentence — so this asserts the property rather than the variant. It was
+   pinned to the first wording, which only held while a bulk-imported contact happened to be
+   the person the Gathering opened on. */
+check('A brand-new person gets a true reason, not a setup note', /good week to begin|good place for the first one|nothing has been asked of you since/.test(gatheringControls.whyNow) && !/first Hearth setup/.test(gatheringControls.whyNow), gatheringControls);
 
 const gatheringUndo = await evaluate(`(async () => {
   heSwipeSkipCurrentV21();
@@ -1459,42 +1472,85 @@ const gatherComposerFocus = await evaluate(`(async () => {
 })()`);
 check('Opening Gather people focuses the composer itself, never a select or a text field', gatherComposerFocus.composerShown && gatherComposerFocus.id==='heGroupRouteComposerV21' && gatherComposerFocus.tag==='div', gatherComposerFocus);
 
-const contactsImport = await evaluate(`(async () => {
+const contactAccess = await evaluate(`(async () => {
   PEOPLE=[]; nextId=1; save();
+  localStorage.removeItem('hearth_contact_directory_v1');
+  window.HearthIdentity.appleContacts.forget();
   window.Capacitor={Plugins:{Contacts:{
+    checkPermissions:async()=>({contacts:'prompt'}),
     requestPermissions:async()=>({contacts:'granted'}),
-    getContacts:async()=>({contacts:[{contactId:'native-1',name:{display:'Birthday Contact'},birthday:{month:5,day:3},note:'Loves gardening',phones:[{number:'555-111-2222'}],emails:[{address:'birthday@example.com'}],organization:{company:'Garden Club',jobTitle:'Volunteer',department:''},urls:['https://example.com'],postalAddresses:[],image:{base64String:'iVBORw0KGgo='}}]})
+    getContacts:async()=>({contacts:[
+      {contactId:'native-1',name:{display:'Birthday Contact'},phones:[{number:'555-111-2222'}],emails:[{address:'birthday@example.com'}],organization:{company:'Garden Club'}},
+      {contactId:'native-2',name:{display:'Second Contact'},phones:[],emails:[]}
+    ]})
   }}};
   hearthOpenContactsImport(); await new Promise(resolve=>requestAnimationFrame(resolve));
   const titleFocused=document.activeElement===document.getElementById('contactsImportTitle');
+  const consent=document.getElementById('contactsImportBody')?.textContent||'';
   document.getElementById('contactsImportTitle').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
   const reverseTabContained=document.getElementById('contactsImportSheet').contains(document.activeElement);
-  await hearthLoadContactsImportPreview();
-  const preview=document.getElementById('contactsImportSheet')?.textContent||'';
-  await hearthConfirmContactsImport();
-  const p=PEOPLE[0];
-  return {preview,count:PEOPLE.length,contactId:p?.contactId,birthday:p?.dates?.[0]?.when,yearKnown:p?.dates?.[0]?.yearKnown,details:p?.details||[],photo:p?.photo,titleFocused,reverseTabContained};
+  await hearthGrantContactAccess();
+  const outcome=document.getElementById('contactsImportSheet')?.textContent||'';
+  hearthCloseContactsImport();
+  /* Resolution works on all the things a person might say: the name, the number written
+     any way, and the address. None of it put anyone in My Folks. */
+  const byName=window.HearthIdentity.registry.search('Birthday Contact');
+  const byPhone=window.HearthIdentity.registry.search('+1 (555) 111-2222');
+  const byEmail=window.HearthIdentity.registry.search('birthday@example.com');
+  const peopleAfterAccess=PEOPLE.length;
+  /* And the other half of the split: one of them becomes a person, because something gave
+     Hearth a reason to. The rest of the index stays exactly where it is. */
+  const promoted=window.HearthIdentity.people.promoteIdentity(window.HearthIdentity.appleContacts.get('native-1'),{reason:'Wants to make time for them this month.'});
+  const person=PEOPLE.find(entry=>entry.contactId==='native-1');
+  return {
+    consent, outcome, titleFocused, reverseTabContained,
+    people:peopleAfterAccess,
+    indexed:window.HearthIdentity.appleContacts.count(),
+    byName:byName.status, byNameId:byName.providerId,
+    byPhone:byPhone.providerId, byEmail:byEmail.providerId,
+    promotedOk:promoted.ok===true&&promoted.created===true,
+    peopleAfterPromotion:PEOPLE.length,
+    linked:person?.contactId==='native-1',
+    carriedPhone:person?.phone==='555-111-2222',
+    stillIndexed:window.HearthIdentity.appleContacts.count()
+  };
 })()`);
-check('Whole Contacts import is contained and pulls stable identity, birthday, recorded details, and available photos', /1 contact found/.test(contactsImport.preview) && contactsImport.count===1 && contactsImport.contactId==='native-1' && contactsImport.birthday?.endsWith('-05-03') && contactsImport.yearKnown===false && contactsImport.details.some(x=>/gardening/.test(x)) && /^data:image\/png;base64,/.test(contactsImport.photo||'') && contactsImport.titleFocused && contactsImport.reverseTabContained, contactsImport);
+check('Contact access indexes the address book for recognition and adds nobody to My Folks; one promotion adds exactly one person',
+  contactAccess.people===0 && contactAccess.indexed===2
+  && contactAccess.promotedOk && contactAccess.peopleAfterPromotion===1
+  && contactAccess.linked && contactAccess.carriedPhone && contactAccess.stillIndexed===2
+  && contactAccess.byName==='resolved' && contactAccess.byNameId==='native-1'
+  && contactAccess.byPhone==='native-1' && contactAccess.byEmail==='native-1'
+  && /aren’t added to My Folks|not added to My Folks/.test(contactAccess.consent)
+  && /2 names/.test(contactAccess.outcome)
+  && contactAccess.titleFocused && contactAccess.reverseTabContained, contactAccess);
 
 // The plugin reports a refused read and an empty address book identically, so an empty
 // result may not be presented as a finished import with nothing to do.
-const contactsImportEmpty = await evaluate(`(async () => {
+const contactsAccessEmpty = await evaluate(`(async () => {
   const projections=[];
+  window.HearthIdentity.appleContacts.forget();
   window.Capacitor={Plugins:{Contacts:{
+    checkPermissions:async()=>({contacts:'prompt'}),
     requestPermissions:async()=>({contacts:'granted'}),
     getContacts:async(options)=>{ projections.push(options?.projection||{}); return {contacts:[]}; }
   }}};
   hearthOpenContactsImport();
   const consent=document.getElementById('contactsImportBody')?.textContent||'';
-  await hearthLoadContactsImportPreview();
+  await hearthGrantContactAccess();
   const sheet=document.getElementById('contactsImportSheet');
   const result=sheet?.textContent||'';
   const canRetry=[...(sheet?.querySelectorAll('button')||[])].some(button=>/Try again/.test(button.textContent||''));
   hearthCloseContactsImport();
-  return {consent,result,canRetry,askedForNote:projections.some(projection=>projection.note===true)};
+  return {consent,result,canRetry,
+    askedForNote:projections.some(projection=>projection.note===true),
+    askedForImage:projections.some(projection=>projection.image===true)};
 })()`);
-check('A Contacts read that returns nothing never asks iOS for notes, never claims the address book is empty, and keeps a way back', contactsImportEmpty.askedForNote===false && !/notes/.test(contactsImportEmpty.consent) && /didn’t find anyone/.test(contactsImportEmpty.result) && contactsImportEmpty.canRetry, contactsImportEmpty);
+/* Two promises in one check. Notes still need an entitlement Hearth does not have, and
+   asking for them makes iOS refuse the whole enumeration. Photos are new: an index built to
+   recognise names has no use for faces, and reading them would be copying the address book
+   rather than indexing it. */
+check('A contact read that returns nothing asks iOS for no notes and no photos, never claims the address book is empty, and keeps a way back', contactsAccessEmpty.askedForNote===false && contactsAccessEmpty.askedForImage===false && !/notes/.test(contactsAccessEmpty.consent) && /didn’t find any names/.test(contactsAccessEmpty.result) && contactsAccessEmpty.canRetry, contactsAccessEmpty);
 
 const reachOutStateSafety = await evaluate(`(() => {
   closeHearthReview(); closeFollowUp();
@@ -1510,28 +1566,90 @@ const reachOutStateSafety = await evaluate(`(() => {
 })()`);
 check('Reach-out outcomes are idempotent and waiting states do not schedule another reach-out reminder', reachOutStateSafety.beforeClose===1 && reachOutStateSafety.afterClose===1 && reachOutStateSafety.queued===false, reachOutStateSafety);
 
-const contactsDedupeAndRollback = await evaluate(`(async () => {
-  PEOPLE=[{id:1,name:'Existing Person',cat:'friends',meta:'Friend',intent:'maintain',why:'Already here',warmth:1,phone:'',email:'',contactPhones:[{number:'+1 (555) 333-4444'}],contactEmails:[],details:[],dates:[]}]; nextId=2; save();
-  const imported={contactId:'native-secondary',name:{display:'Duplicate Contact'},phones:[{number:'555-000-0000'},{number:'5553334444'}],emails:[]};
-  window.Capacitor={Plugins:{Contacts:{requestPermissions:async()=>({contacts:'granted'}),getContacts:async()=>({contacts:[imported]})}}};
-  hearthOpenContactsImport(); await hearthLoadContactsImportPreview(); await hearthConfirmContactsImport();
-  const deduped={count:PEOPLE.length,contactId:PEOPLE[0]?.contactId};
-  const before=JSON.stringify(PEOPLE);
-  window.Capacitor={Plugins:{Contacts:{requestPermissions:async()=>({contacts:'granted'}),getContacts:async()=>({contacts:[{contactId:'native-new',name:{display:'New Contact'},phones:[],emails:[]}]})},Preferences:{set:async()=>{throw new Error('mirror unavailable');}}}};
-  hearthOpenContactsImport(); await hearthLoadContactsImportPreview(); await hearthConfirmContactsImport();
-  const rolledBack=JSON.stringify(PEOPLE)===before && localStorage.getItem('fireside_people')===before;
-  hearthCloseContactsImport();
-  let writes=0,releaseWrite;
-  window.Capacitor={Plugins:{Contacts:{requestPermissions:async()=>({contacts:'granted'}),getContacts:async()=>({contacts:[{contactId:'native-single-flight',name:{display:'Single Flight'},phones:[],emails:[]}]})},Preferences:{set:async()=>{writes++;await new Promise(resolve=>{releaseWrite=resolve;});}}}};
-  hearthOpenContactsImport(); await hearthLoadContactsImportPreview();
-  const first=hearthConfirmContactsImport(); const second=hearthConfirmContactsImport();
-  await Promise.resolve(); releaseWrite(); await Promise.all([first,second]);
-  const result={deduped,rolledBack,singleFlight:writes===1&&PEOPLE.filter(person=>person.contactId==='native-single-flight').length===1};
-  hearthCloseContactsImport();
+/* What the old bulk import protected against, kept — but now at the one place a person is
+   actually created. Duplication is the failure that matters most here: it puts half a
+   relationship's history on one record and half on another, and the user cannot see it. */
+const promotionSafety = await evaluate(`(async () => {
+  PEOPLE=[{id:1,name:'Existing Person',cat:'friends',meta:'Friend',intent:'maintain',why:'Already here',warmth:1,phone:'',email:'',contactPhones:[{number:'+1 (555) 333-4444'}],contactEmails:[],details:['Something they wrote'],dates:[]}]; nextId=2; save();
+  const services=window.HearthIdentity;
+  services.appleContacts.forget();
+  services.appleContacts.seed([
+    {contactId:'native-secondary',name:'Duplicate Contact',phone:'5553334444'},
+    {contactId:'native-new',name:'New Contact'},
+    {contactId:'native-same-name',name:'Existing Person'}
+  ],{status:'granted'});
+
+  // Same number as someone already here: link, never a second person.
+  const linked=services.people.promoteIdentity(services.appleContacts.get('native-secondary'),{reason:'Wants to see them this month.'});
+  const deduped={count:PEOPLE.length,contactId:PEOPLE[0]?.contactId,created:linked.created};
+
+  // A shared name is a question, not a merge and not a duplicate.
+  const nameClash=services.people.promoteIdentity(services.appleContacts.get('native-same-name'),{reason:'Wants to reconnect with them.'});
+  const askedFirst=nameClash.ok===false&&nameClash.reason==='possible_duplicate'&&PEOPLE.length===1;
+
+  // A real promotion, then letting them go: archived here, untouched in Contacts.
+  const promoted=services.people.promoteIdentity(services.appleContacts.get('native-new'),{reason:'Promised to help them move.'});
+  const contactsBefore=JSON.stringify(services.appleContacts.identities());
+  const demoted=services.people.demote(promoted.personId,{reason:'Not tending this one.'});
+  const stillStored=PEOPLE.find(person=>String(person.id)===String(promoted.personId));
+  const letGo={
+    ok:demoted.ok,
+    goneFromFolks:!PEOPLE.filter(person=>!person.archived).some(person=>String(person.id)===String(promoted.personId)),
+    recordKept:!!stillStored&&stillStored.archived===true,
+    contactUntouched:JSON.stringify(services.appleContacts.identities())===contactsBefore,
+    stillRecognisable:services.registry.search('New Contact').status==='resolved'
+  };
+
+  // Revoking access keeps everyone, and the write survives a reload.
+  services.appleContacts.forget();
+  const afterRevoke={people:PEOPLE.length,indexed:services.appleContacts.count(),
+    persisted:JSON.parse(localStorage.getItem('fireside_people')||'[]').length};
   delete window.Capacitor;
-  return result;
+  return {deduped,askedFirst,letGo,afterRevoke};
 })()`);
-check('Contacts import deduplicates, rolls back failed native persistence, and permits only one confirmation at a time', contactsDedupeAndRollback.deduped.count===1 && contactsDedupeAndRollback.deduped.contactId==='native-secondary' && contactsDedupeAndRollback.rolledBack && contactsDedupeAndRollback.singleFlight, contactsDedupeAndRollback);
+check('Promotion links rather than duplicates, asks before a name clash, and letting someone go leaves their contact alone',
+  promotionSafety.deduped.count===1 && promotionSafety.deduped.contactId==='native-secondary' && promotionSafety.deduped.created===false
+  && promotionSafety.askedFirst
+  && promotionSafety.letGo.ok && promotionSafety.letGo.goneFromFolks && promotionSafety.letGo.recordKept
+  && promotionSafety.letGo.contactUntouched && promotionSafety.letGo.stillRecognisable
+  && promotionSafety.afterRevoke.people===2 && promotionSafety.afterRevoke.indexed===0 && promotionSafety.afterRevoke.persisted===2,
+  promotionSafety);
+
+/* The archive sheet and the domain used to be two ways to reach one state, and only the
+   rarer one recorded why. This drives the actual UI — the sheet the user taps — and asserts
+   on the things only the domain operation does, which is how it proves the two are now one. */
+const uiArchivePath = await evaluate(`(async () => {
+  PEOPLE=[]; nextId=1; save();
+  const services=window.HearthIdentity;
+  services.appleContacts.forget();
+  services.appleContacts.seed([{contactId:'ui-archive-1',name:'Sheet Archived'}],{status:'granted'});
+  const promoted=services.people.promoteIdentity(services.appleContacts.get('ui-archive-1'),{reason:'Promised to help them move.'});
+  const contactsBefore=JSON.stringify(services.appleContacts.identities());
+
+  // A number, the way the card's own button passes it — the sheet matches ids strictly.
+  openRemovePersonSheet(Number(promoted.personId));
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  confirmArchivePerson();
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+
+  const record=PEOPLE.find(person=>String(person.id)===String(promoted.personId));
+  const persisted=JSON.parse(localStorage.getItem('fireside_people')||'[]')
+    .find(person=>String(person.id)===String(promoted.personId));
+  return {
+    archived:record?.archived===true,
+    // Only the domain operation writes this, so its presence is the proof of the route taken.
+    reasonRecorded:typeof record?.archivedReason==='string'&&record.archivedReason.length>0,
+    identitiesKept:(record?.identities||[]).length===1,
+    goneFromFolks:!PEOPLE.filter(person=>!person.archived).some(person=>String(person.id)===String(promoted.personId)),
+    persistedArchived:persisted?.archived===true,
+    contactUntouched:JSON.stringify(services.appleContacts.identities())===contactsBefore,
+    stillRecognisable:services.registry.search('Sheet Archived').status==='resolved'
+  };
+})()`);
+check('Archiving from the person sheet goes through the one domain operation, keeping identity links and the contact',
+  uiArchivePath.archived && uiArchivePath.reasonRecorded && uiArchivePath.identitiesKept
+  && uiArchivePath.goneFromFolks && uiArchivePath.persistedArchived
+  && uiArchivePath.contactUntouched && uiArchivePath.stillRecognisable, uiArchivePath);
 
 const groupPersonRemoval = await evaluate(`(() => {
   PEOPLE=[

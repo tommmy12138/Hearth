@@ -16,7 +16,10 @@
   const REMOTE_CONSENT_VERSION = 'realtime-audio-context-v1';
   const READ_ACTIONS = Object.freeze([
     'get_current_screen_context', 'find_person', 'get_person_context', 'get_plan', 'get_relevant_hearth_context',
-    'resolve_person', 'search_hearth_context', 'get_recent_interactions', 'get_open_commitments'
+    'resolve_person', 'search_hearth_context', 'get_recent_interactions', 'get_open_commitments',
+    // Working out who a name belongs to is a read, and the user can be anywhere when they
+    // say one. It reaches the identity sources only; nobody joins Hearth by being found.
+    'search_identities'
   ]);
   /* True wherever the user is standing, because what they are standing on has nothing to do
      with it. See the life-context tools below for why these are not screen-scoped: each
@@ -26,7 +29,13 @@
   const AMBIENT_ACTIONS = Object.freeze([
     'remember_life_context', 'correct_life_context', 'record_interaction',
     'create_commitment', 'complete_commitment', 'cancel_commitment',
-    'update_person_alias', 'forget_moment'
+    'update_person_alias', 'forget_moment',
+    /* Starting to hold a relationship, for the same reason as the rest of this list: the
+       user saying "I really miss Eric, I want to reach out" has nothing to do with which
+       screen they happen to be on, and scoping it would mean Hearth could only help when
+       they were standing somewhere particular. Both write locally, contact nobody, leave
+       the address book alone, and are undone by archiving. */
+    'promote_identity_to_person', 'add_hearth_person'
   ]);
   const ROOT_SCREENS = Object.freeze({
     home: 'hearth_home',
@@ -1056,14 +1065,168 @@
   const channelSchema = () => ({ type: 'string', enum: ['in_person', 'phone', 'video', 'text', 'other'] });
   const commitmentKindSchema = () => ({ type: 'string', enum: ['promise', 'intention', 'reminder', 'follow_up'] });
 
-  registerTool('resolve_person', 'Work out who a spoken reference means. Returns one person, several to choose between, or nobody. Never creates or merges anyone.', POLICIES.READ,
+  /* ── People Hearth knows of, versus people Hearth is tending ────────────────────────
+     Two different questions, and the tools below keep them apart on purpose. An identity source
+     can say a Daniel Chen exists; only promotion makes him someone Hearth holds. See
+     `js/domain/identity-registry.js` for why that line is drawn where it is, and
+     `js/domain/person-lifecycle.js` for the single crossing.
+
+     The tools are identity-shaped rather than contact-shaped. Today every identity comes from
+     Apple Contacts, so the descriptions say "contacts" — that is what is true for this user
+     right now, and telling a model about sources that do not exist would be inviting it to
+     imagine them. The arguments carry a provider-qualified key, so nothing has to change here
+     when a second source arrives. */
+  const identityServices = () => globalObject.HearthIdentity || null;
+  const compactIdentity = entry => ({
+    identity_key: String(entry.key || ''),
+    name: String(entry.displayName || ''),
+    organization: entry.organization || null,
+    source: String(entry.provider || '') === 'apple_contacts' ? 'contacts' : String(entry.provider || '')
+  });
+  /* A new person changes every surface that draws from the roster at once. Named here
+     rather than repeated at each call site, because a promotion that reaches My Folks and
+     not the Gathering is a person who half exists. */
+  const refreshRelationshipSurfaces = () => {
+    globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'tales', 'gathering');
+  };
+
+  registerTool('resolve_person', 'Work out who a spoken reference means. Looks at the people Hearth is already helping the user with; if none of them match, it also reports anyone of that name in the user\'s contacts, who are NOT yet people in Hearth. Returns one person, several to choose between, or nobody. Never creates or merges anyone.', POLICIES.READ,
     { type: 'object', properties: { reference: personRefSchema() }, required: ['reference'], additionalProperties: false },
     ({ reference }) => {
       if (!resolver) throw new Error('Hearth cannot identify people in this build');
       const result = resolver.resolve(reference, { focusPersonIds: focusPersonIds() });
       trace?.record('resolve', { reference, status: result.status, via: result.via || null });
-      if (result.status === 'resolved') workingSet?.rememberEntity(reference, { personId: result.personId, name: result.name });
+      if (result.status === 'resolved') {
+        workingSet?.rememberEntity(reference, { personId: result.personId, name: result.name });
+        return result;
+      }
+      /* Only once Hearth's own people have come back empty. An existing Hearth Person always
+         wins — they carry the memories, the plans and the history, and a mention that
+         resolved to their contact card instead would start a second, hollow copy of someone
+         the user already has. Ambiguity among Hearth People is likewise already a question
+         worth asking, and a directory full of further Alexes cannot help answer it. */
+      if (result.status !== 'unresolved') return result;
+      const registry = identityServices()?.registry;
+      if (!registry) return result;
+      const found = registry.search(reference);
+      trace?.record('resolve:identities', { reference, status: found.status });
+      if (found.status === 'resolved' || found.status === 'ambiguous') {
+        return {
+          ...result,
+          identities: {
+            status: found.status,
+            via: found.via || null,
+            candidates: (found.candidates || []).map(compactIdentity)
+          }
+        };
+      }
       return result;
+    });
+
+  /* Why `empty` is not `unavailable`.
+
+     These read the same from a distance and mean opposite things. `unavailable` is "Hearth is
+     not allowed to look" and the useful next sentence involves permission. `empty` is "Hearth
+     looked, and there is nobody there" — permission is granted and the source genuinely holds
+     no one. Reporting the second as the first told the model to go and ask the user for access
+     they had already given, which is both wrong and the specific kind of wrong that makes a
+     person doubt everything else Hearth says about what it can see. */
+  const IDENTITY_SEARCH_NOTES = Object.freeze({
+    unavailable: 'Hearth cannot look anyone up: it has not been given access to the user\'s contacts, or it was withdrawn. Do not claim someone is not in their contacts — say Hearth cannot see them.',
+    empty: 'Hearth can look, and there is nobody to find — access is granted and no contacts are stored on this device. Do not ask the user for access they have already given.',
+    unresolved: 'Hearth looked and found nobody of that name. These are contacts, not people in Hearth.',
+    found: 'These are contacts, not people in Hearth. Use promote_identity_to_person if the conversation gives a real reason to start holding one of them.'
+  });
+
+  registerTool('search_identities', 'Look for a name, phone number, or email among the people Hearth can recognise — today that means the user\'s contacts. These are identities Hearth can put a name to, NOT people it is helping the user with; finding someone here does not put them in Hearth. Use it when resolve_person found nobody and you need to know whether the person the user just mentioned exists at all.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: { query: { type: 'string', minLength: 2, maxLength: 120 } },
+      required: ['query'], additionalProperties: false
+    },
+    ({ query }) => {
+      const registry = identityServices()?.registry;
+      if (!registry) return { status: 'unavailable', reason: 'no_identity_sources', candidates: [], note: IDENTITY_SEARCH_NOTES.unavailable };
+      const found = registry.search(query);
+      trace?.record('identities:search', { status: found.status, matches: (found.candidates || []).length });
+      return {
+        status: found.status,
+        via: found.via || null,
+        candidates: (found.candidates || []).map(compactIdentity),
+        // Says plainly that these are not Hearth People, so a model reading the result cannot
+        // mistake an identity hit for someone already in the user's Hearth.
+        note: IDENTITY_SEARCH_NOTES[found.status] || IDENTITY_SEARCH_NOTES.found
+      };
+    });
+
+  /* Promotion. The crossing from "Hearth can recognise this name" to "Hearth is helping with
+     this relationship", and the reason is required because the difference between the two is
+     precisely whether there is one. */
+  const promotionReasonSchema = () => ({ type: 'string', minLength: 8, maxLength: 240 });
+
+  registerTool('promote_identity_to_person', 'Start holding someone Hearth can recognise — today, someone from the user\'s contacts — as a person in Hearth, so they can have memories, plans and follow-ups. Pass the identity_key from search_identities or resolve_person. Only for someone the conversation has given a real reason to hold: the user wants to see them, misses them, promised them something, is planning something with them, or told you something about them worth keeping. Never for someone mentioned in passing — a dentist, a colleague named only as background, anyone the user is not trying to stay close to.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        identity_key: identifierSchema,
+        reason: promotionReasonSchema(),
+        confirm_possible_duplicate: { type: 'boolean' }
+      },
+      required: ['identity_key', 'reason'], additionalProperties: false
+    },
+    ({ identity_key, reason, confirm_possible_duplicate }) => {
+      const services = identityServices();
+      if (!services) return { ok: false, status: 'unavailable', message: 'Hearth cannot reach any identity source in this build.' };
+      const entry = services.registry.identityByKey(identity_key);
+      if (!entry) return { ok: false, status: 'unknown_identity', message: 'No identity with that key. Search again with search_identities.' };
+      const result = services.people.promoteIdentity(entry, {
+        reason,
+        allowNameMatch: confirm_possible_duplicate === true,
+        provenance: { source: 'conversation', sessionId: sessionIdNow() }
+      });
+      trace?.record('identities:promote', { status: result.status || result.reason, created: !!result.created });
+      if (!result.ok && result.reason === 'possible_duplicate') {
+        return {
+          ok: false, status: 'possible_duplicate', candidates: result.candidates,
+          message: 'Someone with that name is already in Hearth. Ask the user whether this is the same person; call again with confirm_possible_duplicate only if they say it is someone new.'
+        };
+      }
+      if (!result.ok) return { ok: false, status: result.reason };
+      refreshRelationshipSurfaces();
+      return {
+        ok: true, status: result.status, created: !!result.created,
+        personId: result.personId, name: result.name
+      };
+    });
+
+  registerTool('add_hearth_person', 'Start holding someone Hearth cannot recognise from anywhere — not in the user\'s contacts, just a name they said. Same bar as promote_identity_to_person: only when the conversation gives a real reason to hold this relationship. Use promote_identity_to_person instead whenever search_identities did find them, so Hearth keeps one identity for them rather than two.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 120 },
+        reason: promotionReasonSchema(),
+        confirm_possible_duplicate: { type: 'boolean' }
+      },
+      required: ['name', 'reason'], additionalProperties: false
+    },
+    ({ name, reason, confirm_possible_duplicate }) => {
+      const services = identityServices();
+      if (!services) return { ok: false, status: 'unavailable', message: 'Hearth cannot add people in this build.' };
+      const result = services.people.addPerson({
+        name, reason,
+        allowNameMatch: confirm_possible_duplicate === true,
+        provenance: { source: 'conversation', sessionId: sessionIdNow() }
+      });
+      trace?.record('identities:add_person', { status: result.status || result.reason });
+      if (!result.ok && result.reason === 'possible_duplicate') {
+        return {
+          ok: false, status: 'possible_duplicate', candidates: result.candidates,
+          message: 'Someone with that name is already in Hearth. Ask the user whether they mean that person; call again with confirm_possible_duplicate only if they say it is someone new.'
+        };
+      }
+      if (!result.ok) return { ok: false, status: result.reason };
+      refreshRelationshipSurfaces();
+      return { ok: true, status: result.status, created: true, personId: result.personId, name: result.name };
     });
 
   registerTool('search_hearth_context', 'Search what Hearth has been told, by words. Give person ids to search about particular people, or leave them out to search across everyone — which is how a question that names nobody ("is there anyone I said I\'d get back to?") gets an answer. Prefer get_person_context when you already know who you mean. Returns nothing when Hearth knows nothing, which is a real answer.', POLICIES.READ,

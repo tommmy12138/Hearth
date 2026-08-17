@@ -165,6 +165,7 @@ Every tool the agent can call is registered with a policy the kernel enforces, a
 |---|---|---|
 | Reads — screen context, people, plans, occurrences, calendar authorization, free windows, who a name means, what Hearth was told, when contact actually happened, what is still owed | `read` | Wherever the user is. They leave nothing behind |
 | Keeping — durable life context, an interaction that happened, a commitment, a name someone is called, correcting any of it, withdrawing a whole moment | `local_reversible` | Wherever the user is. See below |
+| Starting to hold a relationship — promoting an identity Hearth can recognise, or adding someone it cannot | `local_reversible` | Wherever the user is. Requires a stated reason; undone by archiving |
 | Proposals — draft a plan, change a draft, hold a message, open a memory for review | `local_reversible` | Where planning is what the screen is for. These write nothing external |
 | External writes — commit, move, cancel, unlink, resolve a conflict on a real calendar event | `confirmation_required` | Only where the plan or the week is in front of the user |
 
@@ -207,6 +208,21 @@ Two consequences follow, and both are enforced rather than asked for:
 While the user holds the hearth: their speech, and a compact summary of the screen they are on — the people and plans already in front of them. Not the archive, not unrelated records, not contact details or photos. The consent copy says this in the user's own terms before they agree, and the **Talking with Hearth** row in You repeats it in the on state and can withdraw it at any time.
 
 A plan the agent commits becomes a real event in the user's calendar, carrying first names and the intention in its notes, and travels wherever that calendar syncs. That is a genuine widening of where relationship detail can end up, and the permission copy says so plainly rather than describing it as a local action.
+
+**No identity source is ever in the prompt.** Contact access gives Hearth a searchable index so
+it can work out who a mentioned name belongs to; that index is reached through `search_identities`,
+on demand, and returns at most a handful of candidates for the name actually asked about. Putting
+an address book in a system prompt would send hundreds of people Hearth was not asked about to
+answer a question about one, and would spend most of a context window doing it. The same holds
+for any source added later: the registry is queried, never injected. Finding someone in it also
+does not make them a person Hearth holds — that is a separate operation with its own stated
+reason. See `docs/DECISIONS.md`, 2026-08-17.
+
+**An empty source is not a refused one.** `search_identities` distinguishes `empty` — Hearth may
+look and there is nobody there — from `unavailable`, where it may not look at all. The model is
+told the difference in as many words, because reporting the first as the second means asking a
+user for permission they have already granted, and few things make a person doubt what an
+assistant says about itself faster.
 
 ## Appropriate Uses
 

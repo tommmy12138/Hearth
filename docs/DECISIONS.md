@@ -1135,7 +1135,12 @@ This supersedes the selected-contact-only scope. No one is contacted and nothing
 
 ### Status
 
-Accepted
+**Superseded 2026-08-17** by "A contact is an identity; a Hearth Person is a relationship".
+The import no longer exists. Granting Contacts access now builds a searchable identity index
+and creates nobody; people become Hearth People one at a time, with a reason. What survives
+from this entry is the identity ladder — match on the stable native id, then normalized phone,
+then normalized email, never on a name alone — which is now the dedup rule inside promotion,
+and the rule that Hearth-authored values are never overwritten by a contact.
 
 ---
 
@@ -2293,3 +2298,186 @@ be able to make is how a confirmation becomes something they dismiss without rea
 ### Status
 
 Accepted.
+
+## 2026-08-17 — A contact is an identity; a Hearth Person is a relationship
+
+### Context
+
+Granting Hearth access to Contacts imported the whole address book into `PEOPLE`. Every
+entry became a Hearth Person: a row in My Folks, a book in Tales, a candidate for the
+Gathering, something that could be scored, reminded about, and planned around. On a normal
+phone that is several hundred people, most of whom the user is not trying to stay close to —
+a dentist, a landlord, a recruiter from 2019 — sitting in the same list as the handful the
+product exists for.
+
+The bug was in the mental model rather than the code. "Hearth may read my contacts" had been
+implemented as "Hearth should tend everyone in my contacts", and those are different
+sentences. It also broke the third product principle outright: capacity is finite, so
+attention must feel finite, and four hundred rows is the opposite of that.
+
+The pressure in the other direction was real too. Nothing in Hearth could create a person
+from conversation, so "I haven't talked to Daniel Chen since my mission and I want to
+reconnect" ended in Hearth explaining that the user would have to go and add him by hand —
+about someone already in their phone.
+
+### Decision
+
+Two layers, kept separate in code, with one narrow road between them.
+
+- **The Contact Directory** (`js/domain/contact-directory.js`) is an identity source. It
+  answers "is there a Daniel Chen in this person's contacts, and which one". It holds the
+  smallest index that can answer that — names, the keys phone numbers and email addresses
+  normalize to, and where someone works — and nothing else. No photos, no notes, no
+  addresses, no birthdays. Nobody in it appears in My Folks, Tales, Tending, the Gathering,
+  a plan, a memory, or a notification.
+- **A Hearth Person** is unchanged: a relationship Hearth is actively helping with. It may
+  carry an optional `contactId`, and it may carry none.
+- **Promotion** is the only crossing, and it takes a stated reason. `promote_contact_to_person`
+  for someone in the directory, `add_hearth_person` for someone who is not in it at all.
+  Demotion is the existing archive: they leave the roster, everything saved with them stays,
+  one tap brings them back.
+
+Resolution is ordered. Hearth People first, always; the directory only once they come back
+empty; a question whenever more than one candidate survives. `resolve_person` reports
+directory candidates alongside an unresolved result so the model can see both in one call.
+
+The user-facing feature is now "Contacts — let Hearth recognise the people you mention by
+name. Your contacts aren't added to My Folks", and the sheet says the same thing before iOS
+is asked.
+
+### Rationale
+
+- Permission to recognise someone is not permission to tend them. Collapsing the two is what
+  produced the address book in My Folks, and no amount of copy fixes a model that is wrong.
+- A stated reason is the only durable difference between "I really miss Eric" and "my dentist
+  said my teeth look fine". It is required by the schema, stored on the person, and readable
+  a year later by whoever is wondering why they are there.
+- Identity operations stay in deterministic code. The model asks who someone is and says
+  whether there is a reason to hold them; the dedup ladder, the certainty levels, and the
+  refusal to merge on a name alone are software's.
+- The index is a cache and is treated as one: rebuilt from Contacts when stale, emptied the
+  moment access is withdrawn, absent from backup so an exported Hearth never carries someone's
+  address book, and cleared by Reset Hearth.
+
+### Alternatives considered
+
+- **Keep the import, add a picker.** Still puts hundreds of people in the relationship
+  database; the picker only changes who arrives first.
+- **One model with a `isHearthPerson` flag.** Rejected. The same record for "authorized
+  contact" and "relationship Hearth models" is how the two got confused in the first place,
+  and every read in the app would need to remember the flag. One forgotten filter and the
+  address book is back in Tales.
+- **Put the contact list in the system prompt.** Rejected outright: hundreds of unrelated
+  people in every request, most of a context window spent on a directory, and the user's whole
+  address book leaving the device to answer "hi".
+- **Confirm every promotion with the user.** Rejected. Asking permission to help is not the
+  same as asking who someone is. Ask when identity is uncertain, not because promotion is
+  happening.
+- **A Contacts tab.** Rejected. The directory is infrastructure. Hearth is not a contacts
+  manager, and a screen is a thing the user has to remember to go and use.
+
+### Consequences
+
+- Existing Hearth People are untouched, including everyone a previous bulk import created.
+  Migration seeds the directory from the contact links those people already carry and writes
+  a marker; it deletes nobody. Deleting someone's My Folks because the architecture changed
+  underneath them would be data loss with a nicer name.
+- Going forward, granting access creates nobody. The sheet reports how many names Hearth can
+  place and says plainly that none of them were added.
+- The conversational toolset gains three tools and loses none:
+  `search_contact_directory`, `promote_contact_to_person`, `add_hearth_person`.
+- Deleting an Apple contact invalidates the link and keeps the person, their memories, and
+  their history; the id is remembered so restoring the contact restores the link. A changed
+  contact updates identity fields only — what the user wrote is Hearth-owned.
+- Removing someone from Hearth never touches Contacts. Hearth was lent the address book to
+  read, and editing it is not something this app does.
+- The photo-harvesting pass, its byte budget, and the bulk write with its rollback are gone
+  with the import they served.
+- 379 node tests pass, up from 357, plus 113 browser smoke checks.
+
+### Status
+
+Accepted. Supersedes the 2026-08-03 whole-Contacts import; that import no longer exists.
+
+The separation described here still holds exactly as written. Its **implementation** was
+generalized the same day — see "Apple Contacts is one identity provider, not the identity
+system" below. `js/domain/contact-directory.js` named above no longer exists: its directory half
+is `js/integrations/apple-contacts-provider.js` behind `js/domain/identity-registry.js`, its
+promotion half is `js/domain/person-lifecycle.js`, and `search_contact_directory` /
+`promote_contact_to_person` are now `search_identities` / `promote_identity_to_person`.
+
+## 2026-08-17 — Apple Contacts is one identity provider, not the identity system
+
+### Context
+
+The previous entry separated a contact from a Hearth Person and was right to. But it left
+Apple Contacts standing in for the whole identity layer: a person Hearth could recognise was
+a `contactId` and a name, the matching rungs were written against the shape of a CNContact,
+and the only way to be recognisable at all was to be in the address book.
+
+That holds exactly as long as the address book is the only place people come from, and it
+already isn't. Someone can be a name said out loud and nothing else — a roommate's friend
+called Mateo, coming to dinner on Saturday, in nobody's contacts. Later they may be a handle,
+or an account, or a name with no phone number attached to it. Every one of those would have
+required person resolution and promotion to be rewritten, because both were contact-shaped.
+
+Two defects found in the previous work were also outstanding: an empty index reported itself
+as missing permission, and there were two ways to archive someone of which only the rarer one
+recorded why.
+
+### Decision
+
+Three layers, in place of Contacts doing all three jobs.
+
+- **An identity record** (`js/domain/identity-registry.js`) is a normalized claim that a human
+  exists, tagged with the provider it came from: display name, aliases, phones, emails, handle,
+  organization, opaque per-provider metadata. Every field beyond a name and an id is optional,
+  because forcing a handle-shaped identity through a contact-shaped schema is the mistake being
+  corrected.
+- **A provider** answers for one source and owns its own permission, cache, and read failures.
+  `js/integrations/apple-contacts-provider.js` is the only real one. Manual identities need no
+  provider object; they are minted at the point a person is created.
+- **The registry** searches across providers, one evidence rung at a time across all of them at
+  once, so a phone match in one source beats a name match in another. It has never heard of a
+  Hearth Person and must not learn.
+- **`js/domain/person-lifecycle.js`** is the single crossing: promote, add, link, unlink,
+  demote, restore, reconcile. A Hearth Person holds `identities[]` — zero or more, from any
+  provider — and requires none.
+
+Deliberately excluded: no plugin framework, no dynamic provider loading, no networking layer,
+no OAuth, no social integration. A list of objects answering a handful of methods is the whole
+abstraction, and it is enough to add a source without anything below it changing.
+
+Two things are kept apart that could easily have been conflated. **Identity is not a
+communication channel:** a phone number is evidence about who someone is and also a way to ring
+them, and only the first is modelled here. **Identity is not relationship context:** what a
+person means to the user belongs to the Hearth Person, and a provider must never become the
+source of truth for a memory.
+
+`search_contact_directory` and `promote_contact_to_person` became `search_identities` and
+`promote_identity_to_person`, addressing identities by a provider-qualified key. Tool
+descriptions still say "contacts" because that is what is true for this user today; telling a
+model about sources that do not exist would invite it to imagine them.
+
+### Consequences
+
+- Adding a source later means writing a provider and registering it. Resolution, promotion,
+  deduplication, My Folks, and Tales are untouched by that.
+- `person.contactId` is kept as a mirror of the Apple Contacts link, because a good deal of
+  `js/app.js` reads it. Written in exactly one place. Transitional debt, not a second truth.
+- Storage is unchanged: the Apple provider still owns `hearth_contact_directory_v1`, and older
+  caches holding singular `phone`/`email` are read as well as the new arrays. `identities[]` is
+  derived on read and backfilled once, idempotently, so no person record had to be rewritten.
+- An empty source now answers `empty` rather than `unavailable`, and the model is told in as
+  many words not to ask for access the user has already given.
+- Archiving has one domain operation. The person sheet, the restore tap, and the agent all go
+  through it, so the reason is recorded whoever does it.
+- Limited iOS access is still detected and described honestly, and still has no in-app widening
+  path. Deferred, documented, not a blocker.
+- 389 node tests pass (369 passing, 20 skipped live-model evals), up from 379, plus 114 browser
+  smoke checks, up from 113.
+
+### Status
+
+Accepted. Extends, and does not supersede, "A contact is an identity; a Hearth Person is a
+relationship" — that separation is unchanged; this generalizes what sits on the identity side.
