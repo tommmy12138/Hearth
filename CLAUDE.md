@@ -2,6 +2,10 @@
 
 @AGENTS.md
 
+## Before an architectural or AI decision
+
+Hearth is a persistent personal life intelligence, not a reminder app. `AGENTS.md` § "What Hearth is, for anyone making a technical decision" carries the doctrine; `docs/VISION.md` and `docs/architecture/life-model.md` are the authoritative documents behind it. Read them before deciding anything about data ownership, context retrieval, AI tools, or what a new surface owns.
+
 ## Claude Code-specific agent routing
 
 - `AGENTS.md` is the canonical source for shared Hearth product, engineering, safety, workflow, and verification rules.

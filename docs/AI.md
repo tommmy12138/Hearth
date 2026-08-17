@@ -6,13 +6,25 @@ AI in Hearth should help the user notice, remember, reflect, and plan.
 
 It should not replace human judgment or simulate certainty about relationships.
 
+## Where the intelligence sits
+
+Hearth is a persistent personal life intelligence (`docs/VISION.md`). That makes the intelligence layer central to what Hearth is becoming, and makes the boundaries in this document more important rather than less.
+
+Three sentences govern everything below, and the full architecture is `docs/architecture/life-model.md`:
+
+- **The model reasons over the Life Model. It does not become it.** Hearth's structured records are the source of truth. Nothing important may live only in prompt history, transcripts, embeddings, or model summaries.
+- **The model retrieves the context it needs, when it needs it.** It is not handed the user's life. Bounded, on-demand retrieval is a correctness and privacy requirement, not a token budget.
+- **Semantic interpretation may be probabilistic. Persistence behavior may not.** The model decides what a sentence means; deterministic software decides what may be written.
+
 ## Core Principle
 
 AI carries attention.
 
 The user carries intention.
 
-Hearth's promise is to carry the mental load. AI is one way to do that, and it is not the main one. Its job is to reduce what the user must hold or re-enter — never to generate more material for them to read, decide about, or verify. An AI feature that adds review work has moved load onto the user, not off them.
+Hearth's promise is to carry the mental load. AI is one way to do that, and today it is not the main one — nearly everything the user experiences as intelligence is deterministic local logic, as the next section sets out. Its job is to reduce what the user must hold or re-enter — never to generate more material for them to read, decide about, or verify. An AI feature that adds review work has moved load onto the user, not off them.
+
+That test does not soften as the intelligence grows. A conversational Hearth that produces more for the user to check is a worse product than the deterministic one it replaced.
 
 ## What Is Actually AI Today
 
@@ -102,6 +114,9 @@ AI may help with:
 - generating optional message ideas
 - identifying relevant timing from user-authorized data
 - reducing repetitive planning work
+- understanding what the user said and finding the part of Hearth that answers it
+
+These are task shapes, not the boundary of the role. The direction is one intelligence that interprets natural speech, retrieves what it needs, reasons, and chooses tools — with tasks like these among the things it does. See `docs/architecture/life-model.md`.
 
 ## Inappropriate Uses
 
@@ -199,6 +214,8 @@ Provide graceful fallbacks.
 Do not send more context to a model than needed for the task.
 
 Prefer structured, minimal inputs.
+
+Retrieval belongs in tools, not in the prompt. Give the model a way to fetch what it needs and let it ask; do not widen what it is handed by default because retrieval was inconvenient to build.
 
 Do not include unrelated relationship records in a request.
 

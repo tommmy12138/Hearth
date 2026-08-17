@@ -2,11 +2,13 @@
 
 > **Future-native planning only:** This document does not describe or govern the current HTML/CSS/JavaScript implementation.
 
+> **Read `life-model.md` first, 2026-08-16.** Conceptual architecture — the Life Model, the six layers, context on demand, the deterministic tool boundary, provenance, temporal state, and agency tiers — is owned by `life-model.md` and applies to both tracks. This document describes a proposed *native implementation* and is subordinate to it on those questions. Two sections were written before Hearth had an agent and now carry corrections in place: **§9** and **§34**.
+
 **Status:** Proposed foundation  
-**Authority:** Architecture source of truth  
+**Authority:** Architecture source of truth for the proposed native implementation; `life-model.md` owns conceptual architecture  
 **Applies to:** SwiftUI implementation, module boundaries, data ownership, persistence, integrations, AI, navigation, testing, migration, and release planning  
 **Owner:** Hearth product owner  
-**Last reviewed:** 2026-07-17
+**Last reviewed:** 2026-08-16
 
 ---
 
@@ -133,6 +135,8 @@ Views may display derived state.
 
 They must not create independent competing copies.
 
+Collectively, these owners are the Life Model — Hearth's structured representation of the user's world (`life-model.md`). A person's profile, timeline, memories, dates, plans, and context are projections of it, not separate systems that happen to concern the same human.
+
 ---
 
 ## 6. Domain logic outside views
@@ -205,6 +209,8 @@ The core system must still define:
 - irreversible actions
 
 AI output should enter the system through explicit, reviewable boundaries.
+
+**2026-08-16.** This is the right division and it is now stated as doctrine rather than as a caution: semantic interpretation may be probabilistic, persistence behavior may not. Never rely on prompting a model to maintain data integrity — a prompt is a request, not a constraint. `life-model.md` §11 holds the full table of what the model decides and what deterministic software decides.
 
 ---
 
@@ -736,7 +742,9 @@ Examples:
 - generate editable outreach ideas
 - rank recommendation candidates with bounded features
 
-Avoid one generic “AI assistant” endpoint controlling unrelated behavior.
+**Corrected 2026-08-16.** This section previously read: *"Avoid one generic 'AI assistant' endpoint controlling unrelated behavior."* The hazard it named — an unbounded endpoint that mutates state directly, with no tool boundary, no policy tier, and no deterministic validation — is still forbidden.
+
+What it must not be read to forbid is a single conversational intelligence. That is Hearth's direction. The intelligence is one; the *capabilities* it reaches are many, typed, individually policied, and enforced by a kernel rather than requested in a prompt. Named tasks like those above remain valid as things the intelligence does. See `life-model.md` §§9–11.
 
 ---
 
@@ -1168,6 +1176,7 @@ Do not optimize first for theoretical scale.
 
 This document works with:
 
+- `life-model.md` — conceptual architecture for both tracks; governs where this document is silent or superseded
 - `data-model.md`
 - `navigation.md`
 - `persistence.md`

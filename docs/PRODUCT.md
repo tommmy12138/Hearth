@@ -1,6 +1,8 @@
 # Hearth Product Philosophy
 
 > This document is the single home for Hearth's positioning. Other documents may reference it. They should not restate it.
+>
+> It is not the definition of Hearth. Hearth is a persistent personal life intelligence, and caring for the people the user loves is its first and best-developed domain — `docs/VISION.md` owns that question. Everything below remains in force: the promise, the problem, the loop, and the line between naming a load and assigning blame.
 
 ## One-Sentence Promise
 

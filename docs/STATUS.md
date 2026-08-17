@@ -1,21 +1,25 @@
 # Hearth Documentation Status
 
 **Product track:** Active product development
-**Last reviewed:** 2026-08-10
+**Last reviewed:** 2026-08-16
 
 ## Authority order
 
 1. The owner's explicit current instruction
-2. `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/COPY.md`, `docs/AI.md`, and `docs/DECISIONS.md`
-3. Approved scoped specifications and architecture decisions
+2. `docs/VISION.md`, `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/COPY.md`, `docs/AI.md`, and `docs/DECISIONS.md`
+3. `docs/architecture/life-model.md` for conceptual architecture, and approved scoped specifications and architecture decisions
 4. `docs/FEATURE-MAP.md` and verified behavior in the current implementation
 5. Proposed planning documents, when they do not conflict with the sources above
+
+`VISION.md` answers what Hearth is; `PRODUCT.md` answers what it promises and how it speaks. They do not conflict, and where a reader thinks they do, the promise in `PRODUCT.md` is the one that has never changed.
 
 ## Active product authority
 
 | Document | Status |
 |---|---|
+| `VISION.md` | Approved definition of Hearth and long-horizon direction |
 | `PRODUCT.md` | Approved current product direction |
+| `architecture/life-model.md` | Approved architectural direction; the one `architecture/` document that is not future-native-only |
 | `DESIGN.md` | Approved current experience direction |
 | `COPY.md` | Approved current language direction |
 | `AI.md` | Approved current AI and privacy boundaries |
@@ -41,7 +45,8 @@ None of the three is evidence that a behavior exists. Accepted decisions and app
 
 - Lowercase planning and foundation documents remain subordinate to the approved uppercase current-product documents and `docs/DECISIONS.md` unless a later owner-approved decision explicitly promotes a document's authority.
 - `docs/foundation/`, `docs/product/`, `docs/experience/`, and `docs/features/` are governed by their declared status and scope.
-- `docs/architecture/` describes the future-native track unless a document explicitly says it governs the current implementation.
+- `docs/architecture/` describes the future-native track unless a document explicitly says it governs the current implementation. `architecture/life-model.md` says so: it is approved conceptual architecture for both tracks.
+- `product/vision.md` is a July planning summary. Its product statement still holds; its §11 and §13 treatment of AI as a component inside a relationship product is superseded by `VISION.md`.
 - SwiftUI, typed-navigation, SwiftData, and native persistence ADRs remain proposed until approved for implementation.
 - `docs/engineering/` applies where its instructions match the active technology and task.
 - Imported feature specifications are not evidence that a behavior is implemented or tested.

@@ -1,10 +1,12 @@
 # Hearth
 
-Hearth is an iOS-first relationship-care application that carries the mental load surrounding the people you love, so you have more room to show up for them.
+Hearth is a persistent personal life intelligence, built iOS-first. It carries the mental load that the world throws at you, so you have more room to show up.
 
 You add the people who matter enough to make room for. Hearth quietly holds the details, intentions, memories, and unfinished threads surrounding them — then, at the right moment, brings forward one small and manageable opportunity to show up. It does not rank people, automate affection, or reduce connection to a score.
 
-`docs/PRODUCT.md` is the single source of truth for positioning.
+Caring for those people is Hearth's first domain, not its ceiling. The direction is something you can talk to about your life and be understood by, with the app as one interface into what it understands rather than the only way to reach it.
+
+`docs/VISION.md` defines what Hearth is. `docs/PRODUCT.md` is the single source of truth for positioning.
 
 ## Current state
 
@@ -32,5 +34,6 @@ Then open `index.html` directly in a browser, or use the VS Code Live Server ext
 
 - `AGENTS.md` and `CLAUDE.md` define repository rules.
 - `.codex/agents/` and `.claude/agents/` contain the Hearth Lead, Architect, Developer, Experience, and Logic/QA specialists.
+- `docs/VISION.md` and `docs/architecture/life-model.md` define what Hearth is and the architecture it is being prepared for.
 - `docs/STATUS.md` identifies current product authority and the status of future-native planning.
 - `docs/DEMO_BASELINE.md` and `docs/DEMO_TEST_REPORT.md` preserve historical July 2026 release evidence; they are not active instructions.

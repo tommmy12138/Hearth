@@ -1959,3 +1959,107 @@ half is missing.
 ### Status
 
 Accepted.
+
+---
+
+## 2026-08-16 — Hearth is a persistent personal life intelligence
+
+### Context
+
+Every document in this repository defined Hearth by its category: "an iOS-first
+relationship-care application." That definition was accurate about the first domain and
+wrong about the product. A future agent reading it would conclude that Hearth is a
+relationship app with an unusually careful voice feature, and would make the next
+architectural decision on that basis — narrowing tools to screens, treating a detected
+signal as a notification, and letting each surface own its own copy of what Hearth knows.
+
+The implementation had already outgrown the doctrine. The command layer, the policy tiers,
+context on demand, entity resolution that asks rather than guesses, and life context with
+provenance and correction all exist and are verified. Nothing in the repository said what
+they were for.
+
+Two documents actively contradicted the direction: `architecture/overview.md` §34 and
+`features/ai-intelligence.md` both prohibited "one generic AI assistant / chatbot
+controlling the product," written in July, before Hearth had an agent that every surface
+can reach.
+
+### Decision
+
+Hearth is a persistent personal life intelligence. Caring for the people the user loves is
+its first and best-developed domain, not its definition.
+
+Two new canonical documents:
+
+- **`docs/VISION.md`** — what Hearth is and what it is becoming. Approved, top-tier
+  authority alongside `PRODUCT.md`.
+- **`docs/architecture/life-model.md`** — the Life Model, the six layers, context on
+  demand, the deterministic tool boundary, agency tiers, provenance, temporal state.
+  Approved architectural direction for **both** tracks, unlike the rest of
+  `docs/architecture/`.
+
+The doctrine, in short: the Life Model is the structured source of truth about the user's
+world; a model reasons over it and never becomes it; the intelligence retrieves the minimum
+sufficient context on demand through deterministic tools that speak life-domain concepts;
+semantic interpretation may be probabilistic and persistence behavior may not; Tending, the
+Gathering, calendar, notifications, memories, and person pages are surfaces and
+capabilities rather than the definition of Hearth; and proactivity means deciding whether
+anything should happen at all, with silence as a frequent right answer.
+
+The prohibition on an unbounded model endpoint is preserved and restated in both places
+that carried it. A conversational surface over typed, policy-gated tools is not that
+hazard; it is the intended design.
+
+`docs/PRODUCT.md` keeps the promise, the problem, the naming-the-load distinction, and the
+loop, unchanged.
+
+### Rationale
+
+The mental model a future engineer brings to a decision determines the decision. Renaming
+the category without changing that model would have been a branding exercise; leaving the
+model unstated would have meant re-deriving it, differently, in every subsequent piece of
+work.
+
+Two tests were adopted because they resolve most architecture arguments without appeal:
+*would this still make sense if the user talked to Hearth far more often than they opened
+the app?* and *are we building more software to manage, or infrastructure that carries part
+of a life?*
+
+Naming the Life Model mattered more than any single rule it implies. Eight stores existed
+with no stated relationship between them, which is how a new screen ends up with its own
+copy of the truth.
+
+### Alternatives considered
+
+- **Rewrite `PRODUCT.md` to carry the new definition.** Rejected: PRODUCT.md is the
+  positioning document and its promise has not changed. Overloading it would have buried
+  the one thing that was already right.
+- **Put the vision in the lowercase planning tree, beside `product/vision.md`.** Rejected:
+  that tree is explicitly subordinate and future-native. The definition of Hearth cannot be
+  a planning reference.
+- **Rewrite the affected planning documents in place.** Rejected: the decision log is
+  append-only for a reason, and a superseded document that explains why it was superseded
+  is worth more than a silently corrected one. Eleven documents carry scoped notes instead.
+- **Also consolidate the stores toward a real Life Model.** Rejected as out of scope and
+  premature. `life-model.md` §15 lists the speculative code this decision explicitly does
+  not authorize, because "align doctrine, then inspect, then change" is the order that
+  keeps a working prototype working.
+
+### Consequences
+
+- `product/vision.md` §11 and §13, `product/decisions.md` PD-002 and PD-023,
+  `features/ai-intelligence.md`, and `architecture/overview.md` §34 are superseded or
+  amended in their scope. Each says so in place.
+- `architecture/data-model.md` now names four concepts the Life Model needs that it does
+  not model: commitment, fact/preference, interaction, and goal. Whether to add them is the
+  harness audit's question, not a doctrine decision.
+- The core loop is now one domain rather than the boundary. `principles.md` §16 widens
+  accordingly: a capability may justify itself by deepening understanding or by reaching
+  the user without a screen.
+- Nothing in the product changed. No code was touched; the 152 node tests pass unchanged.
+- The next work is the Hearth Intelligence Harness Audit. Eighteen open questions are
+  recorded in `audits/vision-migration-audit.md` §G and must not be answered by inventing
+  architecture ahead of inspecting the implementation.
+
+### Status
+
+Accepted.

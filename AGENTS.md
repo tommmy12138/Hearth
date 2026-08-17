@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Hearth is an iOS-first relationship-care application that carries the mental load surrounding the people you love, so you have more room to show up for them.
+Hearth is a persistent personal life intelligence, built iOS-first. Caring for the people you love is its first and best-developed domain, not its definition.
 
 > Hearth carries the mental load that the world throws at you, so you have more room to show up.
 
@@ -24,7 +24,19 @@ Hearth should leave the user with a quiet, reassuring feeling:
 
 Hearth is not a productivity app that happens to involve relationships.
 
-Hearth is a relationship app that happens to help people plan.
+### What Hearth is, for anyone making a technical decision
+
+Read `docs/VISION.md` before an architectural or AI decision, and `docs/architecture/life-model.md` before touching data, context, or tools. The short form:
+
+- **Hearth is a persistent personal life intelligence, not a reminder app.** A user should eventually be able to talk to Hearth about their life — people, plans, commitments, memories, things they are worried about, things they have forgotten — and be understood. Reminders, notifications, and prompts are capabilities Hearth has, not what Hearth is.
+- **The Life Model is the structured source of truth about the user's world.** People, relationships, events, plans, commitments, memories, facts, preferences. A language model reasons over it; it never becomes it. Nothing important lives only in prompt history, transcripts, embeddings, or model summaries.
+- **The intelligence retrieves context on demand through deterministic tools.** It does not receive the user's whole life in a prompt. Tools speak life-domain concepts — person, plan, commitment, memory, availability — never storage or UI state.
+- **Deterministic software holds what is true; the model decides what is worth saying about it.** Identity, dates, persistence, validation, permissions, transactions, and undo are software's job. Never use AI to compensate for weak deterministic architecture, and never rely on a prompt to maintain data integrity.
+- **Tending, the Gathering, the calendar, notifications, memories, and person pages are surfaces and capabilities**, not the definition of Hearth. Each is a projection of the Life Model or a channel for acting on it.
+- **New architecture should reduce the software the user must consciously manage.** A capability that exists only as a screen is one the user has to remember to go and use. Test every decision against: *would this still make sense if the user talked to Hearth far more often than they opened the app?*
+- **Preserve user agency.** Consequential actions stay the user's, important actions stay inspectable and correctable, and Hearth will be wrong often enough that correction is a first-class operation rather than a settings screen.
+
+None of this authorizes speculative code. `docs/architecture/life-model.md` §15 lists what specifically not to build.
 
 ### Naming the load is not assigning blame
 
@@ -409,7 +421,7 @@ Prefer clear, warm, concise language that assumes the user already cares.
 
 ## AI Rules
 
-Before changing AI-powered behavior, read `docs/AI.md`.
+Before changing AI-powered behavior, read `docs/AI.md`. For the layer separation, the tool boundary, and what the model may and may not own, read `docs/architecture/life-model.md`.
 
 AI inside Hearth should:
 
@@ -506,6 +518,8 @@ When the owner says something still does not work:
 
 Load only the documentation relevant to the task.
 
+- Read `docs/VISION.md` for what Hearth is, before any architectural or AI direction decision.
+- Read `docs/architecture/life-model.md` for the Life Model, context retrieval, the tool boundary, provenance, temporal state, and agency tiers.
 - Read `docs/PRODUCT.md` for product intent or feature decisions.
 - Read `docs/DESIGN.md` for UI, interaction, motion, accessibility, or visual-system work.
 - Read `docs/COPY.md` before changing user-facing text.

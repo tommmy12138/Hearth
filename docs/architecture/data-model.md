@@ -2,8 +2,10 @@
 
 > **Future-native planning only:** This document does not replace the current implementation's verified storage behavior until its architecture is approved and migrated.
 
+> **This is the Life Model's first slice, 2026-08-16.** The entity set below was drawn for a relationship-care product. Hearth is a persistent personal life intelligence, and `life-model.md` names the concepts the model should eventually hold — including **commitments**, **facts and preferences**, **interactions**, and possibly **goals**, none of which appear here as distinct entities. Whether they should, and how the existing entities consolidate, is a question for the harness audit rather than an edit to this document. Nothing below is invalidated; it is incomplete, and now says so.
+
 **Status:** Proposed foundation  
-**Authority:** Domain-model source of truth  
+**Authority:** Domain-model source of truth for the entities it defines; `life-model.md` owns the conceptual scope  
 **Applies to:** Persistence, APIs, AI, feature specifications, migration, search, privacy, analytics, and implementation  
 **Owner:** Hearth product owner  
 **Last reviewed:** 2026-07-17
@@ -124,6 +126,17 @@ The following require explicit approval before implementation:
 - account and synchronization entities
 
 Their presence in this document does not place them in V1.
+
+### Concepts the Life Model needs that are not modeled here
+
+Named so their absence is visible rather than implied. Each is open for the harness audit; none is approved for implementation.
+
+- **Commitment** — a thing the user said they would do, with a subject, an owed party, and a resolution state. Currently a follow-up in Tending with no store of its own.
+- **Fact and preference** — small durable truths about a person or about the user. In the current implementation these live in `hearth_life_context_v1` with provenance and supersession, which is closer to right than anything in this document.
+- **Interaction** — a record that contact happened, distinct from a plan being completed. "When did I last see Ryan" has no answer without it.
+- **Goal** — a possible future domain; not designed.
+
+See `life-model.md` §2.
 
 ---
 

@@ -151,13 +151,19 @@ Do not expand the promise into guarantees about relationship quality, emotional 
 
 ## PD-002 — Product category
 
-**Status:** Approved
+**Status:** Amended 2026-08-16 — see `docs/DECISIONS.md`, "Hearth is a persistent personal life intelligence"
 
 **Decision**
 
-Hearth is an iOS-first relationship-care product.
+Hearth is a persistent personal life intelligence, built iOS-first. Relationship care is its first and best-developed domain.
 
-It is not a CRM, task manager, social network, dating app, therapy replacement, or surveillance system.
+It is not a CRM, task manager, social network, dating app, therapy replacement, or surveillance system. It is also not a relationship reminder app, a notification engine, a relationship tracker, a calendar wrapper, or a chatbot.
+
+**Amended wording**
+
+> Hearth is an iOS-first relationship-care product.
+
+The category was too small. Every exclusion above still holds; the amendment widens what Hearth is, not what it is allowed to become. See `docs/VISION.md`.
 
 **Rationale**
 
@@ -819,7 +825,9 @@ The weekly planning flow should not repeatedly ask the user to connect Calendar.
 
 ## PD-023 — AI role
 
-**Status:** Approved with conditions
+**Status:** Approved with conditions; amended 2026-08-16 — see `docs/DECISIONS.md`, "Hearth is a persistent personal life intelligence"
+
+**2026-08-16 amendment.** The task list below is still a valid description of things the intelligence does. It is no longer a description of the intelligence's *role*. Hearth's direction is one conversational intelligence that interprets what the user says, retrieves the context it needs on demand, reasons, and chooses among deterministic tools — with tasks like these among them. Every condition below survives the amendment unchanged, and the requirement for deterministic safeguards is strengthened by it, not relaxed. **PD-U05** still gates any processing of real user data through a real remote provider. See `docs/VISION.md` and `docs/architecture/life-model.md`.
 
 **Decision**
 

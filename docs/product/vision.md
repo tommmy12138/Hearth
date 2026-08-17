@@ -1,9 +1,11 @@
 # Hearth Product Vision
 
+> **Partly superseded, 2026-08-16.** `docs/VISION.md` is now the source of truth for what Hearth is. This document remains a useful July 2026 planning summary — the human problem, the audience, the attention relationship, the trust vision, and the decision filter all still hold, and §10 in particular anticipated the direction. Two sections are superseded: **§11 "The role of AI"**, which frames AI as a component inside a relationship product, and **§13 "Long-term product direction"**, which describes the long horizon as a relationship-care system. Read `docs/VISION.md` for both.
+
 > **Planning reference:** This file does not override approved current-product documents, accepted decisions in `docs/DECISIONS.md`, or verified current behavior.
 
-**Status:** Foundation  
-**Authority:** Product source of truth  
+**Status:** Foundation, partly superseded  
+**Authority:** Product source of truth for its unsuperseded sections; `docs/VISION.md` owns Hearth's definition  
 **Applies to:** Product strategy, feature design, UX, language, AI behavior, architecture, and prioritization  
 **Owner:** Hearth product owner  
 **Last reviewed:** 2026-07-17

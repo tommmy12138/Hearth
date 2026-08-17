@@ -541,6 +541,8 @@ A feature should strengthen at least one stage of Hearth’s core loop:
 
 A feature that supports none of these stages needs strong justification.
 
+**2026-08-16.** The loop is Hearth's first domain, not its boundary (`docs/VISION.md`). A capability that deepens Hearth's understanding of the user's world, or lets them reach Hearth without navigating to a screen, can be justified without mapping cleanly onto a stage. The justification still has to be made — this is a widening of what counts, not a removal of the test.
+
 Before approval, identify:
 
 - which stage it supports

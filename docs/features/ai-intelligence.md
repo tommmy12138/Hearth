@@ -1,10 +1,12 @@
 # Hearth AI Intelligence
 
+> **Partly superseded, 2026-08-16.** This document describes AI as a set of discrete extraction tasks serving a relationship product. That is now one layer of a larger picture: Hearth is a persistent personal life intelligence, and the intelligence retrieves context on demand and acts through deterministic tools. Read `docs/VISION.md` and `docs/architecture/life-model.md` first. Everything below — the task contract, provenance, failure behavior, privacy, and evaluation — remains correct and applies to each task the intelligence performs.
+
 > **Planning reference:** This file does not override approved current-product documents, accepted decisions in `docs/DECISIONS.md`, or verified current behavior.
 
-**Status:** Proposed  
+**Status:** Proposed, partly superseded  
 **Owner approval:** Required  
-**Last reviewed:** 2026-07-17
+**Last reviewed:** 2026-08-16
 
 ## Outcome
 
@@ -29,8 +31,10 @@ AI helps Hearth organize context, surface relevant moments, and offer editable a
 - emotional diagnosis
 - fabricated history
 - moral instructions
-- one generic chatbot controlling the product
+- an unbounded model endpoint that mutates Hearth state directly, with no tool boundary, no policy tier, and no deterministic validation
 - opaque profiling
+
+The second-to-last item was written in July as "one generic chatbot controlling the product," before Hearth had an agent. The hazard it named is real and still forbidden. A conversational surface reaching typed, policy-gated tools is not that hazard — it is the intended design. `docs/architecture/life-model.md` §11 draws the line.
 
 ## Task contract
 

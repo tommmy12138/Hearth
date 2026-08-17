@@ -16,6 +16,8 @@ Begin with the relevant active authority file and check `FEATURE-MAP.md` before 
 
 | Task | Required documents |
 |---|---|
+| "What is Hearth, and what are we building toward?" | `VISION.md` |
+| Data ownership, context retrieval, AI tools, or what a new surface owns | `VISION.md`, `architecture/life-model.md`, `AI.md`, `FEATURE-MAP.md` |
 | Product scope or behavior | `PRODUCT.md`, `DECISIONS.md` |
 | Product loop or stage behavior | `PRODUCT.md`, `product/core-loop.md`, `DECISIONS.md` |
 | "Is this built, and where does it live?" | `FEATURE-MAP.md`, then the code it points at |
@@ -27,6 +29,12 @@ Begin with the relevant active authority file and check `FEATURE-MAP.md` before 
 | Release readiness | Current scope and decision documents, current test evidence, relevant code |
 
 `FEATURE-MAP.md` is the answer to "does this already exist?" — check it before building anything that sounds like it might. `product/core-loop.md`, `product/v1-scope.md`, and `architecture/navigation.md` each describe themselves as a source of truth; `STATUS.md` records what each is actually authoritative for. None of them is evidence that a behavior is built.
+
+## Architectural direction
+
+`architecture/life-model.md` is approved conceptual architecture for **both** tracks: the Life Model, the six layers, context on demand, the deterministic tool boundary, provenance, temporal state, and agency tiers. Read it before deciding where data lives or what the intelligence may reach. It is deliberately not a specification, and §15 lists the speculative code it does not authorize.
+
+`audits/vision-migration-audit.md` records what changed on 2026-08-16, which assumptions were superseded, and the open questions left for the harness audit.
 
 ## Future-native planning
 

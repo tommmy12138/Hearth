@@ -6,7 +6,9 @@
 **Authority:** Source of truth for **stage-level loop behavior** — what the user is doing at each stage, what data moves, and what must not happen. The five-stage summary itself is owned by `docs/PRODUCT.md`; this file expands it. It does not decide which surface hosts what or what is currently built. Built state is recorded in `docs/FEATURE-MAP.md` and verified code.
 **Applies to:** Product design, UX, navigation, state management, data modeling, AI behavior, testing, and feature prioritization  
 **Owner:** Hearth product owner  
-**Last reviewed:** 2026-07-27
+**Last reviewed:** 2026-08-16
+
+> **Scope note, 2026-08-16.** This loop is Hearth's first and best-developed domain, not the whole of Hearth. `docs/VISION.md` defines Hearth as a persistent personal life intelligence; the loop below is one of the things that intelligence is for. Nothing in this document is superseded — every stage stands exactly as written. What changed is that "a feature must support one of these stages" is no longer the only test a capability can pass.
 
 ---
 

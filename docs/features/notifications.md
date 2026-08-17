@@ -10,6 +10,8 @@
 
 Notifications help the user remember an intention without exposing sensitive details, creating guilt, or becoming retention marketing.
 
+**A notification is one channel, not the output of Hearth's intelligence.** When Hearth notices something that may deserve attention, sending a notification is one of the things it may choose — alongside saying nothing, holding it until the user next talks to Hearth, updating context quietly, raising it in Tending, or including it in the next Gathering. Silence is frequently the right answer. Do not build logic that assumes a detected condition becomes a notification. See `docs/VISION.md` and `docs/architecture/life-model.md` §14.
+
 ## Notification categories
 
 - plan reminder
