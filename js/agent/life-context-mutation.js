@@ -54,6 +54,22 @@
 
   const MIN_MEANINGFUL_WORDS = 2;
 
+  /* Mirrors of the two domain vocabularies, kept here so this file validates a proposal
+     without needing the stores loaded. Each store re-checks its own value on write, so a
+     drift between the two lists is caught rather than persisted. */
+  const COMMITMENT_KINDS = new Set(['promise', 'intention', 'reminder', 'follow_up']);
+  const INTERACTION_CHANNELS = new Set(['in_person', 'phone', 'video', 'text', 'other']);
+
+  /* A time the model offered, or nothing. `Date.parse` of nonsense is NaN and `Number('')`
+     is 0, so both have to be rejected before anything is coerced — a due date that
+     silently became the epoch would make a commitment permanently overdue, and Hearth
+     would go on raising it forever. */
+  function instant(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const parsed = typeof value === 'number' ? value : Date.parse(String(value));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+
   function defaultCreateId(prefix) {
     const cryptoObject = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
     if (cryptoObject?.randomUUID) return `${prefix}-${cryptoObject.randomUUID()}`;
@@ -64,6 +80,9 @@
     lifeContext,
     memories = null,
     intentions = null,
+    commitments = null,
+    occurrences = null,
+    identity = null,
     resolver,
     workingSet = null,
     journal = null,
@@ -73,6 +92,14 @@
   } = {}) {
     if (!lifeContext) throw new Error('createLifeContextCoordinator requires a life context store');
     if (!resolver || typeof resolver.resolve !== 'function') throw new Error('createLifeContextCoordinator requires an entity resolver');
+
+    /* One port under two names. `intentions` is what this was called when a stated
+       intention was all it could write; `commitments` is what the store became once a
+       promise had a due date and someone it was owed to. Accepting both keeps existing
+       wiring working without leaving two half-supported paths in the code. */
+    const commitmentPort = commitments || intentions || null;
+    const canWriteCommitments = !!(commitmentPort
+      && (typeof commitmentPort.create === 'function' || typeof commitmentPort.add === 'function'));
 
     const trace = (stage, detail) => { if (typeof onTrace === 'function') { try { onTrace(stage, detail); } catch (e) {} } };
 
@@ -154,12 +181,17 @@
 
       const notes = (Array.isArray(proposal.notes) ? proposal.notes : []).slice(0, MAX_ITEMS_PER_MUTATION);
       const memoryItems = (Array.isArray(proposal.memories) ? proposal.memories : []).slice(0, MAX_ITEMS_PER_MUTATION);
-      const intentionItems = (Array.isArray(proposal.intentions) ? proposal.intentions : []).slice(0, MAX_ITEMS_PER_MUTATION);
+      const intentionItems = [
+        ...(Array.isArray(proposal.intentions) ? proposal.intentions : []),
+        ...(Array.isArray(proposal.commitments) ? proposal.commitments : [])
+      ].slice(0, MAX_ITEMS_PER_MUTATION);
+      const interactionItems = (Array.isArray(proposal.interactions) ? proposal.interactions : []).slice(0, MAX_ITEMS_PER_MUTATION);
+      const aliasItems = (Array.isArray(proposal.aliases) ? proposal.aliases : []).slice(0, MAX_ITEMS_PER_MUTATION);
 
       const receipt = {
         ok: false,
         mutationId,
-        written: { notes: [], memories: [], intentions: [] },
+        written: { notes: [], memories: [], intentions: [], interactions: [], aliases: [] },
         duplicates: [],
         rejected: [],
         questions: [],
@@ -167,7 +199,8 @@
         failure: null
       };
 
-      if (!notes.length && !memoryItems.length && !intentionItems.length) {
+      if (!notes.length && !memoryItems.length && !intentionItems.length
+        && !interactionItems.length && !aliasItems.length) {
         receipt.rejected.push({ what: 'mutation', reason: 'nothing_proposed' });
         trace('mutation:empty', { mutationId });
         return receipt;
@@ -178,6 +211,8 @@
       const plannedNotes = [];
       const plannedMemories = [];
       const plannedIntentions = [];
+      const plannedInteractions = [];
+      const plannedAliases = [];
       const touched = new Set();
 
       notes.forEach((item, index) => {
@@ -195,6 +230,11 @@
           personIds: resolved.map(person => person.personId),
           text: check.text,
           occurredOn: item?.occurred_on || null,
+          /* Both optional and both nullable. A claim with no stated end does not expire,
+             and a claim with no stated hedge was stated — the store defaults it, so a
+             model that never sets either behaves exactly as it did before. */
+          validUntil: item?.valid_until || null,
+          confidence: item?.confidence || null,
           provenance,
           idempotencyKey: `${mutationId}:note:${index}`
         });
@@ -229,16 +269,87 @@
           receipt.questions.push(...questions);
           return;
         }
+        const dueAt = instant(item?.due_at);
+        if (item?.due_at != null && dueAt === null) {
+          receipt.rejected.push({ what: 'intention', index, reason: 'unreadable_time' });
+          return;
+        }
+        /* Who it was promised to, when that is someone other than who it is about. "I
+           promised Mom I'd check on Grandpa" is one commitment with two people in it, and
+           collapsing them would have Hearth telling the user they owe Grandpa something
+           they said to Mom. Unresolvable means the whole item is refused rather than
+           quietly filed under the wrong half. */
+        let owedToPersonId = null;
+        if (item?.owed_to_ref != null) {
+          const owed = resolveGroup([item.owed_to_ref], focusPersonIds);
+          if (owed.questions.length || !owed.resolved.length) {
+            receipt.rejected.push({ what: 'intention', index, reason: 'unresolved_person' });
+            receipt.questions.push(...owed.questions);
+            return;
+          }
+          owedToPersonId = owed.resolved[0].personId;
+          touched.add(owedToPersonId);
+        }
         resolved.forEach(person => touched.add(person.personId));
+        const kind = COMMITMENT_KINDS.has(item?.kind) ? item.kind : 'intention';
         plannedIntentions.push({
           personId: resolved[0].personId,
           personName: resolved[0].name,
           text: check.text,
+          kind,
+          // A promise names who it was made to even when that is the same person.
+          owedToPersonId: owedToPersonId || (kind === 'promise' ? resolved[0].personId : null),
+          dueAt,
           idempotencyKey: `${mutationId}:intention:${index}`
         });
       });
 
-      if (!plannedNotes.length && !plannedMemories.length && !plannedIntentions.length) {
+      /* Something that actually happened. No plan is required and none is invented: an
+         interaction is its own record, and "I ran into Ryan after church" is exactly as
+         real as a dinner that was arranged three weeks ahead. */
+      interactionItems.forEach((item, index) => {
+        const references = Array.isArray(item?.person_refs) ? item.person_refs : [item?.person_ref ?? null];
+        const { resolved, questions } = resolveGroup(references, focusPersonIds);
+        if (questions.length || !resolved.length) {
+          receipt.rejected.push({ what: 'interaction', index, reason: 'unresolved_person' });
+          receipt.questions.push(...questions);
+          return;
+        }
+        const occurredAt = item?.occurred_at == null ? now() : instant(item.occurred_at);
+        if (occurredAt === null) {
+          receipt.rejected.push({ what: 'interaction', index, reason: 'unreadable_time' });
+          return;
+        }
+        resolved.forEach(person => touched.add(person.personId));
+        plannedInteractions.push({
+          participantIds: resolved.map(person => person.personId),
+          title: clean(item?.title, 200) || `Time with ${resolved[0].name.split(' ')[0]}`,
+          // Unknown is a real answer and stays one. See INTERACTION_CHANNEL.
+          channel: INTERACTION_CHANNELS.has(item?.channel) ? item.channel : null,
+          occurredAt,
+          intention: clean(item?.note, 500) || null,
+          idempotencyKey: `${mutationId}:interaction:${index}`
+        });
+      });
+
+      /* A name the user calls someone. Never a new person: the reference has to resolve to
+         somebody Hearth already holds, which is the same doctrine every other write here
+         follows and the reason an alias cannot become a back door around it. */
+      aliasItems.forEach((item, index) => {
+        const alias = clean(item?.alias, 60);
+        if (!alias) { receipt.rejected.push({ what: 'alias', index, reason: 'empty' }); return; }
+        const { resolved, questions } = resolveGroup([item?.person_ref ?? item?.person_id ?? null], focusPersonIds);
+        if (questions.length || !resolved.length) {
+          receipt.rejected.push({ what: 'alias', index, reason: 'unresolved_person' });
+          receipt.questions.push(...questions);
+          return;
+        }
+        resolved.forEach(person => touched.add(person.personId));
+        plannedAliases.push({ personId: resolved[0].personId, alias });
+      });
+
+      if (!plannedNotes.length && !plannedMemories.length && !plannedIntentions.length
+        && !plannedInteractions.length && !plannedAliases.length) {
         trace('mutation:rejected', { mutationId, rejected: receipt.rejected });
         return receipt;
       }
@@ -286,21 +397,64 @@
       }
 
       for (const planned of plannedIntentions) {
-        if (!intentions || typeof intentions.add !== 'function') {
+        if (!canWriteCommitments) {
           receipt.rejected.push({ what: 'intention', reason: 'intentions_unavailable' });
           continue;
         }
-        const added = intentions.add({
+        const record = {
           personId: planned.personId,
           personName: planned.personName,
           text: planned.text,
+          kind: planned.kind,
+          owedToPersonId: planned.owedToPersonId,
+          dueAt: planned.dueAt,
           idempotencyKey: planned.idempotencyKey,
           origin: 'realtime_agent',
-          madeAt: now()
-        });
+          provenance,
+          madeAt: now(),
+          made: now()
+        };
+        /* The commitment store speaks `create`; the older intentions port speaks `add`.
+           Both return the same three answers — written, duplicate, or a reason — so the
+           handling below does not care which is wired. */
+        const added = typeof commitmentPort.create === 'function'
+          ? commitmentPort.create(record)
+          : commitmentPort.add(record);
         if (!added || added.ok === false) return fail('intention', (added && added.reason) || 'persistence_failed');
-        if (added.duplicate) receipt.duplicates.push({ what: 'intention', id: String(added.id) });
-        else receipt.written.intentions.push(String(added.id));
+        const commitmentId = String(added.id ?? added.commitment?.id ?? '');
+        if (added.duplicate) receipt.duplicates.push({ what: 'intention', id: commitmentId });
+        else receipt.written.intentions.push(commitmentId);
+      }
+
+      for (const planned of plannedInteractions) {
+        if (!occurrences || typeof occurrences.recordInteraction !== 'function') {
+          receipt.rejected.push({ what: 'interaction', reason: 'interactions_unavailable' });
+          continue;
+        }
+        const existing = typeof occurrences.byMutationId === 'function'
+          ? occurrences.byMutationId(mutationId).find(o => o.title === planned.title && o.occurredAt === planned.occurredAt)
+          : null;
+        if (existing) { receipt.duplicates.push({ what: 'interaction', id: existing.id }); continue; }
+        const recorded = occurrences.recordInteraction({ ...planned, provenance });
+        if (!recorded.ok) return fail('interaction', recorded.reason);
+        receipt.written.interactions.push(String(recorded.occurrence.id));
+      }
+
+      for (const planned of plannedAliases) {
+        if (!identity || typeof identity.addAlias !== 'function') {
+          receipt.rejected.push({ what: 'alias', reason: 'aliases_unavailable' });
+          continue;
+        }
+        const result = identity.addAlias(planned.personId, planned.alias, { provenance });
+        /* An alias that would be ambiguous is refused without failing the moment. The fact
+           and the memory around it are still worth keeping, and the question of which
+           person the user meant is one to ask rather than to roll everything back over. */
+        if (!result.ok) {
+          receipt.rejected.push({ what: 'alias', reason: result.reason, candidates: result.candidates || null });
+          continue;
+        }
+        if (result.duplicate) receipt.duplicates.push({ what: 'alias', id: `${planned.personId}:${planned.alias}` });
+        else receipt.written.aliases.push({ personId: planned.personId, alias: result.alias });
       }
 
       receipt.people = [...touched];
@@ -355,10 +509,25 @@
           receipt.rejected.push({ what: 'correction_target', reason: 'unresolved_person' });
           return receipt;
         }
+        /* Found by description rather than named, which makes this a guess — so it is
+           deliberately the narrowest guess available.
+
+           Only the single best match, because word overlap ranks rather than identifies.
+           "His job starts Wednesday, not Monday" matched both the job claim and "seemed
+           nervous about the new job", and retiring the runner-up too would quietly eat the
+           context around the thing being corrected — the user would have corrected one
+           claim and lost two, without being told.
+
+           Not filtered by kind, deliberately: "Kelly isn't moving after all" corrects a
+           life event with a fact, and a correction that changes what sort of claim it is
+           is still a correction.
+
+           Naming ids explicitly still retires several. That is the caller being certain,
+           which is a different situation from Hearth searching. */
         targets = lifeContext.search({
           personIds: about.resolved.map(person => person.personId),
           query: proposal.supersedes_query,
-          limit: 3
+          limit: 1
         });
       }
       targets = targets.filter(note => note && note.status === 'active');
@@ -397,6 +566,8 @@
           personIds: resolved.map(person => person.personId),
           text: check.text,
           occurredOn: proposal.replacement.occurred_on || null,
+          validUntil: proposal.replacement.valid_until || null,
+          confidence: proposal.replacement.confidence || null,
           supersedes: targets.length ? targets[0].id : null,
           provenance: provenanceFor(mutationId, sessionId, turnId),
           idempotencyKey: `${mutationId}:correction`
@@ -428,7 +599,103 @@
       return receipt;
     }
 
-    return Object.freeze({ apply, correct, admissible });
+    /* Taking back a whole moment.
+
+       "Forget everything I just told you" is a different act from "never mind about
+       checking in", and the difference is the whole reason this exists. Cancelling one
+       commitment resolves one record and leaves the conversation it came from intact.
+       This withdraws the moment: every record stamped with the same `mutationId` goes,
+       and any claim that moment retired comes back.
+
+       It removes rather than supersedes, because the user is saying the thing was never
+       true rather than that it stopped being true — and a superseded trail of something
+       withdrawn would have Hearth quietly holding what it was asked to forget.
+
+       Everything it cannot reach is reported rather than passed over. A store with no
+       removal, a memory the user typed themselves: the caller is told exactly what
+       survived, because a partial undo the user believes was total is the failure that
+       would make "forget that" unusable. */
+    function revertMoment(mutationId) {
+      const key = clean(mutationId, 128);
+      const receipt = {
+        ok: false, mutationId: key,
+        removed: { notes: [], memories: [], intentions: [], interactions: [] },
+        reinstated: [], unreachable: [], people: []
+      };
+      if (!key) { receipt.unreachable.push({ what: 'mutation', reason: 'missing_id' }); return receipt; }
+
+      const transaction = begin();
+      const touched = new Set();
+
+      const notes = typeof lifeContext.byMutationId === 'function' ? lifeContext.byMutationId(key) : [];
+      for (const note of notes) {
+        /* Anything this note superseded becomes true again. The correction is being
+           withdrawn, so the claim it replaced was never wrong. */
+        for (const earlier of lifeContext.all()) {
+          if (earlier.supersededBy !== note.id) continue;
+          const back = lifeContext.reinstate(earlier.id);
+          if (!back.ok) {
+            transaction.rollback();
+            receipt.unreachable.push({ what: 'note', id: earlier.id, reason: back.reason });
+            return receipt;
+          }
+          receipt.reinstated.push(earlier.id);
+        }
+        const dropped = lifeContext.forget(note.id);
+        if (!dropped.ok) {
+          transaction.rollback();
+          receipt.unreachable.push({ what: 'note', id: note.id, reason: dropped.reason });
+          return receipt;
+        }
+        note.personIds.forEach(personId => touched.add(personId));
+        receipt.removed.notes.push(note.id);
+      }
+
+      if (memories && typeof memories.byMutationId === 'function' && typeof memories.forgetFromMutation === 'function') {
+        for (const memory of memories.byMutationId(key)) {
+          if (memories.forgetFromMutation(memory.id, key)) receipt.removed.memories.push(String(memory.id));
+          else receipt.unreachable.push({ what: 'memory', id: String(memory.id), reason: 'refused' });
+          (memory.personIds || []).forEach(personId => touched.add(String(personId)));
+        }
+      } else if (memories) {
+        receipt.unreachable.push({ what: 'memory', reason: 'store_cannot_withdraw' });
+      }
+
+      if (commitmentPort && typeof commitmentPort.byMutationId === 'function' && typeof commitmentPort.forget === 'function') {
+        for (const commitment of commitmentPort.byMutationId(key)) {
+          const dropped = commitmentPort.forget(commitment.id);
+          if (dropped.ok) receipt.removed.intentions.push(String(commitment.id));
+          else receipt.unreachable.push({ what: 'intention', id: String(commitment.id), reason: dropped.reason });
+          if (commitment.personId) touched.add(String(commitment.personId));
+        }
+      } else if (commitmentPort) {
+        receipt.unreachable.push({ what: 'intention', reason: 'store_cannot_withdraw' });
+      }
+
+      if (occurrences && typeof occurrences.byMutationId === 'function') {
+        for (const occurrence of occurrences.byMutationId(key)) {
+          /* Only an interaction is withdrawn here. A plan that reached a calendar is not
+             a sentence the user can unsay — letting it go is `cancel_occurrence`, which
+             asks about the calendar event first. */
+          if (occurrence.occurredAt === null) {
+            receipt.unreachable.push({ what: 'occurrence', id: occurrence.id, reason: 'not_an_interaction' });
+            continue;
+          }
+          const dropped = occurrences.remove(occurrence.id);
+          if (dropped.ok) receipt.removed.interactions.push(occurrence.id);
+          else receipt.unreachable.push({ what: 'interaction', id: occurrence.id, reason: dropped.reason });
+          occurrence.participantIds.forEach(personId => touched.add(personId));
+        }
+      }
+
+      receipt.people = [...touched];
+      receipt.ok = true;
+      const dropped = workingSet?.invalidateAll?.() || [];
+      trace('mutation:reverted', { mutationId: key, removed: receipt.removed, reinstated: receipt.reinstated, invalidated: dropped });
+      return receipt;
+    }
+
+    return Object.freeze({ apply, correct, revertMoment, admissible });
   }
 
   return Object.freeze({ createLifeContextCoordinator, MIN_MEANINGFUL_WORDS, ACKNOWLEDGMENTS });

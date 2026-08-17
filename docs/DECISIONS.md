@@ -2063,3 +2063,233 @@ copy of the truth.
 ### Status
 
 Accepted.
+
+## 2026-08-16 — One canonical plan, and a substrate that knows how a life changes
+
+### Context
+
+The harness audit (`audits/life-model-harness-audit.md`) scored the safety machinery at 8–9
+and the knowledge at 2–5, and gated AI integration as READY WITH KNOWN LIMITATIONS. Its
+finding in one line: an excellent model connected that day would have been safe, and would
+have felt like it had not been listening.
+
+It named one P0 and four P1s.
+
+**P0 — two plan universes.** `PLANS` is what every screen renders; `hearth_occurrences_v1`
+is what the command layer, the calendar sync, and the agent's tools operate on. Nothing
+wrote `plan.occurrenceId` and nothing called `migrateFromPlans`, so the two never met. A
+plan exported to Apple Calendar through the export sheet held its event id on the plan and
+created no link record — so when the same dinner was later committed through the command
+path, the sync coordinator looked for a link, found none, and wrote a **second** calendar
+event. Two dinners, one evening, and the user has to work out which to delete.
+
+**P1s.** No interaction record, so "when did I last see Ryan?" had no deterministic answer
+and `lastTended` — set from eleven call sites meaning different things — would have answered
+it with an outreach attempt. Commitments with no due date and no owed party, so a promise
+and a note to self were the same record. `person.aliases` read by the resolver and written
+by nothing. And life-context notes with no validity window and no confidence, so "moving in
+August" stayed present-tense forever and "I think" was stored like "definitely".
+
+### Decision
+
+Close the P0 and all four P1s deterministically, before any model is connected. Extend what
+exists; create nothing speculative.
+
+**One canonical record for a planned life activity.** The Occurrence owns the activity —
+when, where, who, whether it happened, which calendar event. The `PLANS` row owns the
+Tending workflow and is a projection of the occurrence for everything else.
+`js/domain/plan-bridge.js` joins them: idempotent by `legacyPlanId`, silent when nothing
+differs, run at boot and on every `state:plans` event. It adopts the calendar events the old
+export path created rather than guessing at them — the event id on the plan is what Apple
+Calendar returned, not an inference — and leaves the modification-date baseline null,
+because Hearth never saw one. The export sheet's submit handler now goes through
+`HearthCommands`.
+
+**A completed interaction is an Occurrence that happened**, not a new entity. Two fields:
+`occurredAt` and `channel`. An interaction requires no prior plan and carries no
+`startDate`, so it can never reach a calendar and no fake plan is invented for it.
+
+**The commitment store was kept and extended**: `kind` (promise · intention · reminder ·
+follow-up), `owedToPersonId`, `dueAt`, provenance. Only a promise may be described back as
+something owed to another person.
+
+**Life context gained two kinds and two fields**: `observation` and `context` alongside
+fact, preference and life event; `validUntil` and a two-valued `confidence`.
+
+**Aliases gained a writer** that can only ever name an existing person, and refuses any
+alias that would make two people answer to one word.
+
+**Whole-moment undo** — `revertMoment(mutationId)` — reverses every record one conversational
+moment wrote and reinstates anything it retired.
+
+Confirmation was refined in two ways, neither of them a weakening. A command that will not
+reach Apple Calendar no longer asks about it. And a Hearth surface that has already put the
+sentence in front of the user may hand that answer down through a single-use ticket that
+lives in the calendar surface's closure and is unreachable from the tool layer.
+
+### Rationale
+
+The P0 was not untidiness. It was the one failure a user notices and cannot repair from
+inside Hearth, and it would have been triggered by the user and the model both behaving
+correctly.
+
+Extending beat replacing everywhere it was possible. `fireside_commitments` already
+persisted, completed, and rendered in Tending; a new Commitment entity would have abandoned
+a working store and a working surface for fields that could simply be added. Occurrence
+already modelled participants, time, and lifecycle correctly; a separate Interaction entity
+would have duplicated all three and created a second thing to keep in sync with plans.
+
+`kind` rather than `promised: Bool` because the domain really does have several origins, and
+booleans accumulate: a second would have arrived for "did the user ask to be reminded", a
+third for "did Hearth suggest it", and the combinations would have stopped meaning anything.
+
+Two confidence values rather than a number because a score invites arithmetic on someone's
+life and implies a precision no one ever stated.
+
+An unknown `channel` stays unknown. A confident wrong answer about whether you saw someone
+is worse than an honest vague one, so a channel-specific question excludes unknown channels
+and a general one includes them.
+
+### Alternatives considered
+
+- **Make Occurrence canonical and rewrite every surface to read it.** Rejected: Tending, the
+  Gathering, notifications, profile history, backup, and person deletion all read `PLANS`
+  across roughly sixty call sites. The regression risk is the whole product, and the join
+  achieves the invariant that matters — one source of truth for the activity — without it.
+- **A separate Interaction entity.** Rejected; see Rationale.
+- **A separate store per context kind.** Rejected: four stores for what is one record shape
+  with a `kind` field is a taxonomy project, and `life-model.md` §15 forbids exactly this.
+- **Harvest aliases from conversation.** Rejected: an alias inferred from a phrase is a
+  guess about identity, and identity guesses are the one thing the entity resolver exists to
+  refuse.
+- **Leave the export sheet's direct calendar write alone and only fix the agent side.**
+  Rejected: that is the path that creates almost every event the product actually makes.
+  Fixing the rarer path would have left the bug in place under a different name.
+
+### Consequences
+
+- Five new modules: `domain/plan-bridge.js`, `domain/commitment.js`,
+  `domain/person-identity.js`, plus extensions to `domain/occurrence.js` and
+  `domain/life-context.js`.
+- Eight new tools, all `read` or `local_reversible`, none screen-scoped, none able to reach a
+  calendar. `search_hearth_context` no longer requires `person_ids`.
+- `plan.occurrenceId` no longer means "on the calendar". Two UI guards that read it that way
+  were corrected; one of them had begun refusing to let the user drop the time from an
+  ordinary plan.
+- Correction-by-description now retires only the single best match. A scenario showed it
+  retiring "seemed nervous about the new job" alongside the job date it was aimed at.
+- A plan whose occurrence was removed by a confirmed external deletion is released rather
+  than rebuilt. Reconciliation must never resurrect a dinner cancelled in Apple Calendar.
+- `person.lastTended` keeps its cadence role and is documented as an outreach clock. It is
+  no longer anywhere read as evidence that two people met.
+- 244 node tests pass, up from 195, plus the browser smoke test in real Chrome. No test was
+  removed or weakened; nine `GAP:` tests flipped to assert the closed behavior.
+- Still deliberately unbuilt: Goals, relationship-as-record, cross-domain "what changed",
+  record-scoped revisions, durable observability, and proactive evaluation.
+  `life-model.md` §15 lists them so a later reader can tell a decision from an oversight.
+
+### Status
+
+Accepted.
+
+## 2026-08-17 — One intelligence runtime, and the model never holds a token
+
+### Context
+
+The substrate reached READY WITH KNOWN LIMITATIONS at 8/10 (`audits/substrate-completion.md`).
+A production language model should now operate against it — for the first time.
+
+Two ways to get this wrong were available and both are common. The first is to build a
+chatbot: a conversation surface that owns its own state, its own idea of the user's life, and
+its own path to persistence. The second is to build a *text* AI, and then later a *voice* AI
+beside it, and discover that the two disagree about what a promise is.
+
+### Decision
+
+**Build the shared runtime first, and make text a transport around it.**
+`js/agent/intelligence-runtime.js` owns one loop: input → model → requested capability →
+kernel → deterministic command → authoritative receipt → model informed → answer. It contains
+no domain logic. Realtime speech will be the second transport into it, not a second copy of it.
+
+**Doctrine in one file.** `js/agent/hearth-instructions.js` carries the system instruction and
+the tool whitelist, because both are policy and prompt strings scattered through a codebase
+drift away from the code they describe.
+
+**The OpenAI Responses API**, model configurable, defaulting to `gpt-5.6`. Hearth sends its own
+input array and sets `store: false` rather than using `previous_response_id`.
+
+**The credential never reaches the client.** Hearth talks to an https endpoint the deployer
+runs, which holds the key and forwards to OpenAI.
+
+**Twenty of thirty-four tools.** Reads, keeping, correcting, Hearth-side planning. Nine
+withheld with a stated reason each; five calendar writes withheld pending device verification.
+
+**The model never receives a confirmation token.** The kernel issues one when an action needs
+approval; the runtime strips it and holds it in its own action record. The model learns that
+an action is waiting and gets an id it can talk about — nothing it can act with.
+
+**Prose is never evidence.** Every call produces an action record carrying the kernel's own
+status, and the application renders from those records. A call that succeeds while the
+operation inside it fails is recorded as a failure.
+
+### Rationale
+
+The runtime-first decision is the whole reason this phase exists separately from realtime
+voice. Speech adds barge-in, screenless approval, latency perception, and audio consent — four
+variables at once, on top of an unproven loop. Proving the loop while it can still be typed at,
+inspected, and asserted about in Node is worth one phase.
+
+The token decision is the one that would be hardest to retrofit. "Spoken assent is not
+approval" has been Hearth's doctrine since the calendar work, and until now it was enforced by
+the kernel refusing to let a tool self-approve. Holding the token outside the model's reach
+makes it structural: there is no prompt to jailbreak, because there is nothing in the model's
+context to use.
+
+`store: false` and Hearth-owned threading go together. The runtime deliberately drops tool
+results between turns so a corrected fact cannot be repeated from a stale transcript; letting
+the provider hold the thread would silently undo that, and would retain a conversation about
+someone's family because that was the default.
+
+Two confidence choices worth recording. Model *judgment* is unverified and is stated as
+unverified everywhere — no key exists in this repository and none was invented. And calendar
+writes are gated rather than shipped, because asking a user to approve a write Hearth may not
+be able to make is how a confirmation becomes something they dismiss without reading.
+
+### Alternatives considered
+
+- **Put the tool loop on the proxy.** Rejected: the tools are the kernel, and the kernel is on
+  the device with the user's life. Moving the loop server-side would mean moving the Life Model
+  or shipping it over the wire every turn.
+- **A generic multi-provider abstraction.** Rejected: we are building Hearth, not an AI SDK.
+  One thin adapter is the whole boundary, and its job is to be replaceable, not general.
+- **Ship a long-lived key in the client behind a "developer setting".** Rejected outright.
+- **Expose all thirty-four tools and let the model choose.** Rejected: a tool being registered
+  is not a decision that a conversation may use it. Nine of them drive the screen, duplicate a
+  canonical path, or invite a name guess.
+- **Let the model carry the context revision.** Rejected: asking something that reasons in
+  prose to echo a counter correctly is a bad bet, and a model that chooses its own revision
+  could choose a stale one. The runtime stamps a turn with the revision it started on and
+  retries once when a call comes back stale.
+- **Grade evals on the assistant's wording.** Rejected: a fluent answer with the wrong mutation
+  is a failure. Every assertion is about the Life Model and the action records, which is also
+  what lets the same suite grade a real model unchanged.
+
+### Consequences
+
+- Three new modules, one development conversation surface, and one substantive fix:
+  `compactPlan` exposed no `occurrenceId`, so a model could see a plan and had no way to change
+  the canonical record — found by writing Eval 12.
+- The runtime learned to distinguish a successful call from a successful operation, found by
+  writing Eval 13. A refused storage write had been recording as `executed`.
+- Typed conversation has its own consent version, `conversation-text-context-v1`. It sends what
+  the user typed *and* whatever Hearth retrieves to answer them, which is wider than the
+  realtime promise, and a wider promise is a new promise.
+- The realtime harness now reads its instruction from the shared file, so the two transports
+  cannot drift apart on doctrine.
+- 303 node tests pass, up from 244, plus the browser smoke test. Nothing was removed.
+- Still deliberately unbuilt: proactivity, autonomous action between turns, external
+  communication, screenless authorization, realtime voice.
+
+### Status
+
+Accepted.

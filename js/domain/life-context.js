@@ -59,17 +59,46 @@
   const SCHEMA_VERSION = 1;
   const MAX_TEXT = 500;
 
-  /* Three kinds, kept apart because they answer different questions and a later surface
-     will want them separately. A fact is a stable truth about someone. A preference is
-     something they like or want. A life event is something that happened to them on or
-     around a date. Conflating them is how "Mom wants a necklace" and "Mom got a necklace"
-     become the same sentence. */
+  /* Five kinds, kept apart because they answer different questions, decay at different
+     rates, and a later surface will want them separately. Conflating them is how "Mom
+     wants a necklace" and "Mom got a necklace" become the same sentence.
+
+       fact        a stable truth about someone — "Jamie works at Fathom"
+       preference  something they like or want — "Jamie loves Korean food"
+       life_event  something that happened to them on or around a date
+       observation something the *user* perceived, at a moment, which may already have
+                   passed — "Jamie seemed nervous today"
+       context     situational information that is true for now and not tied to a moment
+                   of perception — "Kelly has a lot going on right now"
+
+     The last two are new, and the line between them is not decorative: an observation is
+     evidence of one moment and stops being news quickly, so retrieval ages it out on its
+     own (see OBSERVATION_RELEVANCE_MS). Context has no such moment and stays until it is
+     corrected or expires. Reading a three-month-old "seemed nervous" back to the user as
+     current would be Hearth interpreting a mood it has no business still holding. */
   const NOTE_KIND = Object.freeze({
     FACT: 'fact',
     PREFERENCE: 'preference',
-    LIFE_EVENT: 'life_event'
+    LIFE_EVENT: 'life_event',
+    OBSERVATION: 'observation',
+    CONTEXT: 'context'
   });
   const KIND_VALUES = Object.freeze(Object.values(NOTE_KIND));
+
+  /* How long an observation reads as current. Three weeks is a judgment, not a
+     measurement, and it is deliberately generous: the cost of forgetting that someone
+     seemed low last week is higher than the cost of mentioning it slightly late. */
+  const OBSERVATION_RELEVANCE_MS = 21 * 86400000;
+
+  /* Two values, not a number. "I think Jamie's birthday might be April 12" and "Jamie's
+     birthday is April 12" are materially different claims and Hearth must be able to say
+     which it was told. A numeric score would invite arithmetic on someone's life and
+     imply a precision no one ever stated. */
+  const CONFIDENCE = Object.freeze({
+    STATED: 'stated',
+    UNCERTAIN: 'uncertain'
+  });
+  const CONFIDENCE_VALUES = Object.freeze(Object.values(CONFIDENCE));
 
   const NOTE_STATUS = Object.freeze({
     ACTIVE: 'active',
@@ -167,6 +196,13 @@
       personIds,
       text,
       occurredOn: isDateOnly(raw.occurredOn) ? raw.occurredOn : null,
+      /* When the claim stops being true, as against when the thing happened. "Kelly is in
+         Denver until the 20th" is a fact with an end; without this it stays present-tense
+         forever and only an explicit correction can retire it, which means waiting for the
+         user to narrate the passage of time. Nothing is deleted when it expires — the note
+         simply stops being read back as current. */
+      validUntil: isDateOnly(raw.validUntil) ? raw.validUntil : null,
+      confidence: CONFIDENCE_VALUES.includes(raw.confidence) ? raw.confidence : CONFIDENCE.STATED,
       createdAt: at,
       status,
       supersededBy: raw.supersededBy == null ? null : String(raw.supersededBy),
@@ -225,7 +261,37 @@
     const all = () => load().slice().sort((a, b) => b.createdAt - a.createdAt);
     const active = () => all().filter(note => note.status === NOTE_STATUS.ACTIVE);
     const find = noteId => load().find(note => note.id === String(noteId)) || null;
-    const forPerson = personId => active().filter(note => note.personIds.includes(String(personId)));
+
+    /* Today, as the same date-only string `validUntil` is written in, so the comparison is
+       a string comparison in the user's own timezone rather than an instant. A claim good
+       "until the 20th" is good for all of the 20th wherever they are standing. */
+    function today() {
+      const d = new Date(now());
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    /* Is this claim still worth reading back? Two separate reasons it might not be, and
+       neither deletes anything: an explicit end date has passed, or it was a perception of
+       one moment and that moment is long enough ago that repeating it would be Hearth
+       insisting on a mood rather than remembering a fact. */
+    function isCurrent(note, at = today()) {
+      if (!note || note.status !== NOTE_STATUS.ACTIVE) return false;
+      if (note.validUntil !== null && note.validUntil < at) return false;
+      if (note.kind === NOTE_KIND.OBSERVATION && now() - note.createdAt > OBSERVATION_RELEVANCE_MS) return false;
+      return true;
+    }
+
+    /* What Hearth would say if asked right now. `active()` is the structural question —
+       has this been corrected — and stays exactly what it was, because history and undo
+       need it. `current()` is the retrieval question, and it is the one every read path
+       below uses. */
+    function current() {
+      const at = today();
+      return all().filter(note => isCurrent(note, at));
+    }
+
+    const forPerson = (personId, { includeExpired = false } = {}) =>
+      (includeExpired ? active() : current()).filter(note => note.personIds.includes(String(personId)));
 
     /* Recording a note is idempotent twice over.
 
@@ -249,7 +315,18 @@
         if (seen) return { ok: true, note: seen, duplicate: true, reason: 'idempotency_key' };
       }
       const twin = list.find(item => item.status === NOTE_STATUS.ACTIVE && item.fingerprint === note.fingerprint);
-      if (twin) return { ok: true, note: twin, duplicate: true, reason: 'fingerprint' };
+      if (twin) {
+        /* Certainty is the one thing a repeat can change. Saying "I think Jamie's birthday
+           might be April 12" and later "Jamie's birthday is April 12" is the same claim
+           twice — one note, not two — but the second time the user knew. Certainty only
+           ever goes up this way; walking it back is a correction, which supersedes. */
+        if (twin.confidence === CONFIDENCE.UNCERTAIN && note.confidence === CONFIDENCE.STATED) {
+          const next = list.map(item => (item.id === twin.id ? { ...item, confidence: CONFIDENCE.STATED } : item));
+          if (!commit(next)) return { ok: false, reason: 'persistence_failed' };
+          return { ok: true, note: next.find(item => item.id === twin.id), duplicate: true, reason: 'fingerprint', confidenceRaised: true };
+        }
+        return { ok: true, note: twin, duplicate: true, reason: 'fingerprint' };
+      }
 
       if (!commit([note, ...list])) return { ok: false, reason: 'persistence_failed' };
       return { ok: true, note, duplicate: false };
@@ -276,13 +353,13 @@
        embedding, nothing that could return a confident wrong answer. A retrieval that
        finds nothing must be able to say so, because "I do not have that" is a true answer
        and a guess is not. */
-    function search({ personIds = [], query = '', kinds = [], limit = 8 } = {}) {
+    function search({ personIds = [], query = '', kinds = [], limit = 8, includeExpired = false } = {}) {
       const wanted = uniqueIds(personIds);
       const kindFilter = (Array.isArray(kinds) ? kinds : []).filter(kind => KIND_VALUES.includes(kind));
       const terms = [...new Set(meaningfulWords(query))];
       const cap = Math.max(1, Math.min(20, Number(limit) || 8));
 
-      return active()
+      return (includeExpired ? active() : current())
         .filter(note => !wanted.length || note.personIds.some(id => wanted.includes(id)))
         .filter(note => !kindFilter.length || kindFilter.includes(note.kind))
         .map(note => {
@@ -314,16 +391,44 @@
 
     const reload = () => { records = null; return load().length; };
 
+    const byMutationId = mutationId => load().filter(note => note.provenance?.mutationId === String(mutationId));
+
+    /* Put a superseded note back. Used only by whole-moment undo: when the correction that
+       retired it is itself being reversed, the claim it replaced becomes true again. */
+    function reinstate(noteId) {
+      const list = load();
+      const index = list.findIndex(note => note.id === String(noteId));
+      if (index < 0) return { ok: false, reason: 'not_found' };
+      const next = list.slice();
+      next[index] = { ...list[index], status: NOTE_STATUS.ACTIVE, supersededBy: null };
+      if (!commit(next)) return { ok: false, reason: 'persistence_failed' };
+      return { ok: true, note: next[index] };
+    }
+
+    /* Remove a note outright. Reserved for undoing a write that should never have
+       happened — the user saying "forget everything I just told you" — which is different
+       from a correction. A correction leaves a trail because the claim was really made;
+       an undone moment leaves none because the user withdrew it. */
+    function forget(noteId) {
+      const list = load();
+      const index = list.findIndex(note => note.id === String(noteId));
+      if (index < 0) return { ok: true, missing: true };
+      const next = list.filter((_, i) => i !== index);
+      if (!commit(next)) return { ok: false, reason: 'persistence_failed' };
+      return { ok: true, removed: list[index] };
+    }
+
     return Object.freeze({
       storageKey, version: SCHEMA_VERSION,
-      all, active, find, forPerson, search,
-      record, supersede, removeParticipant, reload
+      all, active, current, find, forPerson, search, byMutationId, isCurrent,
+      record, supersede, reinstate, forget, removeParticipant, reload
     });
   }
 
   return Object.freeze({
     STORAGE_KEY, SCHEMA_VERSION,
-    NOTE_KIND, NOTE_STATUS, SOURCE_TYPE, KIND_VALUES,
+    NOTE_KIND, NOTE_STATUS, SOURCE_TYPE, KIND_VALUES, CONFIDENCE, CONFIDENCE_VALUES,
+    OBSERVATION_RELEVANCE_MS,
     normalizeNote, noteFingerprint, meaningfulWords, createLifeContextStore
   });
 });

@@ -175,6 +175,11 @@
       <!-- Only present in a build where a realtime voice was actually configured. With no
            transport there is nothing to switch, and a dead switch is worse than no row. -->
       <div class="prow ui" id="realtimeVoiceRow" hidden><span>Talking with Hearth<span class="prow-sub" id="realtimeVoiceSub"></span></span><button type="button" id="realtimeVoiceToggle" class="ptog" role="switch" aria-label="Talking with Hearth" aria-checked="false" onclick="hearthToggleRealtimeVoice()"><i></i></button></div>
+      <!-- Typed conversation. Present only where an intelligence endpoint was configured,
+           for the same reason as the row above: "off" here means the user declined, which is
+           a different sentence from a build that has nothing to offer. -->
+      <div class="prow ui" id="conversationRow" hidden><span>Writing to Hearth<span class="prow-sub" id="conversationSub"></span></span><button type="button" id="conversationToggle" class="ptog" role="switch" aria-label="Writing to Hearth" aria-checked="false" onclick="hearthToggleConversation()"><i></i></button></div>
+      <button type="button" class="prow ui prow-action" id="conversationOpenRow" hidden onclick="openHearthConversation()"><span>Write to Hearth<span class="prow-sub">Ask Hearth something, or tell it something. Voice comes later; this is how to reach it for now.</span></span><span class="pval">Open</span></button>
       <button type="button" class="prow ui prow-action" onclick="hearthOpenFeedback()"><span>Tell us how Hearth is going<span class="prow-sub" id="hearthFeedbackSub">Anything that felt wrong, or right. It stays on this device until you choose to send it.</span></span><span class="pval">Write</span></button>
       <div class="settings-group-label ui">Appearance</div>
       <div class="prow ui appearance-row">
@@ -560,6 +565,31 @@
   <button type="button" class="story-save ui" id="feedbackSend" onclick="hearthShareFeedback()">Send what I've kept</button>
 </div>
 
+<!-- Writing to Hearth.
+
+     Deliberately plain. The production interaction is meant to be voice, and this exists so
+     the intelligence can be exercised and inspected before speech adds another variable —
+     so it reuses `.sheet` and its existing gesture, inert and aria handling, and adds no new
+     visual system. What is not throwaway is the two things below the transcript: a held
+     action is answered here by a person, and the development panel reads Hearth's own action
+     records rather than the assistant's sentences. -->
+<div class="sheet" id="conversationSheet" role="dialog" aria-modal="true" aria-labelledby="conversationTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="sheet-name" id="conversationTitle" tabindex="-1" style="margin-bottom:4px">Writing to Hearth</div>
+  <div class="sheet-meta ui" id="conversationNotice" role="status" aria-live="polite"></div>
+  <section class="conv-log ui" id="conversationLog" aria-label="What you and Hearth have said" aria-live="polite"></section>
+  <section class="conv-pending ui" id="conversationPending" aria-label="Waiting for your approval"></section>
+  <div class="field ui">
+    <textarea id="conversationInput" rows="2" autocapitalize="sentences" placeholder="Tell Hearth something, or ask"></textarea>
+  </div>
+  <button class="save ui" id="conversationSend" onclick="hearthConversationSend()">Send</button>
+  <details class="conv-dev ui" id="conversationDev">
+    <summary>What Hearth actually did</summary>
+    <div id="conversationTrace"></div>
+  </details>
+  <button type="button" class="story-save ui" onclick="hearthConversationReset()">Start over</button>
+</div>
+
 <!-- The calendar. Closed by default; reached by a deliberate tap from Tending or a Gathering.
 
      The whole screen, and nothing above the day but the grab handle. A calendar titled
@@ -616,11 +646,17 @@
 <script src="js/integrations/capture-interpreter.js"></script>
 <script src="js/domain/occurrence.js"></script>
 <script src="js/domain/calendar-link.js"></script>
+<script src="js/domain/plan-bridge.js"></script>
 <script src="js/domain/life-context.js"></script>
+<script src="js/domain/commitment.js"></script>
+<script src="js/domain/person-identity.js"></script>
 <script src="js/agent/entity-resolver.js"></script>
 <script src="js/agent/session-working-set.js"></script>
 <script src="js/agent/life-context-mutation.js"></script>
 <script src="js/agent/turn-trace.js"></script>
+<script src="js/agent/hearth-instructions.js"></script>
+<script src="js/agent/intelligence-runtime.js"></script>
+<script src="js/integrations/openai-responses.js"></script>
 <script src="js/calendar/authorization.js"></script>
 <script src="js/calendar/event-repository.js"></script>
 <script src="js/calendar/sync-coordinator.js"></script>
@@ -630,6 +666,7 @@
 <script src="js/integrations/realtime-agent.js"></script>
 <script src="js/integrations/hearth-agent-bridge.js"></script>
 <script src="js/integrations/instant-capture.js"></script>
+<script src="js/integrations/conversation-surface.js"></script>
 
 
 

@@ -224,8 +224,15 @@ function resetState(){
     'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
     'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_first_gathering_seeded_v1','hearth_gathering_swipe_taught_v1','hearth_gathering_progress_v1',
     'hearth_ai_endpoint_v1','hearth_feedback_v1',
+    /* Where Hearth's intelligence lives, and the model chosen there. Same lesson as
+       `hearth_ai_endpoint_v1` above: a reset that leaves an address behind leaves the
+       device still pointed at a remote service. Also deliberately absent from HEARTH_KEYS,
+       so a restored backup never silently reconnects anyone to an endpoint. */
+    'hearth_intelligence_endpoint_v1','hearth_intelligence_model_v1',
     // Agreeing to be listened to is a permission, and a reset revokes permissions.
     'hearth_realtime_consent_v1',
+    // So is agreeing that what you type may be reasoned about remotely.
+    'hearth_conversation_consent_v1',
     'hearth_occurrences_v1','hearth_calendar_links_v1',
     // Everything Hearth was told in conversation. A reset that left this behind would leave
     // the most personal store on the device standing.
@@ -580,6 +587,20 @@ function cadenceFor(p){
   if(p?.intent==='deepen') base = Math.round(base*0.6);
   return base;
 }
+/* How long since Hearth last helped the user reach toward this person.
+
+   Read `lastTended` for exactly that and nothing more. It is set from eleven places that
+   mean eleven slightly different things — tapping Call before any call happens, saying
+   you are waiting to hear back, closing a follow-up, confirming a Gathering — and it keeps
+   no history and no channel. As a cadence clock, which is all this function feeds, that
+   conflation is harmless and even right: every one of those is a moment the user turned
+   toward that person, and the cadence engine only wants to know when they last did.
+
+   What it must never be read as is evidence that two people saw or spoke to each other.
+   That question has its own record now — a completed Occurrence with an `occurredAt` and
+   a `channel` — and `HearthCalendarStack.occurrences.lastInteraction(personId)` is the
+   only honest answer to it. Reading `lastTended` there would have Hearth reporting an
+   unanswered text as a meeting. */
 function daysSinceContact(p){
   if(p.lastTended){ return Math.max(0,(Date.now()-p.lastTended)/86400000); }
   // Unknown history stays unknown. Hearth must never invent when two people last spoke.
@@ -594,7 +615,7 @@ function softRecencyPhrase(days){
   if(days < 21) return 'it’s been a couple weeks';
   return 'it’s been a while';
 }
-// Mark a person tended right now (resets the "time since contact" clock)
+/* Reset the outreach clock. Not a record that contact happened — see daysSinceContact. */
 function tend(p){ p.lastTended = Date.now(); }
 /* When Hearth last brought someone forward at a Gathering — which is a different fact
    from when the user last tended them. This one is about Hearth's attention, not the
@@ -4079,30 +4100,65 @@ go('home');
     exporting=true;const submit=q('#heCalendarExportSubmit');submit.disabled=true;submit.textContent='Preparing…';q('#heCalendarExportError').textContent='';q('#heCalendarExportStatus').textContent='';
     /* On a build with a real calendar and consent given, put the event straight into the
        week — a plan the user has to go and file themselves is a plan the week swallows.
-       Recorded beside the file audit rather than inside it, so the existing export shape
-       and its rollback stay exactly as they were, and the file path below is untouched
-       when the write is unavailable or refused. A write is attempted once per submit;
-       `createEvent` returns null for every failure, so nothing here can half-happen. */
-    try{
-      const already=plan.calendarWrite&&plan.calendarWrite.fingerprint===result.event.fingerprint;
-      if(!already && window.hearthCalendar?.available?.()){
-        window.hearthCalendar.createEvent({
+
+       This used to call `hearthCalendar.createEvent` directly from here, and that one line
+       was the root of Hearth's worst structural bug. A plan exported this way held its
+       event id on the plan and created no link record, so the event had no sync state, no
+       conflict baseline, no external-deletion tracking, and — the part the user actually
+       noticed — no relationship to anything the agent might later create for the same
+       dinner. Two stacks, two events, one evening.
+
+       It goes through the command layer now, exactly as a plan moved by voice does. The
+       occurrence carries the reviewed fields first, then one command either creates the
+       event or updates the one already linked, so re-submitting a changed review moves the
+       existing entry instead of leaving a second one behind.
+
+       The sheet is the confirmation. `reviewed` hands that answer down rather than raising
+       a second dialog on top of the one the user just completed. */
+    void (async () => {
+      try{
+        const stack=window.HearthCalendarStack;
+        const bridge=stack&&stack.planBridge;
+        if(!stack||!bridge||!window.hearthCalendar?.available?.())return;
+        const ensured=bridge.ensureOccurrence(plan,{fromPlan:window.HearthOccurrences.occurrenceFromPlan});
+        if(!ensured.ok)return;
+        const occurrenceId=ensured.occurrenceId;
+        bridge.adoptLegacyCalendarWrite(plan,occurrenceId);
+
+        const start=new Date(result.event.startAt).getTime();
+        const changes={
           title:result.event.title,
-          start:new Date(result.event.startAt).getTime(),
-          durationMinutes:result.event.durationMinutes,
-          location:result.event.location
-          // No description: the calendar is shared surface, and who this is with is
-          // Hearth's to hold, not the lock screen's to announce.
-        }).then(eventId=>{
-          if(!eventId) return;
-          plan.calendarWrite={v:1,eventId,fingerprint:result.event.fingerprint,writtenAt:new Date().toISOString()};
+          startDate:start,
+          endDate:start+result.event.durationMinutes*60000,
+          location:result.event.location||null,
+          participantIds:(result.event.personIds||[]).map(String)
+        };
+        const link=stack.links.forOccurrence(occurrenceId);
+        const moving=!!(link&&link.externalEventIdentifier);
+        const receipt=await stack.reviewed('calendar_export_sheet',async()=>{
+          if(moving)return stack.commands.update_calendar_event(occurrenceId,changes);
+          await stack.commands.propose_occurrence_change(occurrenceId,changes);
+          return stack.commands.commit_occurrence(occurrenceId);
+        });
+        if(!receipt||receipt.externalWritten!==true)return;
+
+        /* Kept for the plans that already carry it, and because the export audit's repeat
+           detection reads the fingerprint. The link record is now the authority on which
+           event this is; this is a note about which review produced it. */
+        const written=stack.links.forOccurrence(occurrenceId);
+        if(written&&written.externalEventIdentifier){
+          plan.calendarWrite={v:1,eventId:written.externalEventIdentifier,fingerprint:result.event.fingerprint,writtenAt:new Date().toISOString()};
           persistReadback(plan,'calendarWrite',plan.calendarWrite);
-          const status=q('#heCalendarExportStatus');
-          if(status) status.textContent='Added to your calendar. No one was invited.';
-          if(typeof showToast==='function') showToast('Added to your calendar. No one was invited.');
-        }).catch(()=>{});
-      }
-    }catch(e){ console.warn('[Hearth calendar write]',e); }
+        }
+        /* Said accurately, because the same review can now reach an event that already
+           exists. "Added to your calendar" about a move would have the user looking for a
+           second entry. */
+        const said=moving?'Your calendar is up to date. No one was invited.':'Added to your calendar. No one was invited.';
+        const status=q('#heCalendarExportStatus');
+        if(status) status.textContent=said;
+        if(typeof showToast==='function') showToast(said);
+      }catch(e){ console.warn('[Hearth calendar write]',e); }
+    })();
     try{handoff(ics);}catch(error){exporting=false;submit.disabled=false;submit.textContent='Try preparing again';q('#heCalendarExportError').textContent='Hearth could not prepare the calendar file. Nothing was exported, and the plan remains in Tending.';return;}
     plan.calendarExport=audit;
     const remembered=persistReadback(plan,'calendarExport',audit);
@@ -4290,6 +4346,32 @@ go('home');
     return find(previous.id);
   }
   function reload(){store=parseStored();return store;}
+  /* Withdrawing a memory the user has just told Hearth about, and only that.
+
+     "Forget everything I just told you" has to reach the memory the moment created, or
+     the moment is only half-withdrawn and Hearth goes on holding something the user
+     explicitly took back. But a memory is the most precious thing in here, so this refuses
+     anything it cannot prove came from that same conversational moment: no
+     `sourceContext.mutationId`, or a different one, and nothing is removed. A memory the
+     user typed and kept has no mutation id and can never be reached from here. */
+  function forgetFromMutation(memoryId,mutationId){
+    if(!store)return false;
+    const key=String(mutationId||'');
+    if(!key)return false;
+    const index=store.memories.findIndex(m=>String(m.id)===String(memoryId));
+    if(index<0)return true;
+    if(String(store.memories[index].sourceContext?.mutationId||'')!==key)return false;
+    const memories=store.memories.filter((_,i)=>i!==index);
+    const persisted=verifiedWrite({...store,memories});
+    if(!persisted)return false;
+    store=persisted;
+    return true;
+  }
+  function byMutationId(mutationId){
+    const key=String(mutationId||'');
+    if(!key||!store)return [];
+    return store.memories.filter(m=>String(m.sourceContext?.mutationId||'')===key);
+  }
   function migrate(){if(store)return store; if(localStorage.getItem(STORAGE_KEY)!==null)return null; store=verifiedWrite(buildMigration());return store;}
   // Removing a person (full delete, not archive) must also remove them from every memory
   // that references them — dropping single-person memories entirely and re-scoping group
@@ -4314,7 +4396,7 @@ go('home');
     store=persisted;
     return true;
   }
-  window.HearthMemories={storageKey:STORAGE_KEY,version:SCHEMA_VERSION,all,forPerson,find,create:createMemory,update:updateMemory,reload,migrate,removeParticipant,isReady:()=>!!store};
+  window.HearthMemories={storageKey:STORAGE_KEY,version:SCHEMA_VERSION,all,forPerson,find,create:createMemory,update:updateMemory,reload,migrate,removeParticipant,byMutationId,forgetFromMutation,isReady:()=>!!store};
   window.createMemory=createMemory;
   window.addMemory=function(personId,options={}){
     return createMemory({...options,personIds:[personId],participantSnapshot:snapshotFor([personId]),scope:'person'});
@@ -7840,7 +7922,11 @@ saveMemory = function(){
     if(w==='Next week') return set(7,10);
     return notImmediately(set(0,10));
   }
-  function followupDueTime(c){ return c.remindAt || ((c.made||Date.now()) + 24*60*60*1000); }
+  /* When a follow-up comes due. `dueAt` is the real answer when there is one — a promise
+     that carries "tomorrow" from the sentence it arrived in should come due tomorrow, not
+     a fixed day after it was said. `remindAt` stays ahead of the fallback for records
+     written before commitments had a due date. */
+  function followupDueTime(c){ return c.dueAt || c.remindAt || ((c.made||Date.now()) + 24*60*60*1000); }
   /* Roughly halfway between the yes and the next Gathering, at an hour with room in it —
      late enough that the week has settled, early enough that acting on it is still easy.
 
@@ -11345,6 +11431,47 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
   };
 })();
 
+/* Joining the plans Hearth already has to the occurrences the command layer owns.
+
+   Every plan gets exactly one occurrence, and every plan that already put an event on the
+   calendar through the old export path gets a proper link record for it. That second part
+   is the one that matters: without it, a dinner exported last month is invisible to the
+   sync coordinator, so committing the same dinner by voice would write a second calendar
+   event and the user would have to find and delete one by hand.
+
+   Idempotent by `legacyPlanId`, and it writes nothing when nothing differs, so running it
+   at every launch and after every plan change costs a comparison rather than a rewrite.
+   Run once at boot and then whenever plans change, because a plan created by any of the
+   eight paths that make one needs joining too — and a single reconciliation is far less
+   fragile than eight creation sites each remembering to do it. */
+(function installPlanReconciliation(){
+  let running=false;
+  function reconcile(reason){
+    if(running)return null;
+    const stack=window.HearthCalendarStack||window.HearthCalendarSurface?.stack?.();
+    const bridge=stack&&stack.planBridge;
+    if(!bridge||!window.HearthOccurrences)return null;
+    running=true;
+    try{
+      const summary=bridge.reconcile({fromPlan:window.HearthOccurrences.occurrenceFromPlan});
+      if(summary&&(summary.created||summary.adoptedLinks)){
+        console.info('[Hearth plans]',reason,`joined ${summary.created}, adopted ${summary.adoptedLinks} calendar links`);
+      }
+      return summary;
+    }catch(e){ console.warn('[Hearth plans]',e); return null; }
+    finally{ running=false; }
+  }
+  function start(){
+    // Building the stack is what creates the stores; without it there is nothing to join to.
+    if(!window.HearthCalendarStack) window.HearthCalendarSurface?.stack?.();
+    reconcile('boot');
+    window.HearthEvents?.on?.(window.HearthEvent?.STATE_PLANS||'state:plans',()=>reconcile('plans-changed'));
+  }
+  window.hearthReconcilePlans=reconcile;
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);
+  else start();
+})();
+
 /* Apple Calendar changed while Hearth was open. The native observer says only "something
    moved"; everything about what that means is decided here, against the same authorized
    read path Hearth always uses. */
@@ -11512,6 +11639,16 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     if(delta<=0)return 'Today';if(delta===1)return 'Tomorrow';if(delta<7)return 'This week';if(delta<14)return 'Next week';return 'Someday';
   }
   function linkedOccurrenceId(plan){return plan?.occurrenceId||plan?.calendarOccurrenceId||plan?.schedule?.occurrenceId||null;}
+  /* An occurrence id used to be rare, so it doubled as "this plan is on the calendar".
+     Every plan has one now — it is the canonical record, not a calendar entry — so the two
+     questions have to be asked separately. Reading them as one would refuse to let the
+     user drop the time from an ordinary plan, and would delete calendar events for plans
+     that never had one. */
+  function hasCalendarEvent(plan){
+    const occurrenceId=linkedOccurrenceId(plan);
+    if(!occurrenceId)return !!plan?.calendarWrite?.eventId;
+    return !!window.HearthCalendarStack?.links?.forOccurrence(occurrenceId)?.externalEventIdentifier;
+  }
   function hasLegacyCalendarLink(plan){return !!(plan?.calendarWrite?.eventId&&!linkedOccurrenceId(plan));}
   function calendarCommands(){return window.HearthCalendarStack?.commands||null;}
 
@@ -11631,12 +11768,24 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     sheet.classList.remove('show');sheet.setAttribute('aria-hidden','true');sheet.inert=true;overlay?.classList.remove('show');
     const phone=document.querySelector('.phone');if(phone)phone.inert=shellWasInert;
     document.removeEventListener('keydown',modalKeydown,true);
-    const stableCard=activePlanId?[...document.querySelectorAll('.lifecycle-plan-card')].find(card=>card.dataset.lifecyclePlanId===String(activePlanId)):null;
+    /* Resolved when focus is actually moved, not now.
+
+       Anything that re-renders Tending between this frame and the next replaces the card
+       elements, and a node captured here would by then be detached — focusing it silently
+       does nothing and the user lands on the document body. That became reachable once a
+       plan edit could refresh the shelf on its way out, so the card is looked up again
+       inside the frame that uses it. The plan id is a string and survives any re-render. */
     const returnTargetIsUseful=modalReturnFocus&&modalReturnFocus!==document.body&&modalReturnFocus!==document.documentElement&&document.contains(modalReturnFocus);
-    const focus=returnTargetIsUseful?modalReturnFocus:(stableCard||document.querySelector('.lifecycle-plan-card,#hearthEveningLegend'));
+    const returnTarget=returnTargetIsUseful?modalReturnFocus:null;
+    const focusPlanId=activePlanId?String(activePlanId):null;
     modalReturnFocus=null;activePlanId=null;activeMemoryId=null;
     delete window.__hearthCompletedMemoryContext;
-    if(focus)requestAnimationFrame(()=>focus.focus({preventScroll:true}));
+    requestAnimationFrame(()=>{
+      const card=focusPlanId?[...document.querySelectorAll('.lifecycle-plan-card')].find(item=>item.dataset.lifecyclePlanId===focusPlanId):null;
+      const target=(returnTarget&&document.contains(returnTarget)?returnTarget:null)
+        ||card||document.querySelector('.lifecycle-plan-card,#hearthEveningLegend');
+      if(target)target.focus({preventScroll:true});
+    });
   }
   function modalKeydown(event){
     const sheet=document.getElementById('hearthLifecycleSheet');if(!sheet?.classList.contains('show'))return;
@@ -11691,11 +11840,16 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     if(!activity&&!details){error.textContent='Add an activity or a few plan details.';return;}
     if(!undated&&start===null){error.textContent='Choose a date and time Hearth can read.';return;}
     if(!undated&&start<Date.now()-60000){error.textContent='Choose a current or future time for this plan.';return;}
-    const occurrenceId=linkedOccurrenceId(plan),commands=calendarCommands();
-    if(undated&&occurrenceId){error.textContent='This plan is linked to Calendar. Choose another exact time instead of removing it here.';return;}
+    const occurrenceId=linkedOccurrenceId(plan),commands=calendarCommands(),onCalendar=hasCalendarEvent(plan);
+    if(undated&&onCalendar){error.textContent='This plan is on your calendar. Choose another exact time instead of removing it here.';return;}
     let receipt=null;
     if(occurrenceId&&commands){
-      receipt=await commands.update_calendar_event(occurrenceId,{title:details||activity,startDate:start,endDate:start+minutes*60000});
+      /* Dropping the time from a plan that is not on any calendar is an ordinary local
+         edit, so it goes the local route rather than through the command that exists to
+         move a calendar event. */
+      receipt=undated
+        ? await commands.propose_occurrence_change(occurrenceId,{title:details||activity,startDate:null,endDate:null})
+        : await commands.update_calendar_event(occurrenceId,{title:details||activity,startDate:start,endDate:start+minutes*60000});
       if(!receipt?.ok){error.textContent=receipt?.message||'Nothing was changed.';return;}
     }else if(hasLegacyCalendarLink(plan)){
       const agreed=window.confirm('Save this change in Hearth? This older calendar entry cannot be updated from this plan and will keep its earlier details. No one will be contacted.');
@@ -11726,16 +11880,26 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
 
   async function cancelPlan(planId){
     const plan=planById(planId);if(!plan||phaseFor(plan)!=='before')return;
-    const occurrenceId=linkedOccurrenceId(plan),commands=calendarCommands();
-    let receipt=null;
-    if(occurrenceId&&commands){
-      receipt=await commands.cancel_occurrence(occurrenceId,{externalAction:'delete'});
-      if(!receipt?.ok){announce(receipt?.message||'Nothing was changed.');return;}
-    }else{
-      const copy=hasLegacyCalendarLink(plan)
+    const occurrenceId=linkedOccurrenceId(plan),commands=calendarCommands(),onCalendar=hasCalendarEvent(plan);
+    /* Hearth asks its own question first, always. Letting go of a plan is the user's
+       decision whether or not a calendar is involved, and the command layer's confirmation
+       is about the external write specifically — it stays silent when there is nothing
+       outside Hearth to touch, which must not become a plan cancelling without being
+       asked about. */
+    const copy=onCalendar
+      ? 'Cancel this plan and remove it from your calendar? It will leave Tending and stay in the profile history. No one will be contacted.'
+      : hasLegacyCalendarLink(plan)
         ? 'Cancel this plan in Hearth? Its older calendar entry cannot be removed from here and will stay in Calendar. No one will be contacted.'
         : 'Cancel this plan? It will leave Tending and stay in the profile history. No one will be contacted.';
-      if(!window.confirm(copy))return;
+    if(!window.confirm(copy))return;
+    let receipt=null;
+    if(occurrenceId&&commands){
+      // The sentence above already named the calendar, so the command does not ask again.
+      const run=()=>commands.cancel_occurrence(occurrenceId,{externalAction:onCalendar?'delete':'leave'});
+      receipt=onCalendar&&window.HearthCalendarStack?.reviewed
+        ? await window.HearthCalendarStack.reviewed('tending_cancel_plan',run)
+        : await run();
+      if(!receipt?.ok){announce(receipt?.message||'Nothing was changed.');return;}
     }
     if(!mutatePlan(plan.id,target=>{target.outcome='cancelled';target.cancellationOutcome='cancelled';target.cancelledAt=Date.now();setPlanState(target,'released');}))return;
     renderLifecyclePlans();renderProfileHistory(openPersonId);

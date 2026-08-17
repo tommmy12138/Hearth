@@ -69,18 +69,94 @@ Two rules about the boundaries between these:
 
 | Concept | Where it lives now | Shape |
 |---|---|---|
-| People | `fireside_people` in `js/app.js` | Array of objects; `details` is an array of plain strings |
+| People | `fireside_people` in `js/app.js` | Array of objects; `details` is an array of plain strings; `aliases` written through `js/domain/person-identity.js` |
 | Memories | `fireside_memories_v1` › `window.HearthMemories` | Canonical, versioned, verified writes, one record |
-| Plans | `hearth_occurrences_v1` › `js/domain/occurrence.js` | Canonical, versioned, injected storage, migrated from `PLANS` |
+| Plans and interactions | `hearth_occurrences_v1` › `js/domain/occurrence.js` | Canonical, versioned, injected storage; every `PLANS` row joined to one |
+| Plan ↔ occurrence join | `js/domain/plan-bridge.js` | Not a store — the reconciliation that keeps the two in step |
 | Calendar link | `hearth_calendar_links_v1` › `js/domain/calendar-link.js` | Own record, identity on external event id, ten sync states |
-| Facts, preferences, life events | `hearth_life_context_v1` › `js/domain/life-context.js` | Provenance, active/superseded, correction trail |
+| Facts, preferences, observations, context | `hearth_life_context_v1` › `js/domain/life-context.js` | Five kinds, provenance, validity window, confidence, correction trail |
 | Groups | `hearth_groups_v1` | Versioned, explicit membership |
-| Commitments / follow-ups | `fireside_commitments` and Tending state in `js/app.js` | Legacy array |
+| Commitments / follow-ups | `fireside_commitments` › `js/domain/commitment.js` | The same array Tending renders, with kind, `owedToPersonId`, `dueAt`, provenance |
 | Events | `fireside_events` | Legacy array, read by look-back, memories, and backup |
 
-The three modules under `js/domain/` are the shape the rest should move toward: one record, versioned, injected storage, testable without a browser, with a header explaining why it exists. The legacy arrays in `js/app.js` are not that.
+The modules under `js/domain/` are the shape the rest should move toward: one record, versioned, injected storage, testable without a browser, with a header explaining why it exists. The remaining legacy arrays in `js/app.js` are not that.
 
-**Do not "fix" this by writing a `LifeModel` class over the top of it.** A facade over eight inconsistent stores is a ninth store. Whether and how these consolidate is a question for the harness audit, not a doctrine decision.
+**Do not "fix" this by writing a `LifeModel` class over the top of it.** A facade over eight inconsistent stores is a ninth store.
+
+### The plan / occurrence / calendar relationship
+
+**CURRENT**, as of the substrate pass of 2026-08-16. There used to be two planning universes: `PLANS`, which every screen renders, and `hearth_occurrences_v1`, which the command layer and the agent operate on. Nothing joined them, so a plan exported to Apple Calendar through the export sheet held its event id on the plan with no link record — and a later commit of the same dinner wrote a **second** calendar event.
+
+There is now one canonical record for a planned life activity, and the division of ownership is explicit:
+
+| Object | Owns | Does not own |
+|---|---|---|
+| **Occurrence** | When it is, where, who is coming, whether it happened (`occurredAt`), how (`channel`), which calendar event it is | The Tending workflow |
+| **`PLANS` row** | The workflow Tending owns — reach out, awaiting a reply, elapsed, reflected, released — and the outreach draft | The schedule, once a calendar event exists |
+| **CalendarLink** | The external identity and its sync state | Anything Hearth means by the plan |
+| **Apple Calendar event** | Schedule facts, once linked | Meaning, participants, intention |
+
+`js/domain/plan-bridge.js` keeps them in step. It is idempotent by `legacyPlanId`, writes nothing when nothing differs, and runs at boot and on every `state:plans` event. Its three rules:
+
+- While a plan has no calendar event, the plan is where the user edits and the occurrence follows it.
+- Once it has one, the calendar owns schedule facts, so the occurrence's time is projected onto the plan rather than overwritten by it.
+- The workflow state always follows the plan, because Tending is where the user says what happened.
+
+Two consequences worth stating plainly. A plan whose occurrence has been removed is **never rebuilt** — occurrences are cancelled rather than removed, and the single exception is the sync coordinator confirming an event was deleted in Apple Calendar, which is the user letting the plan go. And `plan.occurrenceId` now means "has a canonical record", not "is on the calendar"; the second question is `links.forOccurrence(id).externalEventIdentifier`.
+
+### Interaction
+
+**CURRENT.** A completed interaction is an Occurrence that actually happened, not a separate entity. `occurredAt !== null` is the whole definition, and it is what "when did I last see Ryan" is answered from.
+
+- An interaction requires no prior Plan. "I ran into Ryan after church" is created directly, with no `startDate`, so it is invisible to `linkable()` and can never reach a calendar. No fake plan is invented to satisfy a schema.
+- `channel` is `in_person` · `phone` · `video` · `text` · `other` · **null**. Null is a real and common answer meaning contact happened and Hearth does not know how. A channel-specific question excludes unknown channels; a general one includes them. Hearth never promotes unknown contact to "saw".
+- A plan closed as "didn't happen" reads as cancelled, never completed, so Tending's honest answer never becomes evidence that two people met.
+
+`person.lastTended` is **not** interaction history and must never be read as it. It is an outreach clock, set from eleven places that mean slightly different things — tapping Call before any call happens, saying you are waiting to hear back, closing a follow-up, confirming a Gathering. As a cadence input that conflation is harmless. As evidence that two people saw each other it would report an unanswered text as a meeting.
+
+### Commitment
+
+**CURRENT.** `fireside_commitments` was kept and extended rather than replaced: the same array, the same records, the same Tending surface, plus `kind`, `owedToPersonId`, `dueAt`, and provenance.
+
+`kind` is a small typed field rather than a `promised` boolean, because the domain has several origins and booleans accumulate:
+
+| Kind | Meaning | Hearth may say |
+|---|---|---|
+| `promise` | The user told someone they would do it | "you told your dad you'd call" |
+| `intention` | The user's own resolve, told to no one | "you meant to call your dad" |
+| `reminder` | The user asked to be reminded | "you asked me to remind you" |
+| `follow_up` | Hearth's bookkeeping after an outreach the user began | nothing about obligation |
+
+Only `promise` carries an owed party, and only `promise` may be described back as something owed to another person. Saying it about the other three manufactures an obligation the user never made, which the product forbids.
+
+### Life context semantics
+
+**CURRENT.** One store, one record shape, five kinds — not five stores and not one text blob.
+
+| Kind | Example | Ages out? |
+|---|---|---|
+| `fact` | "Jamie works at Fathom" | Only on `validUntil` or correction |
+| `preference` | "Jamie loves Korean food" | Only on `validUntil` or correction |
+| `life_event` | "Jamie started a new job on Monday" | Only on `validUntil` or correction |
+| `observation` | "Jamie seemed nervous today" | Yes — three weeks, automatically |
+| `context` | "Kelly has a lot going on right now" | Only on `validUntil` or correction |
+
+Two additional fields, both nullable and both optional for a writer:
+
+- **`validUntil`** — a date-only string for when a claim stops being true, distinct from `occurredOn`, which is when the thing happened. Without it "moving in August" stays present-tense forever and only an explicit correction can retire it — and users do not narrate the passage of time.
+- **`confidence`** — `stated` or `uncertain`. Two values, not a number: a numeric score would invite arithmetic on someone's life and imply a precision no one stated. Restating a hedged claim without the hedge raises certainty; walking it back is a correction, which supersedes.
+
+`active()` is the structural question — has this been corrected. `current()` is the retrieval question, and it is what every read path uses: it additionally drops expired claims and stale observations. An expiry is time passing; a supersession is the user saying it was wrong. Only the first can be reached with `includeExpired`.
+
+### Aliases
+
+**CURRENT.** `js/domain/person-identity.js` is the writer the resolver's `alias` rung always lacked. Three rules, each load-bearing:
+
+- **No alias creates a person.** Every write names an existing person by canonical id. An alias path that could create people would be a back door around the doctrine that no person is created from conversation.
+- **An ambiguous alias is refused and names the collision.** Two people the user calls "Alex" gives Hearth a coin to flip on every durable write. "You already call someone else Alex" is something the user can act on.
+- **Aliases are added deliberately, not harvested.** Nothing reads a transcript. A caller passes one alias for one person because the user said so plainly.
+
+Taking an alias back also clears the conversation's own memory of it, or the session would go on resolving a word the user just said is not theirs.
 
 ## 4. One person, one truth
 
@@ -120,7 +196,7 @@ These questions are the acceptance criteria for the temporal model:
 
 > "When did I last see Ryan?" · "Who haven't I seen recently?" · "What am I doing with Jamie next?" · "What did I say I'd do?" · "What changed recently?"
 
-**CURRENT:** occurrences carry a seven-state plan model and a time-derived before/after; the calendar link carries ten sync states and `lastKnownExternalModificationDate` for conflict detection; life-context notes carry `occurredOn` for life events. There is no general answer to "what changed recently" across the whole model, and no interaction history as a first-class record.
+**CURRENT:** occurrences carry a six-state plan model, a time-derived before/after, and `occurredAt` for what actually happened; the calendar link carries ten sync states and `lastKnownExternalModificationDate` for conflict detection; life-context notes carry `occurredOn` for when something happened and `validUntil` for when a claim stops being true; commitments carry `dueAt`. Four of the five acceptance questions above are now answerable deterministically — see §3. The one that is not is "what changed recently" across the whole model, which has no cross-domain answer and is deliberately unbuilt.
 
 One standing constraint from `docs/PRODUCT.md` and `docs/COPY.md`: elapsed time is an **input, never an output**. Hearth may reason about six weeks. Hearth may not say "six weeks."
 
@@ -168,9 +244,16 @@ Reasons this is not merely an optimization:
 
 Language understanding, ambiguous intent, reasoning, relevance judgment, conversational response, synthesis.
 
-**CURRENT:** the harness exists and is closed. `js/agent/agent-kernel.js` validates tool schemas, enforces a policy per tool, checks context revisions, and holds confirmation-required calls. **No language model has ever driven it.** No realtime transport is attached to a live provider in this repository, and the resting state of the agent — disabled without both a transport and a current-version consent — is intended, not a gap.
+**CURRENT.** The harness is closed and now has a loop above it. `js/agent/agent-kernel.js` validates tool schemas, enforces a policy per tool, checks context revisions, and holds confirmation-required calls. `js/agent/intelligence-runtime.js` orchestrates a conversational turn over it — the same loop text and, later, voice both run. `js/integrations/openai-responses.js` is the only file that knows a provider exists.
 
-What that means for anyone reading a test result: the life-context lifecycle is verified by driving the tools directly. Whether a model proposes good notes, resolves the right person, and declines to keep filler is **entirely unverified**.
+The intelligence is **disabled without both a configured endpoint and a current-version consent**, and that resting state is intended, not a gap. The credential lives on an endpoint the deployer runs; a key in a shipped client is a published key.
+
+**No language model has ever driven it in this repository.** The runtime, the adapter, the tool whitelist and a fifteen-case evaluation suite are built and passing; the suite runs against a scripted model that emits the tool sequences a competent one would, over the real provider wire format. Whether a real model proposes good notes, resolves the right person, and declines to keep filler is **entirely unverified**, and the same suite grades it the moment an endpoint exists — the assertions are about the Life Model, not the wording, which is what makes them provider-agnostic.
+
+Two properties the runtime adds above the kernel, both stronger than the prompt that asks for the same thing:
+
+- **The model never receives a confirmation token.** It is stripped and held in the runtime's action record, so a model cannot replay, forge, or self-approve. "Spoken assent is not approval" becomes a property of the wiring.
+- **Prose is never evidence.** Every call produces an action record carrying the kernel's own status, and the application renders from those. A tool call succeeding while the operation inside it fails is recorded as a failure, because that is the case where "saved" gets said about nothing.
 
 ## 11. Layer 5 — Tools
 
@@ -209,11 +292,24 @@ The practical consequence: a tool whose name or arguments would have to change i
 - **Completion and correction** — complete a plan; confirm something happened; correct a belief; remove one; undo a recent action
 - **Proactive surface** (FUTURE) — raise something in Tending; prepare a Gathering item; schedule a reminder; hold a follow-up
 
-**CURRENT:** roughly two dozen typed tools are registered in `js/integrations/hearth-agent-bridge.js` across reads, remembering, proposals, and external writes. Every one has a JSON schema the kernel validates and a policy the kernel enforces.
+**CURRENT:** 34 typed tools are registered in `js/integrations/hearth-agent-bridge.js` across reads, remembering, proposals, and external writes. Every one has a JSON schema the kernel validates and a policy the kernel enforces.
+
+The life-domain tools added in the substrate pass — `record_interaction`, `get_recent_interactions`, `create_commitment`, `complete_commitment`, `cancel_commitment`, `get_open_commitments`, `update_person_alias`, `forget_moment` — sit beside `remember_life_context` and are deliberately **not** screen-scoped, for the reason §13 gives: none of them is about the screen, none writes outside the device, and all are reversible. `search_hearth_context` no longer requires `person_ids`, so a question that names nobody has an entry point.
+
+`forget_moment` and `cancel_commitment` are different acts and must stay so. Cancelling resolves one record; forgetting withdraws every record stamped with one `mutationId` and reinstates any claim that moment retired. Confusing them either leaves a promise standing or erases a conversation the user meant to keep.
 
 ### The command layer is not optional
 
-**CURRENT.** Every mutation — a tap in Tending, a time chosen in a Gathering, a sentence said to the agent, a notification action — passes through `js/commands/hearth-commands.js`. The agent gets no shortcut around the app. There is no tool that writes to a calendar directly, and the command layer refuses outright when no confirmer is wired, so a missing gate fails closed rather than becoming a silent permission.
+**CURRENT.** Every mutation — a tap in Tending, a time chosen in a Gathering, the calendar export sheet, a sentence said to the agent, a notification action — passes through `js/commands/hearth-commands.js`. The agent gets no shortcut around the app. There is no tool that writes to a calendar directly, and the command layer refuses outright when no confirmer is wired, so a missing gate fails closed rather than becoming a silent permission.
+
+The one remaining bypass — `js/app.js` calling `hearthCalendar.createEvent` straight from the export sheet's submit handler — was closed in the substrate pass. That path now ensures the occurrence, applies the reviewed fields, and either creates or updates through the command layer, so every event the product creates has a link, a conflict baseline, and external-deletion tracking.
+
+**Confirmation is owed where something leaves the device.** Two refinements, neither a weakening:
+
+- A command that will not reach Apple Calendar does not ask about it. Moving a plan with no linked event writes nothing outward, and asking "may I change your calendar?" about it is a question with no subject — one the user learns to dismiss unread, which is how a confirmation stops being one. `commit_occurrence` is unconditional, because it always creates.
+- A Hearth surface that has already put the sentence in front of the user may hand that answer down, through `HearthCalendarStack.reviewed(reason, task)`. The ticket is single-use, cleared however the task settles, and lives in the calendar surface's closure — the agent's tools reach `stack.commands` and never this. The kernel's own `confirmation_required` tier is upstream and untouched: a model asking for a calendar write is still parked until a person answers.
+
+**Spoken assent is still not approval.** `reviewed` is a button, pressed by a person, in Hearth.
 
 A receipt reports what happened, not what was attempted. If Hearth's record saved and the calendar write failed, the receipt says exactly that.
 
@@ -272,14 +368,24 @@ Reading this file is not approval to write any of the following, and each has be
 - a placeholder tool registry alongside the working one
 - protocol or interface layers with a single implementation and no second use
 - a fake AI service, mock intelligence, or stub provider
-- a migration of working stores toward a unified model, in advance of the audit that decides whether to
 - a rewrite of any functioning feature because this document renamed the concept it implements
 
 Align doctrine, then inspect the architecture, then decide what changes. In that order.
 
+### Intentionally unimplemented after the substrate pass
+
+Named so that a later reader can tell a decision from an oversight:
+
+- **Goal.** "I want to spend more time with my family" is a statement about the user, not a person, and every near-term use is served by a preference or a series of plans. Building it now would create a store with no writer and no reader. Revisit when proactive intelligence needs something to weigh candidates against.
+- **Relationship as a record.** `person.cat` is still a display category with no direction, start, or history. Aliases closed the resolution gap it was standing in for; the record itself has no second reader yet.
+- **Cross-domain "what changed recently".** Retrieval is per-person and per-kind. There is no ranking of who deserves attention, and there will not be one — see `docs/PRODUCT.md`.
+- **Record-scoped revisions.** Revision is screen-scoped; the session working set covers staleness in practice, as session memory rather than a kernel guarantee.
+- **Durable observability.** The turn trace is in-memory and dies with the tab, which is right for privacy and insufficient for supporting a bad answer from yesterday.
+- **Proactive evaluation.** Notification generation remains condition → queue → cap, with no judgment step.
+
 ## 16. Questions for the harness audit
 
-Open, and deliberately not answered here. See `docs/audits/vision-migration-audit.md` §G for the full list with the reason each one matters.
+Answered in `docs/audits/life-model-harness-audit.md` and, for the substrate pass that followed it, in `docs/audits/substrate-completion.md`. The remaining open questions are §15's intentionally-unimplemented list.
 
 ## 17. Relationship to the rest of `docs/architecture/`
 

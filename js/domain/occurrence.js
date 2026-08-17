@@ -45,6 +45,24 @@
     NO_REPLY: 'noReply'
   });
 
+  /* How the time was actually spent together. Deliberately five values and not a
+     communications ontology: the question these have to answer is "when did I last *see*
+     Ryan" as against "when did I last *talk to* him", and anything finer would be a
+     taxonomy Hearth would then have to make the user maintain.
+
+     `null` is a real and common answer, and it means Hearth knows contact happened and
+     does not know how. Retrieval says exactly that rather than promoting it to
+     "in person", because a confident wrong answer about whether you saw someone is worse
+     than an honest vague one. */
+  const INTERACTION_CHANNEL = Object.freeze({
+    IN_PERSON: 'in_person',
+    PHONE: 'phone',
+    VIDEO: 'video',
+    TEXT: 'text',
+    OTHER: 'other'
+  });
+  const CHANNEL_VALUES = Object.freeze(Object.values(INTERACTION_CHANNEL));
+
   const CONFIRMATION_STATUS = Object.freeze({
     UNCONFIRMED: 'unconfirmed',
     CONFIRMED_BY_USER: 'confirmedByUser',
@@ -94,6 +112,17 @@
     const end = start !== null && (proposedEnd === null || proposedEnd <= start)
       ? start + 3600000
       : proposedEnd;
+    const lifecycle = oneOf(raw.lifecycleStatus, STATUS_VALUES, OCCURRENCE_STATUS.DRAFT);
+    /* When it actually happened, as against when it was meant to. A plan already marked
+       completed before this field existed did happen, and the only honest time to give it
+       is the time it was held for — so a record written by an older build answers "when
+       did I last see them" correctly rather than not at all. Nothing is derived for a plan
+       that never reached completed: a Thursday that was scheduled is not a Thursday that
+       occurred, and inventing one would be the exact overclaim this field exists to end. */
+    const statedOccurredAt = finite(raw.occurredAt, null);
+    const occurredAt = statedOccurredAt !== null
+      ? statedOccurredAt
+      : (lifecycle === OCCURRENCE_STATUS.COMPLETED ? start : null);
     return {
       id: String(raw.id || createId()),
       schemaVersion: SCHEMA_VERSION,
@@ -121,13 +150,40 @@
 
       outreachStatus: oneOf(raw.outreachStatus, OUTREACH_VALUES, OUTREACH_STATUS.NONE),
       confirmationStatus: oneOf(raw.confirmationStatus, CONFIRMATION_VALUES, CONFIRMATION_STATUS.UNCONFIRMED),
-      lifecycleStatus: oneOf(raw.lifecycleStatus, STATUS_VALUES, OCCURRENCE_STATUS.DRAFT),
+      lifecycleStatus: lifecycle,
+
+      /* Whether this is a plan or something that happened is one field, not two records.
+         `occurredAt !== null` is the whole definition of an interaction, and it is what
+         "when did I last see Ryan" is answered from. A plan that has not happened yet has
+         null here; an unplanned coffee has a time here and no startDate at all. */
+      occurredAt,
+      channel: CHANNEL_VALUES.includes(raw.channel) ? raw.channel : null,
 
       // Kept so a migrated record can still be traced back to the plan it came from.
       legacyPlanId: raw.legacyPlanId ? String(raw.legacyPlanId) : null,
 
+      /* Where this record came from, in the same shape life-context notes use, so a plan
+         made by voice can be told apart from one made by tap a year later. Absent on
+         everything written before this field existed, which reads correctly as unknown. */
+      provenance: normalizeProvenance(raw.provenance),
+
       createdAt,
       updatedAt: finite(raw.updatedAt, createdAt)
+    };
+  }
+
+  /* Deliberately the same five fields the life-context store records, and deliberately
+     nullable throughout: a record with no provenance is one written before Hearth tracked
+     it, which is a different thing from one claiming to be a direct user statement. */
+  function normalizeProvenance(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const at = finite(raw.createdAt, null);
+    return {
+      sourceType: text(raw.sourceType, 40) || 'manual',
+      sessionId: raw.sessionId == null ? null : text(raw.sessionId, 128),
+      turnId: raw.turnId == null ? null : text(raw.turnId, 128),
+      mutationId: raw.mutationId == null ? null : text(raw.mutationId, 128),
+      createdAt: at
     };
   }
 
@@ -137,23 +193,40 @@
      timestamp. Only a genuine timestamp becomes a startDate; everything else stays a
      draft with no time, which is the honest reading. Inventing a Thursday from the word
      "Thursday" is exactly the kind of guess that would then get written to a calendar. */
-  function occurrenceFromPlan(plan, options = {}) {
-    if (!plan || typeof plan !== 'object') return null;
-    const exact = finite(plan.whenTimestamp, null) ?? null;
+  /* Where a plan currently stands, read as occurrence state. One rule in one place: the
+     bridge that keeps a plan and its occurrence in step reads it too, so a plan closed in
+     Tending and a plan migrated at boot can never end up meaning different things.
+
+     "Didn't happen" is closed and did not occur, so it reads as cancelled rather than
+     completed. Reading it as completed would turn Tending's honest answer — the user
+     saying the evening fell through — into evidence that they saw each other. */
+  function planLifecycle(plan) {
+    const exact = finite(plan?.whenTimestamp, null);
     const startDate = Number.isFinite(exact) && exact > 0 ? exact : null;
-    const durationMinutes = finite(plan.durationMinutes, 60);
-    const participants = plan.personIds && plan.personIds.length
-      ? plan.personIds
-      : (plan.personId !== undefined && plan.personId !== null ? [plan.personId] : []);
-    /* A plan that was completed or released is not suddenly a draft. Anything with a real
-       time that has not been closed is confirmed — it already had a date the user chose. */
-    const lifecycle = plan.state === 'completed' || plan.state === 'reflected'
+    const didNotHappen = plan?.outcome === 'did_not_happen';
+    const closedAsDone = !didNotHappen && (plan?.state === 'completed' || plan?.state === 'reflected');
+    const lifecycleStatus = closedAsDone
       ? OCCURRENCE_STATUS.COMPLETED
-      : plan.state === 'released'
+      : (didNotHappen || plan?.state === 'released')
         ? OCCURRENCE_STATUS.CANCELLED
         : startDate === null
           ? OCCURRENCE_STATUS.DRAFT
           : OCCURRENCE_STATUS.CONFIRMED;
+    return {
+      startDate,
+      lifecycleStatus,
+      // Only a plan the user said happened carries a time it happened at.
+      occurredAt: closedAsDone ? (finite(plan?.happenedAt, null) ?? startDate) : null
+    };
+  }
+
+  function occurrenceFromPlan(plan, options = {}) {
+    if (!plan || typeof plan !== 'object') return null;
+    const { startDate, lifecycleStatus: lifecycle, occurredAt } = planLifecycle(plan);
+    const durationMinutes = finite(plan.durationMinutes, 60);
+    const participants = plan.personIds && plan.personIds.length
+      ? plan.personIds
+      : (plan.personId !== undefined && plan.personId !== null ? [plan.personId] : []);
     return normalizeOccurrence({
       id: options.createId ? options.createId() : undefined,
       legacyPlanId: plan.id,
@@ -168,6 +241,10 @@
       outreachStatus: plan.state === 'awaiting_response' ? OUTREACH_STATUS.SENT : OUTREACH_STATUS.NONE,
       confirmationStatus: plan.state === 'confirmed' ? CONFIRMATION_STATUS.CONFIRMED_BY_USER : CONFIRMATION_STATUS.UNCONFIRMED,
       lifecycleStatus: lifecycle,
+      occurredAt,
+      // Hearth knows this plan happened. It has never known how, so it does not say.
+      channel: null,
+      provenance: { sourceType: 'migration', createdAt: finite(plan.planned, null) },
       createdAt: finite(plan.planned, undefined)
     }, options);
   }
@@ -197,9 +274,60 @@
     const find = id => load().find(o => String(o.id) === String(id)) || null;
     const forPerson = personId => load().filter(o => o.participantIds.includes(String(personId)));
     const linkable = () => load().filter(o => CALENDAR_ELIGIBLE.includes(o.lifecycleStatus) && o.startDate !== null);
+    const byLegacyPlanId = planId => load().find(o => o.legacyPlanId !== null && o.legacyPlanId === String(planId)) || null;
+    const byMutationId = mutationId => load().filter(o => o.provenance && o.provenance.mutationId === String(mutationId));
 
+    /* Everything that actually happened with this person, newest first.
+
+       `channel` filtering is opt-in and asymmetric on purpose. Asking for `in_person` and
+       getting back a record whose channel is unknown would answer "when did I last see
+       Ryan" with a phone call, so an unknown channel is excluded from a channel-specific
+       question and included in the general one. The caller can tell the difference,
+       because the record still carries its null. */
+    function interactions(personId, { channels = [], since = null, limit = 20 } = {}) {
+      const wanted = (Array.isArray(channels) ? channels : []).filter(c => CHANNEL_VALUES.includes(c));
+      const floor = finite(since, null);
+      return load()
+        .filter(o => o.occurredAt !== null && o.participantIds.includes(String(personId)))
+        .filter(o => floor === null || o.occurredAt >= floor)
+        .filter(o => !wanted.length || wanted.includes(o.channel))
+        .sort((a, b) => b.occurredAt - a.occurredAt)
+        .slice(0, Math.max(1, Math.min(50, Number(limit) || 20)));
+    }
+    const lastInteraction = (personId, options = {}) => interactions(personId, { ...options, limit: 1 })[0] || null;
+
+    /* An interaction that needed no plan. "I ran into Ryan after church" is a real record
+       of real contact, and requiring a Plan first would mean inventing an intention the
+       user never had purely to satisfy a schema. It has no startDate, so it is invisible
+       to `linkable()` and can never reach a calendar. */
+    function recordInteraction(input = {}) {
+      const at = finite(input.occurredAt, now());
+      return create({
+        ...input,
+        startDate: finite(input.startDate, null),
+        endDate: finite(input.endDate, null),
+        occurredAt: at,
+        lifecycleStatus: OCCURRENCE_STATUS.COMPLETED,
+        confirmationStatus: CONFIRMATION_STATUS.CONFIRMED_BY_USER
+      });
+    }
+
+    /* Marking a plan as something that happened. The time defaults to when it was held
+       rather than to now, because a dinner confirmed the next morning happened at dinner. */
+    function markOccurred(id, { occurredAt = null, channel = null } = {}) {
+      const existing = find(id);
+      if (!existing) return { ok: false, reason: 'not_found' };
+      return update(id, {
+        lifecycleStatus: OCCURRENCE_STATUS.COMPLETED,
+        occurredAt: finite(occurredAt, existing.startDate ?? now()),
+        channel: CHANNEL_VALUES.includes(channel) ? channel : existing.channel
+      });
+    }
+
+    /* A caller may supply `createdAt` — migration does, so a plan made in June keeps its
+       June. Everything else omits it and gets now, which is what a new plan means. */
     function create(input) {
-      const occurrence = normalizeOccurrence({ ...input, createdAt: now(), updatedAt: now() }, { now, createId });
+      const occurrence = normalizeOccurrence({ ...input, createdAt: finite(input?.createdAt, now()), updatedAt: now() }, { now, createId });
       if (!occurrence) return { ok: false, reason: 'invalid_occurrence' };
       load().push(occurrence);
       if (!persist()) {
@@ -281,14 +409,16 @@
 
     return Object.freeze({
       storageKey, version: SCHEMA_VERSION,
-      all, find, forPerson, linkable,
-      create, update, cancel, remove, migrateFromPlans, reload
+      all, find, forPerson, linkable, byLegacyPlanId, byMutationId,
+      interactions, lastInteraction,
+      create, update, cancel, remove, recordInteraction, markOccurred, migrateFromPlans, reload
     });
   }
 
   return Object.freeze({
     STORAGE_KEY, SCHEMA_VERSION,
     OCCURRENCE_STATUS, OUTREACH_STATUS, CONFIRMATION_STATUS, CALENDAR_ELIGIBLE,
-    normalizeOccurrence, occurrenceFromPlan, createOccurrenceStore, deviceTimeZone
+    INTERACTION_CHANNEL, CHANNEL_VALUES,
+    normalizeOccurrence, occurrenceFromPlan, planLifecycle, createOccurrenceStore, deviceTimeZone
   });
 });

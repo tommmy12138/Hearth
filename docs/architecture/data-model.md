@@ -2,7 +2,14 @@
 
 > **Future-native planning only:** This document does not replace the current implementation's verified storage behavior until its architecture is approved and migrated.
 
-> **This is the Life Model's first slice, 2026-08-16.** The entity set below was drawn for a relationship-care product. Hearth is a persistent personal life intelligence, and `life-model.md` names the concepts the model should eventually hold — including **commitments**, **facts and preferences**, **interactions**, and possibly **goals**, none of which appear here as distinct entities. Whether they should, and how the existing entities consolidate, is a question for the harness audit rather than an edit to this document. Nothing below is invalidated; it is incomplete, and now says so.
+> **This is the Life Model's first slice, 2026-08-16.** The entity set below was drawn for a relationship-care product and describes the **future-native** track. Hearth is a persistent personal life intelligence, and `life-model.md` names the concepts the model holds. Three of the four this document did not model have since been implemented in the current browser track, and a native rebuild inherits their shape rather than the gap:
+>
+> - **Interaction** — not a separate entity. A completed interaction is an Occurrence with `occurredAt` set and an optional `channel`, and it requires no prior Plan.
+> - **Commitment** — the existing follow-up record, extended with `kind` (promise · intention · reminder · follow-up), `owedToPersonId`, `dueAt`, and provenance.
+> - **Facts and preferences** — one life-context record with five kinds (fact, preference, life_event, observation, context), a `validUntil`, and a two-valued `confidence`.
+> - **Goals** — still not modelled, deliberately. See `life-model.md` §15.
+>
+> `life-model.md` §3 is authoritative for all four and for the plan / occurrence / calendar-link ownership split. Nothing below is invalidated; it is incomplete, and now says where to read the rest.
 
 **Status:** Proposed foundation  
 **Authority:** Domain-model source of truth for the entities it defines; `life-model.md` owns the conceptual scope  

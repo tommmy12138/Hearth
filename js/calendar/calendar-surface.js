@@ -74,7 +74,7 @@
     if (wired) return wired;
     const O = root.HearthOccurrences, L = root.HearthCalendarLinks,
       R = root.HearthCalendarEventRepository, A = root.HearthCalendarAuthorization,
-      S = root.HearthCalendarSync, C = root.HearthCommands;
+      S = root.HearthCalendarSync, C = root.HearthCommands, B = root.HearthPlanBridge;
     if (!O || !L || !R || !A || !S || !C) return null;
     const getPlugin = () => {
       const P = root.Capacitor && root.Capacitor.Plugins;
@@ -90,20 +90,68 @@
       linkStatus: L.SYNC_STATUS, occurrenceStatus: O.OCCURRENCE_STATUS,
       describeOccurrence
     });
+    /* The join between the plan every screen renders and the occurrence the command layer
+       owns. Built here because it needs both stores, and exposed on the stack so app.js
+       can reconcile at boot without reaching into either. */
+    const planBridge = B ? B.createPlanBridge({
+      occurrences, links,
+      plans: () => root.PLANS || [],
+      persistPlans: () => (typeof root.savePlans === 'function' ? root.savePlans() !== false : false),
+      lifecycleOf: O.planLifecycle
+    }) : null;
+    const projectPlan = occurrenceId => {
+      if (!planBridge) return;
+      try {
+        if (planBridge.projectToPlan(occurrenceId).projected) {
+          root.HearthStateSync?.refresh?.('people', 'hearth', 'gathering', 'notifications');
+        }
+      } catch (e) { /* the occurrence is already saved; a stale card is not worth throwing over */ }
+    };
+
     const commands = C.createHearthCommandService({
       occurrences, links, sync, emit,
       formatTime: ms => new Date(ms).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' }),
-      confirm: ask
+      confirm: ask,
+      onChanged: projectPlan
     });
-    wired = { occurrences, links, events, authorization, sync, commands, getPlugin };
+    wired = { occurrences, links, events, authorization, sync, commands, planBridge, getPlugin, reviewed };
     root.HearthCalendarStack = wired;
     return wired;
   }
 
+  /* A confirmation the user has already given, in a Hearth surface, for exactly this write.
+
+     The calendar export sheet *is* the review: it shows the title, the day, the time, the
+     length, the location and the people, and the user presses a button that says what will
+     happen. Putting a second browser confirm on top of that would not add a decision — it
+     would train the user to dismiss the one that matters.
+
+     So a Hearth surface may hand its own answer down, and this is deliberately narrow
+     about it. The ticket is single-use, it is cleared the moment the task settles however
+     it settles, and it lives in this closure — the agent's tools reach `stack.commands`,
+     never this. The kernel's own confirmation tier is upstream of all of it and is
+     untouched: a model asking for a calendar write is still parked until a person answers.
+
+     Spoken assent is still not approval. This is a button, pressed by a person, in Hearth. */
+  let reviewedTicket = null;
+  async function reviewed(reason, task) {
+    /* One at a time. Two overlapping reviews would have the inner one's cleanup drop the
+       outer one's ticket, and the confirmation the user was owed would be skipped by the
+       wrong command. There is no legitimate nesting here, so the second caller simply runs
+       without a ticket and gets the ordinary question. */
+    if (reviewedTicket) return task();
+    const ticket = { reason: String(reason || 'reviewed_in_hearth') };
+    reviewedTicket = ticket;
+    try { return await task(); }
+    finally { if (reviewedTicket === ticket) reviewedTicket = null; }
+  }
+
   /* Every external calendar mutation passes through here. Deliberately a plain confirm
-     for now: the promise that matters is that the user sees the sentence and agrees to
-     it, and a prettier sheet can replace this without any caller changing. */
+     for the paths that have no review of their own: the promise that matters is that the
+     user sees the sentence and agrees to it, and a prettier sheet can replace this without
+     any caller changing. */
   function ask({ summary }) {
+    if (reviewedTicket) { reviewedTicket = null; return Promise.resolve(true); }
     try { return Promise.resolve(root.confirm(String(summary || 'Update your calendar?'))); }
     catch (e) { return Promise.resolve(false); }
   }

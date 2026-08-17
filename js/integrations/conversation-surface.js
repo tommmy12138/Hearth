@@ -1,0 +1,228 @@
+/* The smallest surface that can exercise Hearth's intelligence honestly.
+
+   Not the product. The production interaction is meant to be voice, and this exists so the
+   conversational loop can be driven and inspected before speech adds another variable. It
+   reuses `.sheet` and its existing gesture, inert and aria handling, so it adds no visual
+   system of its own and can be deleted without leaving a hole.
+
+   Two things here are not throwaway, and both are the reason a development surface was worth
+   building at all rather than testing only in Node.
+
+   **A held action is answered by a person, here.** The kernel parks anything that reaches
+   outside Hearth. The model is never given the token. The buttons below are what supply the
+   answer, which is what "spoken assent is not approval" looks like when it is a button.
+
+   **The panel reads Hearth's records, not Hearth's sentences.** Every line in it comes from
+   the runtime's action list, with the status the kernel decided. If the assistant says it
+   moved something and the panel says the write failed, the panel is right — and being able
+   to see that disagreement is exactly what makes a grounding failure findable. */
+(function installConversationSurface(root) {
+  'use strict';
+  if (!root || !root.document) return;
+
+  const doc = root.document;
+  const q = id => doc.getElementById(id);
+  const esc = value => String(value ?? '').replace(/[&<>"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[character]));
+
+  let returnFocus = null;
+  let sending = false;
+
+  const intelligence = () => root.HearthIntelligence || null;
+
+  /* ── The You row ─────────────────────────────────────────────────────────
+     Present only where an endpoint was configured, and it says which of the two off-states
+     the user is in: nothing to offer, versus something to offer they have not agreed to. */
+  function renderRow() {
+    const row = q('conversationRow');
+    const toggle = q('conversationToggle');
+    const sub = q('conversationSub');
+    if (!row || !toggle) return;
+    const api = intelligence();
+    const configured = !!api?.isConfigured?.();
+    row.hidden = !configured;
+    if (!configured) return;
+    const on = !!api?.isAvailable?.();
+    toggle.classList.toggle('on', on);
+    toggle.setAttribute('aria-checked', on ? 'true' : 'false');
+    // The way in appears only once there is something to reach. Nothing to offer, no row.
+    const openRow = q('conversationOpenRow');
+    if (openRow) openRow.hidden = !on;
+    if (sub) {
+      sub.textContent = on
+        ? 'On. What you write, and what Hearth looks up to answer you, go to the service your Hearth was set up with. Nothing else is sent, and nothing is kept there.'
+        : 'Off. Nothing you write leaves this device.';
+    }
+  }
+  root.renderConversationRow = renderRow;
+
+  root.hearthToggleConversation = function hearthToggleConversation() {
+    const api = intelligence();
+    if (!api) return;
+    if (api.isAvailable()) {
+      api.revokeConsent();
+      renderRow();
+      if (typeof root.showToast === 'function') root.showToast('Hearth will not read what you write. Nothing leaves this device.');
+      return;
+    }
+    /* The same shape of promise the realtime consent sheet makes, in the terms this feature
+       actually needs. Deliberately explicit that a *lookup* travels too: the model is asked
+       questions about the user's life and Hearth answers them by retrieving, so what leaves
+       the device is wider than only what they typed. Saying less than that would be a
+       promise Hearth does not keep. */
+    const agreed = root.confirm([
+      'Let Hearth read what you write?',
+      '',
+      'What you type goes to the service your Hearth was set up with, along with whatever Hearth looks up to answer you — a person’s details, a plan, something you told it before.',
+      '',
+      'Nothing is kept there. Your people, plans and memories stay on this device. You can switch this off at any time.'
+    ].join('\n'));
+    if (!agreed) return;
+    api.grantConsent();
+    renderRow();
+    if (typeof root.showToast === 'function') root.showToast('You can write to Hearth now.');
+  };
+
+  /* ── Opening and closing ─────────────────────────────────────────────── */
+  function open() {
+    const sheet = q('conversationSheet');
+    const api = intelligence();
+    if (!sheet || !api) return;
+    returnFocus = doc.activeElement;
+    sheet.classList.add('show');
+    sheet.removeAttribute('aria-hidden');
+    sheet.inert = false;
+    q('overlay')?.classList.add('show');
+    render();
+    requestAnimationFrame(() => q('conversationInput')?.focus({ preventScroll: true }));
+  }
+
+  function close() {
+    const sheet = q('conversationSheet');
+    if (!sheet?.classList.contains('show')) return;
+    sheet.classList.remove('show');
+    sheet.setAttribute('aria-hidden', 'true');
+    sheet.inert = true;
+    q('overlay')?.classList.remove('show');
+    const target = returnFocus;
+    returnFocus = null;
+    if (target && doc.contains(target)) requestAnimationFrame(() => target.focus({ preventScroll: true }));
+  }
+
+  root.openHearthConversation = open;
+  root.closeHearthConversation = close;
+
+  /* ── Rendering ───────────────────────────────────────────────────────── */
+  function render() {
+    const api = intelligence();
+    if (!api) return;
+    const status = api.getStatus();
+
+    const notice = q('conversationNotice');
+    if (notice) {
+      notice.textContent = !status.configured
+        ? 'This build has no intelligence configured, so there is nothing to write to.'
+        : !status.consented
+          ? 'Switch on “Writing to Hearth” in You first.'
+          : status.calendarWrites
+            ? 'Hearth can answer, remember, and change your calendar with your approval.'
+            : 'Hearth can answer and remember. It cannot change your calendar yet.';
+    }
+
+    const log = q('conversationLog');
+    if (log) {
+      const transcript = api.getTranscript();
+      log.innerHTML = transcript.length
+        ? transcript.map(entry => `<p class="conv-line conv-${entry.role}"><b>${entry.role === 'user' ? 'You' : 'Hearth'}</b> ${esc(entry.text)}</p>`).join('')
+        : '<p class="conv-line conv-empty">Nothing said yet.</p>';
+      log.scrollTop = log.scrollHeight;
+    }
+
+    /* Held actions. One card each, with the sentence the user is answering — read from the
+       runtime's record, because the assistant's description of what it wants is not what it
+       will actually do. */
+    const pending = q('conversationPending');
+    if (pending) {
+      const waiting = api.getPendingActions();
+      pending.innerHTML = waiting.map(action => `
+        <div class="conv-approve" data-action-id="${esc(action.actionId)}">
+          <p>${esc(action.summary || action.tool)}</p>
+          <button type="button" class="btn primary" data-conv-approve="${esc(action.actionId)}">Yes, do it</button>
+          <button type="button" class="btn" data-conv-reject="${esc(action.actionId)}">Not now</button>
+        </div>`).join('');
+    }
+
+    const dev = q('conversationTrace');
+    if (dev) {
+      const rows = status.actions || [];
+      dev.innerHTML = rows.length
+        ? rows.map(action => `<p class="conv-act conv-act-${esc(action.status)}"><code>${esc(action.tool)}</code> → <b>${esc(action.status)}</b>${action.error ? ` · ${esc(action.error)}` : ''}${Number.isFinite(action.durationMs) ? ` · ${action.durationMs}ms` : ''}</p>`).join('')
+        : '<p class="conv-act">Nothing yet.</p>';
+    }
+
+    const send = q('conversationSend');
+    if (send) {
+      send.disabled = sending || !status.available;
+      send.textContent = sending ? 'Thinking…' : 'Send';
+    }
+  }
+  root.renderHearthConversation = render;
+
+  root.hearthConversationSend = async function hearthConversationSend() {
+    const api = intelligence();
+    const input = q('conversationInput');
+    if (!api || !input || sending) return;
+    const text = String(input.value || '').trim();
+    if (!text) return;
+    sending = true;
+    render();
+    input.value = '';
+    let result;
+    try { result = await api.send(text); }
+    catch (error) { result = { ok: false, status: 'unexpected', message: String(error?.message || 'Something failed') }; }
+    sending = false;
+    render();
+    /* A failed turn is said out loud with its real reason. "Something went wrong" would hide
+       the difference between the endpoint being unreachable and the user not having agreed
+       yet, and those need different actions from them. */
+    if (!result.ok) {
+      const notice = q('conversationNotice');
+      const said = result.message || `Hearth could not answer (${result.status}).`;
+      if (notice) notice.textContent = said;
+      if (typeof root.showToast === 'function') root.showToast(said);
+    }
+  };
+
+  root.hearthConversationReset = function hearthConversationReset() {
+    intelligence()?.end();
+    const notice = q('conversationNotice');
+    if (notice) notice.textContent = '';
+    render();
+    q('conversationInput')?.focus({ preventScroll: true });
+  };
+
+  // Approving or rejecting a held action. Delegated, so no inline handlers in new code.
+  doc.addEventListener('click', async event => {
+    const approve = event.target.closest?.('[data-conv-approve]');
+    const reject = event.target.closest?.('[data-conv-reject]');
+    if (!approve && !reject) return;
+    const api = intelligence();
+    if (!api) return;
+    event.preventDefault();
+    const actionId = (approve || reject).getAttribute(approve ? 'data-conv-approve' : 'data-conv-reject');
+    const outcome = approve ? await api.approve(actionId) : await api.reject(actionId);
+    render();
+    if (typeof root.showToast === 'function') {
+      root.showToast(outcome?.status === 'confirmed' ? 'Done.'
+        : outcome?.status === 'rejected' ? 'Left alone.'
+        : `That did not go through (${outcome?.status || 'unknown'}).`);
+    }
+  });
+
+  q('conversationInput')?.addEventListener('keydown', event => {
+    // Enter sends; Shift+Enter is a new line, as everywhere else that takes a sentence.
+    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); root.hearthConversationSend(); }
+  });
+
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', renderRow);
+  else renderRow();
+})(typeof window !== 'undefined' ? window : null);

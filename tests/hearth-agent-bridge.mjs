@@ -114,6 +114,8 @@ function fixture() {
       reload() { return this.records; }
     },
     hearthSafeSet(key, value) { localStorage.setItem(key, value); return true; },
+    // What app.js's `save` does, reduced to what the identity store needs: persist people.
+    save() { localStorage.setItem('fireside_people', JSON.stringify(globalObject.PEOPLE || [])); return true; },
     showToast(message) { surfaceCalls.push(`toast:${message}`); },
     openHearthReview() { elements.get('hearthCapture').classList.add('show'); },
     openHearthReviewForSource() { elements.get('hearthCapture').classList.add('show'); },
@@ -141,7 +143,11 @@ function fixture() {
   vm.runInContext(fs.readFileSync(new URL('../js/agent/agent-kernel.js', import.meta.url), 'utf8'), context);
   vm.runInContext(fs.readFileSync(new URL('../js/integrations/realtime-agent.js', import.meta.url), 'utf8'), context);
   for (const module of [
+    '../js/domain/occurrence.js',
+    '../js/domain/calendar-link.js',
     '../js/domain/life-context.js',
+    '../js/domain/commitment.js',
+    '../js/domain/person-identity.js',
     '../js/agent/entity-resolver.js',
     '../js/agent/session-working-set.js',
     '../js/agent/life-context-mutation.js',
@@ -154,6 +160,17 @@ function fixture() {
     let openPersonId = null;
     function tendingOpenPlans(){ return PLANS.filter(plan => !plan.done); }
     function planSortValue(plan){ return plan.planned; }
+    /* Enough of the calendar stack for the tools that reach it. There is no plugin here,
+       so nothing can write outward — which is exactly what these tests want to prove
+       about the tools that are not supposed to. */
+    const __storage = {
+      read(key){ try { return localStorage.getItem(key); } catch (e) { return null; } },
+      write(key, value){ return hearthSafeSet(key, value) !== false; }
+    };
+    HearthCalendarStack = {
+      occurrences: HearthOccurrences.createOccurrenceStore({ storage: __storage }),
+      links: HearthCalendarLinks.createCalendarLinkStore({ storage: __storage })
+    };
   `, context);
   vm.runInContext(fs.readFileSync(new URL('../js/integrations/hearth-agent-bridge.js', import.meta.url), 'utf8'), context);
   return { context, globalObject, elements, storage, refreshes, surfaceCalls };
@@ -270,6 +287,48 @@ test('person retrieval is bounded and omits contact, photo, and unrelated record
   assert.equal(encoded.includes('5551234'), false);
   assert.equal(encoded.includes('maya@example.test'), false);
   assert.equal(encoded.includes('private-photo'), false);
+});
+
+/* The tool is named for the person's context, so it has to carry the store that holds
+   what Hearth was told. It used to return plans, follow-ups and memories and silently
+   leave out every fact and preference the user had said out loud — a model reading this
+   would answer "I don't have anything about that" about something it had been told. */
+test('person retrieval carries what Hearth was told, not only what the app recorded', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const written = setup.globalObject.HearthLifeContext.record({
+    kind: 'preference',
+    personIds: ['1'],
+    text: 'Maya only drinks decaf after four',
+    provenance: { sourceType: 'conversation' }
+  });
+  assert.equal(written.ok, true);
+
+  const revision = setup.globalObject.HearthAgent.getContext().revision;
+  const result = await setup.globalObject.HearthAgentKernelInstance.tools.execute({
+    id: 'read-context',
+    name: 'get_person_context',
+    arguments: { person_id: '1' },
+    contextRevision: revision
+  }, { sessionId: 'test-session' });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.value.context.length, 1);
+  assert.equal(result.value.context[0].text, 'Maya only drinks decaf after four');
+  assert.equal(result.value.context[0].kind, 'preference');
+  assert.equal(result.value.context[0].source, 'conversation', 'provenance travels with the record');
+  assert.ok(result.value.context[0].id, 'a stable id, so a later correction can name it');
+
+  // A corrected claim stops being context rather than becoming a second opinion.
+  setup.globalObject.HearthLifeContext.supersede(written.note.id);
+  const after = await setup.globalObject.HearthAgentKernelInstance.tools.execute({
+    id: 'read-context-2',
+    name: 'get_person_context',
+    arguments: { person_id: '1' },
+    contextRevision: setup.globalObject.HearthAgent.getContext().revision
+  }, { sessionId: 'test-session' });
+  assert.equal(after.value.context.length, 0);
 });
 
 test('relevant retrieval includes only the selected bounded memory', async () => {
@@ -574,4 +633,176 @@ test('a spoken reference resolves without creating or merging anyone', async () 
   const unknown = await run(setup, 'resolve_person', { reference: 'Brian' });
   assert.equal(unknown.value.status, 'unresolved');
   assert.equal(evaluate(setup, 'PEOPLE.length'), 1, 'nobody was created');
+});
+
+/* ── The tools the substrate gained ─────────────────────────────────────────
+   These are the model-facing surface for interaction, commitment, alias and undo. What
+   is under test here is the tool contract itself: what a model can reach, what comes
+   back, and what the kernel refuses. */
+
+test('an interaction is recorded through the tool and answers "when did I last see them"', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const kept = await run(setup, 'record_interaction', {
+    mutation_id: 'turn-saw-maya',
+    person_refs: ['Maya'],
+    occurred_at: '2026-08-16T15:00:00Z',
+    channel: 'in_person',
+    title: 'Coffee after church'
+  });
+  assert.equal(kept.value.ok, true);
+  assert.equal(kept.value.written.interactions.length, 1);
+
+  const asked = await run(setup, 'get_recent_interactions', { person_id: '1' });
+  assert.equal(asked.value.found, 1);
+  assert.equal(asked.value.interactions[0].occurredAt, '2026-08-16T15:00:00.000Z');
+  assert.equal(asked.value.interactions[0].channel, 'in_person');
+  assert.equal(asked.value.interactions[0].channelKnown, true);
+
+  // Asking specifically about seeing someone must not be answered by other contact.
+  const byPhone = await run(setup, 'get_recent_interactions', { person_id: '1', channels: ['phone'] });
+  assert.equal(byPhone.value.found, 0);
+});
+
+test('an interaction whose channel was not said is reported as unknown, never as seen', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  await run(setup, 'record_interaction', { mutation_id: 'turn-vague', person_refs: ['Maya'], occurred_at: '2026-08-16T15:00:00Z' });
+
+  const asked = await run(setup, 'get_recent_interactions', { person_id: '1' });
+  assert.equal(asked.value.interactions[0].channel, null);
+  assert.equal(asked.value.interactions[0].channelKnown, false);
+  assert.match(asked.value.interactions[0].description, /unrecorded/);
+});
+
+test('a promise carries its due time and who it was made to, and completes once', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const made = await run(setup, 'create_commitment', {
+    mutation_id: 'turn-promise',
+    person_ref: 'Maya',
+    text: 'Check in about the interview',
+    kind: 'promise',
+    due_at: '2026-08-21T17:00:00Z'
+  });
+  assert.equal(made.value.ok, true);
+
+  const open = await run(setup, 'get_open_commitments', {});
+  assert.equal(open.value.found, 1);
+  assert.equal(open.value.commitments[0].kind, 'promise');
+  assert.equal(open.value.commitments[0].dueAt, '2026-08-21T17:00:00.000Z');
+  assert.equal(open.value.commitments[0].owedToPersonId, '1');
+
+  const done = await run(setup, 'complete_commitment', { commitment_id: open.value.commitments[0].id });
+  assert.equal(done.value.status, 'closed');
+  assert.equal((await run(setup, 'get_open_commitments', {})).value.found, 0);
+  assert.equal(evaluate(setup, 'COMMITMENTS.length'), 1, 'history remains');
+
+  // Doing it twice is refused rather than quietly moving when the user actually did it.
+  const again = await run(setup, 'complete_commitment', { commitment_id: open.value.commitments[0].id });
+  assert.equal(again.ok, false);
+  assert.equal(again.status, 'tool_error');
+  assert.match(again.message, /already settled/);
+});
+
+test('cancelling one commitment leaves everything else from that moment alone', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const kept = await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-moment',
+    notes: [{ person_ref: 'Maya', kind: 'fact', text: 'Started a new job at Fathom' }],
+    interactions: [{ person_refs: ['Maya'], channel: 'in_person', occurred_at: '2026-08-16T15:00:00Z' }],
+    intentions: [{ person_ref: 'Maya', text: 'Check in about the new job', kind: 'promise' }]
+  });
+  assert.equal(kept.value.ok, true);
+
+  const open = await run(setup, 'get_open_commitments', {});
+  const released = await run(setup, 'cancel_commitment', { commitment_id: open.value.commitments[0].id });
+  assert.equal(released.value.status, 'released');
+  assert.equal(released.value.outcome, 'let_go');
+
+  const context = await run(setup, 'get_person_context', { person_id: '1' });
+  assert.equal(context.value.intentions.length, 0, 'nothing is owed any more');
+  assert.equal(context.value.context.length, 1, 'and the fact stayed');
+  assert.equal(context.value.recentInteractions.length, 1, 'and so did the interaction');
+});
+
+test('forgetting a moment withdraws it whole, and is reversible in its own right', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-withdraw',
+    notes: [{ person_ref: 'Maya', kind: 'fact', text: 'Started a new job at Fathom' }],
+    intentions: [{ person_ref: 'Maya', text: 'Ask how week one went', kind: 'intention' }]
+  });
+  assert.equal(evaluate(setup, 'COMMITMENTS.length'), 1);
+
+  const forgotten = await run(setup, 'forget_moment', { mutation_id: 'turn-withdraw' });
+  assert.equal(forgotten.value.ok, true);
+  assert.equal(forgotten.value.removed.notes.length, 1);
+  assert.equal(forgotten.value.removed.intentions.length, 1);
+  assert.equal(evaluate(setup, 'COMMITMENTS.length'), 0);
+  assert.deepEqual((await run(setup, 'get_person_context', { person_id: '1' })).value.context, []);
+});
+
+test('an alias is written against a real person, refuses a collision, and is reversible', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const added = await run(setup, 'update_person_alias', { person_id: '1', alias: 'May' });
+  assert.equal(added.value.ok, true);
+  const resolved = await run(setup, 'resolve_person', { reference: 'May' });
+  assert.equal(resolved.value.status, 'resolved');
+  assert.equal(resolved.value.personId, '1');
+  assert.equal(resolved.value.via, 'alias');
+
+  // Nobody is ever created to hold a name.
+  const invented = await run(setup, 'update_person_alias', { person_id: '404', alias: 'Audrey' });
+  assert.equal(invented.ok, false);
+  assert.match(invented.message, /Person not found/);
+  assert.equal(evaluate(setup, 'PEOPLE.length'), 1);
+
+  const removed = await run(setup, 'update_person_alias', { person_id: '1', alias: 'May', action: 'remove' });
+  assert.equal(removed.value.ok, true);
+  assert.equal((await run(setup, 'resolve_person', { reference: 'May' })).value.status, 'unresolved');
+});
+
+test('a question that names nobody can still be searched', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  await run(setup, 'remember_life_context', {
+    mutation_id: 'turn-open',
+    notes: [{ person_ref: 'Maya', kind: 'life_event', text: 'Having surgery next week' }]
+  });
+
+  const found = await run(setup, 'search_hearth_context', { query: 'surgery' });
+  assert.equal(found.value.notes.length, 1);
+  assert.equal(found.value.notes[0].personIds[0], '1');
+  // Still honest when it knows nothing.
+  assert.deepEqual((await run(setup, 'search_hearth_context', { query: 'wedding' })).value.notes, []);
+});
+
+test('the new life tools are reachable wherever the user is standing, and none of them can reach a calendar', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  setup.globalObject.go('circle');
+  setup.elements.get('sheet').classList.add('show');
+
+  const names = setup.globalObject.HearthAgent.getTools().map(tool => tool.name);
+  for (const name of ['record_interaction', 'create_commitment', 'complete_commitment', 'cancel_commitment', 'update_person_alias', 'forget_moment', 'get_recent_interactions', 'get_open_commitments']) {
+    assert.equal(names.includes(name), true, `${name} is available on a person profile`);
+  }
+
+  const policies = new Map(setup.globalObject.HearthAgent.getTools().map(tool => [tool.name, tool.policy]));
+  assert.equal(policies.get('get_recent_interactions'), 'read');
+  assert.equal(policies.get('get_open_commitments'), 'read');
+  for (const name of ['record_interaction', 'create_commitment', 'complete_commitment', 'cancel_commitment', 'update_person_alias', 'forget_moment']) {
+    assert.equal(policies.get(name), 'local_reversible', `${name} writes only inside Hearth`);
+  }
+  // Nothing here was quietly promoted into the calendar family.
+  assert.equal(names.includes('commit_occurrence'), false, 'a person profile still cannot write to a calendar');
 });

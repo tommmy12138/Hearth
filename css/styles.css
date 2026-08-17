@@ -7587,3 +7587,36 @@ input[type="time"]::-webkit-datetime-edit{padding:0;min-width:0;overflow:hidden}
 /* Belt and braces: onboarding already covers the whole viewport from a layer above, but
    the hearth leads nowhere until Hearth is set up, so it is not drawn there at all. */
 body.onboarding-active .hearth-dock{display:none}
+
+/* ── Writing to Hearth ─────────────────────────────────────────────────────
+   The development conversation surface. Deliberately minimal and built entirely from
+   existing tokens, because the production interaction is meant to be voice and this exists
+   to exercise the intelligence rather than to be designed. It adds no new colour, radius or
+   shadow value, so there is nothing here to keep in step with the rest of the system. */
+.conv-log{
+  display:block;max-height:min(46vh,340px);overflow-y:auto;-webkit-overflow-scrolling:touch;
+  margin:8px 0;padding:10px 12px;border:1px solid var(--line);border-radius:14px;
+  background:var(--surface-2);
+}
+.conv-line{margin:0 0 10px;font-family:"Figtree",sans-serif;font-size:0.9375rem;line-height:1.45;color:var(--cream)}
+.conv-line:last-child{margin-bottom:0}
+.conv-line b{display:block;font-size:0.6875rem;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin-bottom:2px}
+.conv-user{color:var(--muted)}
+.conv-empty{color:var(--faint)}
+
+/* A held action. Emphasised because it is a decision, not a status line. */
+.conv-approve{
+  margin:8px 0;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--surface-3);
+}
+.conv-approve p{margin:0 0 10px;font-family:"Figtree",sans-serif;font-size:0.875rem;color:var(--cream)}
+.conv-approve button{margin-right:8px}
+
+/* What Hearth actually did. Collapsed by default: it is for whoever is fixing Hearth. */
+.conv-dev{margin-top:12px;font-family:"Figtree",sans-serif;font-size:0.78125rem;color:var(--muted)}
+.conv-dev summary{cursor:pointer;color:var(--faint);letter-spacing:.04em;text-transform:uppercase;font-size:0.6875rem}
+.conv-act{margin:6px 0 0;font-variant-numeric:tabular-nums}
+.conv-act code{font-size:0.75rem;color:var(--cream)}
+/* Status is never carried by colour alone — the word is always present beside it. */
+.conv-act-failed b,.conv-act-refused b{color:var(--ember)}
+.conv-act-pending_confirmation b{color:var(--brass)}
+@media (prefers-reduced-motion:reduce){.conv-log{scroll-behavior:auto}}

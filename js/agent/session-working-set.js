@@ -63,6 +63,16 @@
       return entry ? { personId: entry.personId, name: entry.name } : null;
     }
 
+    /* The one thing that unmakes a resolution: the user saying that word is not what they
+       call that person. A resolution survives corrections to facts, because correcting a
+       fact about Alex does not make them a different Alex — but taking back a nickname is
+       precisely a statement about who the word means, and a session that went on answering
+       from the old one would be arguing with the user about their own vocabulary. */
+    function forgetEntity(reference) {
+      const key = normalizeReference(reference);
+      return key ? entities.delete(key) : false;
+    }
+
     /* Cached content always declares whose it is. A cache entry that cannot say who it is
        about cannot be invalidated when that person changes, so `personIds` is required
        rather than optional. */
@@ -118,7 +128,7 @@
 
     return Object.freeze({
       begin, describe,
-      rememberEntity, recallEntity,
+      rememberEntity, recallEntity, forgetEntity,
       remember, recall,
       invalidatePeople, invalidateAll,
       getSessionId: () => sessionId

@@ -1,0 +1,325 @@
+/* A whole Hearth, in a sandbox, with a swappable model behind it.
+
+   The evaluation suite needs the real thing: the real tool handlers, the real kernel with
+   its real policy tiers, the real stores with their real provenance and supersession, and
+   the real conversational whitelist. A hand-built approximation would grade the
+   approximation. So this loads the actual application modules into a `vm` context with
+   enough of a DOM for the bridge to install, and hands back the runtime the app itself uses.
+
+   The model is reached through a fake `fetch` that speaks the OpenAI Responses API wire
+   format. That is deliberate: the adapter's own translation — tool descriptors out, function
+   calls in, results back — is part of what an eval should be grading, and stubbing at the
+   network boundary is the only place that leaves all of it under test. Pointing the same
+   suite at a real provider is then a matter of not installing the stub.
+
+   Not a test file. Lives under `tests/support/` so `node --test tests/*.mjs` does not
+   collect it. */
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const MODULES = [
+  '../../js/agent/agent-kernel.js',
+  '../../js/integrations/realtime-agent.js',
+  '../../js/domain/occurrence.js',
+  '../../js/domain/calendar-link.js',
+  '../../js/domain/plan-bridge.js',
+  '../../js/domain/life-context.js',
+  '../../js/domain/commitment.js',
+  '../../js/domain/person-identity.js',
+  '../../js/calendar/event-repository.js',
+  '../../js/calendar/sync-coordinator.js',
+  '../../js/commands/hearth-commands.js',
+  '../../js/agent/entity-resolver.js',
+  '../../js/agent/session-working-set.js',
+  '../../js/agent/life-context-mutation.js',
+  '../../js/agent/turn-trace.js',
+  '../../js/agent/dev-trace-store.js',
+  '../../js/agent/hearth-instructions.js',
+  '../../js/agent/intelligence-runtime.js',
+  '../../js/integrations/openai-responses.js',
+  '../../js/integrations/hearth-agent-bridge.js'
+];
+
+const classList = (initial = []) => {
+  const values = new Set(initial);
+  return {
+    add: (...names) => names.forEach(name => values.add(name)),
+    remove: (...names) => names.forEach(name => values.delete(name)),
+    contains: name => values.has(name),
+    toggle(name, force) {
+      const next = force === undefined ? !values.has(name) : !!force;
+      next ? values.add(name) : values.delete(name);
+      return next;
+    }
+  };
+};
+
+function element(id, { shown = false, screen = false } = {}) {
+  const attributes = new Map();
+  return {
+    id,
+    classList: classList(shown ? ['show'] : screen ? ['screen'] : []),
+    style: { display: shown ? 'flex' : 'none' },
+    dataset: {}, value: '', disabled: true, childNodes: [],
+    setAttribute(name, value) { attributes.set(name, String(value)); },
+    getAttribute(name) { return attributes.get(name) ?? null; },
+    removeAttribute(name) { attributes.delete(name); }
+  };
+}
+
+/* Two Jamies, on purpose. Ambiguity is the normal case in a real address book, and an
+   evaluation suite where every name is unique never exercises the one behaviour that
+   protects the user from a fact filed under the wrong person. */
+export const SEED_PEOPLE = () => ([
+  { id: 1, name: 'Jamie Rivera', cat: 'friends', details: ['Climbs at the north gym'] },
+  { id: 2, name: 'Jamie Osei', cat: 'professional', details: ['Works with me at Fathom'] },
+  { id: 3, name: 'Ryan Patel', cat: 'friends', details: [] },
+  { id: 4, name: 'Kelly Moore', cat: 'friends', details: [] },
+  { id: 5, name: 'Arthur Okafor', cat: 'family', meta: 'Family', details: ['My dad.'] }
+]);
+
+/* A provider that answers from a script.
+
+   Each step is one HTTP round trip and is returned in the Responses API's own shape, so the
+   adapter parses it exactly as it would parse OpenAI. A step may be a function, which
+   receives the request body — that is how an eval asserts on what the model was actually
+   offered, or branches on whether a retrieval already happened. */
+export function scriptedProvider(steps) {
+  const requests = [];
+  let index = 0;
+  let sequence = 0;
+  return {
+    requests,
+    get requestCount() { return requests.length; },
+    async fetch(url, options) {
+      const body = JSON.parse(options.body);
+      requests.push(body);
+      const step = typeof steps === 'function' ? steps(body, requests.length - 1) : steps[Math.min(index, steps.length - 1)];
+      index += 1;
+      const resolved = typeof step === 'function' ? step(body, requests.length - 1) : step;
+
+      if (resolved?.httpStatus) {
+        return { ok: false, status: resolved.httpStatus, async text() { return resolved.errorBody || ''; } };
+      }
+      if (resolved?.networkError) throw Object.assign(new Error('network down'), { name: resolved.networkError });
+
+      const output = [];
+      /* A reasoning model under `store: false` emits one of these before the calls it led to,
+         carrying opaque `encrypted_content`, and the adapter is required to send it back
+         untouched on the next pass. Opt-in per step so the existing evals stay unchanged,
+         because the point of the flag is to test the replay path rather than to make every
+         scenario carry a shape only some models produce. */
+      if (resolved?.reasoning) {
+        sequence += 1;
+        output.push({
+          id: `rs_${sequence}`,
+          type: 'reasoning',
+          summary: [],
+          encrypted_content: `opaque-${sequence}`
+        });
+      }
+      for (const call of resolved?.toolCalls || []) {
+        sequence += 1;
+        output.push({
+          id: `fc_${sequence}`,
+          call_id: call.callId || `call_${sequence}`,
+          type: 'function_call',
+          name: call.name,
+          arguments: typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments || {})
+        });
+      }
+      if (resolved?.text) {
+        output.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: resolved.text }] });
+      }
+      return {
+        ok: true, status: 200,
+        async json() {
+          return {
+            id: `resp_${requests.length}`, status: 'completed', output,
+            usage: { input_tokens: 400 + requests.length * 50, output_tokens: 30, total_tokens: 430 }
+          };
+        }
+      };
+    }
+  };
+}
+
+/* `provider` has three meanings, and the difference between two of them was silently wrong.
+
+     omitted      a do-nothing scripted stub, for tests that only need the modules loaded
+     a provider   that script answers every request
+     null         no stub at all — requests go to the real network, which is what a live
+                  evaluation means
+
+   The third case used to fall back to the stub, so setting HEARTH_EVAL_ENDPOINT produced a
+   run that looked live, passed, and never once reached a model. An eval that cannot fail is
+   worse than no eval, so the distinction is now explicit: `undefined` is a stub, `null` is
+   the network. */
+export function createWorld({ people = SEED_PEOPLE(), provider, endpoint = 'https://hearth.example/intelligence', consent = true } = {}) {
+  const elements = new Map();
+  const add = (id, options) => { const value = element(id, options); elements.set(id, value); return value; };
+  const screens = [
+    add('screen-home', { shown: true, screen: true }),
+    add('screen-circle', { screen: true }),
+    add('screen-tales', { screen: true }),
+    add('screen-profile', { screen: true })
+  ];
+  for (const id of [
+    'hearthGatheringLayer', 'showUpSheet', 'heCalendarExport', 'sheet', 'talesMemoryBookSheet',
+    'memoryDetailSheet', 'talesEvening', 'hearthCapture', 'editPersonSheet', 'editSaveBtn',
+    'navSpark', 'quickCaptureLiveStatus', 'showUpDraft', 'showUpManualDate', 'showUpManualTime',
+    'fsText', 'hearthListeningLine'
+  ]) add(id);
+
+  const storage = new Map([
+    ['hearth_calendar_context', 'off'],
+    ['fireside_people', JSON.stringify(people)],
+    ['fireside_plans', '[]'],
+    ['fireside_commitments', '[]']
+  ]);
+  if (endpoint) storage.set('hearth_intelligence_endpoint_v1', endpoint);
+  if (consent) storage.set('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v1', grantedAt: 1 }));
+
+  const localStorage = {
+    getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+    setItem(key, value) { storage.set(key, String(value)); },
+    removeItem(key) { storage.delete(key); }
+  };
+
+  const document = {
+    body: { classList: classList() },
+    getElementById(id) { return elements.get(id) || null; },
+    querySelectorAll(selector) { return selector === '.screen' ? screens : []; },
+    addEventListener() {}
+  };
+
+  const memoryRecords = [];
+  const traces = [];
+  const activeProvider = provider === undefined ? scriptedProvider([{ text: 'ok' }]) : provider;
+
+  const globalObject = {
+    console: { ...console, warn() {}, info() {} },
+    document, localStorage,
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    Promise, Date, Math, JSON, Error, TypeError, RangeError, RegExp,
+    String, Number, Boolean, Uint8Array, AbortController,
+    MutationObserver: class { observe() {} },
+    // No stub means the real one: a live run must actually leave the process.
+    fetch: (...args) => (activeProvider ? activeProvider.fetch(...args) : fetch(...args)),
+    HearthEvent: { STATE_PLANS: 'state:plans', FOLLOWUP_CREATED: 'followup:created', FOLLOWUP_COMPLETED: 'followup:completed', FOLLOWUP_RELEASED: 'followup:released' },
+    HearthEvents: { on() {}, emit() {} },
+    HearthStateSync: { refresh() {} },
+    HearthMemories: {
+      all: () => memoryRecords.slice(),
+      create(input) {
+        const seen = memoryRecords.find(item => input.idempotencyKey && item.idempotencyKey === input.idempotencyKey);
+        if (seen) return seen;
+        const record = { ...input, id: `mem-${memoryRecords.length + 1}` };
+        memoryRecords.unshift(record);
+        return record;
+      },
+      reload: () => memoryRecords.length,
+      byMutationId: id => memoryRecords.filter(item => String(item.sourceContext?.mutationId || '') === String(id)),
+      forgetFromMutation(memoryId, mutationId) {
+        const index = memoryRecords.findIndex(item => String(item.id) === String(memoryId));
+        if (index < 0) return true;
+        if (String(memoryRecords[index].sourceContext?.mutationId || '') !== String(mutationId)) return false;
+        memoryRecords.splice(index, 1);
+        return true;
+      }
+    },
+    hearthSafeSet(key, value) { localStorage.setItem(key, value); return true; },
+    save() { localStorage.setItem('fireside_people', JSON.stringify(globalObject.PEOPLE || [])); return true; },
+    savePlans() { localStorage.setItem('fireside_plans', JSON.stringify(globalObject.PLANS || [])); return true; },
+    showToast() {},
+    go(root) { screens.forEach(screen => { screen.style.display = screen.id === `screen-${root}` ? 'flex' : 'none'; }); },
+    openPerson() {}, openShowUpSheet() {}, closeShowUpSheet() {}, rescheduleProposedPlan() {},
+    openHearthEvening() {}, closeHearthEvening() {}, hearthOpenCalendarExport() {},
+    openMemoryBook() {}, openMemoryDetail() {},
+    openHearthReview() {}, openHearthReviewForSource() {}, hearthReviewCapture() {}, closeHearthReview() {}
+  };
+  globalObject.window = globalObject;
+  globalObject.globalThis = globalObject;
+
+  const context = vm.createContext(globalObject);
+  for (const module of MODULES.slice(0, MODULES.length - 1)) {
+    vm.runInContext(fs.readFileSync(new URL(module, import.meta.url), 'utf8'), context);
+  }
+
+  /* App-level state and the calendar stack, in the shape `js/app.js` and
+     `js/calendar/calendar-surface.js` build them. Constructed here rather than by loading the
+     surface, which needs far more of a DOM than an evaluation does. */
+  vm.runInContext(`
+    let PEOPLE = ${JSON.stringify(people)};
+    let PLANS = [];
+    let COMMITMENTS = [];
+    let openPersonId = null;
+    function tendingOpenPlans(){ return PLANS.filter(plan => !plan.done); }
+    function planSortValue(plan){ return plan.planned || 0; }
+
+    const __storage = {
+      read(key){ try { return localStorage.getItem(key); } catch (e) { return null; } },
+      write(key, value){ return hearthSafeSet(key, value) !== false; }
+    };
+    const __occurrences = HearthOccurrences.createOccurrenceStore({ storage: __storage });
+    const __links = HearthCalendarLinks.createCalendarLinkStore({ storage: __storage });
+    /* No calendar plugin. Every external write therefore reports 'unavailable', which is the
+       honest state for a build with no verified EventKit — and exactly what an eval about
+       tool failure should be exercising. */
+    const __events = HearthCalendarEventRepository.createCalendarEventRepository({ getPlugin: () => null });
+    const __sync = HearthCalendarSync.createCalendarSyncCoordinator({
+      occurrences: __occurrences, links: __links, events: __events,
+      linkStatus: HearthCalendarLinks.SYNC_STATUS, occurrenceStatus: HearthOccurrences.OCCURRENCE_STATUS
+    });
+    const __planBridge = HearthPlanBridge.createPlanBridge({
+      occurrences: __occurrences, links: __links,
+      plans: () => PLANS, persistPlans: () => savePlans() !== false,
+      lifecycleOf: HearthOccurrences.planLifecycle
+    });
+    const __commands = HearthCommands.createHearthCommandService({
+      occurrences: __occurrences, links: __links, sync: __sync,
+      // Stands for the user answering the sheet. The kernel tier upstream is the real gate.
+      confirm: async () => true,
+      onChanged: id => { try { __planBridge.projectToPlan(id); } catch (e) {} }
+    });
+    HearthCalendarStack = {
+      occurrences: __occurrences, links: __links, events: __events, sync: __sync,
+      commands: __commands, planBridge: __planBridge,
+      reviewed: async (reason, task) => task()
+    };
+  `, context);
+
+  vm.runInContext(fs.readFileSync(new URL(MODULES[MODULES.length - 1], import.meta.url), 'utf8'), context);
+
+  const evaluate = expression => vm.runInContext(expression, context);
+  const snapshot = () => evaluate(`JSON.stringify({
+    people: PEOPLE,
+    plans: PLANS,
+    commitments: COMMITMENTS,
+    notes: HearthLifeContext ? HearthLifeContext.all() : [],
+    current: HearthLifeContext ? HearthLifeContext.current() : [],
+    occurrences: HearthCalendarStack.occurrences.all(),
+    links: HearthCalendarStack.links.all()
+  })`);
+
+  return {
+    globalObject, evaluate, traces, provider: activeProvider, storage, memoryRecords,
+    intelligence: globalObject.HearthIntelligence,
+    state: () => JSON.parse(snapshot()),
+    // What Hearth holds about one person, read straight from the stores.
+    factsFor: personId => JSON.parse(evaluate(`JSON.stringify(HearthLifeContext.forPerson('${personId}'))`)),
+    allNotesFor: personId => JSON.parse(evaluate(`JSON.stringify(HearthLifeContext.all().filter(n => n.personIds.includes('${personId}')))`)),
+    interactionsFor: personId => JSON.parse(evaluate(`JSON.stringify(HearthCalendarStack.occurrences.interactions('${personId}'))`)),
+    commitmentsFor: personId => JSON.parse(evaluate(`JSON.stringify(COMMITMENTS.filter(c => String(c.personId) === '${personId}'))`)),
+    openCommitments: () => JSON.parse(evaluate('JSON.stringify(COMMITMENTS.filter(c => c.status === "open" || c.status === "waiting"))')),
+    occurrences: () => JSON.parse(evaluate('JSON.stringify(HearthCalendarStack.occurrences.all())'))
+  };
+}
+
+/* Which tools a turn actually reached, in order. The single most useful line in an eval
+   report: it separates "the model did not understand" from "the model understood and chose
+   the wrong capability" from "the capability did the wrong thing". */
+export const toolsUsed = result => (result.actions || []).map(action => action.tool);
+export const toolCallsIn = provider => provider.requests
+  .flatMap(body => (body.input || []).filter(item => item.type === 'function_call'))
+  .map(item => ({ name: item.name, arguments: JSON.parse(item.arguments || '{}') }));

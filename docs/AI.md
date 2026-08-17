@@ -42,10 +42,13 @@ Everything the user experiences as intelligence in the core loop is **determinis
 
 There is no surface where Hearth infers what a memory *meant*. Keyword-derived claims about a relationship were removed on 2026-08-09 after they were found asserting things that had never happened; see that entry in `docs/DECISIONS.md` before reintroducing anything of the kind.
 
-Two model-backed capabilities exist, both optional, both off by default, and neither in the core loop:
+Three model-backed capabilities exist, all optional, all off by default, and none in the core loop:
 
 1. **Optional written reflections** — a self-hosted endpoint the user configures, used solely to soften wording on an already-saved card. With nothing configured, everything falls back silently.
 2. **The realtime agent** — Hearth's voice, described below. Since 2026-08-16 it may also keep what it is told: durable facts, preferences, life events, memories, and intentions, written through a policy layer that decides what may be persisted. This is the first place a model's judgment reaches durable storage, so read *What Hearth was told, and how it is held* below before changing it.
+3. **Typed conversation** — the shared intelligence runtime, described in *Talking with Hearth* below. Same kernel, same tools, same command layer as the realtime harness; a different way in. Added 2026-08-17.
+
+**No language model has driven any of this in this repository.** The runtime, the adapter, the tools and the evaluation suite are all built and tested; the suite runs against a scripted model that emits the tool sequences a competent one would. Whether a real model exercises good judgment — what it decides is durable, which person it thinks was meant, whether it declines to keep filler — is **unverified**, and no statement in this repository should be read as claiming otherwise.
 
 That last one narrows a claim made above, and the narrowing should be stated rather than glossed. Hearth still does not infer what a memory meant, and still makes no claim about a relationship it was not told. But a note kept from conversation is the model's wording of what the user said, not a transcript of it, and a paraphrase can be wrong. That is why every note is shown back on the person's page marked as something the user told Hearth, and why correction is a first-class operation rather than an edit. The user must be able to see what Hearth thinks it heard, and to say no.
 
@@ -55,6 +58,98 @@ Two standing consequences:
 - **Do not weaken a deterministic path by routing it through a model** for perceived sophistication. Where deterministic logic is clearer and more reliable, it is also more honest — and where it is neither, it should be removed rather than dressed up.
 
 When this changes, update this section in the same change that ships the capability.
+
+## Talking with Hearth: the shared intelligence runtime
+
+**CURRENT, added 2026-08-17.** One loop serves every way of reaching Hearth. Text is the first transport; realtime speech will be the second, and will reuse this without a second architecture.
+
+```
+user input → runtime → model reasons → model requests a typed capability
+          → kernel validates identity, policy, arguments, revision
+          → deterministic command → authoritative receipt
+          → model is told what really happened → answer
+```
+
+`js/agent/intelligence-runtime.js` owns the loop. `js/agent/hearth-instructions.js` owns the instruction and the tool whitelist — both are doctrine, so both live in one file where they cannot drift from each other. `js/integrations/openai-responses.js` is the only file that knows OpenAI exists.
+
+### Model and API
+
+**OpenAI Responses API** (`POST /v1/responses`), model configurable and defaulting to **`gpt-5.6-terra`**. Chosen because it is OpenAI's current interface for tool-capable reasoning — the Assistants API is retired, and Chat Completions carries a different tool shape. Tools are declared flat and results return as `function_call_output` against the model's own `call_id`.
+
+The default was `gpt-5.6` until it was checked against the live model list, and `gpt-5.6` is not a model id — the 5.6 family ships as `-sol`, `-terra` and `-luna`, and a bare family name is a 400 on every request. Terra balances judgment against latency, which is the trade this loop actually makes: the reasoning has to be good enough to classify a promise correctly, and the same loop will later carry voice. `reasoning.effort` is a configurable knob left unset, so the provider default applies until measurement justifies moving it.
+
+Two deliberate choices about state. Hearth sends its own input array every turn rather than using `previous_response_id`, and sets **`store: false`**. The runtime already has a context strategy that drops stale tool results on purpose, and handing thread state to the provider would quietly undo it — and a conversation about someone's family should not be retained on a server because that was the default.
+
+Holding the thread ourselves means carrying the model's reasoning ourselves. Under `store: false` the provider keeps nothing between round trips, and OpenAI's requirement is that every output item between the last user message and the tool result is replayed untouched — reasoning items included, which arrive carrying `encrypted_content`. Hearth does that. Dropping them raises no error; it just makes the model re-derive its plan on every pass of a multi-tool turn, which degrades exactly the judgment this phase exists to measure while looking like a worse model.
+
+### Where the credential lives
+
+**Never in the client.** Hearth talks to an endpoint the deployer configures (`hearth_intelligence_endpoint_v1`, https only), which holds the OpenAI credential and forwards to the Responses API. A key in a shipped app bundle is a published key. The endpoint contract is one POST: take Hearth's body, add `Authorization`, forward, return the JSON unchanged. Neither key is ever logged, and both the endpoint and the consent are cleared by Reset Hearth.
+
+`tests/support/openai-proxy.mjs` is a working reference implementation of that contract, used by the live evaluations so they exercise the real credential boundary rather than a shortcut where the adapter is handed a key. It additionally refuses to forward any request that does not carry `store: false`, because a deployer endpoint that quietly allowed retention would undo the guarantee above with nothing downstream noticing.
+
+### The development trace, and what it will not keep
+
+`turn-trace.js` holds the last twenty-five turns in memory and dies with the tab. `dev-trace-store.js` is the durable half, for diagnosing something a day old, and it is **disabled by default and never enabled in a shipped build**.
+
+The boundary is the design, not a setting. It keeps the operational skeleton of a turn: timestamps, session and turn ids, model and configuration, which tools ran in which order, what the kernel said about each, latency, token counts, canonical record ids, and a classified error. It never keeps model reasoning — in any mode, because reasoning is the provider's opaque intermediate state and is not evidence of anything Hearth did — nor confirmation or rollback tokens, nor credentials, nor free-text tool arguments. That last one is the subtle one: `remember_life_context` carries the sentence about someone's marriage, so an unfiltered argument log would be a transcript wearing a different hat. Structural values survive under an allowlist (ids, kinds, dates, confidence); everything else is reduced to its shape, so `text(58)` distinguishes an empty note from a paragraph without recording what the paragraph said.
+
+User text and model replies are absent unless `retainText` is explicitly requested, and that mode is separately bounded and stamps every record it writes, so a store holding text can never be mistaken for one that does not. Bounded by count and by age, cleared in one call, local only, never a backup target.
+
+### Four kinds of state, kept apart
+
+| | What it is | Lifetime |
+|---|---|---|
+| **Conversation** | What was said; who was just being discussed | The session. Never canonical |
+| **Life Model** | People, interactions, commitments, context, plans, memories | Durable, through deterministic tools |
+| **Action** | Proposed, pending approval, executed, failed — with the kernel's own status | The session; the *effects* are durable |
+| **Model context** | What is sent for one reasoning step | One request |
+
+Collapsing any two of these is how a model's summary becomes the user's history. The instruction tells the model that its transcript is not memory; the runtime enforces it by not carrying tool results across turns. Anything that matters is retrieved again from the store that owns it.
+
+What the model gets for free every turn is small and fixed: the instruction, the tool descriptors, the bounded transcript, and a situation block naming today's date, the current screen, who was just discussed, and any action awaiting approval. **Not the Life Model.** Today's date is in there because it is the one fact the model cannot retrieve and cannot work without — "tomorrow" and "Saturday" are unanswerable otherwise, and a model that guesses writes wrong due dates.
+
+### The model never sees a confirmation token
+
+This is the architecture's answer to *spoken assent is not approval*, and it is stronger than the prompt that asks for the same thing.
+
+When the kernel parks an action, the token it issues is stripped by the runtime and held in its own action record. The model is told an action is waiting and given an id it can talk about — nothing it can act with. It cannot replay a token, forge one, or approve its own calendar write. The user answers in Hearth, and that answer supplies the token from the runtime's record.
+
+### Receipts, not prose
+
+An action record carries the status the kernel decided. The application renders from those records; nothing anywhere parses the assistant's sentence to work out whether something happened.
+
+Two layers are kept distinct, because conflating them is how "saved" gets said about nothing: a tool call can succeed while the operation inside it fails — a refused storage write, an alias that would have been ambiguous. The record says `failed` for the second case, with the reason.
+
+For development, a turn also carries `groundingWarnings`: a labelled heuristic that flags an answer reading like a completion when an action actually failed. It is evidence for an eval, never an input to application state.
+
+### Session boundaries
+
+| Survives | Does not survive |
+|---|---|
+| Another turn: transcript (bounded to 12 exchanges), who was just discussed, pending actions | — |
+| Closing the sheet: everything, until reset | — |
+| Start over / app restart: **nothing** | Transcript, entity references, pending actions |
+
+A pending action does not outlive its conversation: an approval the user never gave is not owed later. Canonical knowledge survives because it was written to a store, which is the only thing that survives by design.
+
+### Disabled in this phase
+
+Named so a reader can tell a decision from an omission:
+
+- **Realtime voice** — next phase, on this runtime.
+- **Proactivity** — no agent-initiated conversation, background reasoning, polling, or autonomous notification. The first intelligence answers only when spoken to.
+- **Autonomous action between turns** — every tool call happens inside a session a person started.
+- **External communication** — nothing sends a message, adds an attendee, or issues an invitation, and no such tool exists to offer.
+- **Screenless authorization** — the confirmation surface assumes a screen. The pending-action record is the state a later voice-compatible authorization will need, and building it is not this phase's job.
+- **Calendar writes** — withheld until EventKit is verified on a real device. See the gate below.
+- **Nine registered tools** that drive the screen, duplicate a canonical path, or invite a name guess. `hearth-instructions.js` lists each with its reason.
+
+### The EventKit gate
+
+Calendar mutation is gated on `hearth_calendar_device_verified_v1`, which is **not set**. Until someone runs the verification on a real iOS device, the five calendar-write tools are absent from the conversational surface, and naming one is refused rather than executed. Calendar *reads* remain available; Hearth planning proposals remain available and write nothing outward.
+
+The reason for gating rather than shipping: asking a user to approve a write Hearth may not be able to make is how a confirmation becomes something they dismiss without reading.
 
 ## The Realtime Agent
 
@@ -68,18 +163,28 @@ Every tool the agent can call is registered with a policy the kernel enforces, a
 
 | Tier | Policy | Where it is offered |
 |---|---|---|
-| Reads — screen context, people, plans, occurrences, calendar authorization, free windows, who a name means, what Hearth was told | `read` | Wherever the user is. They leave nothing behind |
-| Remembering — keep durable life context, correct something recorded wrongly | `local_reversible` | Wherever the user is. See below |
+| Reads — screen context, people, plans, occurrences, calendar authorization, free windows, who a name means, what Hearth was told, when contact actually happened, what is still owed | `read` | Wherever the user is. They leave nothing behind |
+| Keeping — durable life context, an interaction that happened, a commitment, a name someone is called, correcting any of it, withdrawing a whole moment | `local_reversible` | Wherever the user is. See below |
 | Proposals — draft a plan, change a draft, hold a message, open a memory for review | `local_reversible` | Where planning is what the screen is for. These write nothing external |
 | External writes — commit, move, cancel, unlink, resolve a conflict on a real calendar event | `confirmation_required` | Only where the plan or the week is in front of the user |
 
-Remembering is the one write tier that is not screen-scoped, and the reason is worth stating so it is not mistaken for the allowlist weakening. The allowlist's subject is *action*: opening a draft, moving a plan, navigating all change what is in front of the user, so requiring it to be in front of them is exactly right. Remembering changes nothing in front of the user, writes nothing off the device, and is reversible. Scoping it to the screen would not make it safer — it would only mean Hearth forgets whatever it was told while the user happened to be standing somewhere else, which is the failure the capability exists to prevent.
+Keeping is the one write tier that is not screen-scoped, and the reason is worth stating so it is not mistaken for the allowlist weakening. The allowlist's subject is *action*: opening a draft, moving a plan, navigating all change what is in front of the user, so requiring it to be in front of them is exactly right. Keeping changes nothing in front of the user, writes nothing off the device, and is reversible. Scoping it to the screen would not make it safer — it would only mean Hearth forgets whatever it was told while the user happened to be standing somewhere else, which is the failure the capability exists to prevent.
+
+**Confirmation is owed where something leaves the device.** A command that will not reach Apple Calendar — moving a plan that has no linked event — does not ask about it. A question with no subject is one the user learns to dismiss unread, which is how a confirmation stops being one. Creating an event always asks. And a Hearth surface that has already shown the user the exact sentence, like the calendar export sheet, may hand that answer down instead of raising a second dialog on top of the first; that path is a single-use ticket inside the calendar surface and is unreachable from the tool layer. The kernel's `confirmation_required` tier is upstream of all of it and unchanged.
 
 ### What Hearth was told, and how it is held
 
-Durable context heard in conversation — a fact, a preference, a life event — is kept in its own versioned store (`hearth_life_context_v1`) rather than appended to a person's typed details. The reason is correction. A detail is a plain string in an array, and a string cannot be retired: when the user says "wait, that was Sarah, not Claire", there is nothing to supersede and nothing to explain the disagreement, so the wrong claim stays true and Hearth goes on repeating it. A note carries where it came from, whether it is still active, and what replaced it. Nothing is deleted; a correction that erases its own mistake explains nothing.
+Durable context heard in conversation is kept in its own versioned store (`hearth_life_context_v1`) rather than appended to a person's typed details. The reason is correction. A detail is a plain string in an array, and a string cannot be retired: when the user says "wait, that was Sarah, not Claire", there is nothing to supersede and nothing to explain the disagreement, so the wrong claim stays true and Hearth goes on repeating it. A note carries where it came from, whether it is still active, and what replaced it. Nothing is deleted; a correction that erases its own mistake explains nothing.
 
-Moments worth keeping still become canonical Memories, and something the user means to do still becomes an open follow-up in Tending. Those stores already exist and nothing here duplicates them.
+**What kind of claim it is matters, and Hearth records it.** A fact is stable; a preference is a lasting liking; a life event happened on a date; an **observation** is what the user perceived at a moment — "Jamie seemed nervous today" — and may already have passed; **context** is a situation that is true for now. The distinction is not filing. An observation ages out of current retrieval on its own after three weeks, because reading a months-old mood back to the user as current would be Hearth insisting on a feeling it never saw. A note may also carry when the claim stops being true, and whether the user stated it or hedged it — "I think her birthday might be April 12" is a different claim from "her birthday is April 12", and Hearth must be able to say which it was told.
+
+**Contact that happened is an interaction, not a memory.** It records who, when, and how — in person, phone, video, text — and needs no plan behind it, because running into someone after church is as real as a dinner arranged three weeks ahead. When the user did not say how, the channel stays unknown and Hearth says so rather than promoting it to "saw". "When did I last see Ryan?" is answered from this record and from nothing else; `lastTended` is an outreach clock and would report an unanswered text as a meeting.
+
+**A promise is not a reminder.** Something the user told another person they would do carries who it was owed to and when. Something they resolved privately, or asked to be reminded of, does not. Hearth may say "you told your dad you'd call" only about the first; saying it about the others manufactures an obligation to another person, which the product forbids outright.
+
+Moments worth keeping still become canonical Memories. Those stores already exist and nothing here duplicates them.
+
+**Withdrawing one thing and withdrawing a moment are different acts.** "Never mind about checking in" resolves one commitment and leaves the conversation around it intact. "Forget everything I just told you" reverses every record that moment wrote and reinstates whatever it retired. Both remain possible, and confusing them would either leave a promise standing or erase a conversation the user meant to keep.
 
 Where the model's judgment ends and Hearth's begins is fixed. The model decides what a sentence *means* — which of it is durable, whether a night out was a memory, whether "I should check on her" was a commitment. Hearth decides what may be *written*: whether the people are resolved, whether it already exists, whether it is specific enough, whether a correction really contradicts something. Semantic interpretation may be probabilistic. Persistence behavior may not.
 

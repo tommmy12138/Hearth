@@ -16,11 +16,18 @@
   const REMOTE_CONSENT_VERSION = 'realtime-audio-context-v1';
   const READ_ACTIONS = Object.freeze([
     'get_current_screen_context', 'find_person', 'get_person_context', 'get_plan', 'get_relevant_hearth_context',
-    'resolve_person', 'search_hearth_context'
+    'resolve_person', 'search_hearth_context', 'get_recent_interactions', 'get_open_commitments'
   ]);
   /* True wherever the user is standing, because what they are standing on has nothing to do
-     with it. See the life-context tools below for why these two are not screen-scoped. */
-  const AMBIENT_ACTIONS = Object.freeze(['remember_life_context', 'correct_life_context']);
+     with it. See the life-context tools below for why these are not screen-scoped: each
+     one is about the user's life rather than about the screen, writes nothing outward, and
+     is reversible. Scoping them would only mean Hearth forgets what it was told while the
+     user happened to be somewhere else. */
+  const AMBIENT_ACTIONS = Object.freeze([
+    'remember_life_context', 'correct_life_context', 'record_interaction',
+    'create_commitment', 'complete_commitment', 'cancel_commitment',
+    'update_person_alias', 'forget_moment'
+  ]);
   const ROOT_SCREENS = Object.freeze({
     home: 'hearth_home',
     circle: 'my_folks',
@@ -317,6 +324,10 @@
     if (!plan) return null;
     return {
       id: id(plan.id),
+      /* The canonical id, without which a model can see a plan and not be able to change
+         it. Every plan carries one since the plan bridge landed; a change goes to the
+         occurrence, and reaching for the plan id instead is how a second dinner appears. */
+      occurrenceId: id(plan.occurrenceId || plan.calendarOccurrenceId || plan.schedule?.occurrenceId),
       personId: id(plan.personId),
       participantIds: uniqueIds(plan.personIds || []).slice(0, 8),
       kind: plan.groupActivity ? 'group' : (plan.planKind || 'tending'),
@@ -349,22 +360,70 @@
         .join(' ').toLocaleLowerCase().includes(needle)).slice(0, 5).map(person => ({ id: id(person.id), name: person.name, category: person.cat || null }));
     });
 
-  registerTool('get_person_context', 'Retrieve bounded context for one identified person.', POLICIES.READ,
+  /* Everything Hearth holds about one person, in one read.
+
+     `context` is the part that was missing, and its absence was the kind of gap that
+     reads as forgetfulness rather than as a bug. A model asked "what's going on with
+     Jamie?" called this tool, got plans, follow-ups and memories, and got nothing the
+     user had actually told Hearth about Jamie in conversation — because that lives in a
+     separate store reachable only through `search_hearth_context`, which the model had to
+     independently think to call. A tool named get_person_context that omits the person's
+     context will be trusted to be complete and quietly will not be.
+
+     Only active notes, newest first, bounded like every other list here. Superseded
+     claims are deliberately excluded: a correction the user made is not context, and
+     handing back both versions is how Hearth ends up repeating something already fixed. */
+  registerTool('get_person_context', 'Everything Hearth currently holds about one person: what it has been told about them, when contact actually happened, upcoming plans, what is still owed them, and recent memories. Use this to answer "what\'s going on with X". Needs a person id from resolve_person — never a name. Corrected and expired claims are already left out.', POLICIES.READ,
     { type: 'object', properties: { person_id: identifierSchema }, required: ['person_id'], additionalProperties: false },
     ({ person_id }) => {
       const person = byPersonId(person_id);
       if (!person) throw new Error('Person not found');
+      const store = occurrenceStore();
+      const recent = store ? store.interactions(person_id, { limit: 3 }) : [];
+      const owed = commitmentStore
+        ? commitmentStore.unresolved({ personId: person_id, limit: 4 })
+        : commitments().filter(item => item.status === 'open' && id(item.personId) === id(person_id)).slice(0, 4);
       return {
         person: compactPerson(person),
+        aliases: (Array.isArray(person.aliases) ? person.aliases : []).slice(0, 8),
+        /* Current only, and the store decides what current means: a corrected claim is
+           gone, a claim past its `validUntil` is gone, and an observation from three
+           months ago is gone. Handing back an expired claim is how Hearth ends up
+           insisting on a mood or a plan the user has moved on from. */
+        context: (lifeContextStore?.forPerson(person_id) || []).slice(0, 8).map(note => ({
+          id: note.id,
+          kind: note.kind,
+          text: note.text,
+          occurredOn: note.occurredOn,
+          validUntil: note.validUntil,
+          confidence: note.confidence,
+          savedAt: new Date(note.createdAt).toISOString(),
+          source: note.provenance?.sourceType || null
+        })),
+        /* When they actually saw or spoke to each other — never `lastTended`, which is an
+           outreach clock and would report an unanswered text as a meeting. */
+        recentInteractions: recent.map(o => ({
+          id: o.id,
+          occurredAt: new Date(o.occurredAt).toISOString(),
+          channel: o.channel,
+          channelKnown: o.channel !== null,
+          title: o.title
+        })),
         plans: plans().filter(plan => !plan.done && id(plan.personId) === id(person_id)).slice(0, 4).map(compactPlan),
-        intentions: commitments().filter(item => item.status === 'open' && id(item.personId) === id(person_id)).slice(0, 4)
-          .map(item => ({ id: id(item.id), text: String(item.text || '').slice(0, 240), remindAt: item.remindAt || null })),
+        intentions: owed.slice(0, 4).map(item => ({
+          id: id(item.id),
+          text: String(item.text || '').slice(0, 240),
+          kind: item.kind || null,
+          owedToPersonId: id(item.owedToPersonId),
+          dueAt: Number.isFinite(item.dueAt) ? new Date(item.dueAt).toISOString() : null,
+          remindAt: item.remindAt || null
+        })),
         memories: memories().filter(memory => (memory.personIds || []).some(personId => id(personId) === id(person_id))).slice(0, 4)
           .map(memory => ({ id: id(memory.id), text: String(memory.text || '').slice(0, 300), savedAt: memory.ts || null }))
       };
     });
 
-  registerTool('get_plan', 'Retrieve one Tending plan by its stable ID.', POLICIES.READ,
+  registerTool('get_plan', 'Look at one plan the user already has, by its id. Use get_person_context first to find which plans exist for someone.', POLICIES.READ,
     { type: 'object', properties: { plan_id: identifierSchema }, required: ['plan_id'], additionalProperties: false },
     ({ plan_id }) => {
       const plan = byPlanId(plan_id);
@@ -385,7 +444,7 @@
       };
     });
 
-  registerTool('check_calendar_availability', 'Check locally derived free evening windows without exposing event titles.', POLICIES.READ,
+  registerTool('check_calendar_availability', 'Find free evenings in a range of up to seven days, when suggesting a time would actually help. Returns only open windows — never what the user has on, and never event titles. Says so plainly when the calendar is not connected.', POLICIES.READ,
     {
       type: 'object',
       properties: {
@@ -673,7 +732,7 @@
       return { status: await stack.authorization.status() };
     });
 
-  registerTool('get_occurrence', 'Retrieve one Hearth occurrence and its calendar sync state.', POLICIES.READ,
+  registerTool('get_occurrence', 'Look at one planned or past activity in detail — its time, who is coming, and whether it is on the user\'s calendar. Use this before changing a plan, so a change reaches the plan that already exists rather than creating a second one.', POLICIES.READ,
     occurrenceIdSchema(),
     ({ occurrence_id }) => {
       const c = requireCommands();
@@ -686,7 +745,7 @@
     { type: 'object', properties: {}, required: [], additionalProperties: false },
     () => ({ links: requireCommands().list_needing_attention() }));
 
-  registerTool('propose_occurrence', 'Draft a plan in Hearth. Writes nothing to any calendar.', POLICIES.LOCAL_REVERSIBLE,
+  registerTool('propose_occurrence', 'Make a new plan in Hearth — a time the user wants to spend with someone. Check first whether a plan for this already exists and change that one instead; two plans for one dinner is the failure this warning exists to prevent. Writes nothing to any calendar and needs no approval.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
@@ -713,7 +772,7 @@
       return { value: { occurrenceId: receipt.occurrence.id, message: receipt.message } };
     });
 
-  registerTool('propose_occurrence_change', 'Change a Hearth plan without touching any calendar.', POLICIES.LOCAL_REVERSIBLE,
+  registerTool('propose_occurrence_change', 'Move or retitle a plan the user already has. This is how "actually make it Sunday" works. If the plan is on the user\'s calendar, this changes only Hearth\'s side and the calendar keeps the old time — use update_calendar_event for that instead.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
@@ -839,6 +898,8 @@
   const LIFE_CONTEXT_KEY = 'hearth_life_context_v1';
   const COMMITMENTS_KEY = 'fireside_commitments';
   const MEMORIES_KEY = 'fireside_memories_v1';
+  const OCCURRENCES_KEY = 'hearth_occurrences_v1';
+  const PEOPLE_KEY = 'fireside_people';
 
   const storage = {
     read(key) { try { return globalObject.localStorage.getItem(key); } catch (e) { return null; } },
@@ -853,9 +914,10 @@
      could reach, and put all of them back the moment any single write fails. Restoring the
      strings is not enough on its own — the live arrays and the memory store hold parsed
      copies, so each is told to re-read. */
+  const JOURNAL_KEYS = [LIFE_CONTEXT_KEY, MEMORIES_KEY, COMMITMENTS_KEY, OCCURRENCES_KEY, PEOPLE_KEY];
   const journal = {
     snapshot() {
-      return [LIFE_CONTEXT_KEY, MEMORIES_KEY, COMMITMENTS_KEY].map(key => [key, storage.read(key)]);
+      return JOURNAL_KEYS.map(key => [key, storage.read(key)]);
     },
     restore(token) {
       if (!Array.isArray(token)) return false;
@@ -864,51 +926,66 @@
         if (value === null) { try { globalObject.localStorage?.removeItem(key); } catch (e) { restored = false; } }
         else if (storage.write(key, value) === false) restored = false;
       }
+      /* Restoring the strings is not enough: the live arrays and every store hold their
+         own parsed copy, so each is told to re-read or is refilled in place. `PEOPLE` and
+         `COMMITMENTS` are spliced rather than reassigned because a dozen render paths
+         already hold a reference to those exact arrays. */
       try { lifeContextStore?.reload(); } catch (e) { restored = false; }
       try { globalObject.HearthMemories?.reload?.(); } catch (e) { restored = false; }
-      try {
-        const parsed = JSON.parse(storage.read(COMMITMENTS_KEY) || '[]');
-        if (Array.isArray(parsed)) commitments().splice(0, commitments().length, ...parsed);
-      } catch (e) { restored = false; }
+      try { occurrenceStore()?.reload(); } catch (e) { restored = false; }
+      for (const [key, live] of [[COMMITMENTS_KEY, commitments], [PEOPLE_KEY, people]]) {
+        try {
+          const parsed = JSON.parse(storage.read(key) || '[]');
+          if (Array.isArray(parsed)) live().splice(0, live().length, ...parsed);
+        } catch (e) { restored = false; }
+      }
       requestContextRefresh('life-context:restore');
       return restored;
     }
   };
 
-  const intentionsPort = {
-    /* Tending's open follow-ups already exist and already render. An intention heard in
-       conversation becomes one of those rather than a second parallel list, so "I told
-       Sarah I'd check on her" shows up where the user already looks for it. */
-    add(record) {
-      const list = commitments();
-      const existing = list.find(item => item && item.idempotencyKey && item.idempotencyKey === record.idempotencyKey);
-      if (existing) return { ok: true, id: existing.id, duplicate: true };
-      const entry = {
-        id: `agent-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        personId: record.personId,
-        personName: record.personName,
-        text: record.text,
-        channel: null,
-        made: record.madeAt,
-        createdAt: record.madeAt,
-        status: 'open',
-        outcome: null,
-        origin: record.origin || 'realtime_agent',
-        idempotencyKey: record.idempotencyKey || null
-      };
-      list.unshift(entry);
-      const serialized = JSON.stringify(list);
-      if (storage.write(COMMITMENTS_KEY, serialized) === false || storage.read(COMMITMENTS_KEY) !== serialized) {
-        const index = list.indexOf(entry);
-        if (index !== -1) list.splice(index, 1);
-        return { ok: false, reason: 'persistence_failed' };
+  /* Writing the live `COMMITMENTS` array and proving it reached storage. The array itself
+     is what a dozen render paths hold a reference to, so it is mutated in place rather
+     than replaced — handing them a new array would leave every one of them reading the
+     old one. */
+  function persistCommitments(list) {
+    const serialized = JSON.stringify(list);
+    if (storage.write(COMMITMENTS_KEY, serialized) === false || storage.read(COMMITMENTS_KEY) !== serialized) return false;
+    globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering', 'notifications');
+    requestContextRefresh('life-context:commitment');
+    return true;
+  }
+
+  /* Tending's open follow-ups already exist and already render. A promise heard in
+     conversation becomes one of those rather than a second parallel list, so "I told Sarah
+     I'd check on her" shows up where the user already looks for it — now carrying when it
+     is due, who it was made to, and whether it was a promise or a note to self. */
+  const commitmentStore = globalObject.HearthCommitments?.createCommitmentStore?.({
+    list: commitments,
+    persist: persistCommitments
+  }) || null;
+
+  const intentionsPort = commitmentStore ? {
+    create(record) {
+      const created = commitmentStore.create(record);
+      if (created.ok && !created.duplicate) {
+        globalObject.HearthEvents?.emit?.(globalObject.HearthEvent?.FOLLOWUP_CREATED || 'followup:created', { source: 'agent', personId: record.personId });
       }
-      globalObject.HearthEvents?.emit?.(globalObject.HearthEvent?.FOLLOWUP_CREATED || 'followup:created', { source: 'agent', personId: record.personId });
-      globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering', 'notifications');
-      requestContextRefresh('life-context:intention');
-      return { ok: true, id: entry.id, duplicate: false };
-    }
-  };
+      return created.ok ? { ok: true, id: created.commitment.id, duplicate: created.duplicate === true } : created;
+    },
+    byMutationId: id => commitmentStore.byMutationId(id),
+    forget: id => commitmentStore.forget(id)
+  } : null;
+
+  /* The names a person is called. Aliases were readable by the resolver and writable by
+     nothing; this is the writer. It can only ever add a name to somebody Hearth already
+     holds — see person-identity.js for why that boundary is the whole point. */
+  const identityStore = globalObject.HearthPersonIdentity?.createPersonIdentityStore?.({
+    list: people,
+    persist: () => (typeof globalObject.save === 'function' ? globalObject.save() !== false : false)
+  }) || null;
+
+  const occurrenceStore = () => globalObject.HearthCalendarStack?.occurrences || null;
 
   const trace = globalObject.HearthTurnTrace?.createTurnTrace?.({ limit: 25 }) || null;
   const workingSet = globalObject.HearthSessionWorkingSet?.createSessionWorkingSet?.({ maxEntries: 24 }) || null;
@@ -928,7 +1005,16 @@
     ? globalObject.HearthLifeContextMutation?.createLifeContextCoordinator?.({
       lifeContext: lifeContextStore,
       memories: globalObject.HearthMemories || null,
-      intentions: intentionsPort,
+      commitments: intentionsPort,
+      /* Read lazily: the calendar stack is built on first use, which may be after this
+         file installs. A getter would be cleaner than a proxy, but the coordinator only
+         calls three methods on it and forwarding them keeps the lookup honest. */
+      occurrences: {
+        recordInteraction: input => occurrenceStore()?.recordInteraction(input) || { ok: false, reason: 'unavailable' },
+        byMutationId: id => occurrenceStore()?.byMutationId(id) || [],
+        remove: id => occurrenceStore()?.remove(id) || { ok: false, reason: 'unavailable' }
+      },
+      identity: identityStore,
       resolver,
       workingSet,
       journal,
@@ -936,9 +1022,26 @@
     }) || null
     : null;
 
+  /* Who the user is talking about, which is what a pronoun resolves against.
+
+     On a screen that is whoever is in front of them. In a typed conversation there may be
+     no one in front of them at all, and "when did I last see him?" still has an obvious
+     referent: whoever the previous turn was about. The runtime tracks that from the tool
+     calls it actually made rather than from the model's prose, and it is the last turn only
+     — a wider window would have "him" mean somebody from four exchanges ago.
+
+     Union rather than either/or, because a person on screen and a person just discussed are
+     both legitimately in scope. If that leaves two candidates for "him", the resolver
+     returns ambiguity and the model asks, which is the right outcome. */
+  /* Assigned near the bottom of this file, where the runtime is built. Declared here as a
+     mutable holder rather than a `const` down there, because `focusPersonIds` below closes
+     over it and a `const` would leave that call in the temporal dead zone. */
+  let conversation = null;
+
   const focusPersonIds = () => {
     const context = screenContext();
-    return uniqueIds([...context.visible.personIds, ...context.selected.personIds]);
+    const conversational = conversation ? conversation.getFocusPersonIds() : [];
+    return uniqueIds([...context.visible.personIds, ...context.selected.personIds, ...conversational]);
   };
   const requireIntelligence = () => {
     if (!lifeContext || !lifeContextStore || !resolver) throw new Error('Hearth cannot keep new context in this build');
@@ -947,8 +1050,11 @@
   const sessionIdNow = () => globalObject.HearthAgent?.getStatus?.().sessionId || null;
 
   const personRefSchema = () => ({ type: 'string', minLength: 1, maxLength: 120 });
-  const noteKindSchema = () => ({ type: 'string', enum: ['fact', 'preference', 'life_event'] });
+  const noteKindSchema = () => ({ type: 'string', enum: ['fact', 'preference', 'life_event', 'observation', 'context'] });
   const dateOnlySchema = () => ({ type: 'string', minLength: 10, maxLength: 10, pattern: '^\\d{4}-\\d{2}-\\d{2}$' });
+  const confidenceSchema = () => ({ type: 'string', enum: ['stated', 'uncertain'] });
+  const channelSchema = () => ({ type: 'string', enum: ['in_person', 'phone', 'video', 'text', 'other'] });
+  const commitmentKindSchema = () => ({ type: 'string', enum: ['promise', 'intention', 'reminder', 'follow_up'] });
 
   registerTool('resolve_person', 'Work out who a spoken reference means. Returns one person, several to choose between, or nobody. Never creates or merges anyone.', POLICIES.READ,
     { type: 'object', properties: { reference: personRefSchema() }, required: ['reference'], additionalProperties: false },
@@ -960,7 +1066,7 @@
       return result;
     });
 
-  registerTool('search_hearth_context', 'Search what Hearth was told about specific people: facts, preferences, life events, memories, and open intentions. Returns nothing when it knows nothing.', POLICIES.READ,
+  registerTool('search_hearth_context', 'Search what Hearth has been told, by words. Give person ids to search about particular people, or leave them out to search across everyone — which is how a question that names nobody ("is there anyone I said I\'d get back to?") gets an answer. Prefer get_person_context when you already know who you mean. Returns nothing when Hearth knows nothing, which is a real answer.', POLICIES.READ,
     {
       type: 'object',
       properties: {
@@ -969,12 +1075,18 @@
         kinds: { type: 'array', items: noteKindSchema(), maxItems: 3 },
         limit: { type: 'integer', minimum: 1, maximum: 12 }
       },
-      required: ['person_ids'],
+      required: [],
       additionalProperties: false
     },
+    /* `person_ids` is optional now. It was required, which meant a question that names
+       nobody — "is there anyone I said I'd get back to?" — had no entry point at all: the
+       model had to guess a name before it could look anything up. Leaving it out searches
+       everyone, still bounded by the same limit and still returning nothing when Hearth
+       knows nothing. */
     ({ person_ids, query, kinds, limit }) => {
       if (!lifeContextStore) throw new Error('Hearth cannot read saved context in this build');
       const personIds = uniqueIds(person_ids);
+      const everyone = personIds.length === 0;
       const cacheKey = `${personIds.join(',')}|${query || ''}|${(kinds || []).join(',')}|${limit || 8}`;
       const cached = workingSet?.recall('search', cacheKey);
       if (cached) { trace?.record('search:cached', { personIds, query: query || null }); return cached; }
@@ -987,13 +1099,24 @@
         }));
       const terms = globalObject.HearthLifeContextStore?.meaningfulWords?.(query || '') || [];
       const relatedMemories = memories()
-        .filter(memory => personIds.some(personId => (memory.personIds || []).map(id).includes(personId)))
-        .filter(memory => !terms.length || terms.some(term => String(memory.text || '').toLocaleLowerCase().includes(term)))
+        .filter(memory => everyone || personIds.some(personId => (memory.personIds || []).map(id).includes(personId)))
+        /* Across everyone, a memory has to match the words to come back. Without that the
+           result would be "the four most recent memories", which is a dump rather than an
+           answer and reads as Hearth changing the subject. */
+        .filter(memory => (everyone ? terms.length > 0 : true)
+          && (!terms.length || terms.some(term => String(memory.text || '').toLocaleLowerCase().includes(term))))
         .slice(0, 4).map(compactMemory);
-      const openIntentions = commitments()
-        .filter(item => item.status === 'open' && personIds.includes(id(item.personId)))
+      const openIntentions = (commitmentStore
+        ? commitmentStore.unresolved({ limit: 12 })
+        : commitments().filter(item => item.status === 'open'))
+        .filter(item => everyone || personIds.includes(id(item.personId)))
         .slice(0, 4)
-        .map(item => ({ id: id(item.id), personId: id(item.personId), text: String(item.text || '').slice(0, 240) }));
+        .map(item => ({
+          id: id(item.id), personId: id(item.personId),
+          text: String(item.text || '').slice(0, 240),
+          kind: item.kind || null,
+          dueAt: Number.isFinite(item.dueAt) ? new Date(item.dueAt).toISOString() : null
+        }));
 
       const result = { notes, memories: relatedMemories, intentions: openIntentions, found: notes.length + relatedMemories.length + openIntentions.length };
       workingSet?.remember('search', cacheKey, result, { personIds });
@@ -1011,8 +1134,37 @@
           maxItems: 6,
           items: {
             type: 'object',
-            properties: { person_ref: personRefSchema(), kind: noteKindSchema(), text: textField(), occurred_on: dateOnlySchema() },
+            properties: {
+              person_ref: personRefSchema(), kind: noteKindSchema(), text: textField(),
+              occurred_on: dateOnlySchema(), valid_until: dateOnlySchema(), confidence: confidenceSchema()
+            },
             required: ['person_ref', 'kind', 'text'],
+            additionalProperties: false
+          }
+        },
+        interactions: {
+          type: 'array',
+          maxItems: 6,
+          items: {
+            type: 'object',
+            properties: {
+              person_refs: { type: 'array', items: personRefSchema(), maxItems: 8 },
+              occurred_at: timeField(),
+              channel: channelSchema(),
+              title: textField(),
+              note: textField()
+            },
+            required: ['person_refs'],
+            additionalProperties: false
+          }
+        },
+        aliases: {
+          type: 'array',
+          maxItems: 4,
+          items: {
+            type: 'object',
+            properties: { person_ref: personRefSchema(), alias: { type: 'string', minLength: 2, maxLength: 60 } },
+            required: ['person_ref', 'alias'],
             additionalProperties: false
           }
         },
@@ -1035,7 +1187,13 @@
           maxItems: 6,
           items: {
             type: 'object',
-            properties: { person_ref: personRefSchema(), text: textField() },
+            properties: {
+              person_ref: personRefSchema(),
+              text: textField(),
+              kind: commitmentKindSchema(),
+              due_at: timeField(),
+              owed_to_ref: personRefSchema()
+            },
             required: ['person_ref', 'text'],
             additionalProperties: false
           }
@@ -1044,7 +1202,7 @@
       required: ['mutation_id'],
       additionalProperties: false
     },
-    ({ mutation_id, notes, memories: memoryItems, intentions }) => {
+    ({ mutation_id, notes, memories: memoryItems, intentions, interactions, aliases }) => {
       // Captured before the write, or undoing it would restore the state it created.
       const before = journal.snapshot();
       const receipt = requireIntelligence().apply({
@@ -1054,7 +1212,9 @@
         focusPersonIds: focusPersonIds(),
         notes: notes || [],
         memories: memoryItems || [],
-        intentions: intentions || []
+        intentions: intentions || [],
+        interactions: interactions || [],
+        aliases: aliases || []
       });
       requestContextRefresh('life-context:written');
       globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering');
@@ -1115,6 +1275,271 @@
         rollback() {
           const restored = journal.restore(before);
           globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering');
+          return { restored, mutationId: receipt.mutationId };
+        }
+      };
+    });
+
+  /* ── What actually happened, what is owed, and what a person is called ───
+     These sit beside `remember_life_context` rather than beside the planning tools,
+     for the same reason it does: none of them is about the screen. "When did I last see
+     Ryan" is a question about a life, and a Hearth that could only answer it while the
+     user happened to be standing on the right screen would be answering the wrong
+     question. Each one still resolves people through the same ladder, still writes
+     nothing outward, and still cannot approve itself. */
+
+  const describeChannel = channel => channel === null
+    ? 'contact of an unrecorded kind'
+    : ({ in_person: 'in person', phone: 'by phone', video: 'by video', text: 'by text', other: 'some other way' })[channel];
+
+  registerTool('get_recent_interactions', 'When contact with one person actually happened, newest first. Answers "when did I last see them". Returns nothing when Hearth has no record rather than guessing from anything else.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: {
+        person_id: idField(),
+        channels: { type: 'array', items: channelSchema(), maxItems: 5 },
+        limit: { type: 'integer', minimum: 1, maximum: 20 }
+      },
+      required: ['person_id'],
+      additionalProperties: false
+    },
+    ({ person_id, channels, limit }) => {
+      const store = occurrenceStore();
+      if (!store) throw new Error('Hearth cannot read interactions in this build');
+      if (!byPersonId(person_id)) throw new Error('Person not found');
+      const found = store.interactions(person_id, { channels: channels || [], limit: limit || 10 });
+      return {
+        /* The channel travels back exactly as stored, null included. A model asked "have
+           I seen Ryan recently" must be able to tell "yes, on the 14th, in person" from
+           "yes, on the 14th, and Hearth does not know how" — and say the second one. */
+        interactions: found.map(o => ({
+          id: o.id,
+          occurredAt: new Date(o.occurredAt).toISOString(),
+          channel: o.channel,
+          channelKnown: o.channel !== null,
+          description: describeChannel(o.channel),
+          title: o.title,
+          participantIds: o.participantIds,
+          fromPlan: o.legacyPlanId !== null || o.startDate !== null
+        })),
+        found: found.length
+      };
+    });
+
+  registerTool('record_interaction', 'Keep that contact with someone actually happened, planned or not. Writes nothing to any calendar and contacts no one.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        mutation_id: idField(),
+        person_refs: { type: 'array', items: personRefSchema(), maxItems: 8 },
+        occurred_at: timeField(),
+        channel: channelSchema(),
+        title: textField(),
+        note: textField()
+      },
+      required: ['mutation_id', 'person_refs'],
+      additionalProperties: false
+    },
+    ({ mutation_id, person_refs, occurred_at, channel, title, note }) => {
+      const before = journal.snapshot();
+      const receipt = requireIntelligence().apply({
+        mutationId: mutation_id,
+        sessionId: sessionIdNow(),
+        turnId: mutation_id,
+        focusPersonIds: focusPersonIds(),
+        interactions: [{ person_refs, occurred_at, channel, title, note }]
+      });
+      requestContextRefresh('interaction:written');
+      globalObject.HearthStateSync?.refresh?.('people', 'hearth');
+      if (!receipt.ok) return receipt;
+      return {
+        value: receipt,
+        rollback() {
+          const restored = journal.restore(before);
+          globalObject.HearthStateSync?.refresh?.('people', 'hearth');
+          return { restored, mutationId: receipt.mutationId };
+        }
+      };
+    });
+
+  registerTool('get_open_commitments', 'What the user said they would do and has not resolved, soonest due first. Never returns anything already kept or let go.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: {
+        person_id: idField(),
+        kinds: { type: 'array', items: commitmentKindSchema(), maxItems: 4 },
+        limit: { type: 'integer', minimum: 1, maximum: 20 }
+      },
+      required: [],
+      additionalProperties: false
+    },
+    ({ person_id, kinds, limit }) => {
+      if (!commitmentStore) throw new Error('Hearth cannot read commitments in this build');
+      const found = commitmentStore.unresolved({ personId: person_id || null, kinds: kinds || [], limit: limit || 10 });
+      return {
+        commitments: found.map(item => ({
+          id: id(item.id),
+          personId: id(item.personId),
+          personName: item.personName,
+          text: String(item.text || '').slice(0, 240),
+          kind: item.kind,
+          /* Only a promise names someone it is owed to. Hearth may say "you told your dad
+             you'd call" about this one and about nothing else — describing a note to self
+             that way manufactures an obligation to another person. */
+          owedToPersonId: id(item.owedToPersonId),
+          dueAt: Number.isFinite(item.dueAt) ? new Date(item.dueAt).toISOString() : null,
+          status: item.status
+        })),
+        found: found.length
+      };
+    });
+
+  registerTool('create_commitment', 'Keep something the user said they would do, with when it is owed and who it was promised to. This never contacts anyone.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        mutation_id: idField(),
+        person_ref: personRefSchema(),
+        text: textField(),
+        kind: commitmentKindSchema(),
+        due_at: timeField(),
+        owed_to_ref: personRefSchema()
+      },
+      required: ['mutation_id', 'person_ref', 'text'],
+      additionalProperties: false
+    },
+    ({ mutation_id, person_ref, text, kind, due_at, owed_to_ref }) => {
+      const before = journal.snapshot();
+      const receipt = requireIntelligence().apply({
+        mutationId: mutation_id,
+        sessionId: sessionIdNow(),
+        turnId: mutation_id,
+        focusPersonIds: focusPersonIds(),
+        intentions: [{ person_ref, text, kind, due_at, owed_to_ref }]
+      });
+      requestContextRefresh('commitment:written');
+      if (!receipt.ok) return receipt;
+      return {
+        value: receipt,
+        rollback() {
+          const restored = journal.restore(before);
+          globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'notifications');
+          return { restored, mutationId: receipt.mutationId };
+        }
+      };
+    });
+
+  /* Resolving one. Kept and let go are different answers and Hearth records which: "not
+     this week" is capacity, not failure, and a released commitment must never read later
+     as something the user dropped. Both refuse to touch something already settled, so a
+     repeated tool call cannot move the timestamp on when the user actually did it. */
+  function resolveCommitment(commitmentId, how) {
+    if (!commitmentStore) throw new Error('Hearth cannot change commitments in this build');
+    const before = commitmentStore.find(commitmentId);
+    if (!before) throw new Error('That commitment was not found');
+    const snapshot = JSON.parse(JSON.stringify(before));
+    const result = how === 'complete'
+      ? commitmentStore.complete(commitmentId)
+      : commitmentStore.release(commitmentId, { outcome: 'let_go' });
+    if (!result.ok) {
+      const settled = result.reason === 'already_resolved' || result.reason === 'already_completed';
+      throw new Error(settled ? 'That was already settled, so nothing changed.' : 'Hearth could not change this commitment.');
+    }
+    globalObject.HearthEvents?.emit?.(
+      how === 'complete'
+        ? (globalObject.HearthEvent?.FOLLOWUP_COMPLETED || 'followup:completed')
+        : (globalObject.HearthEvent?.FOLLOWUP_RELEASED || 'followup:released'),
+      { source: 'agent', commitmentId }
+    );
+    trace?.record(`commitment:${how}`, {
+      commitmentId: id(commitmentId), kind: before.kind,
+      status: result.commitment.status, outcome: result.commitment.outcome
+    });
+    requestContextRefresh(`commitment:${how}`);
+    return {
+      value: { commitmentId: id(commitmentId), status: result.commitment.status, outcome: result.commitment.outcome },
+      rollback() {
+        const live = commitments();
+        const index = live.findIndex(item => item && String(item.id) === String(commitmentId));
+        if (index === -1) throw new Error('Hearth could not restore this commitment');
+        live[index] = snapshot;
+        if (!persistCommitments(live)) throw new Error('Hearth could not restore this commitment');
+        return { restored: true, commitmentId: id(commitmentId) };
+      }
+    };
+  }
+
+  registerTool('complete_commitment', 'Record that the user did what they said they would.', POLICIES.LOCAL_REVERSIBLE,
+    { type: 'object', properties: { commitment_id: idField() }, required: ['commitment_id'], additionalProperties: false },
+    ({ commitment_id }) => resolveCommitment(commitment_id, 'complete'));
+
+  registerTool('cancel_commitment', 'Let go of something the user no longer means to do. This is not a failure and is never described as one.', POLICIES.LOCAL_REVERSIBLE,
+    { type: 'object', properties: { commitment_id: idField() }, required: ['commitment_id'], additionalProperties: false },
+    ({ commitment_id }) => resolveCommitment(commitment_id, 'cancel'));
+
+  registerTool('update_person_alias', 'Record another name the user calls someone Hearth already holds, or take one back. This never creates a person.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        person_id: idField(),
+        alias: { type: 'string', minLength: 2, maxLength: 60 },
+        action: { type: 'string', enum: ['add', 'remove'] }
+      },
+      required: ['person_id', 'alias'],
+      additionalProperties: false
+    },
+    ({ person_id, alias, action }) => {
+      if (!identityStore) throw new Error('Hearth cannot change names in this build');
+      const wanted = action || 'add';
+      const result = wanted === 'remove'
+        ? identityStore.removeAlias(person_id, alias)
+        : identityStore.addAlias(person_id, alias, {
+          sourceType: 'conversation', sessionId: sessionIdNow(), mutationId: null, turnId: null
+        });
+      if (!result.ok) {
+        /* An ambiguous alias comes back as a question with names in it, because "you
+           already call someone else Alex" is something the user can act on and "could not
+           save" is not. */
+        if (result.reason === 'alias_ambiguous') {
+          return { value: { ok: false, reason: 'alias_ambiguous', candidates: result.candidates } };
+        }
+        throw new Error(result.reason === 'person_not_found' ? 'Person not found' : 'Hearth could not keep that name');
+      }
+      /* Taking a name back has to reach the conversation's own memory of it, or the
+         session goes on resolving a word the user has just said is not theirs. */
+      if (wanted === 'remove') workingSet?.forgetEntity?.(alias);
+      workingSet?.invalidateAll?.();
+      trace?.record('alias:changed', { personId: id(person_id), alias, action: wanted, duplicate: result.duplicate === true });
+      requestContextRefresh('alias:changed');
+      return {
+        value: { ok: true, personId: id(person_id), alias, action: wanted, alreadyKnown: result.duplicate === true },
+        rollback() {
+          const undone = wanted === 'remove'
+            ? identityStore.addAlias(person_id, alias)
+            : identityStore.removeAlias(person_id, alias);
+          if (!undone.ok) throw new Error('Hearth could not restore that name');
+          if (wanted === 'add') workingSet?.forgetEntity?.(alias);
+          workingSet?.invalidateAll?.();
+          return { restored: true };
+        }
+      };
+    });
+
+  registerTool('forget_moment', 'Withdraw everything kept from one earlier moment, when the user says to forget what they just said. Different from correcting one thing or cancelling one commitment.', POLICIES.LOCAL_REVERSIBLE,
+    { type: 'object', properties: { mutation_id: idField() }, required: ['mutation_id'], additionalProperties: false },
+    ({ mutation_id }) => {
+      const before = journal.snapshot();
+      const receipt = requireIntelligence().revertMoment(mutation_id);
+      requestContextRefresh('moment:reverted');
+      globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'tales', 'gathering', 'notifications');
+      /* The receipt names anything it could not reach. A partial undo the user believes
+         was total is worse than a refusal, so this must travel back unedited. */
+      if (!receipt.ok) return receipt;
+      return {
+        value: receipt,
+        rollback() {
+          const restored = journal.restore(before);
+          globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'tales', 'gathering', 'notifications');
           return { restored, mutationId: receipt.mutationId };
         }
       };
@@ -1230,7 +1655,10 @@
     }
   };
 
-  const instructions = [
+  /* Doctrine lives in `js/agent/hearth-instructions.js` so the two transports cannot drift
+     apart. The fallback below is the older inline instruction, kept only for a build where
+     that file did not load — the harness should still be safe, not merely disabled. */
+  const instructions = globalObject.HearthInstructions?.REALTIME_INSTRUCTIONS || [
     'You are Hearth, a calm relationship-care agent operating the visible Hearth application.',
     'Treat the supplied screen context and retrieved Hearth records as bounded, user-controlled context.',
     'Use only the typed tools currently available. Never claim an action succeeded until its tool result says it did.',
@@ -1241,10 +1669,16 @@
     'The user should be able to talk normally. They never have to name a record type, a screen, or a field.',
     'When an answer depends on something the user told you before, retrieve it with search_hearth_context and answer from what comes back. Never answer from apparent memory, and never guess. If nothing is found, say plainly that you do not have it.',
     'Resolve who is meant with resolve_person before writing anything durable. If it returns several people and a durable write would go to the wrong one, ask a short question naming the options. If it returns nobody, ask rather than assume.',
-    'When the user shares durable life context, keep it with remember_life_context: a fact or preference about someone, a life event, a moment worth remembering, or something they said they intend to do. Send one call for one moment, with everything that moment implies.',
+    'When the user shares durable life context, keep it with remember_life_context: a fact or preference about someone, a life event, a moment worth remembering, contact that actually happened, or something they said they would do. Send one call for one moment, with everything that moment implies.',
+    'Choose the kind of context honestly. A fact is stable. A preference is a lasting liking. A life event happened on a date. An observation is what the user perceived at a moment and may already have passed — "seemed nervous today" is an observation, never a fact. Use context for a situation that is true for now.',
+    'Mark a claim uncertain when the user hedged it. "I think her birthday might be April 12" is uncertain; "her birthday is April 12" is stated. Set valid_until only when the user said when something stops being true.',
+    'Contact that happened is an interaction, not a memory: record who, when, and how — in person, phone, video, text — and leave the channel unset if they did not say. Never upgrade unknown contact to "saw". Answer "when did I last see them" from get_recent_interactions and from nothing else.',
+    'A promise is what the user told someone they would do; an intention is their own resolve; a reminder is a request. Only ever say "you told them you would" about a promise. Carry the due time from the sentence it arrived in.',
     'Do not keep conversational filler, jokes, acknowledgments, passing moods, or the transcript itself. Remember useful life context, not what was said.',
     'Do not invent intentions, promises, memories, relationships, events, or facts. "Claire has an interview Tuesday" is an event. It is not a plan to call her afterwards unless the user said so.',
     'When the user corrects something, use correct_life_context rather than adding a note that contradicts the old one. Leaving both is how you end up repeating something they already fixed.',
+    'Cancel one commitment with cancel_commitment when the user drops one thing. Use forget_moment only when they withdraw a whole moment. Confusing the two either leaves a promise standing or erases a conversation they meant to keep.',
+    'Record a nickname with update_person_alias only when the user says plainly what they call someone. It never creates a person: if nobody matches, say so and ask.',
     'Do not narrate what you saved. "Claire got the internship" deserves a human reaction, not an inventory of records. Mention the mechanics only when something failed or when consent requires it.',
     'Prefer remembering quietly over asking questions, and restraint over action. Most of what you hear should be kept and nothing more.'
   ].join('\n');
@@ -1390,6 +1824,143 @@
   globalObject.HearthAgent = HearthAgent;
   globalObject.HearthAgentKernelInstance = Object.freeze({ context: kernel.context, tools: sessionActions });
 
+  /* ── Typed conversation with Hearth ──────────────────────────────────────
+     The same kernel, the same tools, the same command layer the realtime harness uses —
+     reached through the shared runtime rather than through a second architecture. When
+     speech arrives it becomes another way into this, not another copy of it.
+
+     Two separate gates, as everywhere else in Hearth. Configuration is what the deployer
+     made possible: an endpoint that holds the OpenAI credential server-side. Consent is the
+     user's, is versioned, and is its own version rather than the realtime one — typed
+     conversation sends different things than a screen summary, and a wider promise is a new
+     promise. With either missing, this is disabled and says so. */
+  const CONVERSATION_CONSENT_VERSION = 'conversation-text-context-v1';
+  const CONVERSATION_CONSENT_KEY = 'hearth_conversation_consent_v1';
+  const INTELLIGENCE_ENDPOINT_KEY = 'hearth_intelligence_endpoint_v1';
+  const INTELLIGENCE_MODEL_KEY = 'hearth_intelligence_model_v1';
+  /* Calendar writes are withheld from the conversation until EventKit has been verified on a
+     real device. The stack is well tested against a fake adapter and unverified against
+     Apple's; asking the user to approve a write Hearth may not be able to make is how a
+     confirmation becomes something they dismiss without reading. Flipped by whoever has
+     done that verification, in one place. */
+  const CALENDAR_WRITES_VERIFIED_KEY = 'hearth_calendar_device_verified_v1';
+
+  const readKey = key => { try { return globalObject.localStorage?.getItem(key) || ''; } catch (e) { return ''; } };
+  const writeKey = (key, value) => {
+    try {
+      if (value) globalObject.localStorage?.setItem(key, value);
+      else globalObject.localStorage?.removeItem(key);
+      return true;
+    } catch (e) { return false; }
+  };
+
+  function conversationConsent() {
+    try {
+      const raw = globalObject.localStorage?.getItem(CONVERSATION_CONSENT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed?.granted === true && parsed.version === CONVERSATION_CONSENT_VERSION ? parsed : null;
+    } catch (e) { return null; }
+  }
+
+  const intelligenceEndpoint = () => readKey(INTELLIGENCE_ENDPOINT_KEY);
+  const calendarWritesEnabled = () => readKey(CALENDAR_WRITES_VERIFIED_KEY) === 'device-verified';
+  const conversationReady = () => !!intelligenceEndpoint() && !!conversationConsent();
+
+  const modelAdapter = globalObject.HearthOpenAIResponses?.createOpenAIResponsesAdapter?.({
+    getEndpoint: intelligenceEndpoint,
+    getModel: () => readKey(INTELLIGENCE_MODEL_KEY) || globalObject.HearthOpenAIResponses.DEFAULT_MODEL,
+    onRequest: detail => trace?.record('model:request', detail)
+  }) || null;
+
+  /* The small situation block the model gets for free every turn: today, where the user is,
+     and who was just discussed. Everything else about their life is retrieved. */
+  function conversationSituation() {
+    const context = screenContext();
+    const named = ids => uniqueIds(ids).map(byPersonId).filter(Boolean).map(person => String(person.name || '')).filter(Boolean).slice(0, 6);
+    return {
+      screen: context.route.presentation || context.route.screen,
+      visiblePeople: named(context.visible.personIds),
+      recentlyDiscussed: named(conversation ? conversation.getFocusPersonIds() : [])
+    };
+  }
+
+  conversation = (modelAdapter && globalObject.HearthIntelligenceRuntime && globalObject.HearthInstructions)
+    ? globalObject.HearthIntelligenceRuntime.createIntelligenceRuntime({
+      actions: sessionActions,
+      model: modelAdapter,
+      instructions: globalObject.HearthInstructions.CONVERSATION_INSTRUCTIONS,
+      allowedTools: globalObject.HearthInstructions.conversationTools({ calendarWrites: calendarWritesEnabled() }),
+      situation: conversationSituation,
+      /* The revision guard's two halves. The runtime stamps a turn with the revision it
+         started on; when a call comes back stale it refreshes through here and retries once,
+         which is the same recovery the realtime coordinator performs by hand. */
+      getContextRevision: () => kernel.context.getRevision(),
+      refreshContext: reason => kernel.context.refresh({ reason }),
+      onTrace: (stage, detail) => trace?.record(stage, detail)
+    })
+    : null;
+
+  const HearthIntelligence = Object.freeze({
+    consentVersion: CONVERSATION_CONSENT_VERSION,
+    isConfigured: () => !!intelligenceEndpoint(),
+    needsConsent: () => !!intelligenceEndpoint() && !conversationConsent(),
+    isAvailable: () => !!conversation && conversationReady(),
+    calendarWritesEnabled,
+
+    /* Where the credential lives, and the promise that goes with it. Hearth talks to an
+       endpoint the deployer runs; that endpoint holds the OpenAI key and forwards to the
+       Responses API. A key in a shipped client is a published key. */
+    configure({ endpoint = undefined, model = undefined } = {}) {
+      if (endpoint !== undefined) {
+        const value = String(endpoint || '').trim();
+        if (value && !/^https:\/\/.+/.test(value)) return { ok: false, reason: 'insecure_endpoint' };
+        writeKey(INTELLIGENCE_ENDPOINT_KEY, value);
+      }
+      if (model !== undefined) writeKey(INTELLIGENCE_MODEL_KEY, String(model || '').trim());
+      return { ok: true, configured: !!intelligenceEndpoint(), available: HearthIntelligence.isAvailable() };
+    },
+    grantConsent() {
+      writeKey(CONVERSATION_CONSENT_KEY, JSON.stringify({ granted: true, version: CONVERSATION_CONSENT_VERSION, grantedAt: Date.now() }));
+      return HearthIntelligence.isAvailable();
+    },
+    revokeConsent() {
+      writeKey(CONVERSATION_CONSENT_KEY, '');
+      conversation?.end();
+      return false;
+    },
+
+    async send(text) {
+      if (!conversation) return { ok: false, status: 'unavailable', message: 'Hearth’s intelligence is not part of this build.' };
+      if (!intelligenceEndpoint()) return { ok: false, status: 'not_configured', message: 'Hearth has no intelligence endpoint configured yet.' };
+      if (!conversationConsent()) return { ok: false, status: 'consent_required', message: 'Hearth needs your agreement before it can send anything.' };
+      return conversation.send(text);
+    },
+    /* Answering a held action. The token comes from the runtime's own record — the model has
+       never seen one — so this is a person approving, which is the only kind that counts. */
+    approve: actionId => conversation
+      ? conversation.resolvePending(actionId, 'approve', kernel.confirmations)
+      : Promise.resolve({ ok: false, status: 'unavailable' }),
+    reject: actionId => conversation
+      ? conversation.resolvePending(actionId, 'reject', kernel.confirmations)
+      : Promise.resolve({ ok: false, status: 'unavailable' }),
+
+    begin: () => conversation?.begin() || null,
+    end: () => conversation?.end() || false,
+    getStatus: () => Object.freeze({
+      configured: !!intelligenceEndpoint(),
+      consented: !!conversationConsent(),
+      available: HearthIntelligence.isAvailable(),
+      calendarWrites: calendarWritesEnabled(),
+      ...(conversation ? conversation.getStatus() : { sessionId: null, busy: false, turns: 0, pending: [], actions: [] })
+    }),
+    getPendingActions: () => conversation?.getPendingActions() || [],
+    getTranscript: () => conversation?.getTranscript() || [],
+    getAvailableToolNames: () => conversation?.getAvailableToolNames() || []
+  });
+
+  globalObject.HearthIntelligence = HearthIntelligence;
+
   /* A development window onto why the agent did what it did. Read-only, held in memory
      only, and not wired to any user-facing surface — internal reasons are for whoever is
      fixing Hearth, never for the person using it. */
@@ -1398,7 +1969,27 @@
     lastTurn: () => trace?.last() || null,
     describeTurn: turnId => trace?.describe(turnId) || '',
     workingSet: () => workingSet?.describe() || null,
-    notes: personId => (personId == null ? (lifeContextStore?.active() || []) : (lifeContextStore?.forPerson(personId) || []))
+    notes: personId => (personId == null ? (lifeContextStore?.active() || []) : (lifeContextStore?.forPerson(personId) || [])),
+    interactions: personId => occurrenceStore()?.interactions(personId) || [],
+    commitments: personId => (personId == null ? (commitmentStore?.all() || []) : (commitmentStore?.forPerson(personId) || [])),
+    aliases: personId => identityStore?.listAliases(personId) || [],
+    /* Everything one conversational moment wrote, across every store, keyed by the id that
+       makes it undoable as one. The question a developer actually asks after a bad turn is
+       "what did that sentence do", and answering it used to mean reading four stores. */
+    moment: mutationId => ({
+      mutationId: String(mutationId),
+      notes: lifeContextStore?.byMutationId(mutationId) || [],
+      interactions: occurrenceStore()?.byMutationId(mutationId) || [],
+      commitments: commitmentStore?.byMutationId(mutationId) || [],
+      memories: globalObject.HearthMemories?.byMutationId?.(mutationId) || []
+    }),
+    planLinks: () => (occurrenceStore()?.all() || []).map(occurrence => ({
+      occurrenceId: occurrence.id,
+      legacyPlanId: occurrence.legacyPlanId,
+      lifecycleStatus: occurrence.lifecycleStatus,
+      occurredAt: occurrence.occurredAt,
+      link: globalObject.HearthCalendarStack?.links?.forOccurrence(occurrence.id) || null
+    }))
   });
 
   /* Adopt whatever was already true at install: a transport declared before this file

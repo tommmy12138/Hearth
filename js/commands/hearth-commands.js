@@ -32,17 +32,37 @@
   };
 
   function createHearthCommandService({
-    occurrences, links, sync, confirm = null, now = Date.now, emit = null, formatTime = null
+    occurrences, links, sync, confirm = null, now = Date.now, emit = null, formatTime = null,
+    onChanged = null
   } = {}) {
     if (!occurrences || !links || !sync) throw new Error('createHearthCommandService requires occurrences, links and sync');
     const announce = (type, detail) => { if (typeof emit === 'function') { try { emit(type, detail); } catch (e) {} } };
     const when = ms => describeTime(ms, formatTime);
+    /* Every successful mutation says so, so the plan the user sees in Tending follows the
+       occurrence rather than drifting from it. Injected, because whether a plan exists at
+       all is not this layer's business. */
+    const changed = (occurrenceId, reason) => {
+      if (typeof onChanged !== 'function') return;
+      try { onChanged(occurrenceId, reason); } catch (e) {}
+    };
+
+    // Does this command, right now, actually have an Apple Calendar event to touch?
+    const reachesCalendar = occurrenceId => {
+      const link = links.forOccurrence(occurrenceId);
+      return !!(link && link.externalEventIdentifier);
+    };
 
     /* The confirmation gate. A command that reaches outside Hearth and has no confirmer
        is refused rather than allowed through — a missing gate must fail closed, or a
-       wiring mistake becomes a silent permission to write to someone's calendar. */
-    async function confirmed(command, prompt) {
-      if (!EXTERNAL.includes(command)) return true;
+       wiring mistake becomes a silent permission to write to someone's calendar.
+
+       `reaches` lets a command say that this particular call will not leave Hearth. Moving
+       a plan that has no calendar event writes nothing outward, so asking "may I change
+       your calendar?" about it is a question with no subject — and one the user learns to
+       dismiss without reading, which is how a confirmation stops being one. The gate is
+       unchanged wherever something really does leave the device. */
+    async function confirmed(command, prompt, { reaches = true } = {}) {
+      if (!EXTERNAL.includes(command) || reaches === false) return true;
       if (typeof confirm !== 'function') return false;
       try { return (await confirm({ command, ...prompt })) === true; }
       catch (e) { return false; }
@@ -63,7 +83,32 @@
       const updated = occurrences.update(occurrenceId, changes);
       if (!updated.ok) return receipt(false, 'Hearth could not change this plan.', { reason: updated.reason });
       announce('occurrence:updated', { occurrenceId });
+      changed(occurrenceId, 'proposed_change');
       return receipt(true, 'Updated in Hearth.', { occurrence: updated.occurrence });
+    }
+
+    /* Something that already happened.
+
+       Not a plan, and deliberately not one: "I ran into Ryan after church" had no
+       intention behind it, and inventing a plan for it purely so the record has somewhere
+       to live would put a fictional Sunday afternoon into Tending. It carries no start
+       date, so it can never reach a calendar, and it writes nothing outward — which is why
+       it needs no confirmation. */
+    async function record_interaction(input = {}) {
+      const created = occurrences.recordInteraction(input);
+      if (!created.ok) return receipt(false, 'Hearth could not keep this.', { reason: created.reason });
+      announce('occurrence:interaction', { occurrenceId: created.occurrence.id });
+      return receipt(true, 'Kept in Hearth.', { occurrence: created.occurrence });
+    }
+
+    /* A plan the user says happened. Local only: the calendar does not need to hear that
+       dinner went ahead, and the event stays exactly where it is. */
+    async function mark_occurrence_happened(occurrenceId, options = {}) {
+      const marked = occurrences.markOccurred(occurrenceId, options);
+      if (!marked.ok) return receipt(false, 'Hearth could not update this plan.', { reason: marked.reason });
+      announce('occurrence:updated', { occurrenceId });
+      changed(occurrenceId, 'happened');
+      return receipt(true, 'Kept in Hearth.', { occurrence: marked.occurrence });
     }
 
     /* Confirming a plan is the moment it becomes real enough for the calendar. */
@@ -78,6 +123,7 @@
       if (!agreed) return receipt(false, 'Nothing was added to your calendar.', { reason: 'not_confirmed' });
       occurrences.update(occurrenceId, { lifecycleStatus: 'confirmed', confirmationStatus: 'confirmedByUser' });
       const linked = await sync.linkAndCreate(occurrenceId);
+      changed(occurrenceId, 'committed');
       if (!linked.ok) {
         return receipt(true, `“${occurrence.title}” is confirmed in Hearth, but could not be added to Apple Calendar (${linked.reason}). It is safe here, and you can try again.`,
           { reason: linked.reason, externalWritten: false, occurrenceKept: true });
@@ -93,9 +139,10 @@
       const agreed = await confirmed('update_calendar_event', {
         summary: `Move “${occurrence.title}” from ${when(occurrence.startDate)} to ${when(nextStart)}?`,
         occurrenceId, changes
-      });
+      }, { reaches: reachesCalendar(occurrenceId) });
       if (!agreed) return receipt(false, 'Nothing was changed.', { reason: 'not_confirmed' });
       const pushed = await sync.pushUpdate(occurrenceId, changes, options);
+      if (pushed.ok) changed(occurrenceId, 'moved');
       if (!pushed.ok) {
         if (pushed.reason === 'conflict') {
           return receipt(false, 'This event also changed in Apple Calendar. Choose which version to keep before moving it again.', { reason: 'conflict' });
@@ -124,11 +171,12 @@
           ? `Let go of “${occurrence.title}” and delete it from Apple Calendar?`
           : `Let go of “${occurrence.title}”?`,
         occurrenceId, externalAction
-      });
+      }, { reaches: hasEvent && externalAction !== 'leave' });
       if (!agreed) return receipt(false, 'Nothing was changed.', { reason: 'not_confirmed' });
       const result = await sync.cancelOccurrence(occurrenceId, { externalAction, span });
       if (!result.ok) return receipt(false, 'Hearth could not let go of this plan.', { reason: result.reason });
       announce('occurrence:cancelled', { occurrenceId });
+      changed(occurrenceId, 'cancelled');
       if (result.externalAction === 'delete') return receipt(true, `“${occurrence.title}” was let go, and removed from Apple Calendar.`, { externalWritten: true });
       if (result.externalAction === 'failed') return receipt(true, `“${occurrence.title}” was let go in Hearth, but the calendar event could not be removed (${result.reason}).`, { externalWritten: false, reason: result.reason });
       if (result.externalAction === 'unlink') return receipt(true, `“${occurrence.title}” was let go. The calendar event is still there, no longer linked.`, { externalWritten: false });
@@ -158,11 +206,15 @@
     const list_occurrences = () => occurrences.all();
     const get_sync_state = id => links.forOccurrence(id);
     const list_needing_attention = () => links.needingAttention();
+    const list_interactions = (personId, options) => occurrences.interactions(personId, options);
+    const last_interaction = (personId, options) => occurrences.lastInteraction(personId, options);
 
     return Object.freeze({
       propose_occurrence, propose_occurrence_change, commit_occurrence,
       update_calendar_event, cancel_occurrence, unlink_calendar_event, resolve_calendar_conflict,
+      record_interaction, mark_occurrence_happened,
       get_occurrence, list_occurrences, get_sync_state, list_needing_attention,
+      list_interactions, last_interaction,
       EXTERNAL
     });
   }
