@@ -147,9 +147,11 @@
   <!-- PROFILE -->
   <div class="screen" id="screen-profile" style="display:none">
     <div class="scroll" style="padding-top:20px">
+      <!-- The name the user gave their Hearth, if they gave it one. Written during the first
+           meeting; this is where they can see that it was heard. -->
       <div class="profile-card ui">
-        <div class="prof-avatar">H</div>
-        <div><div class="prof-name">Your Hearth</div><div class="prof-sub">Keeping <span id="profCount">0 people</span> close</div></div>
+        <div class="prof-avatar" id="profAvatar">H</div>
+        <div><div class="prof-name" id="profHearthName">Your Hearth</div><div class="prof-sub">Keeping <span id="profCount">0 people</span> close</div></div>
       </div>
 
       <div class="settings-group-label ui">Connected</div>
@@ -214,6 +216,34 @@
            stage body, and the ids the render functions look for. A second, static copy
            of that scaffold lived here and was never once shown to anyone. -->
       <section id="talesEvening" class="hearth-evening-journey"></section>
+    </div>
+  </div>
+
+  <!-- THE FIRST MEETING
+       Where Hearth stops being configured and starts being talked to. Deliberately a child of
+       .phone rather than a full-screen layer of its own: the hearth environment above sits at
+       z-index -1 inside this stacking context, so a transparent surface here has the real
+       firelight and the real embers behind it, and no second ambient system had to exist.
+       Empty until the meeting begins; its thread is a conversation, not a document. -->
+  <div class="hearth-meeting" id="hearthMeeting" aria-hidden="true" inert>
+    <h1 class="sr-only" id="hearthMeetingHeading" tabindex="-1">Meeting Hearth</h1>
+    <div class="meeting-scroll">
+      <div class="meeting-thread" id="hearthMeetingThread" role="log" aria-live="polite" aria-relevant="additions"></div>
+    </div>
+    <div class="meeting-foot">
+      <div class="meeting-answers" id="hearthMeetingAnswers" hidden></div>
+      <div class="meeting-composer" id="hearthMeetingComposer">
+        <!-- Drawn only where the device can actually listen. A speak control that cannot
+             hear is worse than no speak control. Its artwork is cloned from the hearth in
+             the dock at runtime, so there is one flame in Hearth, not two. -->
+        <button class="meeting-spark" id="hearthMeetingSpark" type="button" aria-pressed="false" hidden></button>
+        <!-- Never focused by Hearth. The keyboard arrives when a finger lands here, and at
+             no other moment. -->
+        <input class="meeting-input" id="hearthMeetingInput" type="text" autocomplete="off"
+               autocapitalize="sentences" enterkeyhint="send" maxlength="1200" aria-label="Answer Hearth">
+        <button class="meeting-send" id="hearthMeetingSend" type="button" hidden>Send</button>
+      </div>
+      <div class="meeting-speech-hint" id="hearthMeetingSpeechHint" role="status" aria-live="polite"></div>
     </div>
   </div>
 
@@ -674,6 +704,7 @@
 <script src="js/domain/life-context.js"></script>
 <script src="js/domain/commitment.js"></script>
 <script src="js/domain/person-identity.js"></script>
+<script src="js/domain/self-model.js"></script>
 <script src="js/domain/identity-registry.js"></script>
 <script src="js/integrations/apple-contacts-provider.js"></script>
 <script src="js/domain/person-lifecycle.js"></script>
@@ -681,6 +712,9 @@
 <script src="js/agent/session-working-set.js"></script>
 <script src="js/agent/life-context-mutation.js"></script>
 <script src="js/agent/turn-trace.js"></script>
+<script src="js/agent/hearth-persona.js"></script>
+<script src="js/agent/hearth-voice.js"></script>
+<script src="js/agent/usage-allowance.js"></script>
 <script src="js/agent/hearth-instructions.js"></script>
 <script src="js/agent/intelligence-runtime.js"></script>
 <script src="js/integrations/openai-responses.js"></script>
@@ -694,11 +728,20 @@
 <script src="js/integrations/hearth-agent-bridge.js"></script>
 <script src="js/integrations/instant-capture.js"></script>
 <script src="js/integrations/conversation-surface.js"></script>
+<script src="js/onboarding/onboarding-script.js"></script>
+<script src="js/onboarding/onboarding-state.js"></script>
+<script src="js/onboarding/onboarding-surface.js"></script>
+<script src="js/onboarding/onboarding-intro.js"></script>
+<script src="js/onboarding/onboarding-meeting.js"></script>
+<script src="js/onboarding/onboarding-flow.js"></script>
 
 
 
 
 
+<!-- The four quiet screens before the hearth comes up. The ids are unchanged on purpose:
+     instant capture, the contacts sheet and the group editor all address this shell to stand
+     out of its way. -->
 <div id="hearthOnboarding" class="onboarding-shell" aria-hidden="true" inert>
   <div class="onboarding-scroll"><div id="hearthOnboardingCard" class="ob-card"></div></div>
 </div>

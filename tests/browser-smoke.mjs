@@ -73,123 +73,439 @@ runtimeEvents.length = 0;
 
 await evaluate(`localStorage.clear(); location.reload(); true`);
 await sleep(900);
+/* ── The first meeting ────────────────────────────────────────────────────
+   Onboarding no longer asks for a person, so the two people the rest of this file needs are
+   added afterwards through My Folks — which is the only place a person is added now, and
+   therefore the more honest thing for the downstream checks to be standing on. */
+
+// Hearth waits for a person rather than a timer, so the drive helpers wait for it too.
+const waitFor = async (expression, timeoutMs = 30000) => {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    if (await evaluate(expression)) return true;
+    await sleep(250);
+  }
+  return false;
+};
+const meetingReady = () => waitFor(`Boolean(window.HearthOnboardingMeeting?.isAwaiting?.()) || !document.querySelector('#hearthMeeting.show')`);
+const answer = async text => {
+  await evaluate(`(() => {
+    const field = document.getElementById('hearthMeetingInput');
+    field.value = ${JSON.stringify(text)};
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+    document.getElementById('hearthMeetingSend').click();
+    return true;
+  })()`);
+  return meetingReady();
+};
+const meetingLines = () => evaluate(`[...document.querySelectorAll('.meeting-line.from-hearth')].map(line => line.textContent)`);
+
 const onboarding = await evaluate(`(() => {
   const shell = document.querySelector('#hearthOnboarding');
   return {
     exists: Boolean(shell),
     visible: Boolean(shell && shell.classList.contains('show')),
+    title: document.querySelector('.ob-title')?.textContent || '',
+    body: document.querySelector('.ob-lede')?.textContent || '',
+    action: document.querySelector('.ob-btn.primary')?.textContent || '',
+    /* Nothing on the opening screen names a feature, a permission, or an AI. */
+    controls: document.querySelectorAll('#hearthOnboardingCard button').length,
+    fields: document.querySelectorAll('#hearthOnboardingCard input, #hearthOnboardingCard textarea').length,
+    focused: document.activeElement?.id || '',
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   };
 })()`);
-check('Fresh install shows onboarding', onboarding.exists && onboarding.visible, onboarding);
+check('Fresh install opens on the promise, and nothing else', onboarding.exists && onboarding.visible
+  && onboarding.title === 'Live more fully.'
+  && onboarding.body === 'Remember what matters. Be present for what comes next.'
+  && onboarding.action === 'Begin' && onboarding.controls === 1 && onboarding.fields === 0
+  && onboarding.focused === 'obHeading', onboarding);
 check('Fresh install has no horizontal overflow', onboarding.overflow === 0, onboarding);
 
-// Onboarding asks for one person before anything else, and never opens the
-// keyboard until the user chooses to type.
-const onboardingFirstAsk = await evaluate(`(async () => {
-  hearthOnboarding.next();
-  await new Promise(resolve => setTimeout(resolve, 400));
+/* The rule the whole first meeting is built on: a screen with a field on it does not open the
+   keyboard. Focus lands on the heading, which is a heading, so nothing rises. */
+const nameStep = await evaluate(`(async () => {
+  document.querySelector('[data-ob-action="begin"]').click();
+  await new Promise(resolve => setTimeout(resolve, 1400));
   return {
+    kicker: document.querySelector('.ob-kicker')?.textContent || '',
     title: document.querySelector('.ob-title')?.textContent || '',
-    choices: [...document.querySelectorAll('.ob-choice-title')].map(el => el.textContent),
-    keyboardField: Boolean(document.querySelector('#obPersonName')),
-    schedulingField: Boolean(document.querySelector('#obDay') || document.querySelector('#obTime')),
+    field: Boolean(document.getElementById('obUserName')),
+    focused: document.activeElement?.id || '',
+    focusedIsField: /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''),
   };
 })()`);
-check('Onboarding asks for a person before a schedule', onboardingFirstAsk.choices.length === 2 && !onboardingFirstAsk.schedulingField, onboardingFirstAsk);
-check('Onboarding does not raise the keyboard unprompted', onboardingFirstAsk.keyboardField === false, onboardingFirstAsk);
+check('Hearth asks for a name before anything else', nameStep.kicker === 'Before we meet—' && nameStep.title === 'What should I call you?' && nameStep.field, nameStep);
+check('The name field does not take focus, so no keyboard appears', nameStep.focusedIsField === false && nameStep.focused === 'obHeading', nameStep);
 
-await evaluate(`(async () => {
-  hearthOnboarding.typeName();
-  await new Promise(resolve => setTimeout(resolve, 220));
-  const input = document.querySelector('#obPersonName');
-  input.value = 'Draft Person';
-  input.dispatchEvent(new Event('input', {bubbles:true}));
+const named = await evaluate(`(async () => {
+  const field = document.getElementById('obUserName');
+  field.focus();
+  const focusedOnTap = document.activeElement === field;
+  field.value = 'Tommy';
+  field.dispatchEvent(new Event('input', {bubbles:true}));
+  document.querySelector('[data-ob-action="keepName"]').click();
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  const acknowledgement = {
+    title: document.querySelector('.ob-title')?.textContent || '',
+    fields: document.querySelectorAll('#hearthOnboardingCard input, #hearthOnboardingCard textarea').length,
+    buttons: document.querySelectorAll('#hearthOnboardingCard button').length,
+    keyboardGone: !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''),
+  };
+  await new Promise(resolve => setTimeout(resolve, 4600));
+  return {
+    focusedOnTap,
+    acknowledgement,
+    stored: window.HearthSelf.getName(),
+    styleTitle: document.querySelector('.ob-title')?.textContent || '',
+    styles: [...document.querySelectorAll('[data-ob-style]')].map(button => button.querySelector('.ob-choice-title')?.textContent),
+    defaulted: document.querySelector('[data-ob-style].sel')?.getAttribute('data-ob-style'),
+  };
+})()`);
+check('Tapping the field is what focuses it', named.focusedOnTap, named);
+check('The name is acknowledged on its own, with nothing to answer', named.acknowledgement.title === 'Tommy. Nice to meet you.'
+  && named.acknowledgement.fields === 0 && named.acknowledgement.buttons === 0 && named.acknowledgement.keyboardGone, named.acknowledgement);
+check('The name is kept in one place, and the style step opens on Natural', named.stored === 'Tommy'
+  && named.styleTitle === 'How should I be with you?'
+  && named.styles.join('|') === 'Gentle|Natural|Direct' && named.defaulted === 'natural', named);
+
+/* Interrupted and relaunched. What the user has already answered is not asked again — the
+   phase is derived from durable flags rather than from a remembered screen. */
+await evaluate(`location.reload(); true`);
+await sleep(1200);
+const resumedIntro = await evaluate(`(() => ({
+  visible: Boolean(document.querySelector('#hearthOnboarding.show')),
+  title: document.querySelector('.ob-title')?.textContent || '',
+  name: window.HearthSelf.getName(),
+  phase: window.HearthOnboardingState.phase(),
+}))()`);
+check('An interrupted first meeting resumes where it was', resumedIntro.visible && resumedIntro.phase === 'style'
+  && resumedIntro.title === 'How should I be with you?' && resumedIntro.name === 'Tommy', resumedIntro);
+
+const customStyle = await evaluate(`(async () => {
+  document.querySelector('[data-ob-action="customStyle"]').click();
+  await new Promise(resolve => setTimeout(resolve, 1400));
+  const opened = {
+    title: document.querySelector('.ob-title')?.textContent || '',
+    field: Boolean(document.getElementById('obCustomStyle')),
+    focusedIsField: /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''),
+  };
+  document.querySelector('[data-ob-action="backToStyle"]').click();
+  await new Promise(resolve => setTimeout(resolve, 1400));
+  document.querySelector('[data-ob-style="gentle"]').click();
+  document.querySelector('[data-ob-action="keepStyle"]').click();
+  await new Promise(resolve => setTimeout(resolve, 1400));
+  return {
+    opened,
+    style: window.HearthPersona.getStyle(),
+    voiceKicker: document.querySelector('.ob-kicker')?.textContent || '',
+    voiceTitle: document.querySelector('.ob-title')?.textContent || '',
+    voices: [...document.querySelectorAll('[data-ob-voice]')].map(button => button.querySelector('.ob-choice-title')?.textContent),
+    /* "This one." refers to a choice, so it is not offered before there is one. */
+    actionHidden: document.querySelector('[data-ob-action="activate"]')?.hidden,
+  };
+})()`);
+check('The custom style field does not take focus either', customStyle.opened.title === 'How would you like me to be?'
+  && customStyle.opened.field && customStyle.opened.focusedIsField === false, customStyle.opened);
+check('A chosen style is stored as an instruction, not only a label', customStyle.style.id === 'gentle'
+  && /warm/i.test(customStyle.style.instruction), customStyle.style);
+check('Two voices are offered, and no provider name is shown', customStyle.voiceTitle === 'How should I sound?'
+  && customStyle.voiceKicker === 'One last thing before we really meet.'
+  && customStyle.voices.join('|') === 'Warm|Clear', customStyle);
+check('“This one.” appears only once a voice has been chosen', customStyle.actionHidden === true, customStyle);
+
+const voiceChosen = await evaluate(`(async () => {
+  const spoken = [];
+  window.HearthVoice.stop();
+  /* Watched at the point where sound would actually be made, rather than at the registry's
+     door, so this is a check that a preview really plays and that the two choices are
+     genuinely different — not that a function was called. */
+  window.speechSynthesis.speak = utterance => spoken.push({text: utterance.text, pitch: utterance.pitch, rate: utterance.rate});
+  document.querySelector('[data-ob-voice="clear"]').click();
+  await new Promise(resolve => setTimeout(resolve, 500));
+  const afterFirst = { selected: document.querySelector('[data-ob-voice].sel')?.getAttribute('data-ob-voice'), action: document.querySelector('[data-ob-action="activate"]')?.textContent };
+  document.querySelector('[data-ob-voice="warm"]').click();
+  await new Promise(resolve => setTimeout(resolve, 500));
+  return {
+    spoken,
+    afterFirst,
+    selected: document.querySelector('[data-ob-voice].sel')?.getAttribute('data-ob-voice'),
+    realtimeId: window.HearthVoice.realtimeVoiceIdFor('warm'),
+    exposesProviderNames: /cedar|marin|alloy|openai/i.test(document.getElementById('hearthOnboardingCard').textContent),
+  };
+})()`);
+check('Each voice previews the same line, in the user’s own name, and the two differ', voiceChosen.spoken.length === 2
+  && voiceChosen.spoken.every(entry => entry.text === 'Hey Tommy. Good to finally meet you.')
+  && voiceChosen.spoken[0].pitch !== voiceChosen.spoken[1].pitch, voiceChosen.spoken);
+check('Switching voices moves the selection and reveals the one action', voiceChosen.afterFirst.selected === 'clear'
+  && voiceChosen.afterFirst.action.trim() === 'This one.' && voiceChosen.selected === 'warm', voiceChosen);
+check('The provider’s own voice names stay out of the interface', voiceChosen.realtimeId === 'cedar' && !voiceChosen.exposesProviderNames, voiceChosen);
+
+/* The boundary. Everything before this configured Hearth; everything after it is Hearth. */
+const embersBefore = await evaluate(`document.querySelectorAll('.tending-ember').length`);
+await evaluate(`document.querySelector('[data-ob-action="activate"]').click(); true`);
+await sleep(2400);
+const activation = await evaluate(`(() => ({
+  shellGone: !document.querySelector('#hearthOnboarding.show'),
+  meeting: Boolean(document.querySelector('#hearthMeeting.show')),
+  ambientAwake: Boolean(document.getElementById('hearthAmbient')?.classList.contains('awake')),
+  /* The embers are the ones Tending and the affirmation already use, rising out of the one
+     ember field, not a second particle system stood up for onboarding. */
+  emberField: document.querySelectorAll('.tending-ember-field').length,
+  embers: document.querySelectorAll('#tendingEmberField .tending-ember').length,
+  canvases: document.querySelectorAll('#hearthMeeting canvas, #hearthMeeting svg:not(.spark-svg)').length,
+  /* The meeting is inside the phone so the firelight, which sits behind every in-flow child
+     of it, is what shows through. */
+  insidePhone: Boolean(document.querySelector('.phone > #hearthMeeting')),
+  voiceStored: window.HearthPersona.getVoiceId(),
+  focusedIsField: /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''),
+  springs: [...document.querySelectorAll('#hearthMeeting *, #hearthOnboardingCard')]
+    .map(element => getComputedStyle(element).transitionTimingFunction + ' ' + getComputedStyle(element).animationTimingFunction)
+    .filter(value => /cubic-bezier\\(\\s*[\\d.]+\\s*,\\s*-/.test(value) || /\\bbounce\\b|\\bspring\\b/.test(value)).length,
+}))()`);
+check('“This one.” ends onboarding and raises the hearth that was already there', activation.shellGone && activation.meeting
+  && activation.ambientAwake && activation.insidePhone && activation.emberField === 1 && activation.voiceStored === 'warm', activation);
+check('The sparks rising are the existing ones, with no second animation system', activation.embers > 0 && activation.canvases === 0, activation);
+check('Nothing in the transition overshoots or springs', activation.springs === 0, activation);
+check('Arriving in the meeting does not summon the keyboard', activation.focusedIsField === false, activation);
+
+await meetingReady();
+const greeting = await evaluate(`(() => ({
+  lines: [...document.querySelectorAll('.meeting-line.from-hearth')].map(line => line.textContent),
+  composerVisible: Boolean(document.getElementById('hearthMeetingInput')),
+  focusedIsField: /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''),
+}))()`);
+check('Hearth speaks first, by name, and tells the founder’s name without explaining it', greeting.lines[0] === 'Hey, Tommy.'
+  && /The founder calls me Andie/.test(greeting.lines[1] || '')
+  && /this Hearth is yours/.test(greeting.lines[1] || ''), greeting.lines);
+check('The composer is there without the keyboard', greeting.composerVisible && greeting.focusedIsField === false, greeting);
+
+/* Naming by text. Voice and text are the same conversation; only the device's speech engine
+   differs, and there is none to drive from here. */
+await answer('I’ll call you Andie');
+const namingByText = await evaluate(`(() => ({
+  hearthName: window.HearthPersona.getName(),
+  named: window.HearthPersona.isNamed(),
+  lines: [...document.querySelectorAll('.meeting-line.from-hearth')].map(line => line.textContent),
+  echoed: [...document.querySelectorAll('.meeting-line.from-user')].map(line => line.textContent),
+}))()`);
+check('A Hearth named in conversation keeps that name', namingByText.hearthName === 'Andie' && namingByText.named
+  && namingByText.lines.includes('Andie, then.') && namingByText.echoed.includes('I’ll call you Andie'), namingByText);
+check('Naming leads straight into the first real question', namingByText.lines.includes('Alright. Tell me about you.'), namingByText.lines);
+
+/* Relaunched after the hearth has come up. The configuring screens are behind the user and
+   are not shown again. */
+await evaluate(`location.reload(); true`);
+await sleep(1400);
+await meetingReady();
+const resumedMeeting = await evaluate(`(() => ({
+  shell: Boolean(document.querySelector('#hearthOnboarding.show')),
+  meeting: Boolean(document.querySelector('#hearthMeeting.show')),
+  phase: window.HearthOnboardingState.phase(),
+  ambient: Boolean(document.getElementById('hearthAmbient')?.classList.contains('awake')),
+  lines: [...document.querySelectorAll('.meeting-line.from-hearth')].map(line => line.textContent),
+  focusedIsField: /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''),
+}))()`);
+check('Relaunching after activation returns to the hearth, not to the voice screen', !resumedMeeting.shell && resumedMeeting.meeting
+  && resumedMeeting.phase === 'meeting' && resumedMeeting.ambient, resumedMeeting);
+check('A resumed meeting does not greet or ask for a name again', !resumedMeeting.lines.some(line => /Hey, Tommy|call me/.test(line))
+  && resumedMeeting.lines[0] === 'Alright. Tell me about you.' && resumedMeeting.focusedIsField === false, resumedMeeting.lines);
+
+/* Telling Hearth about a life, entirely by typing. What is said is kept as it was said, and
+   nothing is asked twice. */
+await answer('I’m at BYU studying strategy, and I’m building a startup right now.');
+const firstAnswer = await evaluate(`(() => ({
+  notes: window.HearthSelf.notes().map(note => note.text),
+  source: window.HearthSelf.notes()[0]?.source,
+  lines: [...document.querySelectorAll('.meeting-line.from-hearth')].map(line => line.textContent),
+}))()`);
+check('What the user says about themselves is kept, in their own words', firstAnswer.notes.length === 1
+  && /BYU studying strategy/.test(firstAnswer.notes[0]) && firstAnswer.source === 'first_meeting', firstAnswer);
+/* Hearth says what it did — kept the sentence — and nothing about having understood it. */
+check('Hearth claims only what it actually did with it', firstAnswer.lines.includes('Thank you. I’ll hold on to that.'), firstAnswer.lines);
+check('Hearth does not ask about something already answered', !firstAnswer.lines.some(line => /biggest part of your life/.test(line))
+  && firstAnswer.lines.some(line => /make up your world|working toward/.test(line)), firstAnswer.lines);
+
+await answer('My family means a lot to me — my parents and my sister especially.');
+const enough = await evaluate(`(async () => {
+  /* The unobtrusive way out of the questions, at any point. */
+  const chip = [...document.querySelectorAll('.meeting-answer')].find(button => /enough for now/.test(button.textContent));
+  const present = Boolean(chip);
+  chip?.click();
+  return {present};
+})()`);
+await meetingReady();
+const releasedPressure = await evaluate(`(() => ({
+  lines: [...document.querySelectorAll('.meeting-line.from-hearth')].map(line => line.textContent),
+  sufficient: window.HearthOnboardingState.is('initialProfileSufficient'),
+  notes: window.HearthSelf.notes().length,
+}))()`);
+check('“That’s enough for now” is always available and always answered', enough.present
+  && releasedPressure.lines.includes('That’s plenty for now.')
+  && releasedPressure.lines.includes('You don’t need to tell me your whole life today. I’ll get to know you as we go.')
+  && releasedPressure.sufficient && releasedPressure.notes === 2, releasedPressure);
+
+/* Permissions, in conversation, after the value has been shown — and never a wall of them
+   before Hearth has been experienced. */
+const permission = await evaluate(`(() => ({
+  offered: window.HearthOnboardingState.snapshot().permissionsOffered,
+  lines: [...document.querySelectorAll('.meeting-line.from-hearth')].map(line => line.textContent),
+  chips: [...document.querySelectorAll('.meeting-answer')].map(button => button.textContent.trim()),
+  nativeSheets: document.querySelectorAll('.sheet.show, .reach-prompt.show').length,
+}))()`);
+check('The first permission is offered as a sentence with a way to decline', permission.chips.length === 2
+  && /Let Hearth remind me/.test(permission.chips[0]) && /Not now/.test(permission.chips[1])
+  && permission.lines.some(line => /bring it back to you at the right moment/.test(line))
+  && permission.nativeSheets === 0, permission);
+
+await evaluate(`[...document.querySelectorAll('.meeting-answer')].pop().click(); true`);
+await meetingReady();
+const secondPermission = await evaluate(`(() => ({
+  lines: [...document.querySelectorAll('.meeting-line.from-hearth')].map(line => line.textContent),
+  chips: [...document.querySelectorAll('.meeting-answer')].map(button => button.textContent.trim()),
+  /* "Your weeks sound full" is said only to somebody who said something of the sort. This
+     user did not. */
+  claimsUnsaid: [...document.querySelectorAll('.meeting-line.from-hearth')].some(line => /weeks sound full/.test(line.textContent)),
+}))()`);
+check('Declining is answered warmly and moves on to the next offer', secondPermission.lines.some(line => /You can turn it on whenever/.test(line))
+  && /Connect my calendar/.test(secondPermission.chips[0] || ''), secondPermission);
+check('Hearth never reports back words the user did not say', !secondPermission.claimsUnsaid, secondPermission);
+
+await evaluate(`[...document.querySelectorAll('.meeting-answer')].pop().click(); true`);
+await meetingReady();
+const closing = await evaluate(`(() => ({
+  lines: [...document.querySelectorAll('.meeting-line.from-hearth')].map(line => line.textContent),
+  chips: [...document.querySelectorAll('.meeting-answer')].map(button => button.textContent.trim()),
+  completed: window.HearthOnboardingState.is('onboardingCompleted'),
+}))()`);
+check('Onboarding is not blocked by a declined permission', closing.lines.some(line => /just talk to me when something happens/.test(line))
+  && closing.lines.includes('So — what’s on your mind right now?') && !closing.completed, closing);
+
+await answer('Honestly, just trying to keep up with everything.');
+await sleep(2600);
+const finished = await evaluate(`(() => ({
+  meeting: Boolean(document.querySelector('#hearthMeeting.show')),
+  onboardingClass: document.body.classList.contains('onboarding-active'),
+  ambient: Boolean(document.getElementById('hearthAmbient')?.classList.contains('awake')),
+  onboarded: localStorage.getItem('hearth_has_onboarded'),
+  completed: window.HearthOnboardingState.is('onboardingCompleted'),
+  notes: window.HearthSelf.notes().length,
+  screen: [...document.querySelectorAll('.screen')].filter(element => element.style.display !== 'none').map(element => element.id),
+  /* No badge, no "you're all set" — the app is simply there. */
+  celebration: document.querySelectorAll('.glow-moment').length,
+  /* Free onboarding usage is real and internal. Nothing was spent, because no model was
+     configured in this build, and no counter was ever shown. */
+  allowance: window.HearthUsageAllowance.status(),
+  usageInUI: /token|credit|quota|usage/i.test(document.body.textContent),
+}))()`);
+check('The meeting ends by the app simply being there', !finished.meeting && !finished.onboardingClass
+  && !finished.ambient && finished.screen.join(',') === 'screen-home' && finished.celebration === 0, finished);
+check('Onboarding is recorded as finished in one place the whole app reads', finished.onboarded === 'true'
+  && finished.completed && finished.notes === 3, finished);
+check('Free first-meeting usage is granted internally and never shown', finished.allowance.granted > 0
+  && finished.allowance.used === 0 && !finished.usageInUI, finished.allowance);
+
+await evaluate(`location.reload(); true`);
+await sleep(1100);
+const returning = await evaluate(`(() => ({
+  shell: Boolean(document.querySelector('#hearthOnboarding.show')),
+  meeting: Boolean(document.querySelector('#hearthMeeting.show')),
+  name: window.HearthSelf.getName(),
+  hearthName: window.HearthPersona.getName(),
+  screen: [...document.querySelectorAll('.screen')].filter(element => element.style.display !== 'none').map(element => element.id),
+}))()`);
+check('A returning user is never met by onboarding again', !returning.shell && !returning.meeting
+  && returning.name === 'Tommy' && returning.hearthName === 'Andie' && returning.screen.length === 1, returning);
+
+/* Somebody who finished the old onboarding, before any of this existed. The legacy key is the
+   one the whole app has always read, and it still decides. */
+await evaluate(`(() => {
+  const people = localStorage.getItem('fireside_people');
+  localStorage.clear();
+  if (people) localStorage.setItem('fireside_people', people);
+  localStorage.setItem('hearth_has_onboarded', 'true');
   return true;
 })()`);
-await sleep(260);
 await evaluate(`location.reload(); true`);
-await sleep(800);
-const onboardingResume = await evaluate(`(() => {
-  const draft = JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}');
+await sleep(1100);
+const legacy = await evaluate(`(() => ({
+  shell: Boolean(document.querySelector('#hearthOnboarding.show')),
+  meeting: Boolean(document.querySelector('#hearthMeeting.show')),
+  phase: window.HearthOnboardingState.phase(),
+}))()`);
+check('An existing user with no first-meeting record is not onboarded again', !legacy.shell && !legacy.meeting && legacy.phase === 'done', legacy);
+
+/* The Hearth this test needs from here: two people, added the way people are added now, and
+   the adjacent state that must survive it. */
+await evaluate(`localStorage.setItem('fireside_commitments', JSON.stringify([{id:'c-smoke',personId:99,personName:'Prior',text:'kept',status:'open',made:Date.now()}])); localStorage.removeItem('fireside_people'); location.reload(); true`);
+await sleep(1100);
+const addedPeople = await evaluate(`(async () => {
+  const add = async name => {
+    go('circle');
+    openAddPerson({name});
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const focusedIsField = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
+    saveAddPerson();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    return focusedIsField;
+  };
+  const firstAutofocus = await add('Draft Person');
+  const secondAutofocus = await add('Second Person');
+  const stored = JSON.parse(localStorage.getItem('fireside_people') || '[]');
   return {
-    visible: document.querySelector('#hearthOnboarding')?.classList.contains('show') || false,
-    name: document.querySelector('#obPersonName')?.value || '',
-    step: draft.step,
-    mode: draft.mode,
+    firstAutofocus, secondAutofocus,
+    count: stored.length,
+    newest: stored[0]?.name,
+    firstPersonId: stored.find(person => person.name === 'Draft Person')?.id,
   };
 })()`);
-check('Interrupted onboarding restores its step and draft', onboardingResume.visible && onboardingResume.name === 'Draft Person' && onboardingResume.step === 1 && onboardingResume.mode === 'name', onboardingResume);
+check('People are added through My Folks, without the keyboard rising on its own', addedPeople.count === 2
+  && addedPeople.newest === 'Second Person' && !addedPeople.firstAutofocus && !addedPeople.secondAutofocus, addedPeople);
 
-// A person kept during onboarding is real immediately, so an abandoned first
-// run never loses them — and finishing never clears adjacent state.
-await evaluate(`localStorage.setItem('fireside_commitments', JSON.stringify([{id:'c-smoke',personId:99,personName:'Prior',text:'kept',status:'open',made:Date.now()}])); location.reload(); true`);
-await sleep(1000);
 const onboardingGroupCreate = await evaluate(`(async () => {
-  hearthOnboarding.keepPerson();
-  await new Promise(resolve => setTimeout(resolve, 400));
-  const firstPersonId=(JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').peopleIds||[])[0];
-  hearthOnboarding.next();
-  await new Promise(resolve => setTimeout(resolve, 400));
-  const hiddenWithOne=!document.getElementById('obCreateGroup');
-  hearthOnboarding.addAnother();
-  await new Promise(resolve => setTimeout(resolve, 400));
-  hearthOnboarding.typeName();
-  const secondName=document.getElementById('obPersonName');
-  secondName.value='Second Person'; secondName.dispatchEvent(new Event('input',{bubbles:true}));
-  hearthOnboarding.keepPerson();
-  await new Promise(resolve => setTimeout(resolve, 400));
-  hearthOnboarding.next();
-  await new Promise(resolve => setTimeout(resolve, 400));
-  const entry=document.getElementById('obCreateGroup');
-  const entryCopy={label:entry?.querySelector('.ob-choice-title')?.textContent||'',subcopy:entry?.querySelector('.ob-choice-sub')?.textContent||''};
+  const firstPersonId = JSON.parse(localStorage.getItem('fireside_people')||'[]').find(person => person.name === 'Draft Person')?.id;
+  go('circle'); renderCircle();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const entry = document.getElementById('myFolksCreateGroup');
   entry.focus(); entry.click();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  const title=document.getElementById('hearthGroupEditorTitle');
-  const boxes=[...document.querySelectorAll('#hearthGroupEditorPeople input[type="checkbox"]')];
-  const initial={title:title?.textContent||'',titleFocused:document.activeElement===title,count:boxes.length,selected:boxes.filter(box=>box.checked).length,disabled:document.getElementById('hearthGroupEditorSave')?.disabled===true,onboardingInert:document.getElementById('hearthOnboarding')?.inert===true,phoneInert:document.querySelector('.phone')?.inert===true};
-  const name=document.getElementById('hearthGroupEditorName');
+  const title = document.getElementById('hearthGroupEditorTitle');
+  const boxes = [...document.querySelectorAll('#hearthGroupEditorPeople input[type="checkbox"]')];
+  const initial = {title:title?.textContent||'',titleFocused:document.activeElement===title,count:boxes.length,selected:boxes.filter(box=>box.checked).length,disabled:document.getElementById('hearthGroupEditorSave')?.disabled===true,phoneInert:document.querySelector('.phone')?.inert===true};
+  const name = document.getElementById('hearthGroupEditorName');
   name.value='Book club'; name.dispatchEvent(new Event('input',{bubbles:true}));
   boxes[0].click();
-  const oneSelectedDisabled=document.getElementById('hearthGroupEditorSave').disabled;
+  const oneSelectedDisabled = document.getElementById('hearthGroupEditorSave').disabled;
   boxes[1].click();
-  const ready=!document.getElementById('hearthGroupEditorSave').disabled;
-  const originalSafeSet=window.hearthSafeSet;
-  window.hearthSafeSet=(key,value)=>key==='hearth_groups_v1'?false:originalSafeSet(key,value);
+  const ready = !document.getElementById('hearthGroupEditorSave').disabled;
+  const originalSafeSet = window.hearthSafeSet;
+  window.hearthSafeSet = (key,value) => key==='hearth_groups_v1' ? false : originalSafeSet(key,value);
   document.getElementById('hearthGroupEditorSave').click();
-  const failure={open:document.getElementById('hearthGroupEditor').classList.contains('show'),status:document.getElementById('hearthGroupEditorStatus').textContent,preservedName:name.value,groups:window.HearthGroups.active().length};
-  window.hearthSafeSet=originalSafeSet;
+  const failure = {open:document.getElementById('hearthGroupEditor').classList.contains('show'),status:document.getElementById('hearthGroupEditorStatus').textContent,preservedName:name.value,groups:window.HearthGroups.active().length};
+  window.hearthSafeSet = originalSafeSet;
   document.getElementById('hearthGroupEditorSave').click();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  const stored=JSON.parse(localStorage.getItem('hearth_groups_v1')||'{}');
-  const group=window.HearthGroups.active()[0];
+  const stored = JSON.parse(localStorage.getItem('hearth_groups_v1')||'{}');
+  const group = window.HearthGroups.active()[0];
   return {
-    firstPersonId,hiddenWithOne,entryCopy,initial,oneSelectedDisabled,ready,failure,
-    success:{row:document.querySelector('.ob-group-row')?.textContent.replace(/\\s+/g,' ').trim()||'',status:document.querySelector('.ob-group-status')?.textContent||'',focused:document.activeElement===document.querySelector('.ob-group-edit'),version:stored.version,groups:stored.groups?.length||0,members:window.HearthGroups.activeMemberIds(group).length,categories:Object.keys(window.CATEGORIES||{}).length},
+    firstPersonId, initial, oneSelectedDisabled, ready, failure,
+    success:{card:document.querySelector('.hearth-group-card')?.textContent.replace(/\\s+/g,' ').trim()||'',version:stored.version,groups:stored.groups?.length||0,members:window.HearthGroups.activeMemberIds(group).length,categories:Object.keys(window.CATEGORIES||{}).length},
   };
 })()`);
-check('Onboarding offers a private Group only after two deliberate people', onboardingGroupCreate.hiddenWithOne && onboardingGroupCreate.entryCopy.label==='Create a group' && onboardingGroupCreate.entryCopy.subcopy==='For people who belong together in your life.', onboardingGroupCreate);
-check('Group membership starts explicit and accessible', onboardingGroupCreate.initial.title==='Who belongs together?' && onboardingGroupCreate.initial.titleFocused && onboardingGroupCreate.initial.count===2 && onboardingGroupCreate.initial.selected===0 && onboardingGroupCreate.initial.disabled && onboardingGroupCreate.initial.onboardingInert && onboardingGroupCreate.initial.phoneInert && onboardingGroupCreate.oneSelectedDisabled && onboardingGroupCreate.ready, onboardingGroupCreate.initial);
+check('Group membership starts explicit and accessible', onboardingGroupCreate.initial.title==='Who belongs together?' && onboardingGroupCreate.initial.titleFocused && onboardingGroupCreate.initial.count===2 && onboardingGroupCreate.initial.selected===0 && onboardingGroupCreate.initial.disabled && onboardingGroupCreate.initial.phoneInert && onboardingGroupCreate.oneSelectedDisabled && onboardingGroupCreate.ready, onboardingGroupCreate.initial);
 check('A failed Group write changes nothing and preserves the editor draft', onboardingGroupCreate.failure.open && /Nothing was changed/.test(onboardingGroupCreate.failure.status) && onboardingGroupCreate.failure.preservedName==='Book club' && onboardingGroupCreate.failure.groups===0, onboardingGroupCreate.failure);
-check('Onboarding creates one durable Group without changing categories', onboardingGroupCreate.success.version===1 && onboardingGroupCreate.success.groups===1 && onboardingGroupCreate.success.members===2 && onboardingGroupCreate.success.categories===5 && /Book club/.test(onboardingGroupCreate.success.row) && /Private in your Hearth/.test(onboardingGroupCreate.success.row) && onboardingGroupCreate.success.status==='Book club is now in your Hearth.' && onboardingGroupCreate.success.focused, onboardingGroupCreate.success);
+check('My Folks creates one durable Group without changing categories', onboardingGroupCreate.success.version===1 && onboardingGroupCreate.success.groups===1 && onboardingGroupCreate.success.members===2 && onboardingGroupCreate.success.categories===5 && /Book club/.test(onboardingGroupCreate.success.card), onboardingGroupCreate.success);
 
 await evaluate(`location.reload(); true`);
 await sleep(900);
 const onboardingRealPeople = await evaluate(`(async () => {
   const stored = JSON.parse(localStorage.getItem('fireside_people') || '[]');
-  const chosenId = ${JSON.stringify(onboardingGroupCreate.firstPersonId)};
-  const groupAfterReload={rows:document.querySelectorAll('.ob-group-row').length,groups:window.HearthGroups.active().length,draftGroups:(JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').groupIds||[]).length};
-  /* Onboarding no longer offers whole-Contacts import: the step that had just asked for
-     one name is the wrong place to offer an address book. The step is checked for its
-     absence, and the import itself is driven the way any other surface reaches it, so
-     everything a bulk import must not disturb is still covered below. */
-  const importEntry = {
-    control: Boolean(document.getElementById('obImportAllContacts')),
-    primary: document.querySelector('#hearthOnboarding .ob-btn.primary')?.textContent || '',
-    primaryCount: document.querySelectorAll('#hearthOnboarding .ob-btn.primary').length,
-    choices: document.querySelectorAll('#hearthOnboardingCard .ob-choice').length,
-  };
-  const draftBefore = JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}');
+  const chosenId = stored.find(person => person.name === 'Draft Person')?.id;
+  go('circle'); renderCircle();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const groupAfterReload = {cards:document.querySelectorAll('.hearth-group-card').length,groups:window.HearthGroups.active().length};
+  /* Contact access indexes names so Hearth can recognise them; it adds nobody. Driven the way
+     any surface reaches it, from You, which is where it now lives. */
   window.Capacitor={Plugins:{Contacts:{
     checkPermissions:async()=>({contacts:'prompt'}),
     requestPermissions:async()=>({contacts:'denied'}),
@@ -198,16 +514,13 @@ const onboardingRealPeople = await evaluate(`(async () => {
   hearthOpenContactsImport();
   await new Promise(resolve => requestAnimationFrame(resolve));
   await hearthGrantContactAccess();
-  const deniedTitle=document.getElementById('contactsImportTitle')?.textContent||'';
-  const deniedTitleFocused=document.activeElement===document.getElementById('contactsImportTitle');
+  const deniedExit = {
+    title: document.getElementById('contactsImportTitle')?.textContent||'',
+    titleFocused: document.activeElement===document.getElementById('contactsImportTitle'),
+    people: (window.PEOPLE||[]).length,
+  };
   hearthCloseContactsImport();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  const deniedExit={
-    title:deniedTitle,
-    titleFocused:deniedTitleFocused,
-    step:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').step,
-    peopleIds:JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1')||'{}').peopleIds||[],
-  };
   window.Capacitor={Plugins:{Contacts:{
     checkPermissions:async()=>({contacts:'prompt'}),
     requestPermissions:async()=>({contacts:'granted'}),
@@ -216,46 +529,35 @@ const onboardingRealPeople = await evaluate(`(async () => {
   const peopleBeforeAccess=(window.PEOPLE||[]).length;
   hearthOpenContactsImport();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  const onboardingLayer=Number(getComputedStyle(document.getElementById('hearthOnboarding')).zIndex)||0;
   const overlayLayer=Number(getComputedStyle(document.getElementById('contactsImportOverlay')).zIndex)||0;
   const sheetLayer=Number(getComputedStyle(document.getElementById('contactsImportSheet')).zIndex)||0;
   const importPresentation={
     title:document.getElementById('contactsImportTitle')?.textContent||'',
-    onboardingInert:document.getElementById('hearthOnboarding')?.inert===true,
-    stacked:sheetLayer>overlayLayer&&overlayLayer>onboardingLayer,
+    phoneInert:document.querySelector('.phone')?.inert===true,
+    stacked:sheetLayer>overlayLayer,
   };
   await hearthGrantContactAccess();
   hearthCloseContactsImport();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  const draftAfter = JSON.parse(localStorage.getItem('hearth_onboarding_draft_v1') || '{}');
   const importResult={
-    step:draftAfter.step,
-    peopleIds:draftAfter.peopleIds||[],
     closed:!document.getElementById('contactsImportSheet')?.classList.contains('show'),
-    onboardingRestored:document.getElementById('hearthOnboarding')?.inert===false,
-    // The point of the whole change: access indexes the name and adds nobody.
     importedCount:(window.PEOPLE||[]).filter(person=>person.contactId==='onboarding-import-1').length,
     peopleUnchanged:(window.PEOPLE||[]).length===peopleBeforeAccess,
     recognisable:window.HearthIdentity.registry.search('Imported Person').status,
-    stillStepThree:Boolean(document.querySelector('.ob-group-edit')),
   };
-  document.querySelector('.ob-group-edit').click();
+  document.querySelector('.hearth-group-card').click();
   await new Promise(resolve => requestAnimationFrame(resolve));
   const onboardingGroupCandidates=[...document.querySelectorAll('#hearthGroupEditorPeople .hearth-group-member-choice span')].map(element=>element.textContent);
   closeHearthGroupEditor();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  hearthOnboarding.next();
-  await new Promise(resolve => setTimeout(resolve, 400));
-  hearthOnboarding.begin();
+  /* The guided first Gathering is still real and still first-run; onboarding simply no longer
+     triggers it, so the test starts it the way the only remaining caller would. */
+  window.hearthFirstGathering.begin(chosenId);
+  go('home'); openHearthEvening('forward');
   await new Promise(resolve => setTimeout(resolve, 600));
-  /* The promised person no longer arrives in triage. A first Gathering starts her on the
-     yes pile, so the first question is how to show up rather than whether to — the intent
-     this check has always protected, read off the surface she now actually appears on. */
   const promisedPerson=(window.PEOPLE||[]).find(person=>String(person.id)===String(chosenId))||null;
   const firstGatheringPerson={
     seededAsKept:[...(window.HE_SWIPE_KEPT||[])].map(String).includes(String(chosenId)),
-    // Triage is still running on the other candidates here, so the pile is not mounted
-    // yet — what matters is that she is not among the people it is still asking about.
     triagePersonId:document.querySelector('#heSwipeCurrentCardV21')?.dataset.personId||null,
     promisedName:promisedPerson?promisedPerson.name:null,
   };
@@ -280,48 +582,26 @@ const onboardingRealPeople = await evaluate(`(async () => {
   go('home'); openHearthEvening('forward');
   await new Promise(resolve => setTimeout(resolve, 400));
   return {
-    storedDuringOnboarding: stored.length,
+    storedPeople: stored.length,
     storedName: stored[0] && stored[0].name,
     commitmentsKept: JSON.parse(localStorage.getItem('fireside_commitments') || '[]').length,
     onboarded: localStorage.getItem('hearth_has_onboarded'),
     firstGathering: localStorage.getItem('hearth_first_gathering_v1'),
     stage: document.querySelector('#talesEvening')?.dataset.stage || '',
-    groupAfterReload,
-    onboardingGroupCandidates,
-    myFolksBefore,
-    myFolksCandidates,
-    myFolksAfter,
-    myFolksArchive,
-    importEntry,
-    importPresentation,
-    deniedExit,
-    importResult,
-    draftPreserved:draftBefore.step===3&&draftAfter.step===3&&draftBefore.peopleIds?.join(',')===draftAfter.peopleIds?.join(','),
-    chosenId,
-    firstGatheringPerson,
+    groupAfterReload, onboardingGroupCandidates, myFolksBefore, myFolksCandidates, myFolksAfter, myFolksArchive,
+    importPresentation, deniedExit, importResult, chosenId, firstGatheringPerson,
   };
 })()`);
-check('People kept during onboarding are stored immediately', onboardingRealPeople.storedDuringOnboarding === 2 && onboardingRealPeople.storedName === 'Second Person', onboardingRealPeople);
-check('A saved onboarding Group survives relaunch without duplication', onboardingRealPeople.groupAfterReload.rows===1 && onboardingRealPeople.groupAfterReload.groups===1 && onboardingRealPeople.groupAfterReload.draftGroups===1, onboardingRealPeople.groupAfterReload);
-check('Onboarding step 3 ends on one action, with no whole-Contacts import beside it', !onboardingRealPeople.importEntry.control && onboardingRealPeople.importEntry.primary.trim() === 'Continue with Draft and Second' && onboardingRealPeople.importEntry.primaryCount===1 && onboardingRealPeople.importEntry.choices===0, onboardingRealPeople.importEntry);
-check('The contact-access sheet presents above onboarding and inerts it', onboardingRealPeople.importPresentation.title === 'Let Hearth recognise your contacts?' && onboardingRealPeople.importPresentation.onboardingInert && onboardingRealPeople.importPresentation.stacked, onboardingRealPeople.importPresentation);
-/* Denial now names itself. It used to share one sentence with a plugin throw and a
-   malformed payload, which told neither the user nor us which of the three happened. */
-check('Denied Contacts access names itself and leaves the onboarding draft alone', onboardingRealPeople.deniedExit.title === 'Hearth doesn’t have access to Contacts' && onboardingRealPeople.deniedExit.titleFocused && onboardingRealPeople.deniedExit.step===3 && onboardingRealPeople.deniedExit.peopleIds.length===2, onboardingRealPeople.deniedExit);
-check('Granting contact access adds nobody, and returns onboarding to its preserved step', onboardingRealPeople.importResult.closed && onboardingRealPeople.importResult.onboardingRestored && onboardingRealPeople.importResult.stillStepThree && onboardingRealPeople.importResult.step===3 && onboardingRealPeople.importResult.peopleIds.length===2 && onboardingRealPeople.importResult.importedCount===0 && onboardingRealPeople.importResult.peopleUnchanged && onboardingRealPeople.importResult.recognisable==='resolved' && onboardingRealPeople.draftPreserved, onboardingRealPeople.importResult);
-/* Stronger than it used to be. This asserted that bulk-imported contacts were filtered out
-   of the group picker; there is no bulk import now, so it asserts the reason: an authorized
-   contact is not a Hearth Person and therefore is not anywhere a Hearth Person appears. */
+check('People added in My Folks are stored immediately', onboardingRealPeople.storedPeople === 2 && onboardingRealPeople.storedName === 'Second Person', onboardingRealPeople);
+check('A saved Group survives relaunch without duplication', onboardingRealPeople.groupAfterReload.cards===1 && onboardingRealPeople.groupAfterReload.groups===1, onboardingRealPeople.groupAfterReload);
+check('The contact-access sheet presents above the app and inerts it', onboardingRealPeople.importPresentation.title === 'Let Hearth recognise your contacts?' && onboardingRealPeople.importPresentation.phoneInert && onboardingRealPeople.importPresentation.stacked, onboardingRealPeople.importPresentation);
+check('Denied Contacts access names itself and adds nobody', onboardingRealPeople.deniedExit.title === 'Hearth doesn’t have access to Contacts' && onboardingRealPeople.deniedExit.titleFocused && onboardingRealPeople.deniedExit.people===2, onboardingRealPeople.deniedExit);
+check('Granting contact access adds nobody and only makes a name recognisable', onboardingRealPeople.importResult.closed && onboardingRealPeople.importResult.importedCount===0 && onboardingRealPeople.importResult.peopleUnchanged && onboardingRealPeople.importResult.recognisable==='resolved', onboardingRealPeople.importResult);
 check('Contacts Hearth may recognise are not offered as Group members', onboardingRealPeople.onboardingGroupCandidates.length===2 && !onboardingRealPeople.onboardingGroupCandidates.includes('Imported Person'), onboardingRealPeople.onboardingGroupCandidates);
 check('My Folks offers Groups only, with the confusable category action gone', /Book club/.test(onboardingRealPeople.myFolksBefore.card) && !onboardingRealPeople.myFolksBefore.actions.includes('Add a category') && onboardingRealPeople.myFolksBefore.actions.includes('Create group') && onboardingRealPeople.myFolksCandidates===2 && onboardingRealPeople.myFolksAfter.editorClosed && onboardingRealPeople.myFolksAfter.focusedCard && onboardingRealPeople.myFolksAfter.stored==='Sunday book club' && /Sunday book club/.test(onboardingRealPeople.myFolksAfter.card), onboardingRealPeople);
 check('My Folks archives a Group without deleting its record or people', onboardingRealPeople.myFolksArchive.visible && onboardingRealPeople.myFolksArchive.active===0 && onboardingRealPeople.myFolksArchive.archived===1 && onboardingRealPeople.myFolksArchive.cardGone, onboardingRealPeople.myFolksArchive);
-check('Finishing onboarding preserves adjacent saved state', onboardingRealPeople.commitmentsKept === 1, onboardingRealPeople);
-check('Onboarding hands off into the first Hearth Gathering', onboardingRealPeople.onboarded === 'true' && onboardingRealPeople.firstGathering === 'pending' && onboardingRealPeople.stage === 'forward', onboardingRealPeople);
-/* Both clauses have to be able to fail. `seededAsKept` is the load-bearing one — a bulk
-   Contacts import must not displace the person onboarding promised. The second requires
-   triage to be mounted *and* asking about somebody else, so it cannot pass by silence if
-   the queue stops rendering entirely. */
-check('The deliberately chosen onboarding person remains first after Contacts import', onboardingRealPeople.firstGatheringPerson.seededAsKept && !!onboardingRealPeople.firstGatheringPerson.triagePersonId && String(onboardingRealPeople.firstGatheringPerson.triagePersonId)!==String(onboardingRealPeople.chosenId), onboardingRealPeople.firstGatheringPerson);
+check('Adding people preserves adjacent saved state', onboardingRealPeople.commitmentsKept === 1, onboardingRealPeople);
+check('The first Hearth Gathering still opens on the person it was given', onboardingRealPeople.onboarded === 'true' && onboardingRealPeople.firstGathering === 'pending' && onboardingRealPeople.stage === 'forward' && onboardingRealPeople.firstGatheringPerson.seededAsKept && !!onboardingRealPeople.firstGatheringPerson.triagePersonId && String(onboardingRealPeople.firstGatheringPerson.triagePersonId)!==String(onboardingRealPeople.chosenId), onboardingRealPeople.firstGatheringPerson);
 
 // The Gathering can always be answered without a swipe, and can be undone.
 const gatheringControls = await evaluate(`(() => {

@@ -2424,20 +2424,15 @@ body[data-theme="day"] .ob-copy{color:#5d4c3c;}
 
 /* ===== source: <style id="hearth-onboarding-fade"> (originally line 7023) ===== */
 
-  body.onboarding-active #hearthOnboardingCard > *{
-    animation:hearthOnboardingFadeIn .34s cubic-bezier(.22,1,.36,1) both;
-    will-change:opacity, transform;
-  }
-  body.onboarding-active #hearthOnboardingCard > *:nth-child(2){animation-delay:.025s;}
-  body.onboarding-active #hearthOnboardingCard > *:nth-child(3){animation-delay:.045s;}
-  body.onboarding-active #hearthOnboardingCard > *:nth-child(4){animation-delay:.065s;}
-  body.onboarding-active #hearthOnboardingCard > *:nth-child(n+5){animation-delay:.085s;}
+  /* The staggered arrival of every child used to live here. It was right for a card of
+     several stacked elements and wrong for the first meeting, where each screen is one
+     thought: a headline, a line under it, one action. Animating the three separately draws
+     attention to the animation. The card now dissolves as a whole — see .ob-fade-in below —
+     which is one transition instead of four and reads as a thought arriving rather than a
+     screen assembling. */
   @keyframes hearthOnboardingFadeIn{
     from{opacity:0; transform:translateY(7px);}
     to{opacity:1; transform:translateY(0);}
-  }
-  @media (prefers-reduced-motion: reduce){
-    body.onboarding-active #hearthOnboardingCard > *{animation:none !important;}
   }
 
 /* ===== source: <style id="hearth-nav-you-tending-fit"> (originally line 7043) ===== */
@@ -4333,7 +4328,7 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
 /* ===== source: <style id="hearth-change-13-onboarding-tell-fade-form"> (originally line 8936) ===== */
 
   /* Change 13: make Tell the Hearth transition into the person form instead of expanding inline.
-     The card's own fade lives entirely in the ob-step-out/ob-step-in pair below. An earlier
+     The card's own fade lives entirely in the ob-fade-out/ob-fade-in pair below. An earlier
      always-on transition here raced that animation and made every step change flash twice. */
   body.onboarding-active .ob-person-form-screen{
     display:grid;
@@ -4357,28 +4352,31 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
     }
   }
 
-  /* Slower, calmer fade when moving between onboarding steps (see stepTransition).
+  /* The one transition in the first meeting: a slow cross-dissolve, out then in, with barely
+     any travel. Timings match TIMING.fadeOut/fadeIn in js/onboarding/onboarding-script.js,
+     which is what the controller waits on — if one changes, change both.
+
      The leaving half has to be an animation rather than a transition: .ob-card carries
-     `animation:obFade ... both`, and an animation's filled value outranks a transition,
-     so a transition here would be silently ignored and the old step would vanish
-     abruptly instead of fading. */
-  body.onboarding-active #hearthOnboardingCard.ob-step-out{
-    animation:obStepOut .26s ease both;
+     `animation:obFade ... both`, and an animation's filled value outranks a transition, so a
+     transition here would be silently ignored and the old screen would vanish abruptly
+     instead of fading. */
+  body.onboarding-active #hearthOnboardingCard.ob-fade-out{
+    animation:obFadeOut .42s ease both;
   }
-  @keyframes obStepOut{
+  @keyframes obFadeOut{
     from{opacity:1; transform:translateY(0)}
-    to{opacity:0; transform:translateY(10px)}
+    to{opacity:0; transform:translateY(4px)}
   }
-  body.onboarding-active #hearthOnboardingCard.ob-step-in{
-    animation:obStepIn .52s cubic-bezier(.22,1,.36,1) both;
+  body.onboarding-active #hearthOnboardingCard.ob-fade-in{
+    animation:obFadeIn .72s cubic-bezier(.22,1,.36,1) both;
   }
-  @keyframes obStepIn{
-    from{opacity:0; transform:translateY(12px)}
+  @keyframes obFadeIn{
+    from{opacity:0; transform:translateY(6px)}
     to{opacity:1; transform:translateY(0)}
   }
   @media (prefers-reduced-motion: reduce){
-    body.onboarding-active #hearthOnboardingCard.ob-step-out,
-    body.onboarding-active #hearthOnboardingCard.ob-step-in{
+    body.onboarding-active #hearthOnboardingCard.ob-fade-out,
+    body.onboarding-active #hearthOnboardingCard.ob-fade-in{
       transition:none !important; animation:none !important;
       opacity:1 !important; transform:none !important;
     }
@@ -7631,3 +7629,196 @@ body.onboarding-active .hearth-dock{display:none}
    Hearth can and cannot do here. The attribute was right everywhere; nothing honoured it. */
 .prow[hidden],
 #screen-profile .prow[hidden]{display:none !important}
+
+
+/* ===== source: <style id="hearth-first-meeting"> ===== */
+
+/* THE FIRST MEETING
+   Four quiet screens, then the hearth.
+
+   Everything below either reuses an existing Hearth value or is the smallest addition that
+   the new composition needs. There is no second palette, no second type scale and no second
+   button: .ob-title, .ob-copy, .ob-btn, .ob-choice, .ob-input and .ob-textarea are the ones
+   that were already here, and these rules mostly change how much room they are given. The
+   visual difference between the old onboarding and this one is almost entirely negative
+   space and pacing rather than new ornament. */
+
+/* One thought per screen, held in the vertical middle with room above and below it. The old
+   card began at the top and grew downward, which is right for a form and wrong for a
+   sentence somebody is meant to sit with for a moment. */
+.ob-quiet{
+  display:flex; flex-direction:column; gap:18px;
+  flex:1 1 auto; justify-content:center; min-height:0;
+}
+.ob-quiet .ob-title{margin-bottom:2px;}
+/* The one line under the headline. Slightly larger and more open than body copy, because on
+   the opening screen it is half of everything that is said. */
+.ob-lede{font-size:1.125rem; line-height:1.55; max-width:19em;}
+/* The acknowledgment of a name: nothing else on screen, so it sits centred rather than
+   left-aligned under an absent kicker. */
+.ob-centred{justify-content:center; text-align:left;}
+.ob-title-sm{font-size:2.125rem; line-height:1.06;}
+.ob-footnote{font-size:0.8125rem; line-height:1.5; color:var(--muted,#ad9b89); margin:2px 0 0;}
+.ob-footnote.left{text-align:left;}
+.ob-warning{font-size:0.8125rem; line-height:1.45; color:var(--ember-soft,#f0a06e); min-height:1.2em;}
+
+/* A quieter way to leave the main path — "Make it my own". Not a fourth card competing with
+   the three above it, and not a button competing with Continue. */
+/* "Make it my own": a way off the main path, not a fourth option competing with the three
+   above it. An earlier block styles .ob-link full-width and centred for a layout that no
+   longer exists, so the alignment is restated here — later blocks in this file deliberately
+   override earlier ones. */
+.ob-link{
+  align-self:flex-start; width:auto; text-align:left;
+  background:none; border:0; padding:6px 2px; min-height:44px;
+  font-family:'Figtree', system-ui, sans-serif; font-size:0.9375rem; font-weight:650;
+  color:var(--ember-soft,#f0a06e) !important; text-decoration:underline; text-underline-offset:4px; cursor:pointer;
+}
+.ob-examples{list-style:none; margin:2px 0 0; padding:0; display:grid; gap:6px;}
+.ob-examples li{font-size:0.8125rem; line-height:1.45; color:var(--faint,#695849); font-style:italic;}
+
+/* A chosen option. The same ember tint every selected thing in Hearth uses, plus a border,
+   so the choice is never carried by colour alone. */
+.ob-choice.sel{
+  border-color:rgba(232,111,63,.42);
+  background:var(--tint-8,rgba(224,113,62,.08));
+}
+.ob-choice .ob-choice-title{display:block;}
+.ob-choice .ob-choice-sub{display:block;}
+.ob-voice{display:grid; gap:4px;}
+.ob-voice-play{
+  margin-top:6px; font-family:'Figtree', system-ui, sans-serif; font-size:0.75rem;
+  letter-spacing:.06em; text-transform:uppercase; font-weight:800; color:var(--ember-soft,#f0a06e);
+}
+.ob-voice.playing .ob-voice-play{opacity:.6;}
+
+/* "This one." arrives only once a voice has been chosen, so the screen never shows an action
+   that would not do anything. */
+.ob-reveal{animation:obFadeIn .72s cubic-bezier(.22,1,.36,1) both;}
+@media (prefers-reduced-motion: reduce){.ob-reveal{animation:none;}}
+
+/* The dissolve out of configuring and into being with Hearth. The shell fades while the
+   ambient firelight rises behind it; nothing moves, because this is a place giving way to
+   another place rather than a page turning. */
+.onboarding-shell.ob-dissolving{
+  opacity:0;
+  transition:opacity 1.4s ease;
+  pointer-events:none;
+}
+@media (prefers-reduced-motion: reduce){
+  .onboarding-shell.ob-dissolving{transition:none;}
+}
+
+/* ── The meeting ──────────────────────────────────────────────────────────
+   A child of .phone with no background of its own, so what is behind it is the hearth
+   environment that was already there: #hearthAmbient at z-index -1, its firelight and its
+   embers. Nothing here draws a particle, an orb or a waveform. */
+.hearth-meeting{
+  position:absolute; inset:0; z-index:20; display:none;
+  flex-direction:column;
+  padding:calc(28px + env(safe-area-inset-top)) 24px calc(18px + env(safe-area-inset-bottom));
+  font-family:'Figtree', system-ui, -apple-system, sans-serif;
+}
+.hearth-meeting.show{display:flex;}
+.meeting-scroll{
+  flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
+  scrollbar-width:none; display:flex; flex-direction:column; justify-content:flex-end;
+}
+.meeting-scroll::-webkit-scrollbar{display:none;}
+.meeting-thread{display:flex; flex-direction:column; gap:20px; padding:24px 0 28px;}
+
+/* Hearth's lines are the page: the same serif, size and colour the headlines use, because
+   this is the same voice still talking. What the user said sits underneath in the interface
+   face, smaller and quieter — a note in the margin, never a chat bubble. No avatars, no
+   timestamps, no alignment games. */
+.meeting-line{margin:0; max-width:22em;}
+.meeting-line.from-hearth{
+  font-family:'EB Garamond', Georgia, serif; font-size:1.75rem; line-height:1.2;
+  letter-spacing:-.02em; font-weight:600; color:var(--cream,#f8ecdc);
+}
+.meeting-line.from-user{
+  font-size:0.9375rem; line-height:1.5; color:var(--muted,#9e8c7a);
+  padding-left:14px; border-left:1px solid var(--line);
+}
+/* Everything before the current exchange steps back rather than disappearing. Still readable
+   if you look for it; never competing with what is being said now. */
+.meeting-line.past{opacity:.32;}
+.meeting-line{transition:opacity .9s ease;}
+.meeting-line.arriving{animation:meetingLineIn .9s cubic-bezier(.22,1,.36,1) both;}
+@keyframes meetingLineIn{
+  from{opacity:0; transform:translateY(6px);}
+  to{opacity:1; transform:translateY(0);}
+}
+@media (prefers-reduced-motion: reduce){
+  .meeting-line{transition:none;}
+  .meeting-line.arriving{animation:none;}
+}
+
+.meeting-foot{flex:0 0 auto; display:flex; flex-direction:column; gap:10px; padding-top:6px;}
+.meeting-answers{display:grid; gap:8px;}
+.meeting-answer{padding:13px 15px;}
+
+/* Minimal by design. With the keyboard away this is one slim line at the bottom of a dark
+   room, not a text box occupying a third of the screen. */
+.meeting-composer{display:flex; align-items:center; gap:10px;}
+.meeting-input{
+  flex:1 1 auto; min-width:0; height:48px; border-radius:999px; padding:0 18px;
+  background:rgba(255,243,227,.045); color:var(--cream,#f8ecdc);
+  border:1px solid rgba(255,243,227,.10); outline:none;
+  font-family:'Figtree', system-ui, sans-serif; font-size:1rem;
+}
+.meeting-input::placeholder{color:var(--faint,#695849);}
+.meeting-input:focus{border-color:rgba(232,111,63,.35); box-shadow:0 0 0 3px rgba(232,111,63,.08);}
+.meeting-send{
+  flex:0 0 auto; height:48px; padding:0 20px; border-radius:999px; border:0;
+  background:linear-gradient(180deg,#f48a55,#db6234); color:#1b100b;
+  font-family:'Figtree', system-ui, sans-serif; font-weight:760; font-size:0.875rem; cursor:pointer;
+}
+/* The hearth itself, at composer scale. Same artwork — the SVG is cloned from the dock at
+   runtime, so there is one drawing of the flame in Hearth — and the same heartbeat the
+   recording state already uses.
+
+   Deliberately *not* given the .navspark class. Two elements answering to that selector made
+   `document.querySelector('.navspark')` ambiguous, and the meeting's copy is earlier in the
+   document than the dock's, so it silently won. Sitting on the firelight it also wants less
+   than the dock does: no disc, no drop shadow, just the flame. */
+.meeting-spark{
+  flex:0 0 auto; width:52px; height:52px; padding:0; border:0; border-radius:50%;
+  background:transparent; display:flex; align-items:center; justify-content:center;
+  cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent;
+}
+.meeting-spark .spark-svg{width:42px; height:42px; overflow:visible;}
+.meeting-spark.listening{background:var(--tint-8, rgba(224,113,62,.08));}
+.meeting-spark.listening .spark-inner{animation:heartbeat 2.4s ease-in-out infinite; transform-origin:50% 60%; transform-box:fill-box;}
+@media (prefers-reduced-motion: reduce){
+  .meeting-spark.listening .spark-inner{animation:none; transform:scale(1.12); transform-origin:50% 60%; transform-box:fill-box;}
+}
+.meeting-speech-hint{
+  min-height:1.1em; font-size:0.75rem; letter-spacing:.02em; color:var(--muted,#9e8c7a); text-align:center;
+}
+
+/* While the meeting is on, the app shell stays out of the way exactly as it does during the
+   quiet screens — but the ambient layer must not be hidden with it, because it is the point. */
+body.meeting-active .phone > header,
+body.meeting-active .phone > .screen,
+body.meeting-active .phone > .navbar{display:none !important;}
+body.meeting-active .hearth-dock{display:none;}
+
+/* Light Mode. The firelight is warm on paper rather than in the dark, and the thread has to
+   stay legible against it. */
+body[data-theme="day"] .meeting-line.from-hearth{color:var(--cream,#352a22);}
+body[data-theme="day"] .meeting-input{
+  background:rgba(255,255,255,.55); border-color:rgba(80,48,24,.12); color:var(--cream,#352a22);
+}
+
+/* Small phones, and text scaled up. Both narrow the room rather than the content: the
+   headline steps down, the thread keeps its measure, and the composer stays reachable. */
+@media (max-width:380px){
+  .hearth-meeting{padding-left:18px; padding-right:18px;}
+  .meeting-line.from-hearth{font-size:1.5rem;}
+}
+@media (max-height:680px){
+  .ob-quiet{gap:14px;}
+  .meeting-thread{gap:16px; padding:16px 0 20px;}
+  .meeting-line.from-hearth{font-size:1.5rem;}
+}

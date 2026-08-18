@@ -253,7 +253,14 @@ function resetState(){
     'hearth_contact_directory_v1','hearth_contact_directory_migrated_v1',
     // Everything Hearth was told in conversation. A reset that left this behind would leave
     // the most personal store on the device standing.
-    'hearth_life_context_v1'
+    'hearth_life_context_v1',
+    /* Who Hearth was talking to and who it was to them: the user's own name and what they
+       said about themselves, the name and manner they gave their Hearth, and how far the
+       first meeting got. A reset that left any of these would have Hearth greet by name
+       somebody who just asked to be forgotten. */
+    'hearth_self_v1','hearth_persona_v1','hearth_onboarding_v2',
+    // The free allowance for that first conversation, so a reset device is met as a new one.
+    'hearth_usage_allowance_v1'
   ];
   const finish=()=>{
     keys.forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});
@@ -1030,7 +1037,21 @@ function go(screen){
   if(screen==='profile') window.renderGentleToggles&&window.renderGentleToggles();
   if(screen==='profile') window.renderContactAccessRow&&window.renderContactAccessRow();
   if(screen==='profile') renderGatheringSetting();
+  if(screen==='profile') renderHearthIdentity();
 }
+
+/* The name on the You card. Hearth is called Hearth until someone calls it something else,
+   and a Hearth that was named in the first meeting and then still says "Your Hearth" here
+   reads as having forgotten. Renaming lives elsewhere; this only reports what is stored. */
+function renderHearthIdentity(){
+  const store=window.HearthPersona;
+  const name=store&&store.isNamed&&store.isNamed()?store.getName():'';
+  const label=document.getElementById('profHearthName');
+  if(label) label.textContent=name||'Your Hearth';
+  const avatar=document.getElementById('profAvatar');
+  if(avatar) avatar.textContent=(name||'Hearth').trim().charAt(0).toUpperCase()||'H';
+}
+window.renderHearthIdentity=renderHearthIdentity;
 
 // Existing completion feedback can still lift a few embers through Tending's moved
 // firelight. The backdrop itself remains static and does not run an ambient timer.
@@ -3247,10 +3268,11 @@ let personFormOnChange = null; // the mounted form's onChange, for callers outsi
 // into the textarea to finish. Dates have their own section, so no birthday chip here.
 const PERSON_FORM_HINTS = ["Favorite drink?","A snack they love?","A restaurant they love?","What they're into?","Where you met?"];
 
-// Renders the shared capture form into `container`. `ids` lets a caller override any
-// field's element id (only needed where something outside this function depends on a
-// specific id — onboarding's draft-resume test reads the name field by id, so onboarding
-// passes {name:'obPersonName'}). Returns a small controller: {getValues(), focusName()}.
+/* Renders the shared capture form into `container`. `ids` lets a caller override any field's
+   element id, for a caller that has something outside this function depending on a specific
+   one. The old onboarding was that caller and is gone; the option stays because it costs a
+   default and is the only way a second mount of this form could ever coexist with the first.
+   Returns a small controller: {getValues(), focusName()}. */
 function renderPersonCaptureForm(container, opts={}){
   if(!container){
     return { getValues:()=>({name:'',cat:null,phone:'',email:'',detail:'',photo:null,dates:[]}), focusName(){} };
@@ -5617,8 +5639,8 @@ saveMemory = function(){
   ['PEOPLE','nextId','GROUPS','STORIES','EVENTS','COMMITMENTS','PLANS','HEARTH_EVENING','CATEGORIES'].forEach(bridge);
 })();
 
-/* One private Group editor serves onboarding and My Folks. The caller supplies
-   the people the user may choose; onboarding intentionally supplies only people
+/* One private Group editor, reached from My Folks. The caller supplies the people
+   the user may choose; a caller may intentionally supply only some people
    deliberately added there, never a whole Contacts import. */
 (function(){
   const q=id=>document.getElementById(id);
@@ -5630,16 +5652,11 @@ saveMemory = function(){
   function selectedIds(){
     return Array.from(q('hearthGroupEditorPeople')?.querySelectorAll('input[type="checkbox"]:checked')||[]).map(input=>String(input.value));
   }
-  function notifyDraft(){
-    if(editorState?.source!=='onboarding') return;
-    window.hearthOnboarding?.groupDraftChanged?.({groupId:editorState.groupId,name:q('hearthGroupEditorName')?.value||'',memberIds:selectedIds()});
-  }
   function syncSave(){
     const save=q('hearthGroupEditorSave'); if(!save) return;
     const enough=selectedIds().length>=2;
     save.disabled=!hearthNormalizeGroupName(q('hearthGroupEditorName')?.value)||!enough;
     save.textContent=editorState?.groupId?'Save changes':'Create group';
-    notifyDraft();
   }
   function renderPeopleChoices(chosen){
     const mount=q('hearthGroupEditorPeople'); if(!mount) return;
@@ -5738,27 +5755,20 @@ saveMemory = function(){
       q('hearthGroupEditorStatus')?.focus({preventScroll:true});
       return;
     }
-    const source=editorState.source;
     window.closeHearthGroupEditor({restoreFocus:false});
-    if(source==='onboarding') window.hearthOnboarding?.groupSaved?.(result.group);
-    else{
-      if(typeof renderCircle==='function') renderCircle();
-      if(typeof showToast==='function') showToast(`${result.group.name} is now in your Hearth.`);
-      requestAnimationFrame(()=>Array.from(document.querySelectorAll('.hearth-group-card')).find(button=>button.dataset.hearthGroupId===String(result.group.id))?.focus({preventScroll:true}));
-    }
+    if(typeof renderCircle==='function') renderCircle();
+    if(typeof showToast==='function') showToast(`${result.group.name} is now in your Hearth.`);
+    requestAnimationFrame(()=>Array.from(document.querySelectorAll('.hearth-group-card')).find(button=>button.dataset.hearthGroupId===String(result.group.id))?.focus({preventScroll:true}));
   }
   function archiveEditor(){
     if(!editorState?.groupId) return;
-    const source=editorState.source,id=editorState.groupId;
+    const id=editorState.groupId;
     const result=window.HearthGroups.archive(id);
     if(!result.ok){setStatus('Hearth couldn’t archive this group. Nothing was changed.');q('hearthGroupEditorStatus')?.focus({preventScroll:true});return;}
     window.closeHearthGroupEditor({restoreFocus:false});
-    if(source==='onboarding') window.hearthOnboarding?.groupArchived?.(id);
-    else{
-      if(typeof renderCircle==='function') renderCircle();
-      if(typeof showToast==='function') showToast('The group is archived. Its people and memories are still safe.');
-      requestAnimationFrame(()=>q('myFolksCreateGroup')?.focus({preventScroll:true}));
-    }
+    if(typeof renderCircle==='function') renderCircle();
+    if(typeof showToast==='function') showToast('The group is archived. Its people and memories are still safe.');
+    requestAnimationFrame(()=>q('myFolksCreateGroup')?.focus({preventScroll:true}));
   }
 })();
 
@@ -5787,403 +5797,17 @@ saveMemory = function(){
   };
 })();
 
-/* ===== source: <script id="hearth-surgical-onboarding-script"> (originally line 4447) ===== */
+/* ===== The first meeting =====
 
-(function(){
-  const ONBOARDED_KEY='hearth_has_onboarded';
-  const ONBOARDING_DRAFT_KEY='hearth_onboarding_draft_v1';
-  const q=(s,r=document)=>r.querySelector(s);
-  const safe=(fn,fallback)=>{try{return fn()}catch(e){console.warn('[Hearth onboarding]',e);return fallback;}};
-  const esc=(s)=>String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]||c));
-  const catLabel=(key)=> (window.CATEGORIES&&window.CATEGORIES[key]) || ({family:'Family',friends:'Friends',mentors:'Mentors',professional:'Professional connections',special:'Special someone'}[key]) || 'Someone important';
-  const cleanName=(x)=>String(x||'').trim().replace(/\s+/g,' ');
-  const jsString=(value)=>JSON.stringify(String(value??'')).replace(/</g,'\\u003c');
-  const firstNameOf=(p)=>String(p&&p.name||'').split(' ')[0]||'them';
-  const LAST_STEP=4;
-  const MAX_PEOPLE=3;
-  // One warm invitation per person, in order. Only the first is required; the
-  // rest are offered one at a time so they read as an invitation, not a form.
-  /* `title` is the invitation, shown with its own step. `cta` is only a button on the
-     review step, where that step's question is nowhere in sight — so it says plainly what
-     it does rather than borrowing the next question's phrasing and reading as a riddle.
-     Each question asks the user to notice a name, not to rank a relationship. "Who do you
-     want to stay close to" asks for a judgement before anything has begun; "who is on your
-     mind" asks only what is already there. Present tense, because it is: the past tense
-     asked the user to remember a moment of reading rather than to look at what they are
-     carrying right now. */
-  const PROMPTS=[
-    {kicker:'Your first person', title:'Who is on your mind right now?', cta:''},
-    {kicker:'One more', title:'Who else is on your mind?', cta:'Add another person'},
-    {kicker:'One more', title:'Anyone else you’d like Hearth to hold?', cta:'Add another person'}
-  ];
-  const isOnboarded=()=>safe(()=>localStorage.getItem(ONBOARDED_KEY)==='true',false);
-  const refreshAll=()=>{
-    safe(()=>window.renderPeople&&window.renderPeople());
-    safe(()=>window.renderTalesLibrary&&window.renderTalesLibrary());
-    safe(()=>window.renderHearthEvening&&window.renderHearthEvening());
-    safe(()=>window.renderHearth&&window.renderHearth());
-    const pc=q('#profCount'); if(pc && window.peopleCountLabel) pc.textContent=window.peopleCountLabel(window.activePeopleCount());
-  };
+   Onboarding used to live here: five screens that asked for a person, what they were to the
+   user, an optional second and third, and then handed off into a guided first Gathering. It
+   now lives in `js/onboarding/`, because what it does changed rather than how it is written.
+   Hearth is no longer introduced as a place to put people; it is introduced by being talked
+   to. See `docs/DECISIONS.md`, 2026-08-17.
 
-  /* Draft state is deliberately small: which step we're on, whether the name
-     field is open, what's typed, and the ids of the people added so far. The
-     people themselves are real from the moment they're kept, so an abandoned
-     session never loses them. */
-  const defaultOb={step:0, mode:'choose', draftName:'', peopleIds:[], pendingId:null, groupIds:[], groupDraft:null, groupStatus:''};
-  const savedOb=safe(()=>JSON.parse(localStorage.getItem(ONBOARDING_DRAFT_KEY)||'null'),null);
-  const ob=Object.assign({},defaultOb);
-  if(savedOb && typeof savedOb==='object' && !Array.isArray(savedOb)){
-    Object.keys(defaultOb).forEach(key=>{ if(savedOb[key]!==undefined) ob[key]=savedOb[key]; });
-  }
-  ob.step=Math.min(LAST_STEP, Math.max(0, Number(ob.step)||0));
-  ob.mode = ob.mode==='name' ? 'name' : 'choose';
-  ob.draftName=String(ob.draftName||'');
-  ob.groupStatus=String(ob.groupStatus||'');
-  if(!Array.isArray(ob.peopleIds)) ob.peopleIds=[];
-  if(!Array.isArray(ob.groupIds)) ob.groupIds=[];
-  if(!ob.groupDraft||typeof ob.groupDraft!=='object'||Array.isArray(ob.groupDraft)) ob.groupDraft=null;
-  const persistDraft=()=>safe(()=>localStorage.setItem(ONBOARDING_DRAFT_KEY,JSON.stringify(ob)));
-  const clearDraft=()=>safe(()=>localStorage.removeItem(ONBOARDING_DRAFT_KEY));
-
-  // The people added during this onboarding, resolved against real state so a
-  // person removed elsewhere simply disappears from the list.
-  function obPeople(){
-    const all=window.PEOPLE||[];
-    return ob.peopleIds.map(id=>all.find(p=>String(p.id)===String(id))).filter(Boolean);
-  }
-  function pendingPerson(){
-    const all=window.PEOPLE||[];
-    return all.find(p=>String(p.id)===String(ob.pendingId))||null;
-  }
-  function obGroups(){
-    return ob.groupIds.map(id=>window.HearthGroups?.get(id)).filter(group=>group&&group.state==='active');
-  }
-  function promptFor(index){ return PROMPTS[Math.min(index, PROMPTS.length-1)]; }
-  // Likely-duplicate check against everyone already in Hearth.
-  function dupe(name, phone){
-    const candidate={name:cleanName(name), phone:cleanName(phone||'')};
-    const all=window.PEOPLE||[];
-    if(typeof window.hearthFindLikelyDuplicate!=='function'){
-      return all.find(p=>!p.archived && String(p.name||'').toLowerCase()===candidate.name.toLowerCase())||null;
-    }
-    return window.hearthFindLikelyDuplicate(candidate, all);
-  }
-  /* Create the person for real, right away. Same shape saveAddPerson uses, so
-     there is only one kind of person in Hearth. */
-  function createPerson(values){
-    const name=cleanName(values.name);
-    if(!name) return null;
-    const cat=values.cat||'friends';
-    const person={
-      id: window.nextId++,
-      name,
-      cat,
-      meta: catLabel(cat),
-      intent:'spark',
-      why:'You just added them — Hearth will help you find warm ways to stay close.',
-      warmth:1,
-      details:[],
-      dates:[],
-      phone: cleanName(values.phone||''),
-      email: cleanName(values.email||''),
-      photo: values.photo||null,
-      createdAt:new Date().toISOString()
-    };
-    (window.PEOPLE||[]).unshift(person);
-    safe(()=>window.save&&window.save());
-    return person;
-  }
-
-  function progress(){return `<div class="ob-progress">${[0,1,2,3,4].map(i=>`<span class="ob-dot ${i<=ob.step?'on':''}"></span>`).join('')}</div>`;}
-  function personChips(){
-    const people=obPeople();
-    if(!people.length) return '';
-    return people.map(p=>`<div class="ob-person-chip"><div class="ob-person-main"><div class="ob-person-name">${esc(p.name)}</div><div class="ob-person-meta">${esc(catLabel(p.cat))}</div></div><button class="ob-remove" type="button" onclick="hearthOnboarding.removePerson('${esc(p.id)}')" aria-label="Remove ${esc(p.name)}">×</button></div>`).join('');
-  }
-  function nameList(){
-    const first=obPeople().map(firstNameOf);
-    if(first.length<=1) return first[0]||'them';
-    if(first.length===2) return `${first[0]} and ${first[1]}`;
-    return `${first.slice(0,-1).join(', ')}, and ${first[first.length-1]}`;
-  }
-  function groupRows(){
-    return obGroups().map(group=>{
-      const active=new Set(window.HearthGroups.activeMemberIds(group).map(String));
-      const members=obPeople().filter(person=>active.has(String(person.id))).map(person=>person.name);
-      const names=members.length===0?'No one is in this group right now':members.length===1?members[0]:members.length===2?`${members[0]} and ${members[1]}`:`${members.slice(0,-1).join(', ')}, and ${members[members.length-1]}`;
-      return `<div class="ob-group-row"><div class="ob-person-main"><div class="ob-person-name">${esc(group.name)}</div><div class="ob-person-meta">${esc(names)}</div><div class="ob-group-private">${members.length<2?'Add someone when it feels right':'Private in your Hearth'}</div></div><button class="ob-group-edit" type="button" onclick='hearthOnboarding.editGroup(${jsString(group.id)})'>Edit group</button></div>`;
-    }).join('');
-  }
-
-  /* The category pills report their selection with a `sel` class and nothing else, so
-     the choice is carried by colour alone. Mirror that class onto `aria-pressed` here —
-     on mount and after every tap — so the two never disagree and the pressed one is
-     announced. Matching on the label is safe because renderCatPills gives every
-     onboarding pill exactly the category's label as its text. */
-  function syncCatPills(selectedKey){
-    const pills=q('#obCatPills'); if(!pills) return;
-    Array.from(pills.querySelectorAll('.cat-pill')).forEach(pill=>{
-      const on=pill.dataset.catKey===String(selectedKey);
-      pill.classList.toggle('sel',on);
-      pill.setAttribute('aria-pressed',on?'true':'false');
-    });
-  }
-
-  let lastRenderedStep=-1;
-  function renderStep(){
-    const card=q('#hearthOnboardingCard'); if(!card) return;
-    // On a step change, drop any software keyboard so it never carries onto a
-    // step the user didn't tap a field on. Same-step re-renders are untouched.
-    const stepKey=ob.step+':'+ob.mode;
-    if(lastRenderedStep!==stepKey){
-      const ae=document.activeElement;
-      if(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName||'')){ try{ae.blur();}catch(e){} }
-      lastRenderedStep=stepKey;
-    }
-    persistDraft();
-    if(ob.step===0){
-      card.innerHTML=`${progress()}<div class="ob-kicker">Welcome to Hearth</div><h1 class="ob-title">Your intention means the world.</h1><p class="ob-copy">The dates, the promises, the small things you meant to remember, the text you meant to send — Hearth keeps them for you, so you have more room to show up.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Start with one person</button></div>`;
-    } else if(ob.step===1){
-      const prompt=promptFor(ob.peopleIds.length);
-      const head=`${progress()}<div class="ob-kicker">${esc(prompt.kicker)}</div><h1 class="ob-title ob-title-sm">${esc(prompt.title)}</h1>`;
-      if(ob.mode==='name'){
-        card.innerHTML=`${head}<p class="ob-copy">A name is enough. Everything else can come later.</p><div class="ob-fieldset"><input class="ob-input" id="obPersonName" type="text" autocomplete="name" autocapitalize="words" placeholder="Their name" value="${esc(ob.draftName)}"><div id="obPersonWarning" class="ob-warning" role="status"></div></div><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.keepPerson()">Continue</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.closeName()">Back</button></div>`;
-      } else {
-        card.innerHTML=`${head}<p class="ob-copy">A name is enough. Everything else can come later.</p><div class="ob-choice-grid compact"><button class="ob-choice" type="button" onclick="hearthOnboarding.pickContact()"><div class="ob-choice-title">Choose from Contacts</div><div class="ob-choice-sub">The quickest way. Hearth keeps only the person you pick.</div></button><button class="ob-choice" type="button" onclick="hearthOnboarding.typeName()"><div class="ob-choice-title">Type a name</div><div class="ob-choice-sub">Nothing else needed.</div></button></div><div id="obPersonWarning" class="ob-warning" role="status"></div><div class="ob-actions"><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
-      }
-    } else if(ob.step===2){
-      const person=pendingPerson();
-      if(!person){ ob.step=1; ob.mode='choose'; renderStep(); return; }
-      const first=firstNameOf(person);
-      card.innerHTML=`${progress()}<div class="ob-kicker">Just so Hearth knows</div><h1 class="ob-title ob-title-sm">Who is ${esc(first)} to you?</h1><div class="ob-cats" id="obCatPills"></div><p class="ob-footnote left">This is just how you think of them. Add your own if none of these fit — you can change it later.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue</button></div>`;
-      const pills=q('#obCatPills');
-      if(pills && typeof window.renderCatPills==='function'){
-        window.renderCatPills(pills,'onboarding',{selected:person.cat, onSelect:(key)=>window.hearthOnboarding.setCat(key)});
-        syncCatPills(person.cat);
-      }
-    } else if(ob.step===3){
-      const people=obPeople();
-      if(!people.length){ ob.step=1; ob.mode='choose'; renderStep(); return; }
-      const first=firstNameOf(people[0]);
-      const canAdd=people.length<MAX_PEOPLE;
-      const nextPrompt=promptFor(people.length);
-      const addBtn=canAdd?`<button class="ob-btn" type="button" onclick="hearthOnboarding.addAnother()">${esc(nextPrompt.cta)}</button>`:'';
-      const groups=obGroups();
-      const groupArea=groups.length
-        ? `<div class="ob-groups-list">${groupRows()}</div>`
-        : people.length>=2?`<button class="ob-choice ob-create-group" id="obCreateGroup" type="button" onclick="hearthOnboarding.openGroup()"><div class="ob-choice-title">Create a group</div><div class="ob-choice-sub">For people who belong together in your life.</div></button>`:'';
-      const groupStatus=ob.groupStatus?`<div class="ob-group-status" role="status" aria-live="polite">${esc(ob.groupStatus)}</div>`:'';
-      /* Importing every contact used to sit on this step, one tap from a screen that had
-         just asked for a single name. It asked the opposite question, and made four
-         offers compete on the step that should feel finished. It lives in You, where
-         someone who wants their whole address book can go and get it. */
-      /* Everyone who was added, named. "Can begin with just Ali" is the right sentence for
-         one person and a plain contradiction once there are two — it told a user who had
-         deliberately added Sam that their Hearth was beginning without them, while the list
-         and the button below both said otherwise. */
-      const heading=people.length===1
-        ? `Your Hearth can begin with just ${esc(first)}.`
-        : `Your Hearth is beginning with ${esc(nameList())}.`;
-      card.innerHTML=`${progress()}<div class="ob-kicker">Your Hearth</div><h1 class="ob-title ob-title-sm">${heading}</h1><p class="ob-copy">You can add more people any time.</p><div class="ob-people-list">${personChips()}</div>${groupArea}${groupStatus}<div class="ob-actions">${addBtn}<button class="ob-btn primary" type="button" onclick="hearthOnboarding.next()">Continue with ${esc(nameList())}</button></div>`;
-    } else {
-      const people=obPeople();
-      if(!people.length){ ob.step=1; ob.mode='choose'; renderStep(); return; }
-      /* The same person this hands off to — see begin(). Naming them here, and saying
-         plainly what "plan something" can mean, is what makes the next screen feel
-         like the thing that was just promised. */
-      const first=firstNameOf(people[0]);
-      card.innerHTML=`${progress()}<div class="ob-kicker">Last thing</div><h1 class="ob-title ob-title-sm">Let’s make one plan for ${esc(first)}.</h1><p class="ob-copy">It can be small — a text, a call, a walk, lunch when you’re both free.</p><p class="ob-copy">${esc(first)} won’t be told, and nothing is shared. You decide everything.</p><div class="ob-actions"><button class="ob-btn primary" type="button" onclick="hearthOnboarding.begin()">Make a plan</button><button class="ob-btn quiet" type="button" onclick="hearthOnboarding.back()">Back</button></div>`;
-    }
-  }
-  // Gentle, slower fade between onboarding steps: fade the current card out,
-  // swap in the next step, then fade it back in. Same-step updates keep calling
-  // renderStep directly, so only true step changes animate. Reduced-motion skips.
-  function stepTransition(mutate){
-    const card=q('#hearthOnboardingCard');
-    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if(!card || reduce){ mutate(); renderStep(); return; }
-    card.classList.remove('ob-step-in');
-    card.classList.add('ob-step-out');
-    setTimeout(()=>{
-      mutate(); renderStep();
-      const el=q('#hearthOnboardingCard'); if(!el) return;
-      // Clear any previous run and settle it first, so re-adding the class restarts
-      // the animation. The out->in swap then happens in one synchronous block: with a
-      // reflow in between, the card paints a frame at full opacity before the incoming
-      // animation snaps it back to transparent, which reads as a second flash.
-      el.classList.remove('ob-step-in');
-      void el.offsetWidth;
-      el.classList.remove('ob-step-out');
-      el.classList.add('ob-step-in');
-    }, 260);
-  }
-  function show(step){
-    if(typeof step==='number') ob.step=Math.min(LAST_STEP,Math.max(0,step));
-    document.body.classList.add('onboarding-active');
-    const shell=q('#hearthOnboarding');
-    if(shell){ shell.classList.add('show'); shell.removeAttribute('aria-hidden'); try{shell.inert=false;}catch(e){} }
-    renderStep();
-  }
-  function hide(){
-    document.body.classList.remove('onboarding-active');
-    const shell=q('#hearthOnboarding');
-    if(shell){ shell.classList.remove('show'); shell.setAttribute('aria-hidden','true'); try{shell.inert=true;}catch(e){} }
-  }
-  function captureVisibleDraft(){
-    const name=q('#obPersonName'); if(name) ob.draftName=name.value;
-    persistDraft();
-  }
-  function warn(message){
-    const el=q('#obPersonWarning');
-    if(el) el.textContent=message||'';
-  }
-  /* Keep a person: validate, refuse a duplicate, create them for real, then ask
-     what they are to you. */
-  function keepPerson(values){
-    const name=cleanName(values.name);
-    if(!name){ warn('Add a name first.'); return false; }
-    const match=dupe(name, values.phone);
-    if(match){ warn(`It looks like ${match.name} is already in your Hearth.`); return false; }
-    const person=createPerson(values);
-    if(!person){ warn('Add a name first.'); return false; }
-    ob.peopleIds.push(person.id);
-    ob.pendingId=person.id;
-    ob.draftName='';
-    ob.mode='choose';
-    warn('');
-    stepTransition(()=>{ob.step=2;});
-    return true;
-  }
-
-  window.hearthOnboarding={
-    next(){stepTransition(()=>{ob.step=Math.min(LAST_STEP,ob.step+1);});},
-    /* Back goes to wherever the user actually came from. Adding another person is a detour
-       off the review step, not a walk forward from the welcome screen — so stepping back
-       from it used to land on "Start with one person", with the review step and the rest of
-       onboarding unreachable unless another person was added. Anyone who changed their mind
-       about a second person was stuck in that loop. */
-    back(){stepTransition(()=>{
-      ob.step = (ob.step===1 && obPeople().length) ? 3 : Math.max(0,ob.step-1);
-      ob.mode='choose';
-    });},
-    show:show,
-    // Reveal the name field only when the user asks for it. The field is not focused
-    // for them: an unrequested keyboard covers half the screen and makes a calm step
-    // feel urgent. Tapping the field is one tap, and it stays their choice.
-    typeName(){
-      ob.mode='name'; renderStep();
-    },
-    closeName(){ captureVisibleDraft(); ob.mode='choose'; warn(''); renderStep(); },
-    // Reuses the real contact picker; a name is all Hearth needs, but a phone,
-    // email, or photo that comes with it is worth keeping.
-    async pickContact(){
-      let picked=null;
-      if(typeof window.hearthNativePickContact==='function'){
-        picked=await safe(()=>window.hearthNativePickContact(), null);
-      }
-      if(!picked){ this.typeName(); return; }
-      const name=Array.isArray(picked.name)?picked.name[0]:(picked.name||'');
-      const phone=Array.isArray(picked.tel)?picked.tel[0]:(picked.tel||'');
-      const email=Array.isArray(picked.email)?picked.email[0]:(picked.email||'');
-      let photo=null;
-      if(picked._photo && typeof window.hearthSafeMediaURL==='function') photo=window.hearthSafeMediaURL(picked._photo)||null;
-      if(!cleanName(name)){ ob.draftName=''; this.typeName(); return; }
-      keepPerson({name, phone, email, photo});
-    },
-    keepPerson(){
-      captureVisibleDraft();
-      keepPerson({name:ob.draftName});
-    },
-    /* Choosing a category changes one thing, so only that thing moves. Re-rendering the
-       step replaced every child of the card, and each child carries a staggered entry
-       fade (`#hearthOnboardingCard > *`), so the whole screen replayed its arrival on a
-       tap. renderCatPills has already repainted the row by the time this runs; the person
-       is saved and the pressed state is brought back in line, and nothing else redraws. */
-    setCat(key){
-      const person=pendingPerson(); if(!person) return;
-      person.cat=key;
-      person.meta=catLabel(key);
-      safe(()=>window.save&&window.save());
-      persistDraft();
-      syncCatPills(key);
-      /* renderCatPills rebuilds the pill row on tap, which destroys the button that was
-         just activated and leaves focus on the body. Put it back on the chosen pill, and
-         only when it was actually lost, so a keyboard or VoiceOver user keeps their place
-         and focus that has legitimately moved elsewhere is never stolen. */
-      const active=document.activeElement;
-      if(!active||active===document.body) q('#obCatPills .cat-pill.sel')?.focus({preventScroll:true});
-    },
-    addAnother(){stepTransition(()=>{ob.step=1; ob.mode='choose'; ob.draftName='';});},
-    removePerson(id){
-      const removed=safe(()=>window.deletePersonCascade&&window.deletePersonCascade(id),false);
-      if(removed===false) return;
-      ob.peopleIds=ob.peopleIds.filter(pid=>String(pid)!==String(id));
-      if(String(ob.pendingId)===String(id)) ob.pendingId=null;
-      if(ob.groupDraft&&Array.isArray(ob.groupDraft.memberIds)) ob.groupDraft.memberIds=ob.groupDraft.memberIds.filter(pid=>String(pid)!==String(id));
-      renderStep();
-    },
-    openGroup(){
-      if(obPeople().length<2) return;
-      window.openHearthGroupEditor?.(null,{source:'onboarding',personIds:ob.peopleIds,draft:ob.groupDraft});
-    },
-    editGroup(id){
-      window.openHearthGroupEditor?.(id,{source:'onboarding',personIds:ob.peopleIds});
-    },
-    groupDraftChanged(draft){
-      ob.groupDraft={groupId:draft?.groupId||null,name:String(draft?.name||''),memberIds:Array.isArray(draft?.memberIds)?draft.memberIds.map(String):[]};
-      persistDraft();
-    },
-    groupSaved(group){
-      if(!group) return;
-      if(!ob.groupIds.some(id=>String(id)===String(group.id))) ob.groupIds.push(group.id);
-      ob.groupDraft=null;
-      ob.groupStatus=`${group.name} is now in your Hearth.`;
-      renderStep();
-      requestAnimationFrame(()=>q('.ob-group-edit')?.focus({preventScroll:true}));
-    },
-    groupArchived(id){
-      ob.groupIds=ob.groupIds.filter(groupId=>String(groupId)!==String(id));
-      ob.groupDraft=null;
-      ob.groupStatus='The group is archived. Its people and memories are still safe.';
-      renderStep();
-      requestAnimationFrame(()=>q('#obCreateGroup')?.focus({preventScroll:true}));
-    },
-    /* Hand off to the real Gathering. Onboarding is marked finished first so the
-       navigation guard lets the app through — and so an abandoned first
-       Gathering leaves a usable Hearth rather than a trapped one. */
-    begin(){
-      const people=obPeople();
-      /* The person the last screen named, resolved against real state, so the Gathering
-         can never open having forgotten who it was about. obPeople() already drops
-         anyone removed elsewhere, so this is the same person step 4 just promised. */
-      const promised=people[0];
-      if(!promised){ stepTransition(()=>{ob.step=1; ob.mode='choose';}); return; }
-      safe(()=>localStorage.setItem(ONBOARDED_KEY,'true'));
-      safe(()=>window.hearthFirstGathering&&window.hearthFirstGathering.begin(promised.id));
-      clearDraft();
-      hide();
-      refreshAll();
-      safe(()=>window.go&&window.go('home'));
-      setTimeout(()=>safe(()=>window.openHearthEvening&&window.openHearthEvening('forward')),140);
-    },
-    reset(){resetState();},
-  };
-
-  document.addEventListener('input',e=>{
-    if(e.target&&e.target.closest&&e.target.closest('#hearthOnboarding')) captureVisibleDraft();
-  });
-  document.addEventListener('change',e=>{
-    if(e.target&&e.target.closest&&e.target.closest('#hearthOnboarding')) captureVisibleDraft();
-  });
-
-  /* Keep navigation from showing the app before onboarding is finished. */
-  const previousGo=window.go;
-  if(typeof previousGo==='function') window.go=function(screen){ if(!isOnboarded()){ show(ob.step||0); return; } return previousGo.apply(this,arguments); };
-
-  /* Boot onboarding after the base app is ready. */
-  function boot(){ if(!isOnboarded()) show(ob.step||0); }
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>setTimeout(boot,0)); else setTimeout(boot,0);
-})();
+   Nothing replaced it in this file. The navigation guard that kept the app hidden until
+   onboarding finished moved with it, into `onboarding-flow.js`, and reads the same
+   `hearth_has_onboarded` key it always did. */
 
 /* ===== source: <script unnamed block, originally at line 4761> (originally line 4761) ===== */
 

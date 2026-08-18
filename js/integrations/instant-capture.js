@@ -47,6 +47,10 @@ function createCaptureCoordinator({
 
   function presentationBlocker() {
     if (visible(byId('hearthOnboarding'))) return { status: 'blocked-onboarding', focus: byId('hearthOnboardingCard') };
+    /* The first meeting is already a conversation with Hearth. Starting a second one over the
+       top of it — which is exactly what the quick action would do — would leave two Hearths
+       listening and the user talking to whichever one answered first. */
+    if (visible(byId('hearthMeeting'))) return { status: 'blocked-onboarding', focus: byId('hearthMeetingHeading') };
     if (visible(byId('heCalendarExport'))) return { status: 'blocked-calendar-review', focus: byId('heCalendarExportTitle') };
     if (visible(byId('hearthCapture'))) return { status: 'review-visible', focus: byId('fsConfirmHeading') };
     const candidates = [

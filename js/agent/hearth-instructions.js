@@ -189,10 +189,33 @@
     'Spoken agreement is not approval. Anything that needs the user to approve it is answered by them in Hearth, not by them saying yes to you.'
   ].join('\n');
 
+  /* Who the model is talking to, and who it is to them.
+
+     Kept as a composition rather than as more paragraphs in the doctrine above, because these
+     three facts are the user's and can change: they can rename their Hearth, and they can tell
+     it to be different with them. Doctrine is ours and does not.
+
+     The last line is the important one. A style is a baseline for an ordinary moment, never a
+     licence — somebody who chose "Direct" in a calm minute did not consent to being answered
+     briskly on the worst day of their year, and a model with only "be brief" in front of it
+     will do exactly that. */
+  function withPersona(base, persona = {}) {
+    const hearthName = String(persona.hearthName || '').trim();
+    const userName = String(persona.userName || '').trim();
+    const style = String(persona.style || '').trim();
+    if (!hearthName && !userName && !style) return String(base || '');
+    const lines = ['', '## Who you are talking to'];
+    if (userName) lines.push(`Their name is ${userName}. Use it the way a person would — sometimes, not in every sentence.`);
+    if (hearthName) lines.push(`They call you ${hearthName}. That is your name here; answer to it.`);
+    if (style) lines.push(`They asked you to be this way with them: ${style}`);
+    lines.push('That is how you sound when nothing is at stake. It never overrides care, honesty, or the weight of what they are actually telling you: match the moment first, and their preference within it.');
+    return [String(base || ''), ...lines].join('\n');
+  }
+
   return Object.freeze({
     READ_TOOLS, PERSON_TOOLS, CAPTURE_TOOLS, CORRECTION_TOOLS, PLANNING_TOOLS, CALENDAR_WRITE_TOOLS,
     WITHHELD_TOOLS,
-    conversationTools,
+    conversationTools, withPersona,
     CONVERSATION_INSTRUCTIONS, REALTIME_INSTRUCTIONS
   });
 });

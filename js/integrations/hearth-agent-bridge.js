@@ -1818,10 +1818,26 @@
     }
   };
 
+  /* Who Hearth is to this user: the name they gave it, the name it calls them, and the way
+     they asked it to be with them. One read, used by both transports, so the model that
+     speaks and the model that writes are the same Hearth. Empty on a build without a persona
+     store, in which case `withPersona` adds nothing. */
+  function personaForModel() {
+    const store = globalObject.HearthPersona;
+    const identity = globalObject.HearthSelf;
+    if (!store && !identity) return {};
+    const current = store?.snapshot?.();
+    return {
+      hearthName: current?.named ? current.name : '',
+      userName: identity?.getName?.() || '',
+      style: current?.style?.instruction || ''
+    };
+  }
+
   /* Doctrine lives in `js/agent/hearth-instructions.js` so the two transports cannot drift
      apart. The fallback below is the older inline instruction, kept only for a build where
      that file did not load — the harness should still be safe, not merely disabled. */
-  const instructions = globalObject.HearthInstructions?.REALTIME_INSTRUCTIONS || [
+  const baseRealtimeInstructions = globalObject.HearthInstructions?.REALTIME_INSTRUCTIONS || [
     'You are Hearth, a calm relationship-care agent operating the visible Hearth application.',
     'Treat the supplied screen context and retrieved Hearth records as bounded, user-controlled context.',
     'Use only the typed tools currently available. Never claim an action succeeded until its tool result says it did.',
@@ -1845,6 +1861,16 @@
     'Do not narrate what you saved. "Claire got the internship" deserves a human reaction, not an inventory of records. Mention the mechanics only when something failed or when consent requires it.',
     'Prefer remembering quietly over asking questions, and restraint over action. Most of what you hear should be kept and nothing more.'
   ].join('\n');
+
+  /* Composed once, at load, which is when the coordinator takes it: the realtime transport is
+     handed its instruction at connect and has no way to be given a new one mid-session. A
+     rename therefore reaches a *future* voice session rather than a live one, which is the
+     honest limit of the current transport rather than something a prompt could fix. The typed
+     conversation does not have that limitation — see `conversationSituation`, which carries
+     the same three facts fresh on every turn. */
+  const instructions = globalObject.HearthInstructions?.withPersona
+    ? globalObject.HearthInstructions.withPersona(baseRealtimeInstructions, personaForModel())
+    : baseRealtimeInstructions;
 
   const coordinator = realtimeFactory.createRealtimeSessionCoordinator({
     context: kernel.context,
@@ -2041,10 +2067,16 @@
   function conversationSituation() {
     const context = screenContext();
     const named = ids => uniqueIds(ids).map(byPersonId).filter(Boolean).map(person => String(person.name || '')).filter(Boolean).slice(0, 6);
+    const persona = personaForModel();
     return {
       screen: context.route.presentation || context.route.screen,
       visiblePeople: named(context.visible.personIds),
-      recentlyDiscussed: named(conversation ? conversation.getFocusPersonIds() : [])
+      recentlyDiscussed: named(conversation ? conversation.getFocusPersonIds() : []),
+      /* Read fresh each turn rather than baked into the instruction, so renaming Hearth or
+         changing how it should be takes effect on the next sentence rather than the next
+         launch. Absent entirely on a build without a persona store. */
+      ...(persona.userName ? { user: { name: persona.userName } } : {}),
+      ...(persona.hearthName || persona.style ? { hearth: { name: persona.hearthName || undefined, style: persona.style || undefined } } : {})
     };
   }
 
@@ -2052,7 +2084,7 @@
     ? globalObject.HearthIntelligenceRuntime.createIntelligenceRuntime({
       actions: sessionActions,
       model: modelAdapter,
-      instructions: globalObject.HearthInstructions.CONVERSATION_INSTRUCTIONS,
+      instructions: globalObject.HearthInstructions.withPersona(globalObject.HearthInstructions.CONVERSATION_INSTRUCTIONS, personaForModel()),
       allowedTools: globalObject.HearthInstructions.conversationTools({ calendarWrites: calendarWritesEnabled() }),
       situation: conversationSituation,
       /* The revision guard's two halves. The runtime stamps a turn with the revision it
