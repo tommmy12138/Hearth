@@ -1023,6 +1023,11 @@ function go(screen){
   if(screen==='home') renderFollowUp();
   if(screen==='tales'){ renderHearth(); renderTalesLibrary(); renderHearthEvening(); renderHearthPlanner(); }
   if(screen==='profile' && window.hearthCalendar){ window.hearthCalendar.refresh().then(()=>{ if(window.applyCalendarLine) window.applyCalendarLine(); }); }
+  /* Both of these can change outside Hearth — in iOS Settings, between one launch and the
+     next — so the rows that report them are re-read on arrival rather than trusted from
+     boot. Each refresh redraws its own row when the answer comes back. */
+  if(screen==='profile') window.hearthNotificationChannel&&window.hearthNotificationChannel.refresh();
+  if(screen==='profile') window.renderGentleToggles&&window.renderGentleToggles();
   if(screen==='profile') window.renderContactAccessRow&&window.renderContactAccessRow();
   if(screen==='profile') renderGatheringSetting();
 }
@@ -2469,6 +2474,7 @@ function closeSheet(){
   const ms=document.getElementById('memorySheet'); if(ms) ms.classList.remove('show');
   const eps=document.getElementById('editPersonSheet'); if(eps) eps.classList.remove('show');
   const fbs=document.getElementById('feedbackSheet'); if(fbs) fbs.classList.remove('show');
+  const abs=document.getElementById('aboutSheet'); if(abs) abs.classList.remove('show');
 }
 
 /* Native contact picking: Capacitor Contacts plugin first (real iOS picker),
@@ -7156,13 +7162,16 @@ saveMemory = function(){
       tog.classList.toggle('on', on());
       tog.setAttribute('role','switch');
       tog.setAttribute('aria-checked', on()?'true':'false');
-      tog.onclick=function(ev){
-        if(ev){ ev.preventDefault(); ev.stopPropagation(); }
-        window.heToggleCalendarContextV22();
-        return false;
-      };
+      /* State only. This used to replace the row's own `onclick` with the Gathering's
+         toggle, so the You switch silently ran a different function from the one it
+         declares — and `hearthToggleCalendar`, which is the newer path that explains the
+         ask, records which scope was agreed to, and updates the status line beneath the
+         row, could never run from the row it was written for. The Gathering keeps the
+         switch looking right; what the switch does belongs to You. */
     });
   }
+  /* So the You switch can keep the Gathering in step without owning its internals. */
+  window.hearthSyncCalendarSurfaces=function(){ syncCalendarState(); cleanForwardCopy(); };
   function cleanForwardCopy(){
     const panel=q('#talesEvening[data-stage="forward"] .wrapped-forward');
     if(!panel || panel.dataset.change22==='1') return;
@@ -7948,20 +7957,50 @@ saveMemory = function(){
   function personForId(id){return peopleList().find(p=>String(p.id)===String(id));}
   function firstName(name){return (name||'them').split(' ')[0];}
 
+  /* Where a reminder can actually arrive.
+
+     Asking `Notification` alone was asking the one platform that never answers: it is a web
+     API, absent from the iOS WKWebView Hearth ships in, so on a phone this always read as
+     "no system notifications here" no matter what iOS had been told. The native channel
+     answers for the device, the web API still answers in a browser, and `inapp` is the
+     honest third state — nowhere for a reminder to go except a Hearth that is already open. */
+  function deliveryState(){
+    const channel=window.hearthNotificationChannel;
+    if(channel&&channel.present()) return channel.state();
+    if(!notifSupported()) return 'inapp';
+    if(Notification.permission==='granted') return 'granted';
+    if(Notification.permission==='denied') return 'blocked';
+    return 'unasked';
+  }
+  function askForDelivery(){
+    const channel=window.hearthNotificationChannel;
+    if(channel&&channel.present()) return channel.request();
+    return window.requestGentleNotificationPermission();
+  }
+
   window.renderGentleToggles=function(){
     const settings=loadSettings();
-    // Show the effective state, not just the stored preference: "on" with no system
-    // permission is a promise Hearth cannot keep.
-    const effective = settings.enabled && (!notifSupported() || notifGranted());
-    setToggle('gentleToggleAll',effective);
+    /* The switch is the user's own answer, and nothing else.
+
+       It used to show the *effective* state — the preference AND the system permission — so
+       a denial from iOS pinned it off and swallowed every tap after that. The one control on
+       the screen that could not be moved, and no way to tell a Hearth that had been switched
+       off from one that had been refused. Whether a reminder can leave the device is a real
+       and separate fact; it belongs in the line underneath, where there is room to say it. */
+    setToggle('gentleToggleAll',settings.enabled);
     const row=document.getElementById('gentleToggleAll')?.closest('.prow');
     const sub=row&&row.querySelector('.prow-sub');
     if(sub){
-      sub.textContent = (settings.enabled && notifSupported() && !notifGranted())
-        ? (Notification.permission==='denied'
-            ? 'Notifications are turned off for Hearth in iOS Settings. Reminders will still appear while Hearth is open.'
-            : 'Tap to let Hearth send these. Until then they only appear while Hearth is open.')
-        : 'Hearth nudges you only for intentions you chose — promises, follow-ups, and your weekly gathering.';
+      const delivery=deliveryState();
+      sub.textContent = !settings.enabled
+        ? 'Off. Nothing here will interrupt you.'
+        : delivery==='blocked'
+          ? 'Notifications are turned off for Hearth in iOS Settings. These will still appear while Hearth is open.'
+          : delivery==='unasked'
+            ? 'Hearth hasn’t been allowed to send these yet, so they only appear while it’s open.'
+            : delivery==='inapp'
+              ? 'These appear while Hearth is open on this device.'
+              : 'Hearth nudges you only for intentions you chose — promises, follow-ups, and your weekly gathering.';
     }
     setToggle('gentleTogglePromise',settings.promise);
     setToggle('gentleToggleFollowup',settings.followup);
@@ -7970,21 +8009,19 @@ saveMemory = function(){
 
   window.toggleGentleReminder=function(key){
     const settings=loadSettings();
-    /* The preference defaults to on, so turning it on — the only thing that ever asked
-       the system for permission — could never happen. The switch read "on" while iOS had
-       never been asked, and no reminder could arrive. Tapping a switch that is on but
-       ungranted now asks, instead of quietly switching off a feature that was never
-       working in the first place. */
-    if(key==='enabled' && settings.enabled && !notifGranted() && notifSupported()
-       && Notification.permission!=='denied'){
-      window.requestGentleNotificationPermission().then(()=>window.renderGentleToggles());
-      return;
-    }
+    /* The tap always lands.
+
+       This used to return early whenever the preference was on and the system had not been
+       asked yet: the first tap asked for permission and changed nothing, and if the answer
+       was no, every tap after that appeared to do nothing at all — a switch that had quietly
+       stopped being a switch. The preference is recorded first, always. Permission is the
+       separate question, and it is only worth asking when someone is switching these on. */
     settings[key]=!settings[key];
     saveSettings(settings);
     window.renderGentleToggles();
-    if(key==='enabled' && settings[key]){
-      window.requestGentleNotificationPermission();
+    const asking = key==='enabled' && settings.enabled && deliveryState()!=='granted';
+    if(asking){
+      Promise.resolve(askForDelivery()).then(()=>window.renderGentleToggles());
     } else if(typeof showToast==='function'){
       showToast(settings[key]?'Gentle reminder turned on.':'Gentle reminder turned off.');
     }
@@ -9078,12 +9115,45 @@ saveMemory = function(){
 
   /* 3b. Native local notifications: gentle reminders fire even when the app
      is closed — scheduled on-device, no push server needed. */
+
+  /* What iOS has actually said about notifications, in a form the You screen can read.
+
+     That answer used to live only inside the scheduling call below, so the settings row had
+     no way to reach it and asked `Notification` instead — a *web* API that does not exist in
+     the WKWebView Hearth ships in. On a phone it therefore never reported a denial, and the
+     switch could sit on while iOS had notifications off and nothing could arrive, which is
+     the one thing that row exists to prevent. */
+  let nativeDisplay=null;
+  function noteNativeDisplay(value){
+    const raw=String(value||'').toLowerCase();
+    nativeDisplay = raw==='granted' ? 'granted' : raw==='denied' ? 'blocked' : raw ? 'unasked' : null;
+    window.renderGentleToggles&&window.renderGentleToggles();
+    return nativeDisplay;
+  }
+  window.hearthNotificationChannel={
+    // Whether a system channel exists here at all. A browser has none, and saying so is
+    // different from saying the user turned reminders off.
+    present(){ const P=cap(); return !!(P&&P.LocalNotifications); },
+    state(){ return nativeDisplay||'unasked'; },
+    refresh(){
+      const P=cap();
+      if(!P||!P.LocalNotifications||typeof P.LocalNotifications.checkPermissions!=='function') return Promise.resolve(null);
+      return P.LocalNotifications.checkPermissions().then(perm=>noteNativeDisplay(perm&&perm.display)).catch(()=>null);
+    },
+    request(){
+      const P=cap();
+      if(!P||!P.LocalNotifications||typeof P.LocalNotifications.requestPermissions!=='function') return Promise.resolve(null);
+      return P.LocalNotifications.requestPermissions().then(perm=>noteNativeDisplay(perm&&perm.display)).catch(()=>null);
+    }
+  };
+
   function syncNativeNotifications(){
     const P=cap(); if(!P || !P.LocalNotifications) return;
     const q=(window.buildGentleNotificationQueue?window.buildGentleNotificationQueue():[])
       .filter(n=>n.scheduledFor && n.scheduledFor>Date.now())
       .slice(0,32); // stay under iOS's 64 pending-notification cap
     P.LocalNotifications.requestPermissions().then(perm=>{
+      noteNativeDisplay(perm&&perm.display);
       if(perm.display!=='granted'){ window.__hearthNativeRemindersActive=false; return; }
       P.LocalNotifications.getPending().then(pending=>{
         const ours=(pending.notifications||[]).filter(n=>n.extra&&n.extra.hearth);
@@ -9382,6 +9452,7 @@ saveMemory = function(){
       window.hearthCalendar.summary=null;
       setTog('permToggleCalendar', false);
       if(typeof applyCalendarLine==='function') applyCalendarLine();
+      window.hearthSyncCalendarSurfaces&&window.hearthSyncCalendarSurfaces();
       showToast('Hearth is no longer using your calendar.');
       return;
     }
@@ -9389,6 +9460,8 @@ saveMemory = function(){
       try{ localStorage.setItem('hearth_calendar_context', ok?'on':'off'); }catch(e){}
       if(ok) window.hearthRecordCalendarScope();
       setTog('permToggleCalendar', ok);
+      // The Gathering shows its own calendar card; switching from You keeps it in step.
+      window.hearthSyncCalendarSurfaces&&window.hearthSyncCalendarSurfaces();
       if(ok && granted){
         window.hearthCalendar.refresh().then(s=>{
           if(typeof applyCalendarLine==='function') applyCalendarLine();
@@ -9403,6 +9476,22 @@ saveMemory = function(){
       }
     };
     if(window.hearthCalendar.available()){
+      /* Hearth explains before iOS asks. The row above now carries only the short version,
+         and the rest of the contract — what gets written, what travels with it, and what
+         deleting the event does — belongs here, at the moment it is actually being agreed
+         to, rather than in a paragraph on a settings screen nobody reads twice. Declining
+         leaves the permission untouched: iOS is never shown a sheet the user did not
+         already say yes to, so a "no" here can still be a "yes" next week. */
+      const agreed=window.confirm([
+        'Let Hearth use your calendar?',
+        '',
+        'Hearth reads your week to find open time.',
+        '',
+        'Plans you approve become real events in your calendar. They carry first names and what you meant to do, in the notes, and those travel wherever your calendar syncs.',
+        '',
+        'No one is invited, and no invitations are sent. Deleting the event in your calendar lets go of the plan here.'
+      ].join('\n'));
+      if(!agreed) return;
       window.hearthCalendar.requestAccess().then(granted=>finish(granted, granted));
     } else {
       finish(false, false);
@@ -11434,6 +11523,17 @@ saveMemory = function(){
   document.addEventListener('DOMContentLoaded',refresh);
   if(document.readyState!=='loading') refresh();
 })();
+
+/* About Hearth. Opens and closes on the same path as every other sheet — `closeSheet`
+   already knows this one, so the overlay, Escape, and the pull-down gesture all work
+   without anything special here. */
+window.hearthOpenAbout=function(){
+  const sheet=document.getElementById('aboutSheet'); if(!sheet) return;
+  document.getElementById('overlay')?.classList.add('show');
+  sheet.classList.add('show');
+  window.syncHiddenStates&&window.syncHiddenStates();
+  requestAnimationFrame(()=>document.getElementById('aboutTitle')?.focus({preventScroll:true}));
+};
 
 /* ═══════════ Calendar entry points ═══════════
    The two places the calendar can be reached from, and nowhere else. Both are a tap; the

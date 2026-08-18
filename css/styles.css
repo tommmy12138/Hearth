@@ -7620,3 +7620,14 @@ body.onboarding-active .hearth-dock{display:none}
 .conv-act-failed b,.conv-act-refused b{color:var(--ember)}
 .conv-act-pending_confirmation b{color:var(--brass)}
 @media (prefers-reduced-motion:reduce){.conv-log{scroll-behavior:auto}}
+
+/* ── `hidden` has to actually hide ──────────────────────────────────────────
+   A settings row is drawn only where the thing behind it exists: the voice, the address
+   Hearth thinks at, the way in to a conversation. Each of those rows carries the `hidden`
+   attribute and each was on screen anyway — `.prow` sets its own `display`, and
+   `#screen-profile .prow` sets it `!important`, both of which outrank the browser's own
+   rule for `[hidden]`. So You showed three switches with no explanatory line beneath them
+   that could not be switched on, on the one screen whose whole job is to say plainly what
+   Hearth can and cannot do here. The attribute was right everywhere; nothing honoured it. */
+.prow[hidden],
+#screen-profile .prow[hidden]{display:none !important}

@@ -29,6 +29,35 @@
 
   const intelligence = () => root.HearthIntelligence || null;
 
+  /* ── Setting the address ─────────────────────────────────────────────────
+     The door that was missing. The endpoint is the deployer's to supply, and until now it
+     could only be supplied from code — so on every real build the switch below stayed
+     hidden and a person looking at You found nothing at all where writing to Hearth should
+     have been. A row that is absent and a row that is broken look identical from outside.
+
+     Deliberately the same shape as the "Hearth intelligence" row it sits beside rather
+     than a new setup surface: this is a one-time configuration step, not a place anyone
+     returns to. */
+  root.hearthConfigureConversation = function hearthConfigureConversation() {
+    const api = intelligence();
+    if (!api) return;
+    const answer = root.prompt([
+      'Hearth needs an address to think at.',
+      '',
+      'This is a web address set up by whoever configured Hearth for you. It holds the key and passes messages along; the key never lives on this device. If you do not have one, you can leave this alone — Hearth works fully without it.'
+    ].join('\n'), api.getEndpoint?.() || 'https://');
+    if (answer === null) return;
+    const result = api.configure({ endpoint: String(answer).trim() });
+    if (!result?.ok) {
+      if (typeof root.showToast === 'function') root.showToast('That doesn’t look like a valid https:// address.');
+      return;
+    }
+    renderRow();
+    if (typeof root.showToast === 'function') {
+      root.showToast(result.configured ? 'Address saved. Switch on “Writing to Hearth” when you’re ready.' : 'Address cleared.');
+    }
+  };
+
   /* ── The You row ─────────────────────────────────────────────────────────
      Present only where an endpoint was configured, and it says which of the two off-states
      the user is in: nothing to offer, versus something to offer they have not agreed to. */
@@ -40,7 +69,15 @@
     const api = intelligence();
     const configured = !!api?.isConfigured?.();
     row.hidden = !configured;
-    if (!configured) return;
+    /* Exactly one of these two is offered at a time: the way to set the address, or the
+       switch that address makes possible. Never a switch with nothing behind it. */
+    const setupRow = q('conversationSetupRow');
+    if (setupRow) setupRow.hidden = configured;
+    if (!configured) {
+      const openRow = q('conversationOpenRow');
+      if (openRow) openRow.hidden = true;
+      return;
+    }
     const on = !!api?.isAvailable?.();
     toggle.classList.toggle('on', on);
     toggle.setAttribute('aria-checked', on ? 'true' : 'false');
@@ -93,7 +130,13 @@
     sheet.inert = false;
     q('overlay')?.classList.add('show');
     render();
-    requestAnimationFrame(() => q('conversationInput')?.focus({ preventScroll: true }));
+    /* The title, not the field. Focusing the textarea raised the keyboard the instant the
+       sheet appeared, over a sheet whose first job is to say what this is and what leaves
+       the device — so the explanation was covered before it could be read, and the user
+       was put in a hurry they had not asked for. Every other sheet in Hearth lands on its
+       title and waits; this one now does too, and the keyboard arrives when someone taps
+       the field, which is when they have decided to write. */
+    requestAnimationFrame(() => q('conversationTitle')?.focus({ preventScroll: true }));
   }
 
   function close() {
@@ -111,6 +154,21 @@
   root.openHearthConversation = open;
   root.closeHearthConversation = close;
 
+  /* The way out.
+
+     Every sheet in Hearth is dismissed through `closeSheet` — the overlay tap, Escape, and
+     the pull-down gesture all end there — and it closes a fixed list of ids that this sheet
+     was never added to. So all three gestures hid the overlay and left the sheet showing,
+     open over an app it had already released focus to: no way back except relaunching.
+     Wrapped here, where the sheet is owned, rather than by adding another id to that list. */
+  const baseCloseSheet = root.closeSheet;
+  if (typeof baseCloseSheet === 'function') {
+    root.closeSheet = function closeSheetIncludingConversation() {
+      if (q('conversationSheet')?.classList.contains('show')) close();
+      return baseCloseSheet.apply(this, arguments);
+    };
+  }
+
   /* ── Rendering ───────────────────────────────────────────────────────── */
   function render() {
     const api = intelligence();
@@ -120,7 +178,7 @@
     const notice = q('conversationNotice');
     if (notice) {
       notice.textContent = !status.configured
-        ? 'This build has no intelligence configured, so there is nothing to write to.'
+        ? 'Hearth has no address to think at yet. You can set one in You.'
         : !status.consented
           ? 'Switch on “Writing to Hearth” in You first.'
           : status.calendarWrites

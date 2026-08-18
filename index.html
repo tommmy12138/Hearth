@@ -154,7 +154,11 @@
 
       <div class="settings-group-label ui">Connected</div>
       <div class="connected-note ui">Hearth works with the parts of your life you choose to connect. You stay in control of what it can use.</div>
-      <div class="prow ui" ><span>Calendar<span class="prow-sub">Hearth reads your week to find open time. Plans you approve become real events in your calendar, carrying first names and your intention wherever your calendar syncs. No one is invited, and deleting the event there lets go of the plan here.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
+      <!-- The row says the short version. The whole contract — what is written, what
+           travels with it, and what deleting the event does — is said in Hearth's own
+           words at the moment access is actually asked for, which is where a permission
+           explanation belongs and where it is certain to be read. -->
+      <div class="prow ui" ><span>Calendar<span class="prow-sub">Let Hearth see your week and add the plans you approve. No one is invited.</span><span class="prow-status" id="calendarStatusLine" role="status"></span></span><button type="button" id="permToggleCalendar" class="ptog" role="switch" aria-label="Calendar access" aria-checked="false" onclick="hearthToggleCalendar()"><i></i></button></div>
       <!-- Not an import. Access lets Hearth work out who the user means when they say a
            name; it adds nobody to My Folks. The row is written so that the promise is the
            thing you read, because the previous version of this feature broke it. -->
@@ -178,9 +182,11 @@
       <!-- Only present in a build where a realtime voice was actually configured. With no
            transport there is nothing to switch, and a dead switch is worse than no row. -->
       <div class="prow ui" id="realtimeVoiceRow" hidden><span>Talking with Hearth<span class="prow-sub" id="realtimeVoiceSub"></span></span><button type="button" id="realtimeVoiceToggle" class="ptog" role="switch" aria-label="Talking with Hearth" aria-checked="false" onclick="hearthToggleRealtimeVoice()"><i></i></button></div>
-      <!-- Typed conversation. Present only where an intelligence endpoint was configured,
-           for the same reason as the row above: "off" here means the user declined, which is
-           a different sentence from a build that has nothing to offer. -->
+      <!-- Typed conversation, in three states of which exactly one or two are ever shown:
+           set the address, agree to it, then reach it. The switch below stands for "off
+           because you declined", which is a different sentence from "off because there is
+           nothing to offer" — and that second sentence is now this row rather than silence. -->
+      <button type="button" class="prow ui prow-action" id="conversationSetupRow" hidden onclick="hearthConfigureConversation()"><span>Writing to Hearth<span class="prow-sub">Not set up on this device yet. Hearth needs an address to think at before it can answer you.</span></span><span class="pval">Set up</span></button>
       <div class="prow ui" id="conversationRow" hidden><span>Writing to Hearth<span class="prow-sub" id="conversationSub"></span></span><button type="button" id="conversationToggle" class="ptog" role="switch" aria-label="Writing to Hearth" aria-checked="false" onclick="hearthToggleConversation()"><i></i></button></div>
       <button type="button" class="prow ui prow-action" id="conversationOpenRow" hidden onclick="openHearthConversation()"><span>Write to Hearth<span class="prow-sub">Ask Hearth something, or tell it something. Voice comes later; this is how to reach it for now.</span></span><span class="pval">Open</span></button>
       <button type="button" class="prow ui prow-action" onclick="hearthOpenFeedback()"><span>Tell us how Hearth is going<span class="prow-sub" id="hearthFeedbackSub">Anything that felt wrong, or right. It stays on this device until you choose to send it.</span></span><span class="pval">Write</span></button>
@@ -195,7 +201,7 @@
 
       <div class="settings-group-label ui">Your people &amp; data</div>
       <button type="button" class="prow ui prow-action" onclick="resetState()"><span style="color:var(--ember-soft)">Reset Hearth</span><span class="pval">↺</span></button>
-      <div class="prow ui" style="border:none"><span style="color:var(--faint)">About Hearth</span><span class="pval">v0.1</span></div>
+      <button type="button" class="prow ui prow-action" style="border:none" onclick="hearthOpenAbout()"><span>About Hearth<span class="prow-sub">What this is, and where everything you tell it lives.</span></span><span class="pval">v0.1</span></button>
     </div>
   </div>
 
@@ -566,6 +572,21 @@
        it, or take it back before sending. -->
   <section class="fb-kept ui" id="feedbackKept" aria-label="Notes you have kept"></section>
   <button type="button" class="story-save ui" id="feedbackSend" onclick="hearthShareFeedback()">Send what I've kept</button>
+</div>
+
+<!-- About Hearth. The row used to be a dead line of text carrying a version number, which
+     is the one thing about Hearth a person is least likely to want. This says what Hearth
+     is for and, more usefully, where what they tell it actually lives — the question the
+     rest of this screen keeps answering one permission at a time. -->
+<div class="sheet" id="aboutSheet" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="sheet-name" id="aboutTitle" tabindex="-1" style="margin-bottom:4px">About Hearth</div>
+  <div class="sheet-meta ui">Hearth carries the mental load that the world throws at you, so you have more room to show up.</div>
+  <div class="sheet-meta ui">There are people you meant to call, plans you wanted to make, dates coming up, and small details you hoped you'd remember. You care — you just can't hold all of it in your head at once. That isn't a failure of love. It's the ordinary arithmetic of a full life.</div>
+  <div class="sheet-meta ui">Hearth keeps those details for you, and brings one small thing forward when it can help. What you do with it stays yours.</div>
+  <div class="sheet-meta ui">Your people, plans, and memories are kept on this device. Nothing leaves it unless you switch something on in You and say yes to it.</div>
+  <div class="sheet-meta ui" style="color:var(--faint)">Version 0.1</div>
+  <button type="button" class="story-save ui" onclick="closeSheet()">Close</button>
 </div>
 
 <!-- Writing to Hearth.

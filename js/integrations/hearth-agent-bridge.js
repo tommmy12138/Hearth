@@ -2067,6 +2067,9 @@
   const HearthIntelligence = Object.freeze({
     consentVersion: CONVERSATION_CONSENT_VERSION,
     isConfigured: () => !!intelligenceEndpoint(),
+    /* The address, so the settings row can offer it back for correction. Not a credential:
+       the key lives on the endpoint, never here, which is the whole reason for the split. */
+    getEndpoint: intelligenceEndpoint,
     needsConsent: () => !!intelligenceEndpoint() && !conversationConsent(),
     isAvailable: () => !!conversation && conversationReady(),
     calendarWritesEnabled,
