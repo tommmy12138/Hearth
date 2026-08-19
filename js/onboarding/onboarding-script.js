@@ -27,12 +27,15 @@
   /* ── The four quiet screens ──────────────────────────────────────────── */
 
   const OPENING = Object.freeze({
-    /* The old opening said "Hearth carries the mental load life throws at you, so you can
-       live more fully" — which repeated the headline back at itself and made a life sound
-       like a weight before the user had agreed it was one. The promise is the same; it is
-       simply said once, forward-facing. */
-    title: 'Live more fully.',
-    body: 'Remember what matters. Be present for what comes next.',
+    /* The whole of Hearth in two lines, and no third. The supporting line names what Hearth
+       is for — people, moments, possibilities — and names no feature to do it, because My
+       Folks, Tending and the Gathering are the names of rooms in a house nobody has walked
+       into yet. An older opening said "Hearth carries the mental load life throws at you, so
+       you can live more fully", which repeated the headline back at itself and made a life
+       sound like a weight before the user had agreed it was one. This one says only what the
+       user gets to do. */
+    title: 'Live more fully',
+    body: 'Be present for the people, moments, and possibilities that make life yours.',
     action: 'Begin'
   });
 

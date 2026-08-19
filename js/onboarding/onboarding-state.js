@@ -122,7 +122,7 @@
       }
       /* Somebody who finished the old onboarding has finished onboarding. Reading the legacy
          key here is what stops an existing user being met, on a Hearth they have been using
-         for months, by "Live more fully." */
+         for months, by "Live more fully". */
       let legacy = null;
       try { legacy = storage.read(LEGACY_ONBOARDED_KEY); } catch (e) { legacy = null; }
       if (legacy === 'true') FLAGS.forEach(flag => { base.flags[flag] = true; });

@@ -317,11 +317,13 @@ test('spending runs out honestly, and running out is not an error state', () => 
 /* ── What the meeting says ──────────────────────────────────────────────── */
 
 test('the opening says the promise once, and does not repeat the headline', () => {
-  assert.equal(Script.OPENING.title, 'Live more fully.');
-  assert.equal(Script.OPENING.body, 'Remember what matters. Be present for what comes next.');
+  assert.equal(Script.OPENING.title, 'Live more fully');
+  assert.equal(Script.OPENING.body, 'Be present for the people, moments, and possibilities that make life yours.');
   assert.equal(Script.OPENING.action, 'Begin', 'not "Get Started"');
   assert.doesNotMatch(Script.OPENING.body, /live more fully/i);
   assert.doesNotMatch(Script.OPENING.body, /mental load|carries/i, 'the opening does not frame a life as a weight');
+  assert.doesNotMatch(`${Script.OPENING.title} ${Script.OPENING.body}`, /tending|gathering|folks|calendar|notification|remind|\bAI\b/i,
+    'the opening names no feature, no permission and no AI');
 });
 
 test('the lore is told once and never explained', () => {

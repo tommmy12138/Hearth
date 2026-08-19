@@ -6,7 +6,7 @@
 
    **Is onboarding happening at all?** One answer, read from `HearthOnboardingState`, which
    in turn keeps `hearth_has_onboarded` in step — so a user who finished the old onboarding
-   months ago is never met by "Live more fully." on a Hearth full of their own people.
+   months ago is never met by "Live more fully" on a Hearth full of their own people.
 
    **Where does it resume?** Derived from the durable flags, so an interrupted meeting comes
    back where it was rather than at the beginning. Someone who was three questions into

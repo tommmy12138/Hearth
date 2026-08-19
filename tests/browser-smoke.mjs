@@ -116,8 +116,8 @@ const onboarding = await evaluate(`(() => {
   };
 })()`);
 check('Fresh install opens on the promise, and nothing else', onboarding.exists && onboarding.visible
-  && onboarding.title === 'Live more fully.'
-  && onboarding.body === 'Remember what matters. Be present for what comes next.'
+  && onboarding.title === 'Live more fully'
+  && onboarding.body === 'Be present for the people, moments, and possibilities that make life yours.'
   && onboarding.action === 'Begin' && onboarding.controls === 1 && onboarding.fields === 0
   && onboarding.focused === 'obHeading', onboarding);
 check('Fresh install has no horizontal overflow', onboarding.overflow === 0, onboarding);
