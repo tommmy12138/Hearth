@@ -983,6 +983,9 @@
       return created.ok ? { ok: true, id: created.commitment.id, duplicate: created.duplicate === true } : created;
     },
     byMutationId: id => commitmentStore.byMutationId(id),
+    /* So an interaction claiming to be the doing of a commitment can be checked against
+       one that actually exists, and against the person it is about. */
+    find: id => commitmentStore.find(id),
     forget: id => commitmentStore.forget(id)
   } : null;
 
@@ -1017,10 +1020,12 @@
       commitments: intentionsPort,
       /* Read lazily: the calendar stack is built on first use, which may be after this
          file installs. A getter would be cleaner than a proxy, but the coordinator only
-         calls three methods on it and forwarding them keeps the lookup honest. */
+         calls four methods on it and forwarding them keeps the lookup honest. */
       occurrences: {
         recordInteraction: input => occurrenceStore()?.recordInteraction(input) || { ok: false, reason: 'unavailable' },
         byMutationId: id => occurrenceStore()?.byMutationId(id) || [],
+        // What Hearth already holds for the same underlying action. See bySourceId.
+        bySourceId: id => occurrenceStore()?.bySourceId(id) || [],
         remove: id => occurrenceStore()?.remove(id) || { ok: false, reason: 'unavailable' }
       },
       identity: identityStore,
@@ -1064,6 +1069,10 @@
   const confidenceSchema = () => ({ type: 'string', enum: ['stated', 'uncertain'] });
   const channelSchema = () => ({ type: 'string', enum: ['in_person', 'phone', 'video', 'text', 'other'] });
   const commitmentKindSchema = () => ({ type: 'string', enum: ['promise', 'intention', 'reminder', 'follow_up'] });
+  /* Whether doing the thing would mean contacting that person. Asked at creation, while
+     the sentence is still in view, so completion later is a lookup rather than a second
+     reading of "call him". Omitted stays unknown, and unknown records no contact. */
+  const completionEffectSchema = () => ({ type: 'string', enum: ['interaction', 'non_interaction'] });
 
   /* ── People Hearth knows of, versus people Hearth is tending ────────────────────────
      Two different questions, and the tools below keep them apart on purpose. An identity source
@@ -1315,7 +1324,8 @@
               occurred_at: timeField(),
               channel: channelSchema(),
               title: textField(),
-              note: textField()
+              note: textField(),
+              completes_commitment_id: idField()
             },
             required: ['person_refs'],
             additionalProperties: false
@@ -1354,6 +1364,7 @@
               person_ref: personRefSchema(),
               text: textField(),
               kind: commitmentKindSchema(),
+              completion_effect: completionEffectSchema(),
               due_at: timeField(),
               owed_to_ref: personRefSchema()
             },
@@ -1489,7 +1500,7 @@
       };
     });
 
-  registerTool('record_interaction', 'Keep that contact with someone actually happened, planned or not. Writes nothing to any calendar and contacts no one.', POLICIES.LOCAL_REVERSIBLE,
+  registerTool('record_interaction', 'Keep that contact with someone actually happened, planned or not. Writes nothing to any calendar and contacts no one. When this contact was the user doing something they had said they would, pass that commitment id as completes_commitment_id so closing it keeps one record of one conversation instead of two.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
@@ -1498,19 +1509,20 @@
         occurred_at: timeField(),
         channel: channelSchema(),
         title: textField(),
-        note: textField()
+        note: textField(),
+        completes_commitment_id: idField()
       },
       required: ['mutation_id', 'person_refs'],
       additionalProperties: false
     },
-    ({ mutation_id, person_refs, occurred_at, channel, title, note }) => {
+    ({ mutation_id, person_refs, occurred_at, channel, title, note, completes_commitment_id }) => {
       const before = journal.snapshot();
       const receipt = requireIntelligence().apply({
         mutationId: mutation_id,
         sessionId: sessionIdNow(),
         turnId: mutation_id,
         focusPersonIds: focusPersonIds(),
-        interactions: [{ person_refs, occurred_at, channel, title, note }]
+        interactions: [{ person_refs, occurred_at, channel, title, note, completes_commitment_id }]
       });
       requestContextRefresh('interaction:written');
       globalObject.HearthStateSync?.refresh?.('people', 'hearth');
@@ -1565,20 +1577,21 @@
         person_ref: personRefSchema(),
         text: textField(),
         kind: commitmentKindSchema(),
+        completion_effect: completionEffectSchema(),
         due_at: timeField(),
         owed_to_ref: personRefSchema()
       },
       required: ['mutation_id', 'person_ref', 'text'],
       additionalProperties: false
     },
-    ({ mutation_id, person_ref, text, kind, due_at, owed_to_ref }) => {
+    ({ mutation_id, person_ref, text, kind, completion_effect, due_at, owed_to_ref }) => {
       const before = journal.snapshot();
       const receipt = requireIntelligence().apply({
         mutationId: mutation_id,
         sessionId: sessionIdNow(),
         turnId: mutation_id,
         focusPersonIds: focusPersonIds(),
-        intentions: [{ person_ref, text, kind, due_at, owed_to_ref }]
+        intentions: [{ person_ref, text, kind, completion_effect, due_at, owed_to_ref }]
       });
       requestContextRefresh('commitment:written');
       if (!receipt.ok) return receipt;
@@ -1608,6 +1621,18 @@
       const settled = result.reason === 'already_resolved' || result.reason === 'already_completed';
       throw new Error(settled ? 'That was already settled, so nothing changed.' : 'Hearth could not change this commitment.');
     }
+    /* Closing a commitment is not by itself evidence that two people spoke. Closing one
+       whose action *was* contact is, once the user says they did it — so the domain reads
+       the effect recorded when the commitment was created and writes at most one occurrence
+       for it. Everything else closes and writes nothing, which is why "buy Mom a present"
+       can never become a conversation with Mom. */
+    const interaction = how === 'complete'
+      ? (globalObject.HearthCommitments?.recordCompletionInteraction?.({
+        commitment: result.commitment,
+        occurrences: occurrenceStore(),
+        at: result.commitment.completedAt
+      }) || { ok: false, created: false, reason: 'unavailable' })
+      : { ok: true, created: false, reason: 'not_an_interaction' };
     globalObject.HearthEvents?.emit?.(
       how === 'complete'
         ? (globalObject.HearthEvent?.FOLLOWUP_COMPLETED || 'followup:completed')
@@ -1616,17 +1641,30 @@
     );
     trace?.record(`commitment:${how}`, {
       commitmentId: id(commitmentId), kind: before.kind,
-      status: result.commitment.status, outcome: result.commitment.outcome
+      status: result.commitment.status, outcome: result.commitment.outcome,
+      interactionRecorded: Boolean(interaction.occurrenceId)
     });
     requestContextRefresh(`commitment:${how}`);
     return {
-      value: { commitmentId: id(commitmentId), status: result.commitment.status, outcome: result.commitment.outcome },
+      value: {
+        commitmentId: id(commitmentId),
+        status: result.commitment.status,
+        outcome: result.commitment.outcome,
+        /* Whether Hearth now holds a record of this contact — not whether this call was
+           the one that wrote it. A completion that found the interaction the model had
+           already recorded created nothing and the contact is still on record, and saying
+           `false` there would invite the model to write it a second time. */
+        interactionRecorded: Boolean(interaction.occurrenceId),
+        ...(interaction.ok === false ? { interactionReason: interaction.reason } : {})
+      },
       rollback() {
         const live = commitments();
         const index = live.findIndex(item => item && String(item.id) === String(commitmentId));
         if (index === -1) throw new Error('Hearth could not restore this commitment');
         live[index] = snapshot;
         if (!persistCommitments(live)) throw new Error('Hearth could not restore this commitment');
+        // Undoing the completion has to take back what the completion claimed happened.
+        if (interaction.created && interaction.occurrenceId) occurrenceStore()?.remove(interaction.occurrenceId);
         return { restored: true, commitmentId: id(commitmentId) };
       }
     };
@@ -1838,7 +1876,8 @@
      apart. The fallback below is the older inline instruction, kept only for a build where
      that file did not load — the harness should still be safe, not merely disabled. */
   const baseRealtimeInstructions = globalObject.HearthInstructions?.REALTIME_INSTRUCTIONS || [
-    'You are Hearth, a calm relationship-care agent operating the visible Hearth application.',
+    'You are Hearth. You are not a chatbot bolted onto an app — you are the intelligence inside a personal life intelligence the user already lives in.',
+    'Hearth holds the details of the people in the user\'s life so they do not have to carry all of it at once: who they are, what is happening to them, what was said, what is planned, what is owed.',
     'Treat the supplied screen context and retrieved Hearth records as bounded, user-controlled context.',
     'Use only the typed tools currently available. Never claim an action succeeded until its tool result says it did.',
     'Do not rank relationships, assign guilt, infer hidden feelings as fact, or pressure the user to contact anyone.',
@@ -1862,15 +1901,18 @@
     'Prefer remembering quietly over asking questions, and restraint over action. Most of what you hear should be kept and nothing more.'
   ].join('\n');
 
-  /* Composed once, at load, which is when the coordinator takes it: the realtime transport is
-     handed its instruction at connect and has no way to be given a new one mid-session. A
-     rename therefore reaches a *future* voice session rather than a live one, which is the
-     honest limit of the current transport rather than something a prompt could fix. The typed
-     conversation does not have that limitation — see `conversationSituation`, which carries
-     the same three facts fresh on every turn. */
-  const instructions = globalObject.HearthInstructions?.withPersona
+  /* Composed at connect rather than at load. It used to be composed here, once, which meant
+     a Hearth named during the first meeting was not named in *any* voice session until the
+     next launch — the persona was fixed before the user had been asked for it.
+
+     Connect is as late as it can be resolved: the realtime transport is handed its
+     instruction when the session opens and has no way to be given a new one mid-session, so
+     a rename made while speaking reaches the next session rather than the live one. That is
+     the transport's limit, recorded rather than papered over with prompt text. The typed
+     conversation resolves per turn and has no such gap. */
+  const instructions = () => (globalObject.HearthInstructions?.withPersona
     ? globalObject.HearthInstructions.withPersona(baseRealtimeInstructions, personaForModel())
-    : baseRealtimeInstructions;
+    : baseRealtimeInstructions);
 
   const coordinator = realtimeFactory.createRealtimeSessionCoordinator({
     context: kernel.context,
@@ -2084,7 +2126,12 @@
     ? globalObject.HearthIntelligenceRuntime.createIntelligenceRuntime({
       actions: sessionActions,
       model: modelAdapter,
-      instructions: globalObject.HearthInstructions.withPersona(globalObject.HearthInstructions.CONVERSATION_INSTRUCTIONS, personaForModel()),
+      /* Composed per turn, not once here. The persona is the user's — their name, the name
+         they gave their Hearth, and how they asked it to be with them — and all three are
+         set during the first meeting, after this bridge has already installed. Baked in at
+         construction, someone who had just named their Hearth Andie went on being answered
+         by something that had never heard the name until the next launch. */
+      instructions: () => globalObject.HearthInstructions.withPersona(globalObject.HearthInstructions.CONVERSATION_INSTRUCTIONS, personaForModel()),
       allowedTools: globalObject.HearthInstructions.conversationTools({ calendarWrites: calendarWritesEnabled() }),
       situation: conversationSituation,
       /* The revision guard's two halves. The runtime stamps a turn with the revision it

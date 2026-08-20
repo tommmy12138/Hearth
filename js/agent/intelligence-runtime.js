@@ -85,6 +85,13 @@
   function createIntelligenceRuntime({
     actions,                  // the kernel's tool surface: listTools(), execute(call, {sessionId})
     model,                    // adapter: respond({instructions, input, tools, signal}) -> {text, toolCalls, usage, raw}
+    /* A string, or a function returning one. The function form exists because part of the
+       instruction is the user's and can change while Hearth is running: they name their
+       Hearth in the first meeting, and they can tell it to be different with them at any
+       point afterwards. Composed once at construction, a rename reached the model on the
+       next launch rather than the next sentence — so somebody who had just told Hearth to
+       call itself Andie went on talking to something that had not been told. Resolved per
+       turn instead, which costs one function call and removes a whole class of staleness. */
     instructions = '',
     allowedTools = null,      // conversational whitelist; null means whatever `actions` offers
     getContextRevision = () => 0,
@@ -98,6 +105,14 @@
     limits = {}
   } = {}) {
     if (!actions || typeof actions.execute !== 'function') throw new Error('createIntelligenceRuntime requires an actions registry');
+
+    /* Never throws into a turn. A persona store that fails to read is a reason to talk to
+       the user without their name, not a reason to fail the sentence they just typed. */
+    function resolveInstructions() {
+      if (typeof instructions !== 'function') return String(instructions || '');
+      try { return String(instructions() || ''); }
+      catch (error) { return ''; }
+    }
     if (!model || typeof model.respond !== 'function') throw new Error('createIntelligenceRuntime requires a model adapter');
 
     const bounds = { ...DEFAULTS, ...limits };
@@ -386,7 +401,7 @@
           let response;
           try {
             response = await model.respond({
-              instructions,
+              instructions: resolveInstructions(),
               input: [...buildInput(pass === 0 ? text : null), ...working],
               tools: availableTools(),
               signal

@@ -3,7 +3,7 @@
 **Status:** Current-product authority — what is built, where it lives, and what should happen to it
 **Product track:** Current browser implementation
 **Derived from:** the code, at branch `codex/hearth-core-loop-reliability`
-**Last reviewed:** 2026-07-28
+**Last reviewed:** 2026-08-19
 
 ## What this document is for
 
@@ -147,7 +147,13 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 |---|---|---|---|---|
 | Five-tab navigation with the central spark | built | `index.html` › `.navbar` → `go(screen)` | — | keep |
 | Launch screen | built — opens on Tending | `js/app.js` › `go('home')` at boot | — | keep |
-| Onboarding: promise, people, optional whole-Contacts import and private Group, hand-off to a real Gathering | built | `js/app.js` › onboarding controller, `#hearthOnboarding` | — | keep |
+| The first meeting: four quiet screens, then a conversation | built — replaced the five-form onboarding on 2026-08-18. Opening, name, manner, voice; then the shell dissolves and Hearth is talked to. Creates no people. | `js/onboarding/onboarding-flow.js` › `begin`, `enterMeeting`, `finish` | — | keep |
+| Everything the first meeting says, in one file | built — one substitution (`{name}`), every beat scripted so a model cannot improvise its way out of ending | `js/onboarding/onboarding-script.js` | — | keep |
+| Where the meeting has got to, so it resumes rather than restarts | built — nine flags, phase derived from them rather than stored beside them | `js/onboarding/onboarding-state.js` › `hearth_onboarding_v2` | — | keep |
+| The user's own record | built — a name they chose and sentences they said about themselves, with source and time. No inferred profile. | `js/domain/self-model.js` › `hearth_self_v1` | — | keep |
+| The name and manner the user gave their Hearth | built — manner stored as an instruction sentence rather than an enum | `js/agent/hearth-persona.js` › `hearth_persona_v1` | — | keep |
+| Two voices, and the mapping to provider ids | built — a provider id never reaches a screen | `js/agent/hearth-voice.js` | — | keep |
+| The free allowance for the first conversation | built — counted in turns that actually reached a model | `js/agent/usage-allowance.js` › `hearth_usage_allowance_v1` | — | keep |
 | Light / Dark / Auto theme | built | `js/app.js` › `setTheme()` | 2 | keep |
 | Reduced-motion handling | built | `js/app.js` › `window.HearthMotion`, CSS media query | — | keep |
 | Hearth intelligence (bring-your-own endpoint) | built — unconfigured by default; local path is the shipped one | `js/app.js` › `hearthConfigureAI()` | 2 | keep |
@@ -155,7 +161,7 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | One shared Occurrence behind every surface | built — versioned local store; every `PLANS` row joined to one occurrence, idempotently, at boot and on every plan change | `js/domain/occurrence.js` › `createOccurrenceStore`, `js/domain/plan-bridge.js` › `createPlanBridge` | — | keep |
 | A plan exported to Calendar before the join adopts its event rather than duplicating it | built — the event id the plan recorded becomes a real link; the modification baseline stays null because Hearth never saw one | `js/domain/plan-bridge.js` › `adoptLegacyCalendarWrite` | — | keep |
 | Contact that actually happened, planned or not | built — `occurredAt` and `channel` on Occurrence; no plan required, no calendar reachable, unknown channel stays unknown | `js/domain/occurrence.js` › `recordInteraction`, `interactions`, `lastInteraction` | — | keep |
-| A promise told apart from a note to self | built — `kind`, `owedToPersonId`, `dueAt`, provenance over the array Tending already renders | `js/domain/commitment.js` › `createCommitmentStore` | — | keep |
+| A promise told apart from a note to self | built — `kind`, `completionEffect`, `owedToPersonId`, `dueAt`, provenance over the array Tending already renders | `js/domain/commitment.js` › `createCommitmentStore` | — | keep |
 | Typed life context that expires and carries certainty | built — five kinds, `validUntil`, two-valued `confidence`; observations age out of retrieval on their own | `js/domain/life-context.js` › `current`, `isCurrent` | — | keep |
 | A name the user calls someone, written at last | built — existing people only, ambiguous aliases refused and named, removable | `js/domain/person-identity.js` › `createPersonIdentityStore` | — | keep |
 | Withdrawing a whole conversational moment | built — every record stamped with one `mutationId` reversed, retired claims reinstated, unreachable records reported | `js/agent/life-context-mutation.js` › `revertMoment` | — | keep |
@@ -169,7 +175,7 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Apple Calendar change observation | built — native `EKEventStoreChanged` observer, debounced; unverified on a physical device | `ios/App/App/HearthCalendarObserver.swift` | — | keep |
 | Occurrence and calendar tools for the agent | built — reads free, proposals reversible, every external write `confirmation_required` | `js/integrations/hearth-agent-bridge.js` › `commit_occurrence`, `update_calendar_event`, `cancel_occurrence`, `resolve_calendar_conflict` | — | keep |
 | One intelligence runtime for every transport | built — one turn loop; text today, realtime speech later on the same loop; no domain logic in it | `js/agent/intelligence-runtime.js` › `createIntelligenceRuntime` | — | keep |
-| Instruction and tool whitelist as doctrine, in one file | built — 20 of 34 tools conversational; each withheld tool carries its reason | `js/agent/hearth-instructions.js` | — | keep |
+| Instruction and tool whitelist as doctrine, in one file | built — 23 of 37 tools conversational; nine withheld with a stated reason each, five calendar writes gated on device verification | `js/agent/hearth-instructions.js` | — | keep |
 | OpenAI Responses API adapter | built — the only file that knows a provider exists; `store: false`, Hearth carries its own thread | `js/integrations/openai-responses.js` › `createOpenAIResponsesAdapter` | — | keep |
 | The model never holds a confirmation token | built — stripped by the runtime and kept in its action record, so a held action cannot be self-approved | `js/agent/intelligence-runtime.js` › `forModel`, `resolvePending` | — | keep |
 | Application state comes from receipts, never from assistant prose | built — action records carry the kernel's status; a successful call whose operation failed records as failed | `js/agent/intelligence-runtime.js` › `runToolCall`, `operationFailed` | — | keep |
@@ -180,6 +186,16 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Drag a sheet down to close it | built — tracks the finger, resists upward, closes on carry or throw; yields to a sheet's own scroll and to nested scrollers. Scoped to `.sheet`: confirmations and the guided Gathering are decisions in progress and are deliberately not dismissible by gesture | `js/app.js` › `enableSwipeToClose()` | — | keep |
 | Feedback, kept locally and shared by a deliberate tap | built — carries the words and a timestamp only; no people, memories, plans, or diagnostics; no collection endpoint | `js/app.js` › `hearthOpenFeedback()`, `hearthSaveFeedback()`, `hearthShareFeedback()`, key `hearth_feedback_v1` | 2 | keep |
 | First-visit empty states that explain each surface | built — Tending, My Folks, and Tales' four panels each say what the surface is for | `js/app.js` › `renderPeople`, `renderCircle`, `renderTalesLibraryOwned` | — | keep |
+| What Hearth was told, shown on the person it is about | built 2026-08-19 — up to three current notes on the cover, marked; the whole record and both correction paths behind “See all”. Before this it was rendered into a `display:none` container and had never been visible. | `js/app.js` › `hearthPersonContextNotes`, `renderBookCover`, `openPersonContext` | 3 | keep |
+| Correcting something Hearth was told | built — “Put it right” records the correction and supersedes the original against it; “Not true” supersedes without a replacement. Neither deletes. | `js/app.js` › `hearthSaveContextCorrection`, `hearthForgetContextNote` | 4 | keep |
+| What Hearth kept — the evaluator's view | built — every note including superseded, with kind, confidence, dates, provenance. Development surface only. | `js/integrations/conversation-surface.js` › `renderKept` | 3 | keep until voice ships |
+| A commitment asked about according to its kind | built — promise · intention · reminder · follow-up, each with its own sentence and answers; only a follow-up is asked how it went | `js/app.js` › `commitmentPrompt`, `answerCommitment` | 1 | keep |
+| Nothing raised before it is nearly due | built — `dueAt` orders the queue and gates what is ripe; creation time is the fallback only | `js/app.js` › `commitmentIsRipe`, `commitmentDueAt` | — | keep |
+| A kept commitment recorded as contact only when the action was contact | built 2026-08-19 — `completionEffect` is decided when the commitment is created; confirming an interaction writes one canonical occurrence and moves the outreach clock together, everything else closes and changes nothing about the relationship | `js/domain/commitment.js` › `recordCompletionInteraction`, `js/app.js` › `commitmentIsContact` | 1 | keep |
+| Commitments beside the plans on Tending | built — up to three ripe ones, as light rows rather than cards | `js/app.js` › `tendingCommitments`, `commitmentRowMarkup` | 1 | keep |
+| One declared inventory of every store | built — eight dispositions, backup/reset/mirror all derived from it, guarded by a test that fails on an undeclared key | `js/app.js` › `HEARTH_STORAGE_INVENTORY`, `tests/storage-inventory.mjs` | — | keep |
+| A restore that does not graft one person's history onto another | built — person-scoped stores are cleared whether or not the incoming file replaces them | `js/app.js` › `replaceStoredSnapshot` | — | keep |
+| The persona reaches the model on the next sentence | built — `instructions` resolved per turn (typed) and at connect (voice) | `js/agent/intelligence-runtime.js` › `resolveInstructions` | — | keep |
 | Per-person frequency control | not built | — | — | blocked — see `core-loop.md` §2 |
 | Recommendation reason feedback | not built | — | — | blocked — see `core-loop.md` §2 |
 | Adaptive timing | not built | — | — | blocked — see `core-loop.md` §2 |
@@ -190,6 +206,8 @@ The four `blocked` rows are the whole of the unbuilt "Learn" direction. They are
 ## Dead code carrying no capability
 
 These symbols are defined and never called. They are not capabilities; they are listed so the map accounts for everything a reader will find in the file.
+
+**Deleted 2026-08-19:** `HEARTH_STAGES` · `hearthStage` · `checkHearthMilestone` (four progression tiers awarded by counting people tended and memories saved per month — gamification, and never called) · the score-component `chips` array in `hearthPriorityCandidates` · `person.warmth` · `person.why` · `daysLabel` · `intentGoalLine` and the hidden `#sheetGoal` it fed · `isThreadQuiet` · the `deepen` intent and its `IDEAS` entry · `HE_SCREEN_NAMES.insights` · the `sheet-compat-hidden` head and `#details`. Every one traced to its callers first; see docs/DECISIONS.md, 2026-08-19.
 
 **Deleted 2026-07-27:** `switchTale` · `hearthPlanGroup` · `hearthPlanPerson` · `showMoreIdeas` · `toggleSheetReach` · `saveCommit` · `syncCommitBtn` · `openNextGentleReminder` · `reachSuggestion` · `wireTalesAddButton` · two empty `if(typeof renderHearthPlanner…){}` blocks — plus the shadowed originals of `completePlan` and `renderHearthEveningLegend` (and its intermediate wrapper).
 

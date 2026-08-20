@@ -110,7 +110,7 @@ header{flex:0 0 auto;
     display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);transition:color .2s,background .2s;}
 .navitem .ni-ico{font-size:1.25rem;line-height:1;display:flex;align-items:center;justify-content:center;height:22px}
 .navitem .ni-ico svg{width:22px;height:22px;display:block}
-.navitem .ni-label{font-size:0.625rem;letter-spacing:.2px;font-weight:700}
+.navitem .ni-label{font-size:0.6875rem;letter-spacing:.2px;font-weight:700}
 .navitem.active{color:var(--ember); background:var(--tint-8)}
 /* The room the hearth used to take in the bar, kept so the four items either side of it
    stay exactly where they have always been. */
@@ -599,11 +599,9 @@ body[data-theme="day"] .remove-choice{border-color:rgba(48,38,31,.09)}
 .sheet-head{display:flex;align-items:center;gap:14px;margin-bottom:6px}
 .sheet-name{font-family:"EB Garamond","Georgia",serif;font-size:1.6875rem;font-weight:600;color:var(--cream)}
 .sheet-meta{font-family:"Figtree",sans-serif;font-size:0.78125rem;color:var(--muted);margin-top:2px}
-.sheet-goal{font-family:"Figtree",sans-serif;font-size:0.90625rem;color:var(--cream);line-height:1.6;
-    background:linear-gradient(135deg, rgba(232,116,59,.13), rgba(232,116,59,.05));
-    border:1px solid rgba(232,116,59,.28);border-radius:14px;padding:14px 16px;margin:16px 0 14px;}
-.sheet-goal .sg-label{display:block;font-size:0.65625rem;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;
-    color:var(--ember-soft);margin-bottom:4px;}
+/* `.sheet-goal` was here — the styling for a hidden "Your goal with X" panel that was
+   written on every person open and displayed never. Both the element and its only writer
+   are gone; objective language on a person's page is not what Hearth is. */
 .detail-row{font-family:"Figtree",sans-serif;display:flex;align-items:center;gap:10px;
     padding:11px 14px;margin-top:8px;background:var(--tint-3);
     border:1px solid var(--line);border-radius:13px;font-size:0.84375rem;color:var(--cream);}
@@ -861,6 +859,19 @@ body[data-theme="day"] .tending-fire-vignette{background:radial-gradient(130% 92
 .cover-memory-row{display:flex;gap:8px;align-items:flex-start;font-family:"Figtree",sans-serif;font-size:0.78125rem;line-height:1.45;color:var(--muted);background:rgba(255,244,219,.035);border:1px solid rgba(255,244,219,.055);border-radius:13px;padding:9px 10px}
 .cover-memory-row b{color:var(--cream);font-weight:750}
 .cover-memory-row .dot{width:6px;height:6px;border-radius:50%;background:var(--book-accent,var(--ember));box-shadow:0 0 10px color-mix(in srgb,var(--book-accent,var(--ember)) 65%, transparent);margin-top:6px;flex:0 0 auto}
+/* Something Hearth was told, on the cover. Deliberately the same row as everything else
+   rather than a coloured variant: to the user it is all just what Hearth knows about this
+   person, and the difference in how it arrived is not their problem. It is still said in
+   words underneath, so a claim Hearth paraphrased can be recognised and doubted. */
+.cover-memory-row.is-told{align-items:flex-start}
+.cover-memory-row.is-told > span{color:var(--cream)}
+.cover-told-source{display:block;margin-top:3px;font-size:0.6875rem;font-weight:600;
+    letter-spacing:.2px;color:var(--faint)}
+/* The way to the whole record, and the only way to correct any of it. */
+.cover-seeall{display:block;width:100%;margin-top:9px;font-family:"Figtree",sans-serif;
+    font-size:0.75rem;font-weight:700;color:var(--ember-soft);background:transparent;
+    border:1px solid rgba(224,113,62,.24);border-radius:12px;padding:9px 10px;cursor:pointer}
+.cover-seeall:hover{background:var(--tint-8)}
 .cover-adds{display:flex;gap:8px;margin-top:10px}
 .cover-add{font-family:"Figtree",sans-serif;font-size:0.75rem;font-weight:700;color:var(--muted);border:1px dashed var(--line);background:transparent;border-radius:12px;padding:9px 10px;cursor:pointer;flex:1}
 .cover-add:active{border-color:var(--ember);color:var(--ember-soft)}
@@ -948,7 +959,7 @@ body[data-theme="day"] .tending-fire-vignette{background:radial-gradient(130% 92
 .he-care-sentence{font-family:"EB Garamond","Georgia",serif;font-size:1.3125rem;line-height:1.22;color:var(--cream);letter-spacing:-.015em;margin:12px 0 0;position:relative;z-index:1}
 .he-reason-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:12px;position:relative;z-index:1}
 .he-reason-tile{border:1px solid var(--line);background:var(--tint-4);border-radius:14px;padding:8px 9px}
-.he-reason-tile span{display:block;font-size:0.59375rem;font-weight:850;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:3px}
+.he-reason-tile span{display:block;font-size:0.6875rem;font-weight:850;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:3px}
 .he-reason-tile b{display:block;font-size:0.71875rem;color:var(--cream);font-weight:750;line-height:1.25}
 .he-controls{border-top-color:rgba(243,217,166,.085)}
 .he-action-input, .he-plan-select{background:rgba(0,0,0,.13)}
@@ -2455,7 +2466,7 @@ body[data-theme="day"] .ob-copy{color:#5d4c3c;}
     transition:background .18s ease,color .18s ease !important;
   }
   .navbar .navitem .ni-ico svg{width:19px !important;height:19px !important;}
-  .navbar .navitem .ni-label{font-size:0.59375rem !important;line-height:1.05 !important;}
+  .navbar .navitem .ni-label{font-size:0.6875rem !important;line-height:1.05 !important;}
   .navbar .navitem.active{background:transparent !important;color:var(--ember-soft) !important;}
   .navbar .navitem.active .ni-ico{background:rgba(232,111,63,.10) !important;color:var(--ember-soft) !important;}
   body[data-theme="day"]:not(.on-hearth) .navbar .navitem.active{background:transparent !important;color:var(--ember) !important;}
@@ -2853,7 +2864,7 @@ select,
   line-height:1.25 !important;
 }
 .navitem .ni-label{
-  font-size:0.64062rem !important;
+  font-size:0.6875rem !important;
   letter-spacing:.12px !important;
   font-weight:700 !important;
 }
@@ -5606,14 +5617,14 @@ body[data-theme="day"] .he-warmth-finish{background:radial-gradient(circle at 88
 .he-calendar-export-field input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:15px;padding:10px 11px;background:var(--tint-3);color:var(--cream);font:500 0.875rem/1.2 'Figtree',sans-serif;outline:none;}
 .he-calendar-export-field input:focus{border-color:rgba(224,113,62,.55);box-shadow:0 0 0 3px rgba(224,113,62,.12);}
 .he-calendar-export-field input[aria-invalid="true"]{border-color:#d77a62;}
-.he-calendar-export-field>small{margin-top:-3px;color:var(--faint);font-size:0.625rem;font-weight:600;}
+.he-calendar-export-field>small{margin-top:-3px;color:var(--faint);font-size:0.6875rem;font-weight:600;}
 .he-calendar-export-timezone{margin:11px 1px 14px;color:var(--faint);font-size:0.6875rem;line-height:1.4;}
 .he-calendar-export-people{margin:0 0 13px;padding:13px;border:1px solid var(--line);border-radius:18px;background:var(--tint-3);}
 .he-calendar-export-people legend{padding:0 4px;color:var(--cream);font-size:0.75rem;font-weight:800;}
 #heCalendarPeopleList{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:2px;}
 .he-calendar-export-person{display:flex;align-items:center;gap:8px;min-height:44px;padding:7px 9px;border:1px solid var(--line);border-radius:14px;color:var(--muted);font-size:0.75rem;line-height:1.3;cursor:pointer;}
 .he-calendar-export-person input{width:18px;height:18px;accent-color:var(--ember);}
-.he-calendar-export-people p{margin:9px 1px 0;color:var(--faint);font-size:0.675rem;line-height:1.45;}
+.he-calendar-export-people p{margin:9px 1px 0;color:var(--faint);font-size:0.6875rem;line-height:1.45;}
 .he-calendar-export-empty{color:var(--faint);font-size:0.75rem;line-height:1.4;grid-column:1/-1;}
 .he-calendar-export-error{min-height:0;color:#f0aa92;font-size:0.75rem;line-height:1.45;margin:0 1px;}
 .he-calendar-export-error:not(:empty){margin-bottom:9px;}
@@ -5716,7 +5727,7 @@ body[data-theme="day"] .he-calendar-export-card{border-color:rgba(48,38,31,.12);
   }
   @media(max-height:760px){
     #talesEvening[data-stage="arrive"] .he-kicker{font-size:1.625rem !important;margin-bottom:6px !important;}
-    #talesEvening[data-stage="arrive"] .he-kicker::after{font-size:0.59375rem;margin-top:4px;}
+    #talesEvening[data-stage="arrive"] .he-kicker::after{font-size:0.65625rem;margin-top:4px;}
   }
 
 /* ===== source: <style id="hearth-change-25-gather-what-mattered-style"> (originally line 11165) ===== */
@@ -7141,7 +7152,7 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
    or below it and the block that starts at that hour lines up with both. */
 .hcal-hour{position:absolute;left:0;right:0;height:0;display:flex;align-items:center;gap:6px}
 .hcal-hour-label{flex:0 0 var(--hcal-gutter);text-align:right;line-height:1;
-  font-family:"Figtree",sans-serif;font-size:0.625rem;font-weight:600;color:var(--faint)}
+  font-family:"Figtree",sans-serif;font-size:0.6875rem;font-weight:600;color:var(--faint)}
 .hcal-hour-rule{flex:1 1 auto;height:1px;background:var(--line)}
 /* Blocks are positioned inside the lane, so their inline left/width percentages are shares
    of the day rather than of the day plus its labels. */
@@ -7224,7 +7235,7 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
    time wears the sheet's own surface colour to keep the two from printing on each other. */
 .hcal-now{position:absolute;left:0;right:0;height:0;display:flex;align-items:center;gap:6px;z-index:2}
 .hcal-now-time{flex:0 0 var(--hcal-gutter);text-align:right;line-height:1;
-  font-family:"Figtree",sans-serif;font-size:0.625rem;font-weight:700;color:var(--hcal-mine);
+  font-family:"Figtree",sans-serif;font-size:0.6875rem;font-weight:700;color:var(--hcal-mine);
   background:var(--night-2);padding:3px 0;border-radius:4px}
 .hcal-now-line{flex:1 1 auto;height:2px;background:var(--hcal-mine)}
 
@@ -7617,6 +7628,11 @@ body.onboarding-active .hearth-dock{display:none}
 /* Status is never carried by colour alone — the word is always present beside it. */
 .conv-act-failed b,.conv-act-refused b{color:var(--ember)}
 .conv-act-pending_confirmation b{color:var(--brass)}
+/* The evaluator's view of the life-context store. A superseded note is dimmed rather than
+   hidden, because it is the evidence that a correction landed. */
+.conv-act-stale{opacity:.55}
+.conv-kept-meta{font-family:"Figtree",sans-serif;font-size:0.6875rem;color:var(--faint);
+    letter-spacing:.2px}
 @media (prefers-reduced-motion:reduce){.conv-log{scroll-behavior:auto}}
 
 /* ── `hidden` has to actually hide ──────────────────────────────────────────
@@ -7822,3 +7838,59 @@ body[data-theme="day"] .meeting-input{
   .meeting-thread{gap:16px; padding:16px 0 20px;}
   .meeting-line.from-hearth{font-size:1.5rem;}
 }
+
+/* ═══════════ What Hearth remembers ═══════════
+
+   The full record for one person, and the only surface where any of it can be corrected.
+   Reuses `.sheet`, so it inherits the drag-to-dismiss gesture, the inert handling and the
+   focus return rather than growing a second modal system.
+
+   Grouped rather than mixed, because the groups answer different questions: what Hearth
+   was told is a claim it may have got wrong, and what the user typed is their own words in
+   their own field. Only the first carries actions. */
+.pc-list{display:grid; gap:20px; margin-top:14px}
+.pc-group{display:grid; gap:9px}
+.pc-group-label{font-family:"Figtree",sans-serif; font-size:0.6875rem; font-weight:700;
+    letter-spacing:.11em; text-transform:uppercase; color:var(--muted)}
+.pc-item{background:var(--tint-3); border:1px solid var(--line); border-radius:14px;
+    padding:12px 14px; display:grid; gap:7px}
+.pc-item.is-typed{background:transparent}
+.pc-text{font-family:"Figtree",sans-serif; font-size:0.875rem; line-height:1.5; color:var(--cream)}
+.pc-meta{display:flex; flex-wrap:wrap; gap:4px 12px; font-family:"Figtree",sans-serif;
+    font-size:0.6875rem; color:var(--faint)}
+.pc-kind{font-weight:700; color:var(--muted)}
+/* A claim the user hedged. Said in words, never by colour alone — "not certain" is a fact
+   about what Hearth was told, and it has to survive being read aloud. */
+.pc-hedged{font-weight:700; color:var(--rekindle)}
+.pc-actions{display:flex; gap:8px; margin-top:1px}
+.pc-action{font-family:"Figtree",sans-serif; font-size:0.75rem; font-weight:700;
+    color:var(--muted); background:transparent; border:1px solid var(--line);
+    border-radius:11px; padding:8px 12px; cursor:pointer}
+.pc-action:hover{color:var(--cream); border-color:var(--muted)}
+/* Letting go of a claim is not a destructive act and is not styled as one. The record is
+   kept as superseded; only Hearth's belief changes. */
+.pc-forget:hover{color:var(--ember-soft); border-color:rgba(224,113,62,.4)}
+.pc-editlink{font-family:"Figtree",sans-serif; font-size:0.75rem; font-weight:700;
+    color:var(--ember-soft); background:transparent; border:none; padding:4px 2px;
+    cursor:pointer; text-align:left; justify-self:start}
+.pc-empty{font-family:"Figtree",sans-serif; font-size:0.8125rem; line-height:1.55;
+    color:var(--faint); padding:6px 2px}
+
+/* ═══════════ A commitment, on Tending ═══════════
+
+   Something the user said they would do, sitting beside the plans. Deliberately lighter
+   than a plan card: a commitment has no time, no place and nobody to meet, and giving it
+   the same weight would turn Tending into a task list — the one shape this surface must
+   never take. No checkbox, no strike-through, nothing to clear. */
+.tending-commitment{display:flex; align-items:center; gap:12px; padding:13px 15px;
+    margin-top:9px; background:var(--tint-3); border:1px solid var(--line);
+    border-radius:16px}
+.tc-main{flex:1; min-width:0}
+.tc-label{font-family:"Figtree",sans-serif; font-size:0.6875rem; font-weight:700;
+    letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-bottom:3px}
+.tc-line{font-family:"Figtree",sans-serif; font-size:0.875rem; line-height:1.4;
+    color:var(--cream)}
+.tc-open{flex:0 0 auto; font-family:"Figtree",sans-serif; font-size:0.75rem;
+    font-weight:700; color:var(--muted); background:transparent;
+    border:1px solid var(--line); border-radius:12px; padding:9px 14px; cursor:pointer}
+.tc-open:hover{color:var(--cream); border-color:var(--muted)}

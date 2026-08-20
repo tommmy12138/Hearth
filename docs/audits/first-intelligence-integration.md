@@ -60,6 +60,8 @@ The runtime holds no domain logic. It does not know what a commitment is.
 
 **OpenAI Responses API**, `POST /v1/responses`. Model configurable via `hearth_intelligence_model_v1`, defaulting to **`gpt-5.6`**.
 
+> **Corrected 2026-08-17, after this record was written.** `gpt-5.6` is not a model id — the family ships as `-sol`, `-terra` and `-luna`, and a bare family name is a 400 on every request. The default is now `gpt-5.6-terra`. This paragraph is left as it was written because it is the record of what was configured at the time; `docs/AI.md` and `docs/STATUS.md` carry the current answer, and `audits/real-model-calibration.md` §2 carries the finding.
+
 Chosen after reading current documentation rather than from memory. The Assistants API is retired (shutdown 2026-08-26) and Chat Completions carries a different tool shape and no reasoning continuity. Responses declares tools flat — `{type:'function', name, description, parameters, strict}` — returns `function_call` items with a `call_id`, and takes results back as `function_call_output` against that id.
 
 `strict: true` is set only where a Hearth schema already qualifies for it (every property required, `additionalProperties: false`). Hearth's schemas are honestly optional, and rewriting thirty-four of them to satisfy one provider's constraint would be the tail wagging the dog; the kernel re-validates every argument on arrival regardless, so a non-strict call is refused rather than mishandled — it just costs a round trip.

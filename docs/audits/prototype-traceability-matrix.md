@@ -2,7 +2,7 @@
 
 > **Planning reference:** This file does not override approved current-product documents, accepted decisions in `docs/DECISIONS.md`, or verified current behavior.
 
-**Status:** Audit in progress against the available browser repository  
+**Status:** Archived 2026-08-19 — went stale against files that no longer exist. `docs/FEATURE-MAP.md` was explicitly created as its replacement. Kept for history; do not read as current.
 **Last reviewed:** 2026-07-17
 
 This matrix is the required mechanism for proving that no validated legacy capability disappears.

@@ -50,7 +50,7 @@ function scriptedModel(script, { failWith = null } = {}) {
 }
 
 /* A kernel with real policy tiers, so a confirmation-required tool really is held. */
-function harness({ script = [{ text: 'ok' }], allowedTools = null, model = null, tools = null } = {}) {
+function harness({ instructions, script = [{ text: 'ok' }], allowedTools = null, model = null, tools = null } = {}) {
   const context = Kernel.createContextProviderRegistry({});
   const registry = Kernel.createToolRegistry({ getRevision: () => context.getRevision() });
   const executed = [];
@@ -89,7 +89,7 @@ function harness({ script = [{ text: 'ok' }], allowedTools = null, model = null,
   const runtime = Runtime.createIntelligenceRuntime({
     actions: registry,
     model: scripted,
-    instructions: 'test instructions',
+    instructions: instructions === undefined ? 'test instructions' : instructions,
     allowedTools: allowedTools === null
       ? ['get_person_context', 'record_interaction', 'commit_occurrence', 'failing_write']
       : allowedTools,
@@ -566,4 +566,59 @@ test('no trace carries the confirmation token', async () => {
   });
   await h.runtime.send('Put dinner on my calendar');
   assert.equal(JSON.stringify(h.traces).includes('confirmationToken'), false);
+});
+
+/* ── The persona reaches the model without a restart ────────────────────────
+
+   Naming your Hearth is the first thing the first meeting asks for, and it happens after
+   the bridge has already installed. Composed once at construction, the instruction was
+   fixed before the user had been asked — so somebody who had just told Hearth to call
+   itself Andie went on being answered by something that had never heard the name, until
+   the next launch. `instructions` therefore accepts a function, resolved per turn. */
+
+test('an instruction function is resolved fresh on every turn', async () => {
+  let hearthName = '';
+  const h = harness({
+    instructions: () => `You are Hearth.${hearthName ? ` They call you ${hearthName}.` : ''}`,
+    script: [{ text: 'ok' }, { text: 'ok' }]
+  });
+
+  await h.runtime.send('hello');
+  assert.equal(h.model.calls[0].instructions, 'You are Hearth.');
+
+  hearthName = 'Andie';                       // the user names their Hearth mid-session
+  await h.runtime.send('what should I call you?');
+  assert.equal(h.model.calls[1].instructions, 'You are Hearth. They call you Andie.',
+    'a rename must reach the next sentence, not the next launch');
+});
+
+test('a persona that cannot be read costs the turn nothing', async () => {
+  const h = harness({
+    instructions: () => { throw new Error('persona store unavailable'); },
+    script: [{ text: 'still here' }]
+  });
+  const result = await h.runtime.send('hello');
+  assert.equal(result.ok, true, 'a broken persona store is a reason to answer without a name, not to fail the sentence');
+  assert.equal(h.model.calls[0].instructions, '');
+});
+
+test('a plain string still works, and is resolved the same way every turn', async () => {
+  const h = harness({ instructions: 'fixed instructions', script: [{ text: 'ok' }, { text: 'ok' }] });
+  await h.runtime.send('one');
+  await h.runtime.send('two');
+  assert.deepEqual(h.model.calls.map(c => c.instructions), ['fixed instructions', 'fixed instructions']);
+});
+
+/* The composition itself, so a rename actually changes what the model is told rather than
+   only changing when it is computed. */
+test('withPersona names the Hearth the user named', () => {
+  const base = 'You are Hearth.';
+  assert.equal(Instructions.withPersona(base, {}), base, 'nothing to say, nothing added');
+
+  const composed = Instructions.withPersona(base, { hearthName: 'Andie', userName: 'Sam', style: 'Keep things brief.' });
+  assert.match(composed, /They call you Andie/);
+  assert.match(composed, /Their name is Sam/);
+  assert.match(composed, /Keep things brief\./);
+  assert.match(composed, /It never overrides care, honesty, or the weight of what they are actually telling you/,
+    'a style chosen in a calm minute is not consent to be answered briskly on the worst day of the year');
 });

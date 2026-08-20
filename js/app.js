@@ -6,10 +6,24 @@
 
 /* ===== source: <script unnamed block, originally at line 566> (originally line 566) ===== */
 
+/* Why someone is here, as far as Hearth is concerned. Two values, both of which a
+   creation path actually writes: `maintain` for someone deliberately kept close, `spark`
+   for someone just met.
+
+   A third, `deepen`, was retired on 2026-08-19. Nothing ever wrote it; it shared the label
+   "Keep close" with `maintain`, so it was invisible even if something had; and it silently
+   shortened the cadence by 40% through a branch that could not fire. `hearthNormalizePerson`
+   coerces any unrecognised value to `maintain`, so an old install carrying `deepen` migrates
+   itself on first load.
+
+   Two fields that lived beside it are gone too. `why` was canned text at every creation
+   site with no screen that could change it — the promotion reason people actually state is
+   `promotionReason`, written by js/domain/person-lifecycle.js and separate from this.
+   `warmth` was set to 1 and read by nothing, which is the only reason a field named after
+   a relationship-warmth score survived this long in a product that forbids them. */
 const INTENTS = {
-  maintain:{name:"Keep close", desc:"keep it warm",  color:"#5aa9a0"},  // calm teal — steady
-  deepen:  {name:"Keep close",   desc:"grow closer",   color:"#e2562f"},  // vivid ember — active
-  spark:   {name:"Spark",    desc:"just met",      color:"var(--rekindle)"},
+  maintain:{name:"Keep close", desc:"keep it warm", color:"#5aa9a0"},  // calm teal — steady
+  spark:   {name:"Spark",      desc:"just met",     color:"var(--rekindle)"},
 };
 /* Three screens used to answer "why is this person here" and "what is my goal with them"
    by printing `p.why` — which is canned text written by Hearth at the four places a
@@ -17,13 +31,10 @@ const INTENTS = {
    mentor's page answered "What Hearth remembers about Ruth" with the words "Imported
    from Contacts." The intent is the real field behind both questions: the user picks it,
    and it already drives cadence and the suggested activity. */
-function intentGoalLine(p){
-  if(p && p.intent==='deepen') return 'Grow closer.';
-  if(p && p.intent==='spark') return 'Just met — see where this goes.';
-  return 'Keep it warm.';
-}
+/* `intentGoalLine` stood here. It supplied "Your goal with X" to a hidden panel on the
+   person sheet — objective language about a person, written on every open and shown never.
+   The panel and its styling are gone; so is this. */
 function intentPresenceLine(p){
-  if(p && p.intent==='deepen') return 'Someone you chose to keep close — and want to grow closer to.';
   if(p && p.intent==='spark') return 'Someone you met recently and chose to keep close.';
   return 'Someone you chose to keep close.';
 }
@@ -188,11 +199,6 @@ const IDEAS = {
     {action:"send something that reminded me of them", note:"An article, a song, a photo — “saw this and thought of you” says you carry them with you even when they're not around."},
     {action:"share a small win or moment from my week", note:"Letting someone into the ordinary middle of your life — not just the headlines — is how warmth stays alive across distance."},
   ],
-  deepen: [
-    {action:"make an actual plan, with a date", note:"“Let's get dinner” fades; “dinner Thursday?” becomes real. Closeness grows from time together you actually put on the calendar."},
-    {action:"ask the question under the small talk", note:"“How are you, really?” or “what's been on your mind lately?” You get closer by going one layer past how's-it-going."},
-    {action:"tell them why they matter to me", note:"People rarely say the warm thing out loud. Naming what you value in someone is the fastest way to deepen a bond."},
-  ],
   spark: [
     {action:"reach out while it's still warm", note:"“Really enjoyed meeting you” lands best before the moment cools. A quick, low-pressure note keeps a new spark from quietly fading."},
     {action:"reference one thing we talked about", note:"“Still thinking about what you said about X.” Specific beats generic — it shows you were actually present, not just being polite."},
@@ -223,45 +229,150 @@ function loadState(){
 function save(){
   return hearthSafeSet('fireside_people', JSON.stringify(PEOPLE));
 }
+/* ═══════════ Every store Hearth writes, and what happens to each ═══════════
+
+   One declared inventory, because there used to be three lists that drifted. `resetState`
+   was kept meticulously current; `HEARTH_KEYS` — which drives backup, restore and the
+   native mirror — was not updated when the domain modules landed. The result was that
+   everything Hearth had been told, every interaction it had recorded, every calendar link,
+   the user's own record and their Hearth's name were all absent from the backup file, from
+   the crash mirror, and from the clear-before-restore. A user who exported their Hearth
+   got their people and none of what Hearth knew about them.
+
+   A key with no entry here is a bug, and `tests/storage-inventory.mjs` fails until someone
+   adds one. That is the point: the cost of adding a store should include deciding, once and
+   in writing, whether it belongs in a backup.
+
+   The dispositions:
+
+     canonical    the user's own life. Backed up, mirrored, cleared by reset.
+     preference   a setting they chose. Same treatment — losing it on restore would be a
+                  small betrayal of a choice they made.
+     consent      an answer about what Hearth may do. Cleared by reset, never backed up:
+                  a restored file must not silently re-grant permission on a new device.
+     credential   an address Hearth talks to. Cleared by reset, never backed up, so a
+                  restore never quietly reconnects anyone to a remote service.
+     cache        rebuildable from its source. Never backed up — the Contacts index in
+                  particular must never travel inside a file the user might send on.
+     device       true of this install only: a free allowance, a zoom level, a build flag.
+     diagnostic   development only, never in a shipped build.
+     dead         written by nothing. Listed so its absence is a decision, not an oversight.
+
+   `personScoped` marks a store keyed by person id. Those need clearing on restore even
+   when they are being replaced, because person ids are sequential integers and a restored
+   person #3 would otherwise inherit the previous occupant's interactions. See
+   `replaceStoredSnapshot`. */
+const HEARTH_STORAGE_INVENTORY = Object.freeze([
+  // ── The user's life ──
+  {key:'fireside_people',                    disposition:'canonical'},
+  {key:'fireside_stories',                   disposition:'canonical'},
+  {key:'fireside_events',                    disposition:'canonical'},
+  {key:'fireside_commitments',               disposition:'canonical', personScoped:true},
+  {key:'fireside_plans',                     disposition:'canonical', personScoped:true},
+  {key:'fireside_memories_v1',               disposition:'canonical', personScoped:true},
+  {key:'fireside_memories_v1_recovery_backup', disposition:'canonical', personScoped:true},
+  {key:'hearth_groups_v1',                   disposition:'canonical', personScoped:true},
+  {key:'hearth_custom_cats',                 disposition:'canonical'},
+  // Everything Hearth has been told. The most personal store on the device, and the one
+  // whose absence from backup was least defensible.
+  {key:'hearth_life_context_v1',             disposition:'canonical', personScoped:true},
+  // Plans and interactions — the canonical answer to "when did I last see Ryan".
+  {key:'hearth_occurrences_v1',              disposition:'canonical', personScoped:true},
+  {key:'hearth_calendar_links_v1',           disposition:'canonical'},
+  // The user themselves, and the Hearth they named.
+  {key:'hearth_self_v1',                     disposition:'canonical'},
+  {key:'hearth_persona_v1',                  disposition:'canonical'},
+  // Where the first meeting reached, so a restore does not re-introduce Hearth to someone
+  // who has already met it.
+  {key:'hearth_has_onboarded',               disposition:'canonical'},
+  {key:'hearth_onboarding_v2',               disposition:'canonical'},
+  // The Gathering: when it happens, where it got to, and this week's answers.
+  {key:'hearth_evening',                     disposition:'canonical'},
+  {key:'hearth_gathering_progress_v1',       disposition:'canonical'},
+  {key:'hearth_swipe_kept_v1',               disposition:'canonical', personScoped:true},
+  {key:'hearth_swipe_skipped_v1',            disposition:'canonical', personScoped:true},
+  {key:'hearth_first_gathering_v1',          disposition:'canonical'},
+  {key:'hearth_first_gathering_person_v1',   disposition:'canonical', personScoped:true},
+  {key:'hearth_first_gathering_seeded_v1',   disposition:'canonical'},
+
+  // ── Choices the user made ──
+  {key:'fireside_theme',                     disposition:'preference'},
+  {key:'hearth_gentle_reminders_v1',         disposition:'preference'},
+  {key:'hearth_swipe_taught',                disposition:'preference'},
+  {key:'hearth_gathering_swipe_taught_v1',   disposition:'preference'},
+  {key:'hearth_calendar_context',            disposition:'preference'},
+  {key:'hearth_calendar_scope',              disposition:'preference'},
+  {key:'hearth_perm_contacts',               disposition:'preference'},
+  // Delivery bookkeeping. Backed up so a restore does not re-announce a week of reminders
+  // the user has already seen.
+  {key:'hearth_gentle_delivered_v1',         disposition:'preference'},
+  {key:'hearth_gentle_notification_queue_v1', disposition:'preference'},
+
+  // ── Answers about what Hearth may do ──
+  {key:'hearth_realtime_consent_v1',         disposition:'consent', why:'agreeing to be listened to is a permission, and a restore on a new device has not been given it'},
+  {key:'hearth_conversation_consent_v1',     disposition:'consent', why:'so is agreeing that what you type may be reasoned about remotely'},
+
+  // ── Addresses Hearth talks to ──
+  {key:'hearth_intelligence_endpoint_v1',    disposition:'credential', why:'a restored backup must never silently reconnect anyone to a remote service'},
+  {key:'hearth_intelligence_model_v1',       disposition:'credential', why:'travels with the endpoint it configures'},
+  {key:'hearth_ai_endpoint_v1',              disposition:'credential', why:'the optional written-reflections endpoint, same reasoning'},
+
+  // ── Rebuildable ──
+  {key:'hearth_contact_directory_v1',        disposition:'cache', why:'a Hearth backup must never carry a copy of someone’s address book into a file they might send somewhere'},
+  {key:'hearth_contact_directory_migrated_v1', disposition:'cache', why:'the note that the index has been built once'},
+
+  // ── True of this install only ──
+  {key:'hearth_usage_allowance_v1',          disposition:'device', why:'a free allowance is granted to a device, not restored from a file'},
+  {key:'hearth_calendar_hour_px',            disposition:'device', why:'how far this screen is zoomed'},
+  /* Set by whoever verified EventKit on this hardware. Not the user's, so a reset does not
+     clear it: resetting Hearth is somebody asking to be forgotten, not a statement about
+     whether this phone's calendar integration was ever tested. `resetExempt` exists for
+     this one case and should stay rare. */
+  {key:'hearth_calendar_device_verified_v1', disposition:'device', resetExempt:true, why:'set by whoever verified EventKit on this hardware; never travels, and is not the user’s to clear'},
+  {key:'hearth_feedback_v1',                 disposition:'device', why:'notes the user is writing to us, kept here until they choose to send them'},
+
+  // ── Development only ──
+  {key:'hearth_dev_trace_v1',                disposition:'diagnostic', why:'disabled by default and never enabled in a shipped build'},
+
+  // ── Written by nothing ──
+  {key:'hearth_onboarding_draft_v1',         disposition:'dead', why:'the draft store of an onboarding that no longer exists'},
+  {key:'hearth_stage_seen',                  disposition:'dead', why:'the milestone tier the user had been shown, from a progression system Hearth does not have'}
+]);
+
+/* Backed up, mirrored, and restored: the user's life and the choices they made. Nothing
+   else, and every exclusion above carries its reason inline. */
+const HEARTH_BACKED_UP = Object.freeze(HEARTH_STORAGE_INVENTORY
+  .filter(entry=>entry.disposition==='canonical'||entry.disposition==='preference')
+  .map(entry=>entry.key));
+
+/* Cleared by a reset: everything except what is written by nothing. A reset is the user
+   asking to be forgotten by this device, so consent, credentials and caches all go too. */
+const HEARTH_RESET_KEYS = Object.freeze(HEARTH_STORAGE_INVENTORY
+  .filter(entry=>entry.disposition!=='dead' && !entry.resetExempt)
+  .map(entry=>entry.key));
+
+/* Keyed by person id, so a restore has to clear them even when it is not replacing them.
+   Person ids are sequential integers (`nextId++`), which means a restored person #3 would
+   otherwise inherit whatever the previous occupant of id 3 had said and done. */
+const HEARTH_PERSON_SCOPED_KEYS = Object.freeze(HEARTH_STORAGE_INVENTORY
+  .filter(entry=>entry.personScoped)
+  .map(entry=>entry.key));
+
+if(typeof window!=='undefined'){
+  window.HEARTH_STORAGE_INVENTORY=HEARTH_STORAGE_INVENTORY;
+  window.HEARTH_BACKED_UP=HEARTH_BACKED_UP;
+  window.HEARTH_RESET_KEYS=HEARTH_RESET_KEYS;
+  window.HEARTH_PERSON_SCOPED_KEYS=HEARTH_PERSON_SCOPED_KEYS;
+}
+
 function resetState(){
   if(!confirm('Reset Hearth?\n\nThis clears your people, plans, memories, reminders, settings, and first-run setup on this device.')) return;
-  /* Every key Hearth writes belongs here. `hearth_ai_endpoint_v1` was missing, so a reset
-     left the device still pointed at a configured remote endpoint — the one piece of state
-     where being left behind actually matters. It is deliberately absent from HEARTH_KEYS:
-     a restored backup should not silently reconnect anyone to an address. */
-  const keys=[
-    'fireside_people','fireside_stories','fireside_commitments','fireside_events','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup','hearth_groups_v1',
-    'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
-    'hearth_calendar_context','hearth_calendar_scope','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_swipe_kept_v1','hearth_stage_seen',
-    'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
-    'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_first_gathering_seeded_v1','hearth_gathering_swipe_taught_v1','hearth_gathering_progress_v1',
-    'hearth_ai_endpoint_v1','hearth_feedback_v1',
-    /* Where Hearth's intelligence lives, and the model chosen there. Same lesson as
-       `hearth_ai_endpoint_v1` above: a reset that leaves an address behind leaves the
-       device still pointed at a remote service. Also deliberately absent from HEARTH_KEYS,
-       so a restored backup never silently reconnects anyone to an endpoint. */
-    'hearth_intelligence_endpoint_v1','hearth_intelligence_model_v1',
-    // Agreeing to be listened to is a permission, and a reset revokes permissions.
-    'hearth_realtime_consent_v1',
-    // So is agreeing that what you type may be reasoned about remotely.
-    'hearth_conversation_consent_v1',
-    'hearth_occurrences_v1','hearth_calendar_links_v1',
-    /* The searchable index of the user's address book, and the note that it has been built
-       once. Deliberately absent from HEARTH_KEYS: a Hearth backup must never carry a copy
-       of someone's contacts into a file they might send somewhere, and the index costs
-       nothing to rebuild from Contacts on the device that has permission for it. */
-    'hearth_contact_directory_v1','hearth_contact_directory_migrated_v1',
-    // Everything Hearth was told in conversation. A reset that left this behind would leave
-    // the most personal store on the device standing.
-    'hearth_life_context_v1',
-    /* Who Hearth was talking to and who it was to them: the user's own name and what they
-       said about themselves, the name and manner they gave their Hearth, and how far the
-       first meeting got. A reset that left any of these would have Hearth greet by name
-       somebody who just asked to be forgotten. */
-    'hearth_self_v1','hearth_persona_v1','hearth_onboarding_v2',
-    // The free allowance for that first conversation, so a reset device is met as a new one.
-    'hearth_usage_allowance_v1'
-  ];
+  /* Every key Hearth writes is declared in HEARTH_STORAGE_INVENTORY above, with the
+     reason for each exclusion sitting beside it. A reset clears everything that is not
+     dead — the user's life, their choices, their consents, the addresses this device was
+     pointed at, and the caches — because a reset is someone asking to be forgotten by
+     this device, and any of those left behind would be a way for it to remember them. */
+  const keys=HEARTH_RESET_KEYS.slice();
   const finish=()=>{
     keys.forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});
     PEOPLE=[]; GROUPS=[]; STORIES=[]; COMMITMENTS=[]; EVENTS=[]; PLANS=[]; HEARTH_EVENING=null;
@@ -546,9 +657,9 @@ let CATEGORIES = {
   special:    "Special someone",
 };
 
-// ── Warmth engine ──
-// Each category has a default cadence (days) = how often it naturally wants tending.
-// "deepen" intent shortens the cadence (you want it growing, so it cools faster).
+// ── Cadence ──
+// Each category has a default rhythm, in days: roughly how often it naturally wants
+// tending. An input to what the Gathering brings forward, never shown to anyone.
 let CADENCE = { family:21, friends:14, mentors:30, professional:45, special:10, _default:21 };
 
 // ── Custom categories (added by the user — e.g. a church leader's "Youth group") ──
@@ -607,9 +718,9 @@ function deleteCustomCategory(key){
 }
 
 function cadenceFor(p){
-  let base = CADENCE[p?.cat] || CADENCE._default || 21;
-  if(p?.intent==='deepen') base = Math.round(base*0.6);
-  return base;
+  /* The `deepen` branch that shortened this by 40% is gone with the value itself — it
+     could not fire, because nothing ever wrote `deepen`. */
+  return CADENCE[p?.cat] || CADENCE._default || 21;
 }
 /* How long since Hearth last helped the user reach toward this person.
 
@@ -679,10 +790,10 @@ function closenessRank(p){ return CLOSENESS[p.cat] ?? CLOSENESS._default; }
    worse than one, so it is gone. The event tier it reserved (`p.event.confident`) was
    never written by anything either; the live signal is `personEventSignal`, which reads
    the dates and events the user actually gave Hearth. */
-function isThreadQuiet(p){
-  const days = daysSinceContact(p);
-  return Number.isFinite(days) && days > cadenceFor(p);
-}
+/* `isThreadQuiet` stood here. Its only remaining caller was `hearthStage`, the tier
+   system deleted below, so it went with it — a second "is this person overdue" predicate
+   sitting beside `cadenceFor` in the ranking pass is exactly the kind of duplicate the
+   comment above warns about. */
 
 let openPersonId = null;
 
@@ -1084,6 +1195,120 @@ const tendingFollowUpCard=()=>document.getElementById('tendingFollowUp');
 // After six weeks unanswered, an intention is released rather than asked about again.
 const FOLLOWUP_LET_GO_MS = 42*86400000;
 let hhFollowedUp=false;
+
+/* What sort of thing the user said they would do.
+
+   `fireside_commitments` gained `kind` and `dueAt` when the domain module landed, and this
+   surface — its only reader — was never taught either. So every commitment was asked about
+   with "How did it go?", including ones that had not happened yet: a promise to call Dad
+   tomorrow was asked about today, and three of the four answers wrote records claiming
+   contact had occurred. Records written before `kind` existed are follow-ups, which is
+   what they are. */
+function commitmentKind(c){
+  const kind=String(c&&c.kind||'').trim();
+  return ['promise','intention','reminder','follow_up'].includes(kind) ? kind : 'follow_up';
+}
+
+/* Whether doing the thing was contact with that person.
+
+   `kind` says where a commitment came from; it does not say what the action is. "I told Dad
+   I'd call him" and "I told Mom I'd order her flowers" are both promises, and only one of
+   them is a conversation once it is done. So the action carries its own field, written when
+   the commitment is created, and the rule for reading it lives in js/domain/commitment.js —
+   one implementation, so the answer here and the answer the agent gets cannot diverge.
+   Absent means unknown, and unknown records nothing. */
+function commitmentIsContact(c){
+  const domain=window.HearthCommitments;
+  return !!(domain && typeof domain.completionIsInteraction==='function' && domain.completionIsInteraction(c));
+}
+/* Write the interaction a confirmed commitment proves, into the one occurrence store.
+   The domain owns the decision and the idempotency — at most one occurrence per commitment,
+   whichever surface closes it — and this only hands it the canonical store. */
+function recordCommitmentInteraction(c, options){
+  const domain=window.HearthCommitments;
+  const occurrences=window.HearthCalendarStack?.occurrences||window.HearthCalendarSurface?.stack?.()?.occurrences||null;
+  if(!domain||typeof domain.recordCompletionInteraction!=='function'||!occurrences) return null;
+  return domain.recordCompletionInteraction({commitment:c, occurrences, at:c.completedAt||Date.now(), ...(options||{})});
+}
+
+/* When it is owed. Falls back to when it was made, because a follow-up recorded before
+   due dates existed still has to sort somewhere sensible. */
+function commitmentDueAt(c){
+  const due=Number(c&&c.dueAt);
+  if(Number.isFinite(due) && due>0) return due;
+  const made=Number(c&&c.made);
+  return Number.isFinite(made) && made>0 ? made : 0;
+}
+
+/* A commitment is worth raising once it is due, or once it is close enough that acting on
+   it today is what the user would want. A promise due tomorrow is not today's business;
+   a promise due in four hours is. */
+const COMMITMENT_LEAD_MS = 12*3600000;
+function commitmentIsRipe(c, at=Date.now()){
+  if(commitmentKind(c)==='follow_up') return true;   // it already happened; asking is the point
+  return commitmentDueAt(c) <= at + COMMITMENT_LEAD_MS;
+}
+
+/* What Hearth may say about each kind, and what it may offer as answers.
+
+   Only `promise` names another person, because only a promise was made to one. Saying
+   "you told Grandma you'd call" about an intention the user formed privately manufactures
+   an obligation they never made, which the product forbids outright. And only a follow-up
+   asks how something went, because only a follow-up is about something that has already
+   happened. */
+function commitmentPrompt(c){
+  const first = c.personName ? String(c.personName).split(' ')[0] : 'them';
+  const what = String(c.text||c.action||'').trim();
+  const kind = commitmentKind(c);
+  if(kind==='promise'){
+    return {
+      question: what ? `You told ${first} you’d ${what}.` : `You made ${first} a promise.`,
+      sub: 'Whenever it suits. Hearth will hold it either way.',
+      answers: [
+        {label:'I did', action:`answerCommitment('${escapeHtml(String(c.id))}','did')`, primary:true},
+        {label:'Not yet', action:`answerCommitment('${escapeHtml(String(c.id))}','not_yet')`},
+        {label:'Let it go', action:`answerCommitment('${escapeHtml(String(c.id))}','let_go')`}
+      ]
+    };
+  }
+  if(kind==='intention'){
+    return {
+      question: what ? `You wanted to ${what}.` : `You wanted to reach out to ${first}.`,
+      sub: 'Nothing is owed. This is only here because you said it mattered.',
+      answers: [
+        {label:'I did', action:`answerCommitment('${escapeHtml(String(c.id))}','did')`, primary:true},
+        {label:'Not yet', action:`answerCommitment('${escapeHtml(String(c.id))}','not_yet')`},
+        {label:'Let it go', action:`answerCommitment('${escapeHtml(String(c.id))}','let_go')`}
+      ]
+    };
+  }
+  if(kind==='reminder'){
+    return {
+      question: what ? `You asked me to remind you: ${what}` : `You asked to be reminded about ${first}.`,
+      sub: 'That’s all this was — a reminder, not a promise.',
+      answers: [
+        {label:'Done', action:`answerCommitment('${escapeHtml(String(c.id))}','did')`, primary:true},
+        {label:'Remind me again', action:`answerCommitment('${escapeHtml(String(c.id))}','not_yet')`},
+        {label:'Let it go', action:`answerCommitment('${escapeHtml(String(c.id))}','let_go')`}
+      ]
+    };
+  }
+  /* A follow-up. Hearth already knows the user reached out, so the outcome is the open
+     question — and the fourth answer exists because the first two both assume it happened.
+     Without it the only way past this card is to claim an outcome for something the user
+     may never have got to, which is the exact shape of the guilt Hearth exists to remove. */
+  return {
+    question: `How did it go with ${first}?`,
+    sub: 'Choose what happened. Hearth will hold only what you tell it.',
+    answers: [
+      {label:'We connected', action:"answerIntention('good')", primary:true},
+      {label:'I’m waiting to hear back', action:"answerIntention('waiting')"},
+      {label:'It felt hard', action:"answerIntention('hard')"},
+      {label:'I didn’t reach out', action:`intentionNotYet('${escapeHtml(String(c.id))}')`}
+    ]
+  };
+}
+
 function maybeFollowUp(preferPersonId){
   const card=tendingFollowUpCard();
   if(!card) return;
@@ -1097,39 +1322,127 @@ function maybeFollowUp(preferPersonId){
     stale.forEach(c=>{ c.status='released'; c.outcome='released_by_fire'; c.releasedAt=Date.now(); });
     saveExtras();
   }
-  const open = (COMMITMENTS||[]).filter(c=>c.status==='open');
+  /* Due first, then oldest. Creation order was the only sort before, so a promise due
+     tomorrow lost to a follow-up recorded last month, and `dueAt` — the field added
+     precisely so "tomorrow" would survive the sentence it arrived in — changed nothing
+     the user ever saw. */
+  const open = (COMMITMENTS||[]).filter(c=>c.status==='open' && commitmentIsRipe(c));
   if(!open.length){ card.innerHTML=''; return; }
-  // A reminder tap names its person; otherwise the oldest open intention is asked about.
+  // A reminder tap names its person; otherwise the soonest-due intention is asked about.
   const named = preferPersonId!=null
     ? open.find(c=>String(c.personId)===String(preferPersonId))
     : null;
   if(!named && hhFollowedUp) return;      // once per session, unless a reminder asked for one
-  open.sort((a,b)=>a.made-b.made);        // oldest first
+  open.sort((a,b)=>commitmentDueAt(a)-commitmentDueAt(b) || (a.made||0)-(b.made||0));
   const c = named || open[0];
   hhFollowedUp=true;
   hhActiveIntention = c;
-  const first = c.personName ? escapeHtml(c.personName.split(' ')[0]) : 'them';
-  /* A third answer, because the first two both assume it happened. Without it the only
-     way past this card is to claim an outcome for something the user may never have got
-     to — which is both untrue and the exact shape of the guilt Hearth exists to remove. */
+  const prompt = commitmentPrompt(c);
   card.innerHTML=`
     <div class="tf-card">
-      <p class="tf-q">How did it go with <b>${first}</b>?</p>
-      <div class="tf-sub">Choose what happened. Hearth will hold only what you tell it.</div>
+      <p class="tf-q">${escapeHtml(prompt.question)}</p>
+      <div class="tf-sub">${escapeHtml(prompt.sub)}</div>
       <div class="tf-opts reach-outcomes">
-        <button type="button" class="tf-btn" onclick="answerIntention('good')">We connected</button>
-        <button type="button" class="tf-btn ghost" onclick="answerIntention('waiting')">I’m waiting to hear back</button>
-        <button type="button" class="tf-btn ghost" onclick="answerIntention('hard')">It felt hard</button>
-        <button type="button" class="tf-btn ghost" onclick="intentionNotYet('${escapeHtml(String(c.id))}')">I didn’t reach out</button>
+        ${prompt.answers.map(a=>`<button type="button" class="tf-btn${a.primary?'':' ghost'}" onclick="${a.action}">${escapeHtml(a.label)}</button>`).join('')}
       </div>
     </div>`;
 }
+
+/* Answering a promise, an intention, or a reminder — none of which is about something
+   that already happened.
+
+   What "I did" writes depends on what was done. Completion is not by itself evidence that
+   two people spoke: "buy Mom a birthday present" is a promise kept with nobody spoken to,
+   and recording a conversation from it would put a meeting in the record that never
+   occurred. But "call Dad" is contact, and closing it while writing nothing left the
+   outreach clock saying Dad was reached today and the interaction history saying he was
+   not — so "when did I last talk to Dad" could contradict what the user had just confirmed.
+
+   So both follow the one field the commitment already carries. When the action was contact,
+   this closes it, records one canonical occurrence, and moves the outreach clock. When it
+   was not — or when Hearth was never told, which is every record written before the field
+   existed — it closes and changes nothing about the relationship, because a task done for
+   someone is not a moment with them. */
+function answerCommitment(id, outcome){
+  const c=(COMMITMENTS||[]).find(x=>String(x.id)===String(id)); if(!c) return;
+  const card=tendingFollowUpCard();
+  const first = c.personName ? escapeHtml(String(c.personName).split(' ')[0]) : 'them';
+  if(outcome==='did'){
+    c.status='closed'; c.outcome='kept'; c.completedAt=Date.now(); c.closed=c.completedAt;
+    if(commitmentIsContact(c)){
+      recordCommitmentInteraction(c);
+      const p=PEOPLE.find(x=>String(x.id)===String(c.personId));
+      if(p){ tend(p); save&&save(); }
+    }
+    saveExtras();
+    hhActiveIntention=null;
+    /* The offer is a memory, never an assumption of one. Hearth states what it recorded
+       and does not decide that a kept promise was a moment worth keeping. */
+    if(card){
+      card.innerHTML=`
+        <div class="tf-card">
+          <p class="tf-q">Good. That’s off your mind.</p>
+          <div class="tf-sub">Want to keep anything about it?</div>
+          <div class="tf-opts">
+            <button type="button" class="tf-btn" onclick="captureFromFollowUp('${escapeHtml(String(c.personId))}')">Keep a memory</button>
+            <button type="button" class="tf-btn ghost" onclick="closeFollowUp()">Not now</button>
+          </div>
+        </div>`;
+    }
+    if(typeof renderPeople==='function') renderPeople();
+    return;
+  }
+  if(outcome==='let_go'){
+    c.status='released'; c.outcome='let_go'; c.releasedAt=Date.now();
+    saveExtras();
+    hhActiveIntention=null;
+    if(card){
+      card.innerHTML=`<div class="tf-card"><p class="tf-q">Let go. Nothing is owed.</p>
+        <div class="tf-opts"><button type="button" class="tf-btn ghost" onclick="closeFollowUp()">Done</button></div></div>`;
+    }
+    if(typeof renderPeople==='function') renderPeople();
+    return;
+  }
+  /* Not yet. The commitment stays exactly as it is — no clock reset, no outcome, no count
+     against the user. It simply steps back for the session so Tending does not ask twice
+     in one sitting. */
+  hhActiveIntention=null;
+  if(card){
+    card.innerHTML=`<div class="tf-card"><p class="tf-q">That’s okay. It can wait for ${first}.</p>
+      <div class="tf-sub">Hearth will keep holding it.</div>
+      <div class="tf-opts"><button type="button" class="tf-btn ghost" onclick="closeFollowUp()">Done</button></div></div>`;
+  }
+}
+window.answerCommitment=answerCommitment;
 /* Entering Tending, or tapping a reminder, is what asks the question. */
 function renderFollowUp(personId){
   if(personId!=null) hhFollowedUp=false;
   maybeFollowUp(personId);
 }
 window.renderFollowUp=renderFollowUp;
+
+/* Asking about one specific commitment, by its own id.
+
+   Tending lists several now, and picking by person would answer the wrong one whenever
+   somebody has two things outstanding. The row the user tapped names exactly which. */
+function hearthAskCommitment(commitmentId){
+  const c=(COMMITMENTS||[]).find(x=>String(x.id)===String(commitmentId));
+  const card=tendingFollowUpCard();
+  if(!c || !card) return false;
+  hhFollowedUp=true;
+  hhActiveIntention=c;
+  const prompt=commitmentPrompt(c);
+  card.innerHTML=`
+    <div class="tf-card">
+      <p class="tf-q">${escapeHtml(prompt.question)}</p>
+      <div class="tf-sub">${escapeHtml(prompt.sub)}</div>
+      <div class="tf-opts reach-outcomes">
+        ${prompt.answers.map(a=>`<button type="button" class="tf-btn${a.primary?'':' ghost'}" onclick="${a.action}">${escapeHtml(a.label)}</button>`).join('')}
+      </div>
+    </div>`;
+  return true;
+}
+window.hearthAskCommitment=hearthAskCommitment;
 let hhActiveIntention=null;
 let pendingMemoryKind='memory';
 
@@ -1151,6 +1464,12 @@ function answerIntention(outcome){
   c.status='closed'; c.outcome=outcome; c.completedAt=Date.now(); c.closed=c.completedAt; saveExtras();
   const p=PEOPLE.find(x=>String(x.id)===String(c.personId));
   const first = c.personName ? c.personName.split(' ')[0] : 'them';
+  /* "We connected" is the user saying contact happened, which is the one answer here that
+     is evidence rather than inference — so it is the one that writes an occurrence, through
+     the same domain path a completed call uses, and therefore at most once. "It felt hard"
+     and "waiting to hear back" say something about the reaching out, not about whether the
+     two of them actually spoke, so neither claims contact. */
+  if(outcome==='good') recordCommitmentInteraction(c,{confirmedInteraction:true});
   if(p){
     tend(p); save();
   }
@@ -1417,7 +1736,6 @@ function hearthCandidateAction(p,c){
   if(c.event?.label) return `Reach out to ${first} about ${String(c.event.label).toLowerCase()}`;
   const topic=c && c.topic!==undefined ? c.topic : recordedTopic(p);
   if(topic){
-    if(p.intent==='deepen') return `Make a specific plan with ${first} — you noted “${topic}”`;
     return (RECALL_OPENERS[p.cat]||RECALL_OPENERS._default)(first,topic);
   }
   // Nothing recorded yet, so Hearth has nothing of the user's to say back. A quiet
@@ -1534,11 +1852,12 @@ function hearthPriorityCandidates(preferredPersonId=null, limit=5){
     const shortReason = ev ? ev.text
       : record ? `${record.source==='memory'?'You kept this':'You wrote this down'}: “${topic}”`
       : reason;
-    const chips=[];
-    if(ev) chips.push(`Timely: ${ev.label}`, `Weight: ${ev.weight}`);
-    chips.push(`Closeness: ${CATEGORIES[p.cat]||'Personal'}`);
-    chips.push(connectionRecencyPhrase(days));
-    return {p, event:ev, days, score, reason, shortReason, chips, consideredAt:p.lastConsidered||0, suggested:hearthCandidateAction(p,{event:ev,days,topic})};
+    /* A `chips` array used to be built here — "Timely: birthday", "Weight: meaningful",
+       "Closeness: Mentors" — and rendered by nothing. Internal ranking is allowed and this
+       function is the ranking; what is not allowed is showing the user its components,
+       because a closeness label beside a person's name is a score with a friendlier font.
+       Hearth surfaces the reason (`reason`, `shortReason`) and never the arithmetic. */
+    return {p, event:ev, days, score, reason, shortReason, consideredAt:p.lastConsidered||0, suggested:hearthCandidateAction(p,{event:ev,days,topic})};
   /* Ties used to fall back on the order people happened to be added in, which for a new
      hearth — where everyone scores on closeness alone — meant a fixed running order that
      never changed. Whoever has waited longest for a turn goes first, then by name so the
@@ -1787,15 +2106,11 @@ function formatBookDate(ts, withYear=false){
   const d=new Date(ts);
   return d.toLocaleDateString(undefined, withYear?{month:'short',day:'numeric',year:'numeric'}:{month:'short',day:'numeric'});
 }
-function daysLabel(days){
-  if(!Number.isFinite(days)) return 'not recorded yet';
-  days=Math.floor(days||0);
-  if(days<=0) return 'today';
-  if(days===1) return 'yesterday';
-  if(days<7) return days+' days ago';
-  if(days<35) return Math.round(days/7)+' weeks ago';
-  return Math.round(days/30)+' months ago';
-}
+/* `daysLabel` stood here, returning "5 days ago". Nothing called it, and docs/COPY.md
+   already records one incident of dead elapsed-time copy being mistaken for live copy.
+   Elapsed time is an input to what Hearth surfaces and never an output to the user;
+   `softRecencyPhrase` and `connectionRecencyPhrase` are the two functions allowed to turn
+   a duration into something a person reads. */
 function bookStateFor(p){
   const days=daysSinceContact(p);
   if(!Number.isFinite(days)) return {label:'New to Hearth', cls:''};
@@ -1841,6 +2156,30 @@ function bookInsight(p, mems){
   if(p.details && p.details.length) return `You told Hearth: ${p.details[0]}. It'll be here when you need it.`;
   return `Whatever you keep about ${first} lands here, in the order it happened.`;
 }
+/* How much of what Hearth was told the cover shows before it defers to "See all".
+
+   Four rows total, of which at most three are things Hearth was told. The cap is the
+   design, not a performance concern: a person's page that opens with fourteen stored
+   facts is a database report, and the product's own standard is that the interface should
+   help the user notice people, not software. The whole record is one tap away. */
+const COVER_CONTEXT_LIMIT = 3;
+const COVER_REMEMBER_ROWS = 4;
+
+/* What Hearth has been told about one person, newest first.
+
+   `current()` inside the store has already dropped corrected claims and observations that
+   have aged out, so this is the honest present tense and nothing else. Returns an empty
+   array in any build where the store did not load, because a person page that throws is
+   worse than a person page missing a section. */
+function hearthPersonContextNotes(personId){
+  if(personId===null||personId===undefined) return [];
+  try{
+    const notes=window.HearthLifeContext?.forPerson?.(personId);
+    if(!Array.isArray(notes)) return [];
+    return notes.slice().sort((a,b)=>(Number(b.createdAt)||0)-(Number(a.createdAt)||0));
+  }catch(e){ return []; }
+}
+
 function renderBookCover(p, mems){
   const cover=document.getElementById('personBookCover'); if(!cover) return;
   const cc=catColors(p); cover.style.setProperty('--book-accent', cc.solid);
@@ -1853,13 +2192,32 @@ function renderBookCover(p, mems){
   const photoStyle = p.photo ? `style="background-image:url('${p.photo}');background-size:cover;background-position:center"` : '';
   const avatarText = p.photo ? '' : initials(p.name);
 
+  /* What Hearth remembers.
+
+     This section used to lead with "Why they're here" — a sentence Hearth wrote about
+     itself — and then two typed details, and it never once showed what Hearth had
+     actually been told. Life context was rendered into `#details`, which has carried
+     `display:none` since the first commit, so every fact, preference and life event kept
+     from conversation went into a canonical store and reached no surface at all. Three
+     documents said otherwise. The user could not see what Hearth believed, which meant
+     they could not correct it either.
+
+     The order here is the order that matters to a person standing in front of it: what is
+     about to happen, then what Hearth has been told lately, then what the user typed. The
+     generic presence line survives only as the last resort when there is nothing real to
+     say — a page that opens with Hearth describing its own filing is a page that has
+     nothing on it.
+
+     Capped, and honest about the cap. "See all" is the whole record, and it is where
+     correcting anything happens. */
   const rememberRows=[];
-  // "Relationship intention" read as something the user wrote. These are Hearth's own
-  // words, so the label says so rather than putting them in the user's mouth.
-  rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Why they're here</b><br>${escapeHtml(intentPresenceLine(p))}</span></div>`);
   if(up){
     rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>${escapeHtml(up.occ)}</b><br>${escapeHtml(up.label)} — a thoughtful note or call may land beautifully.</span></div>`);
   }
+  const spokenNotes = hearthPersonContextNotes(p.id);
+  spokenNotes.slice(0, COVER_CONTEXT_LIMIT).forEach(note=>{
+    rememberRows.push(`<div class="cover-memory-row is-told"><span class="dot"></span><span>${escapeHtml(note.text)}<span class="cover-told-source">you told Hearth</span></span></div>`);
+  });
   (p.details||[]).slice(0,2).forEach(d=>{
     rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Remember</b><br>${escapeHtml(d)}</span></div>`);
   });
@@ -1869,9 +2227,13 @@ function renderBookCover(p, mems){
   (p.dates||[]).filter(dt=>!(up && String(dt.occ||'').toLowerCase()===String(up.occ||'').toLowerCase())).slice(0,1).forEach(dt=>{
     rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>${escapeHtml(dt.occ)}</b><br>${escapeHtml(formatDate(dt.when))}</span></div>`);
   });
-  if(rememberRows.length===1){
-    rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Still learning</b><br>Add a small detail Hearth should remember about ${escapeHtml(first)}.</span></div>`);
+  if(!rememberRows.length){
+    rememberRows.push(`<div class="cover-memory-row"><span class="dot"></span><span><b>Still learning</b><br>Add a small detail Hearth should remember about ${escapeHtml(first)}, or just tell Hearth about them.</span></div>`);
   }
+  /* Offered whenever there is more than the cover is showing, and always once Hearth has
+     been told anything — because the only path to correcting a note is through it. */
+  const heldCount = spokenNotes.length + (p.details||[]).length + (p.dates||[]).length;
+  const showSeeAll = spokenNotes.length > 0 || heldCount > rememberRows.length;
 
   /* When there is no latest page there is nothing to show, and the book below already
      says so once. Three separate "nothing here yet" messages on one sheet made an empty
@@ -1908,7 +2270,8 @@ function renderBookCover(p, mems){
 
     <div class="cover-section">
       <div class="cover-label">What Hearth remembers</div>
-      <div class="cover-remember">${rememberRows.slice(0,4).join('')}</div>
+      <div class="cover-remember">${rememberRows.slice(0,COVER_REMEMBER_ROWS).join('')}</div>
+      ${showSeeAll ? `<button type="button" class="cover-seeall" onclick="openPersonContext(openPersonId)">See all</button>` : ''}
       <div class="cover-adds">
         <button class="cover-add" onclick="openAddDetail('note')">+ Detail</button>
         <button class="cover-add" onclick="openAddDetail('date')">+ Date</button>
@@ -2069,68 +2432,17 @@ function saveMemory(){
 function openPerson(id){
   const p = PEOPLE.find(x=>x.id===id); if(!p) return;
   openPersonId = id;
-  const intent = INTENTS[p.intent];
-  const cc = catColors(p);
-  document.getElementById('sheetName').textContent = p.name;
-  document.getElementById('sheetName').style.color = cc.solid;
-  document.getElementById('sheetMeta').innerHTML = `${escapeHtml(p.meta||'')} &nbsp;·&nbsp; <span style="color:${intent.color}">${escapeHtml(intent.name)}</span>`;
-  const sa = document.getElementById('sheetAvatar');
-  const safePersonPhoto=hearthSafeMediaURL(p.photo);
-  if(safePersonPhoto){
-    sa.style.backgroundImage = `url('${safePersonPhoto}')`;
-    sa.style.backgroundSize = 'cover';
-    sa.style.backgroundPosition = 'center';
-    sa.style.background = `url('${safePersonPhoto}') center/cover`;
-    document.getElementById('sheetInit').textContent = '';
-  } else {
-    sa.style.background = `linear-gradient(135deg, ${cc.solid}, ${cc.soft})`;
-    document.getElementById('sheetInit').textContent = initials(p.name);
-  }
-  sa.classList.add('editable');
-  sa.onclick = ()=>document.getElementById('photoInput').click();
-  document.getElementById('sheetRing').style.boxShadow = `0 0 14px ${cc.solid}`;
 
-  // The relationship intention — always visible, and the only writer of this element.
-  const goalEl = document.getElementById('sheetGoal');
-  goalEl.innerHTML = `<span class="sg-label">Your goal with ${escapeHtml(p.name)}</span>${escapeHtml(intentGoalLine(p))}`;
+  /* The cover is the header. There used to be a second, hidden one written here on every
+     open — name, meta, avatar, ring, initials — plus a hidden "Your goal with X" and a
+     hidden details list. All five are gone; see the comment where they used to live in
+     index.html. What Hearth was told is now rendered by `renderBookCover` and, in full,
+     by `openPersonContext`. */
 
   // Memory book — the history of caring
   const mbNameEl = document.getElementById('mbName');
   if(mbNameEl) mbNameEl.textContent = p.name.split(' ')[0];
   renderMemoryBook(p);
-
-  // Details + special dates
-  const detEl = document.getElementById('details');
-  detEl.innerHTML='';
-  /* What Hearth was told out loud sits in the same list as what the user typed, because to
-     the user it is all just what Hearth knows about this person — the difference in how it
-     arrived is not their problem. It is marked so a spoken fact can be recognised and
-     doubted, and it is read from the canonical store rather than copied into the person
-     record, so a correction made in conversation shows up here without a second write. */
-  const spoken = (window.HearthLifeContext?.forPerson?.(p.id) || []).slice(0, 12);
-  const hasAny = (p.details&&p.details.length) || (p.dates&&p.dates.length) || spoken.length;
-  if(!hasAny){
-    detEl.innerHTML = `<div class="detail-empty">Nothing here yet. Add a detail or a special date and Hearth's ideas for ${escapeHtml(p.name)} get warmer and more specific.</div>`;
-  } else {
-    (p.dates||[]).forEach(dt=>{
-      const row=document.createElement('div');
-      row.className='detail-row date';
-      row.innerHTML=`<span class="dr-ico"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3 q2 2 0 4 q-2 -1.5 0 -4Z" fill="#e8a23a"/><rect x="5" y="11" width="14" height="8" rx="2" fill="none" stroke="#e0a52e" stroke-width="1.6"/><path d="M5 14.5 h14" stroke="#e0a52e" stroke-width="1.6"/><path d="M12 7 v4" stroke="#e0a52e" stroke-width="1.6"/></svg></span><span>${escapeHtml(dt.occ)}</span><span class="dr-when">${escapeHtml(formatDate(dt.when))}</span>`;
-      detEl.appendChild(row);
-    });
-    (p.details||[]).forEach(tx=>{
-      const row=document.createElement('div');
-      row.className='detail-row';
-      row.innerHTML=`<span class="dr-ico">•</span><span>${escapeHtml(tx)}</span>`;
-      detEl.appendChild(row);
-    });
-    spoken.forEach(note=>{
-      const row=document.createElement('div');
-      row.className='detail-row spoken';
-      row.innerHTML=`<span class="dr-ico">•</span><span>${escapeHtml(note.text)}</span><span class="dr-source">you told Hearth</span>`;
-      detEl.appendChild(row);
-    });
-  }
 
   // Upcoming-date banner (within 14 days)
   const banner = document.getElementById('dateBanner');
@@ -2698,8 +3010,7 @@ function hearthCreatePersonRecord({name,identity=null,contactId='',phone='',emai
   const cat=hearthInferCat(cleaned,[organization,why].filter(Boolean).join(' '))||'friends';
   const person={
     id:nextId++, name:cleaned, cat, meta:CATEGORIES[cat]||'Someone who matters',
-    intent:'maintain', why:String(why||'').slice(0,240)||'Someone you wanted Hearth to hold onto.',
-    warmth:1, details:[], dates:[],
+    intent:'maintain', details:[], dates:[],
     phone:String(phone||''), email:String(email||''),
     createdAt:new Date().toISOString()
   };
@@ -3509,7 +3820,7 @@ function saveAddPerson(){
   if(existing){ openDuplicatePersonSheet(values, existing); return; }
   PEOPLE.unshift({
     id: nextId++, name, cat, meta: CATEGORIES[cat] || "Someone who matters",
-    intent: 'spark', why: "You just added them — Hearth will help you find warm ways to stay close.", warmth: 1,
+    intent: 'spark',
     details: detail ? [detail] : [], dates: Array.isArray(dates) ? dates : [],
     phone: phone || '', email: email || '',
     photo: photo || null,
@@ -3552,39 +3863,15 @@ function syncThemeToggle(activeTheme){
 applyTimeOfDay();
 setInterval(applyTimeOfDay, 60000);
 
-const HEARTH_STAGES = [
-  { key:0, name:"A new hearth", line:"Your hearth is just getting started. Tell it your days, and watch it grow." },
-  { key:1, name:"A warm hearth", line:"Your hearth is warm — you've been showing up for your people." },
-  { key:2, name:"A glowing hearth", line:"Your hearth is glowing. The people in your life are genuinely tended." },
-  { key:3, name:"A radiant hearth", line:"Your hearth is radiant — this is what real, steady warmth looks like." },
-];
-function hearthStage(){
-  /* Consistency of showing up drives the stage — never who's "cold". This used to ask a
-     whole four-tier prioritizer a yes/no question, and read the answer wrong: anyone
-     with a birthday coming up or a life event to be near counted as *un*tended, so the
-     picture dimmed at exactly the moment someone needed you. A quiet thread is the only
-     thing that is actually the absence of tending. Archived people have been stepped
-     back from, so they are not evidence either way. */
-  const tended = PEOPLE.filter(p=>!p.archived && !isThreadQuiet(p)).length;
-  const month=new Date().toISOString().slice(0,7);
-  const storiesThisMonth = savedMemoryRecords().filter(s=>Number.isFinite(Number(s.ts))&&new Date(Number(s.ts)).toISOString().startsWith(month)).length;
-  let stage = 0;
-  if(tended>=2 && storiesThisMonth>=3) stage = 1;
-  if(tended>=4 && storiesThisMonth>=6) stage = 2;
-  if(tended>=6 && storiesThisMonth>=12) stage = 3;
-  return stage;
-}
-// Recognize reaching a new stage — a sincere mirror, shown once per stage
-function checkHearthMilestone(){
-  const stage = hearthStage();
-  let seen = 0;
-  try{ seen = parseInt(localStorage.getItem('hearth_stage_seen')||'0',10); }catch(e){}
-  if(stage > seen){
-    try{ localStorage.setItem('hearth_stage_seen', String(stage)); }catch(e){}
-    const s = HEARTH_STAGES[stage];
-    setTimeout(()=>{ showToast(`<b>${s.name}.</b> ${s.line}`); }, 1200);
-  }
-}
+/* `HEARTH_STAGES`, `hearthStage` and `checkHearthMilestone` stood here: four tiers — "A
+   new hearth" through "A radiant hearth" — awarded by counting people tended and memories
+   saved per month, and announced once each as a toast.
+
+   Nothing called any of it, which is the only reason it never shipped. It is deleted
+   rather than left because a monthly memory quota is a streak wearing warmer words, and
+   Hearth does not gamify care or reward app opens. Someone finding four unused tiers and
+   a `checkHearthMilestone` would reasonably assume they were meant to run. See
+   docs/DECISIONS.md, 2026-08-19. */
 let fsMode='day', fsPersonName=null;
 function setHearthCaptureStage(stage){
   const review=document.getElementById('hearthCapture');
@@ -3684,7 +3971,7 @@ function nextDetectedSpark(){
 function addDetectedSpark(){
   const name = document.getElementById('detectSheet').dataset.name;
   PEOPLE.unshift({id:nextId++, name, cat:null, meta:"New connection · from your story", intent:"spark",
-    why:"You mentioned them in your story — a new connection worth keeping close.", warmth:1,
+
     details:[], dates:[], photo:null, createdAt:new Date().toISOString()});
   save();
   renderPeople();
@@ -4948,22 +5235,20 @@ saveMemory = function(){
   }
   /* Two near-copies of `cadenceFor` and `hearthCandidateAction` sat here, added while
      removing visible relationship status chips and described as "internal compatibility
-     only". Both silently overrode the originals and both dropped a branch on the way, so
-     the `deepen` intent — the one thing a user says explicitly about wanting a
-     relationship to grow — was ignored twice over: the shortened cadence never applied,
-     and "Make a specific plan with them" never once appeared. Deleted; the originals
-     carry the null-safety these had added. */
+     only". Both silently overrode the originals and both dropped a branch on the way.
+     Deleted; the originals carry the null-safety these had added. (The branch they
+     dropped was the `deepen` intent, which was itself retired on 2026-08-19 for never
+     having had a writer — so the shadowing hid a path that led nowhere.) */
   if(typeof openPerson === 'function'){
     const _openPersonFinal = openPerson;
     window.openPerson = function(id){
       _openPersonFinal(id);
       const p=PEOPLE.find(x=>String(x.id)===String(id));
       if(p){
-        const meta=document.getElementById('sheetMeta'); if(meta) meta.textContent=p.meta||'Someone important';
-        /* A second write to #sheetGoal used to sit here, landing a moment after
-           `openPerson` had already filled it and replacing the intention with `p.why`.
-           Whichever of the two you read the source for, the other one was what the user
-           saw. `openPerson` is now the only writer. */
+        /* Two more writes used to sit here, into the hidden #sheetMeta and #sheetGoal.
+           Both elements are gone, and with them the class of bug where the source you
+           read was not the element the user saw. The cover's own meta line is the one
+           remaining fallback, for a person whose `meta` was written after first paint. */
         const coverMeta=document.querySelector('#personBookCover .cover-meta'); if(coverMeta) coverMeta.textContent=p.meta||'Someone important';
       }
       scrubTellIcons();
@@ -5322,7 +5607,7 @@ saveMemory = function(){
       <div class="he-legend-main">
         <div class="he-legend-kicker">${progress?'IN PROGRESS':`HEARTH GATHERING${ritualLabel?` · ${escapeHtml(ritualLabel.toUpperCase())}`:''}`}</div>
         <div class="he-legend-title">This week already has care built in.</div>
-        <div class="he-legend-sub">${progress?'Continue where you left off.':(stats.planned?`${stats.planned} tending promise${stats.planned===1?' is':'s are'} warming the week.`:'Look back, choose who matters next, and turn care into small promises.')}</div>
+        <div class="he-legend-sub">${progress?'Continue where you left off.':(stats.planned?`${stats.planned} tending promise${stats.planned===1?' is':'s are'} warming the week.`:'Look back at the week, and choose who you want to make time for.')}</div>
         <div class="he-legend-cta">${progress?'Continue':'Open'} Hearth Gathering →</div>
       </div>`;
     el.onclick=()=>openHearthEvening();
@@ -5332,7 +5617,9 @@ saveMemory = function(){
   // The Gathering presents over whatever screen it was entered from, and returns
   // the user there. Anything outside the layer is taken out of the reading and
   // focus order while it is up; the navigation stays reachable.
-  const HE_SCREEN_NAMES={home:'Tending', circle:'My Folks', insights:'Hearth', tales:'Tales', profile:'You'};
+  // The four screens the Gathering can be entered from and returned to. An `insights`
+  // entry sat here naming a fifth that was deleted long ago.
+  const HE_SCREEN_NAMES={home:'Tending', circle:'My Folks', tales:'Tales', profile:'You'};
   function heCurrentScreen(){
     const open=Array.from(document.querySelectorAll('.screen')).find(el=>el.style.display!=='none');
     return open ? String(open.id||'').replace(/^screen-/,'') : 'home';
@@ -8595,11 +8882,18 @@ saveMemory = function(){
   }
 
   /* ═══════════ 2. BACKUP & RESTORE ═══════════ */
-  const HEARTH_KEYS=['fireside_people','fireside_stories','fireside_events','fireside_commitments','fireside_plans','fireside_memories_v1','fireside_memories_v1_recovery_backup','hearth_groups_v1',
-    'hearth_evening','hearth_has_onboarded','hearth_gentle_reminders_v1','hearth_custom_cats','fireside_theme',
-    'hearth_calendar_context','hearth_calendar_scope','hearth_perm_contacts','hearth_swipe_taught','hearth_swipe_skipped_v1','hearth_swipe_kept_v1','hearth_stage_seen',
-    'hearth_gentle_notification_queue_v1','hearth_gentle_delivered_v1','hearth_onboarding_draft_v1',
-    'hearth_first_gathering_v1','hearth_first_gathering_person_v1','hearth_first_gathering_seeded_v1','hearth_gathering_swipe_taught_v1'];
+  /* What a backup carries, what the native mirror holds, and what a restore replaces.
+
+     This list used to be written out by hand here and fell three passes behind the code:
+     life context, occurrences, calendar links, the self model and the persona were all
+     missing, so an exported Hearth held the user's people and nothing Hearth knew about
+     them, and a WebView data purge destroyed the same stores permanently. It is now
+     derived from HEARTH_STORAGE_INVENTORY, which declares a disposition for every key
+     Hearth writes and is guarded by tests/storage-inventory.mjs. */
+  const HEARTH_KEYS=(typeof HEARTH_BACKED_UP!=='undefined'?HEARTH_BACKED_UP:window.HEARTH_BACKED_UP||[]).slice();
+  /* Stores keyed by person id. A restore must clear these even when the incoming file has
+     nothing to put in their place — see replaceStoredSnapshot. */
+  const HEARTH_PERSON_KEYS=(typeof HEARTH_PERSON_SCOPED_KEYS!=='undefined'?HEARTH_PERSON_SCOPED_KEYS:window.HEARTH_PERSON_SCOPED_KEYS||[]).slice();
 
   async function clearNativeMirrors(keys){
     const P=cap();
@@ -8615,15 +8909,30 @@ saveMemory = function(){
     const entries=Object.entries(snapshot||{}).filter(([,value])=>value!==null);
     await Promise.all(entries.map(([key,value])=>P.Preferences.set({key:'mirror_'+key,value})));
   }
+  /* Replacing this device's Hearth with the one in a file.
+
+     The clear step is wider than the write step on purpose. It used to clear exactly the
+     keys it was about to write, which left every store the backup did not carry standing —
+     and until this pass that included occurrences, life context and calendar links. Since
+     person ids are sequential integers, the person who came out of the file as #3 would
+     inherit whatever the previous occupant of id 3 had said and done: their interactions,
+     their notes, their plans. The user would have no way to know, because it would read
+     exactly like Hearth remembering.
+
+     So: every person-scoped store is cleared whether or not the file has a replacement for
+     it. A restore that loses a store the file did not carry is honest. A restore that
+     silently grafts one stranger's history onto another is not. */
   async function replaceStoredSnapshot(snapshot){
-    await clearNativeMirrors(HEARTH_KEYS);
-    HEARTH_KEYS.forEach(key=>localStorage.removeItem(key));
-    Object.entries(snapshot||{}).forEach(([key,value])=>{
+    const incoming=snapshot||{};
+    const toClear=[...new Set([...HEARTH_KEYS, ...HEARTH_PERSON_KEYS])];
+    await clearNativeMirrors(toClear);
+    toClear.forEach(key=>localStorage.removeItem(key));
+    Object.entries(incoming).forEach(([key,value])=>{
       if(value===null)return;
       localStorage.setItem(key,value);
       if(localStorage.getItem(key)!==value)throw new Error('Snapshot write could not be verified.');
     });
-    await writeNativeSnapshot(snapshot);
+    await writeNativeSnapshot(incoming);
   }
   window.hearthClearNativeMirrors=clearNativeMirrors;
 
@@ -8677,8 +8986,12 @@ saveMemory = function(){
           if(missingActivePerson) throw new Error('bad');
         }
         if(!confirm('Restore this Hearth backup?\n\nIt replaces everything currently on this device with the backup from '+(parsed.exported||'').slice(0,10)+'.')) return;
+        /* The rollback snapshot covers everything the restore will clear, not only what it
+           will write — `replaceStoredSnapshot` now also clears person-scoped stores the
+           incoming file may not carry, and a failed write must put those back too. */
+        const affected=[...new Set([...HEARTH_KEYS, ...HEARTH_PERSON_KEYS])];
         const previous={};
-        HEARTH_KEYS.forEach(k=>{previous[k]=localStorage.getItem(k);});
+        affected.forEach(k=>{previous[k]=localStorage.getItem(k);});
         const replacement={};
         HEARTH_KEYS.forEach(k=>{replacement[k]=Object.prototype.hasOwnProperty.call(parsed.data,k)?parsed.data[k]:null;});
         replacement.fireside_people=JSON.stringify(importedPeople);
@@ -11148,6 +11461,230 @@ saveMemory = function(){
   if(document.readyState!=='loading') refresh();
 })();
 
+/* ═══════════ What Hearth remembers ═══════════
+
+   Everything Hearth currently holds about one person, and the only place a person can
+   correct any of it.
+
+   This is the surface the Life Model doctrine has always required and never had: "the
+   more Hearth understands, the more it will be wrong about, and being wrong is survivable
+   only if the user can see and fix what Hearth believes." Until now the only correction
+   path was `correct_life_context`, reachable by talking to the model about its own
+   mistake — which is the one witness that cannot be trusted about it.
+
+   Three rules the surface follows, all of them the store's rules rather than this file's:
+
+   - **A correction supersedes; it never erases.** Saving a correction records the new
+     claim and marks the old one superseded by it, so the disagreement is still legible
+     afterwards. `forget` exists for the case where the user is saying the claim should
+     never have been kept at all.
+   - **The list is `current()`, not everything.** Corrected claims and observations that
+     have aged out are already gone from it. Showing them here would be showing the user
+     things Hearth has correctly stopped believing.
+   - **Typed details are a different thing and stay a different thing.** They are the
+     user's own words in their own field, edited where they were written. They are listed
+     here for completeness and lead to the editor that owns them. */
+(function(){
+  'use strict';
+  const q=id=>document.getElementById(id);
+  const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  let contextPersonId=null;
+  let correcting=null;   // {noteId, personId} while the correction sheet is up
+
+  /* What each kind is, said the way a person would say it. Never the field name: "life
+     event" is a schema word and "observation" read back as a label would tell someone
+     their friend's mood was filed. */
+  const KIND_LABEL={
+    fact:'Something true',
+    preference:'Something they like',
+    life_event:'Something that happened',
+    observation:'How they seemed',
+    context:'What’s going on'
+  };
+
+  function noteWhen(note){
+    if(note.occurredOn) return formatDate(note.occurredOn);
+    const at=Number(note.createdAt);
+    if(!Number.isFinite(at)) return '';
+    return new Date(at).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+  }
+
+  /* Where a claim came from, in the user's terms. A note kept from conversation is
+     Hearth's wording of what they said, not a transcript, and saying so is what makes it
+     doubtable. `manual` means they typed it here, which needs no explanation. */
+  function noteSource(note){
+    const how=note?.provenance?.source;
+    if(how==='conversation') return 'you told Hearth';
+    if(how==='manual') return 'you wrote this';
+    if(how==='calendar') return 'from your calendar';
+    if(how==='imported') return 'brought in with them';
+    return 'you told Hearth';
+  }
+
+  function contextRow(note){
+    const hedged=note.confidence==='uncertain';
+    return `<div class="pc-item" data-note-id="${esc(note.id)}">
+      <div class="pc-text">${esc(note.text)}</div>
+      <div class="pc-meta">
+        <span class="pc-kind">${esc(KIND_LABEL[note.kind]||'Something true')}</span>
+        ${noteWhen(note)?`<span>${esc(noteWhen(note))}</span>`:''}
+        <span>${esc(noteSource(note))}</span>
+        ${hedged?'<span class="pc-hedged">not certain</span>':''}
+      </div>
+      <div class="pc-actions">
+        <button type="button" class="pc-action" data-pc-correct="${esc(note.id)}">Put it right</button>
+        <button type="button" class="pc-action pc-forget" data-pc-forget="${esc(note.id)}">Not true</button>
+      </div>
+    </div>`;
+  }
+
+  function renderContext(){
+    const list=q('personContextList'), sub=q('personContextSub');
+    if(!list) return;
+    const p=(window.PEOPLE||[]).find(x=>String(x.id)===String(contextPersonId));
+    if(!p){ list.innerHTML=''; return; }
+    const first=String(p.name||'').split(' ')[0];
+    const notes=typeof hearthPersonContextNotes==='function'?hearthPersonContextNotes(p.id):[];
+    const details=Array.isArray(p.details)?p.details:[];
+    const dates=Array.isArray(p.dates)?p.dates:[];
+    if(sub) sub.textContent=`Everything Hearth is holding about ${first}. Put right anything that isn’t true.`;
+
+    const sections=[];
+    if(notes.length){
+      sections.push(`<div class="pc-group"><div class="pc-group-label">What you’ve told Hearth</div>${notes.map(contextRow).join('')}</div>`);
+    }
+    if(dates.length){
+      sections.push(`<div class="pc-group"><div class="pc-group-label">Dates you saved</div>${dates.map(dt=>
+        `<div class="pc-item is-typed"><div class="pc-text">${esc(dt.occ||'A date')}</div><div class="pc-meta"><span>${esc(formatDate(dt.when))}</span><span>you wrote this</span></div></div>`).join('')}</div>`);
+    }
+    if(details.length){
+      sections.push(`<div class="pc-group"><div class="pc-group-label">Details you wrote</div>${details.map(text=>
+        `<div class="pc-item is-typed"><div class="pc-text">${esc(text)}</div><div class="pc-meta"><span>you wrote this</span></div></div>`).join('')}
+        <button type="button" class="pc-editlink" data-pc-edit="1">Edit these in their profile</button></div>`);
+    }
+    if(!sections.length){
+      sections.push(`<div class="pc-empty">Hearth hasn’t been told anything about ${esc(first)} yet. Whatever you tell it will be here, and you can change any of it.</div>`);
+    }
+    list.innerHTML=sections.join('');
+  }
+
+  window.openPersonContext=function(personId){
+    const sheet=q('personContextSheet'); if(!sheet) return;
+    contextPersonId=personId===undefined?window.openPersonId:personId;
+    renderContext();
+    q('overlay')?.classList.add('show');
+    sheet.classList.add('show');
+    sheet.removeAttribute('aria-hidden');
+    try{ sheet.inert=false; }catch(e){}
+    window.syncHiddenStates&&window.syncHiddenStates();
+    requestAnimationFrame(()=>q('personContextTitle')?.focus({preventScroll:true}));
+  };
+  window.closePersonContext=function(){
+    const sheet=q('personContextSheet'); if(!sheet||!sheet.classList.contains('show')) return;
+    sheet.classList.remove('show');
+    sheet.setAttribute('aria-hidden','true');
+    try{ sheet.inert=true; }catch(e){}
+    contextPersonId=null;
+  };
+
+  /* ── Correcting one claim ───────────────────────────────────────────────
+     Record the corrected version first, then supersede the original with it. In that
+     order: if the write fails there is nothing to undo, and the wrong claim is still
+     standing rather than the right one having quietly replaced nothing. */
+  window.openContextCorrect=function(noteId){
+    const sheet=q('contextCorrectSheet'); if(!sheet) return;
+    const note=window.HearthLifeContext?.find?.(noteId);
+    if(!note){ if(typeof showToast==='function') showToast('Hearth could not find that one.'); return; }
+    correcting={noteId:String(noteId), personId:contextPersonId};
+    const field=q('contextCorrectText'); if(field) field.value=note.text||'';
+    const error=q('contextCorrectError'); if(error) error.textContent='';
+    q('overlay')?.classList.add('show');
+    sheet.classList.add('show');
+    sheet.removeAttribute('aria-hidden');
+    try{ sheet.inert=false; }catch(e){}
+    window.syncHiddenStates&&window.syncHiddenStates();
+    requestAnimationFrame(()=>q('contextCorrectTitle')?.focus({preventScroll:true}));
+  };
+  window.closeContextCorrect=function(){
+    const sheet=q('contextCorrectSheet'); if(!sheet||!sheet.classList.contains('show')) return;
+    sheet.classList.remove('show');
+    sheet.setAttribute('aria-hidden','true');
+    try{ sheet.inert=true; }catch(e){}
+    correcting=null;
+  };
+  window.hearthSaveContextCorrection=function(){
+    if(!correcting) return;
+    const field=q('contextCorrectText'), error=q('contextCorrectError');
+    const text=String(field?.value||'').trim();
+    if(!text){ if(error) error.textContent='Write what Hearth should have kept instead.'; field?.focus(); return; }
+    const store=window.HearthLifeContext;
+    const original=store?.find?.(correcting.noteId);
+    if(!store||!original){ if(error) error.textContent='Hearth could not find the original. Nothing was changed.'; return; }
+    if(text===original.text){ window.closeContextCorrect(); return; }
+    const written=store.record({
+      kind:original.kind,
+      personIds:original.personIds,
+      text,
+      occurredOn:original.occurredOn,
+      validUntil:original.validUntil,
+      confidence:original.confidence,
+      supersedes:original.id,
+      provenance:{source:'manual', detail:'corrected by the user'}
+    });
+    if(!written?.ok){ if(error) error.textContent='Hearth could not keep the correction. The original is unchanged.'; return; }
+    const retired=store.supersede(original.id,{replacementId:written.note.id});
+    if(!retired?.ok){
+      /* The corrected claim landed and the wrong one did not retire, so both would read
+         as current. Withdraw the new one rather than leave Hearth holding two answers. */
+      store.forget?.(written.note.id);
+      if(error) error.textContent='Hearth could not retire the old version, so nothing was changed.';
+      return;
+    }
+    window.closeContextCorrect();
+    renderContext();
+    const person=(window.PEOPLE||[]).find(x=>String(x.id)===String(correcting?.personId??window.openPersonId));
+    if(person && typeof renderMemoryBook==='function') renderMemoryBook(person);
+    if(typeof showToast==='function') showToast('Put right. Hearth will go by the new version.');
+  };
+
+  /* "Not true" withdraws the claim outright. Distinct from a correction, which replaces
+     it: this is the user saying it should never have been kept. The record is retained as
+     superseded rather than deleted, so a later reader can still see that Hearth once
+     believed it and was told otherwise. */
+  window.hearthForgetContextNote=function(noteId){
+    const store=window.HearthLifeContext;
+    const note=store?.find?.(noteId);
+    if(!note) return;
+    const result=store.supersede(noteId);
+    if(!result?.ok){ if(typeof showToast==='function') showToast('Hearth could not let go of that one.'); return; }
+    renderContext();
+    const person=(window.PEOPLE||[]).find(x=>String(x.id)===String(contextPersonId));
+    if(person && typeof renderMemoryBook==='function') renderMemoryBook(person);
+    if(typeof showToast==='function') showToast('Let go. Hearth won’t bring that up again.');
+  };
+
+  document.addEventListener('click',event=>{
+    const correct=event.target.closest?.('[data-pc-correct]');
+    if(correct){ event.preventDefault(); window.openContextCorrect(correct.getAttribute('data-pc-correct')); return; }
+    const forget=event.target.closest?.('[data-pc-forget]');
+    if(forget){ event.preventDefault(); window.hearthForgetContextNote(forget.getAttribute('data-pc-forget')); return; }
+    const edit=event.target.closest?.('[data-pc-edit]');
+    if(edit){ event.preventDefault(); const id=contextPersonId; window.closePersonContext(); if(typeof openEditPerson==='function') openEditPerson(id); }
+  });
+
+  /* Both sheets join the one dismissal path every other sheet uses, rather than growing
+     their own. `closeSheet` closes a fixed list of ids this pair was never added to, so
+     without this the overlay tap and Escape would hide the scrim and leave them up. */
+  const baseCloseSheet=window.closeSheet;
+  if(typeof baseCloseSheet==='function'){
+    window.closeSheet=function closeSheetIncludingPersonContext(){
+      if(q('contextCorrectSheet')?.classList.contains('show')){ window.closeContextCorrect(); return undefined; }
+      if(q('personContextSheet')?.classList.contains('show')){ window.closePersonContext(); return undefined; }
+      return baseCloseSheet.apply(this,arguments);
+    };
+  }
+})();
+
 /* About Hearth. Opens and closes on the same path as every other sheet — `closeSheet`
    already knows this one, so the overlay, Escape, and the pull-down gesture all work
    without anything special here. */
@@ -11521,19 +12058,76 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       </div>
     </article>`;
   }
+  /* Something the user said they would do, shown beside the plans rather than only as the
+     one question above them.
+
+     Tending's job is "what deserves my attention", not "what open plans exist" — and a
+     promise due on Thursday deserves attention in a way that a plan for next month does
+     not. Until now the only commitment Tending could show was a single card at the top,
+     one per session, and everything else Hearth was holding stayed invisible until its
+     turn came round.
+
+     Deliberately a row and not a card. A commitment is smaller than a plan: there is no
+     time, no place, nobody to meet, and usually nothing to do but the thing itself. Giving
+     it the same weight as a dinner would turn the screen into a task list, which is the one
+     shape this surface must never take. */
+  function commitmentRowMarkup(c){
+    const id=esc(String(c.id));
+    const kind=typeof commitmentKind==='function'?commitmentKind(c):'follow_up';
+    const first=c.personName?String(c.personName).split(' ')[0]:'them';
+    const what=String(c.text||'').trim();
+    const line = kind==='promise' ? (what?`You told ${first} you’d ${what}`:`A promise to ${first}`)
+      : kind==='intention' ? (what?`You wanted to ${what}`:`You wanted to reach out to ${first}`)
+      : kind==='reminder' ? (what?what:`Something about ${first}`)
+      : `How it went with ${first}`;
+    const label = kind==='promise'?'Promised':kind==='intention'?'You meant to':kind==='reminder'?'Reminder':'Follow up';
+    const due=typeof commitmentDueAt==='function'?commitmentDueAt(c):0;
+    const when=due?bucketFor(due):'';
+    return `<div class="tending-commitment" data-commitment-id="${id}">
+      <div class="tc-main">
+        <div class="tc-label">${esc(label)}${when?` · ${esc(when)}`:''}</div>
+        <div class="tc-line">${esc(line)}</div>
+      </div>
+      <button type="button" class="tc-open" data-commitment-open="${id}" aria-label="${esc(`Answer: ${line}`)}">Open</button>
+    </div>`;
+  }
+
+  /* What is worth putting on the screen now. Ripe commitments only — a promise due next
+     week is being held, not surfaced — and capped, because capacity is finite and a
+     surface that shows everything is a surface that shows nothing. */
+  const TENDING_COMMITMENT_LIMIT = 3;
+  function tendingCommitments(){
+    if(typeof commitmentIsRipe!=='function') return [];
+    return (COMMITMENTS||[])
+      .filter(c=>c && c.status==='open' && commitmentIsRipe(c))
+      .filter(c=>{ const p=personById(c.personId); return !p || !p.archived; })
+      .sort((a,b)=>commitmentDueAt(a)-commitmentDueAt(b) || (a.made||0)-(b.made||0))
+      .slice(0, TENDING_COMMITMENT_LIMIT);
+  }
+
   function renderLifecyclePlans(){
     const peopleHost=document.getElementById('people'),restHost=document.getElementById('peopleRest');
     if(!peopleHost)return;
     const open=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).slice().sort((a,b)=>planSortValue(a)-planSortValue(b));
+    const commitments=tendingCommitments();
     peopleHost.innerHTML='';if(restHost)restHost.innerHTML='';
     const sectionRow=document.querySelector('#screen-home .section-row');
-    if(sectionRow)sectionRow.style.display=open.length>1?'flex':'none';
-    if(!open.length){
+    /* "Also this week" heads the rest of the list, so it appears once there is a rest of
+       the list — whether that is a second plan or a commitment sitting under the first. */
+    if(sectionRow)sectionRow.style.display=(open.length+commitments.length)>1?'flex':'none';
+    if(!open.length && !commitments.length){
       const hasPeople=(PEOPLE||[]).some(person=>!person.archived);
-      peopleHost.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?'Your week is open.':'This is where what you decide to do lives.'}</div><div class="today-empty-sub">${hasPeople?'Nothing is waiting here right now. The Gathering can bring a few people forward whenever you’re ready.':'Add someone who matters, and Hearth can hold the next human step here.'}</div>${hasPeople?'':'<button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>'}</div>`;
+      peopleHost.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?'Nothing needs you right now.':'This is where what deserves your attention lives.'}</div><div class="today-empty-sub">${hasPeople?'That is a good week, not an empty one. Hearth is still holding everything you told it.':'Add someone who matters, or just tell Hearth what’s on your mind.'}</div>${hasPeople?'':'<button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>'}</div>`;
+    }else if(!open.length){
+      /* Commitments and no plans. They lead, because they are the only thing asking. */
+      peopleHost.innerHTML=commitments.map(commitmentRowMarkup).join('');
     }else{
       peopleHost.innerHTML=cardMarkup(open[0],0);
-      if(restHost)restHost.innerHTML=open.slice(1).map((plan,index)=>cardMarkup(plan,index+1)).join('');
+      const rest=[
+        ...open.slice(1).map((plan,index)=>cardMarkup(plan,index+1)),
+        ...commitments.map(commitmentRowMarkup)
+      ];
+      if(restHost)restHost.innerHTML=rest.join('');
     }
     if(typeof renderCircle==='function')renderCircle();
     if(typeof renderHearth==='function')renderHearth();
@@ -11857,6 +12451,17 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
   }
   function documentClick(event){
     if(Date.now()<suppressClickUntil&&event.target.closest('.lifecycle-plan-card')){event.preventDefault();event.stopPropagation();return;}
+    /* A commitment row leads to the same question the card at the top of Tending asks, so
+       the answer is given in one place and means one thing wherever it was reached from. */
+    const commitment=event.target.closest('[data-commitment-open]');
+    if(commitment){
+      event.preventDefault();event.stopPropagation();
+      const id=commitment.dataset.commitmentOpen;
+      if(typeof window.hearthAskCommitment==='function' && window.hearthAskCommitment(id)){
+        document.getElementById('tendingFollowUp')?.scrollIntoView({block:'nearest',behavior:'smooth'});
+      }
+      return;
+    }
     const button=event.target.closest('[data-lifecycle-action]');if(!button)return;
     event.preventDefault();event.stopPropagation();handleAction(button.dataset.lifecycleAction,button.dataset.planId);
   }

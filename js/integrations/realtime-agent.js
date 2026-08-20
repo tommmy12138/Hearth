@@ -38,6 +38,11 @@
     transport = null,
     getTransport = null,
     presentation = null,
+    /* A string, or a function returning one — resolved at connect, so a Hearth renamed
+       after this coordinator was built is named in the next session. It cannot be resolved
+       any later than that: the transport is handed its instruction when the session opens
+       and has no way to be given a new one mid-conversation. That is the transport's limit,
+       recorded rather than papered over. */
     instructions = '',
     createSessionId = defaultSessionId,
     schedule = fn => Promise.resolve().then(fn),
@@ -56,6 +61,14 @@
     let contextRefreshScheduled = false;
     let sendQueue = Promise.resolve();
     let generation = 0;
+
+    /* Never throws into a connect. A persona that cannot be read is a reason to speak
+       without the user's name, not a reason to refuse to open the session. */
+    function resolveInstructions() {
+      if (typeof instructions !== 'function') return String(instructions || '');
+      try { return String(instructions() || ''); }
+      catch (error) { return ''; }
+    }
 
     function status() {
       return Object.freeze({ state, sessionId, available: state !== STATES.DISABLED });
@@ -255,7 +268,7 @@
           const currentContext = await refreshContext('session-start');
           const opened = await selectedTransport.connect({
             sessionId,
-            instructions: String(instructions || ''),
+            instructions: resolveInstructions(),
             context: currentContext,
             tools: describeTools(),
             onEvent: event => { void handleTransportEvent(event, activeGeneration); }

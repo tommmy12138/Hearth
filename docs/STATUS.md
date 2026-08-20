@@ -1,7 +1,34 @@
 # Hearth Documentation Status
 
 **Product track:** Active product development
-**Last reviewed:** 2026-08-16
+**Last reviewed:** 2026-08-20
+
+## Pre-API baseline
+
+**PRE-API BASELINE FROZEN.**
+
+```text
+Non-model behavior verified.
+Browser baseline verified.
+Live-model behavior not yet evaluated.
+No API credential configured.
+```
+
+Tagged `hearth-pre-api-baseline`. This is the rollback point for the live-model evaluation that
+comes next, and it is worth being exact about what it does and does not establish.
+
+**Verified, by execution.** 503 Node tests, 483 passing, 0 failing. 151 of 151 browser checks
+against a real Chrome over CDP, no runtime errors and no horizontal overflow at 390px. The 20
+skipped tests are `tests/live-intelligence-evals.mjs`, which skip themselves when no credential
+is present, and that is the intended resting state of this baseline rather than a gap in it.
+
+**Not verified, and not verifiable here.** Everything under *Not verified* below, unchanged. No
+language model has driven the intelligence runtime; the evaluation suite has never reached one.
+Nothing in this repository is evidence about model judgment.
+
+**No credential is configured anywhere** — not in the tree, not in the environment, not in a
+fixture. `hearth_intelligence_endpoint_v1` is empty, as it is designed to be until a deployer
+fills it.
 
 ## Authority order
 
@@ -20,6 +47,7 @@
 | `VISION.md` | Approved definition of Hearth and long-horizon direction |
 | `PRODUCT.md` | Approved current product direction |
 | `architecture/life-model.md` | Approved architectural direction; the one `architecture/` document that is not future-native-only |
+| `architecture/surface-contract.md` | Approved; where each canonical store is written, read, displayed, and corrected |
 | `DESIGN.md` | Approved current experience direction |
 | `COPY.md` | Approved current language direction |
 | `AI.md` | Approved current AI and privacy boundaries |
@@ -58,8 +86,9 @@ None of the three is evidence that a behavior exists. Accepted decisions and app
 | `audits/life-model-harness-audit.md` | Complete; its P0 and P1 findings are closed by `audits/substrate-completion.md` |
 | `audits/substrate-completion.md` | Complete; records the implemented substrate, the re-scored readiness, and the AI integration gate |
 | `audits/first-intelligence-integration.md` | Complete; records the shared intelligence runtime, the model/API choice, eval results, and the realtime gate |
-| `audits/prototype-feature-inventory.md` | Audit in progress against the available repository |
-| `audits/prototype-traceability-matrix.md` | Audit in progress against the available repository |
+| `audits/prototype-feature-inventory.md` | **Archived.** A July 2026 point-in-time inventory that never completed; `FEATURE-MAP.md` replaced it. Not evidence of anything current |
+| `audits/prototype-traceability-matrix.md` | **Archived.** Stale against files that no longer exist; `FEATURE-MAP.md` was explicitly created as its replacement |
+| `audits/pre-api-alignment-audit.md` | Complete; its P0 and P1 findings are closed by the 2026-08-19 fix pass. Kept as the record of what was found, not as a description of the current product |
 | `audits/legacy-reference-audit.md` | Historical audit reference |
 
 No Proposed, Draft, or future-native document becomes approved implementation authority without owner approval recorded in `docs/DECISIONS.md`.
@@ -83,6 +112,43 @@ The realtime agent is **disabled until both a transport and a current-version co
 - A transport is supplied by `HearthAgent.configure({ transport })`, or by setting `window.HearthRealtimeTransport` before the bridge installs. `configure` updates only the keys it is given.
 - Consent is the user's separate answer, granted in a sheet raised the first time they reach for the hearth, stored by version in `hearth_realtime_consent_v1`, withdrawable from the **Talking with Hearth** row in You, and cleared by Reset Hearth. That row appears only in a build where a transport was configured.
 - The harness is closed and exercised against a fake transport: context revisions, stale-call recovery, tool execution, confirmation approval and rejection, and teardown.
+
+### Meeting Hearth
+
+Since 2026-08-18 onboarding is four quiet screens and then a conversation, replacing five forms
+that asked for people, categories, phone numbers and groups before Hearth had said anything about
+itself. The screens are a promise ("Live more fully"), a name, a way of being, and a voice; then
+the shell dissolves, the firelight comes up underneath, and Hearth says the user's name.
+
+- **It creates nobody.** Someone mentioned during "tell me about you" becomes a sentence in
+  `hearth_self_v1`, not a Person. Promotion stays a deliberate act with a stated reason.
+- **The beats are scripted, not prompted.** `js/onboarding/onboarding-script.js` holds every line;
+  a state machine plays them. When a model is attached it answers inside that skeleton and never
+  replaces it — a first meeting a model could improvise its way out of is one that will eventually
+  forget to end.
+- **It resumes rather than restarting.** Nine flags in `hearth_onboarding_v2`, with the phase
+  derived from them rather than stored beside them.
+- **Three new records:** the user's own (`hearth_self_v1`), the Hearth they named
+  (`hearth_persona_v1`), and the free allowance for that first conversation
+  (`hearth_usage_allowance_v1`).
+- **Not built:** the guided tour. "Want me to show you around?" remains the intended ending.
+
+### Seeing what Hearth believes
+
+Since 2026-08-19 what Hearth was told reaches the person it is about. Before that it was rendered
+into `#details`, an element carrying `display:none` since the first prototype commit — so a
+capability that was built, tested and documented in three places as visible had never rendered a
+pixel, and the only correction path was asking the model about its own mistake.
+
+- **Person → What Hearth remembers** shows up to three current notes, marked as something the
+  user told Hearth, with the whole record behind "See all".
+- **Correction is a user operation.** "Put it right" records the corrected claim and supersedes
+  the original against it; "Not true" supersedes without a replacement. Neither deletes.
+- **The development surface has its own view.** "What Hearth kept" reads `all()` rather than
+  `current()` and shows kind, confidence, dates, provenance and superseded state — the metadata
+  a model evaluation needs and a calm summary should not carry.
+- **The hidden compatibility containers are gone**, along with the class of bug they enabled.
+- `docs/architecture/surface-contract.md` now records where every canonical store appears.
 
 ### What Hearth was told
 
@@ -144,7 +210,9 @@ an unanswered text as a meeting. Interaction history lives in occurrences.
 Since 2026-08-17 there is a shared intelligence runtime, and typed conversation is its first
 transport. Realtime speech will be the second and will reuse it rather than duplicate it.
 
-- **Model and API:** the OpenAI Responses API, model configurable, defaulting to `gpt-5.6`.
+- **Model and API:** the OpenAI Responses API, model configurable, defaulting to
+  `gpt-5.6-terra`. The bare family name `gpt-5.6` is not a model id and is a 400 on every
+  request; see `audits/real-model-calibration.md` §2 for how that was found.
   `store: false`, and Hearth carries its own thread rather than using `previous_response_id`.
 - **Where the key lives:** on an endpoint the deployer runs (`hearth_intelligence_endpoint_v1`,
   https only). Never in the client. Cleared by Reset Hearth, and deliberately absent from
@@ -228,6 +296,26 @@ provider, not the identity system.
 ### Optional written reflections
 
 - Separate from the agent, and separate again from anything in the core loop: a self-hosted endpoint the user configures, used only to soften wording on an already-saved card. Nothing depends on it, and with nothing configured every path falls back silently.
+
+### What survives a backup
+
+Since 2026-08-19 there is one declared inventory of every store Hearth writes
+(`HEARTH_STORAGE_INVENTORY` in `js/app.js`), with a disposition per key, and backup, reset and
+the native mirror are all derived from it. Before that, three lists drifted: `resetState` was
+current and the backup list was three passes behind, so life context, occurrences, calendar
+links, the self model and the persona were absent from every export, from the crash mirror,
+and from the clear-before-restore.
+
+- **32 keys are backed up** — the user's life and the choices they made.
+- **Deliberately excluded, each with its reason recorded inline:** consents (a restore on a new
+  device has not been given permission), the intelligence endpoint and model (a restore must
+  never silently reconnect anyone to a service), the Contacts index (a backup must never carry
+  an address book into a file the user might send on), the free allowance, and the dev trace.
+- **A restore clears person-scoped stores whether or not the file replaces them.** Person ids
+  are sequential integers, so a restored person #3 previously inherited whatever the previous
+  occupant of id 3 had said and done — and it read exactly like Hearth remembering.
+- `tests/storage-inventory.mjs` fails when a key exists in the source with no declared
+  disposition, so the decision cannot be skipped by forgetting.
 
 ### Not verified
 

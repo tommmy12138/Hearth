@@ -2127,6 +2127,209 @@ const restoreReplacement = await evaluate(`(() => ({
 }))()`);
 check('Restore replaces stale Hearth keys and restores the Group store', restoreReplacement.people === 0 && restoreReplacement.groups.join('|')==='Restored group' && restoreReplacement.staleEvents === null && restoreReplacement.onboarded === 'true', restoreReplacement);
 
+/* ── What Hearth was told, on the surface it is supposed to reach ──────────────
+
+   The defect this covers: life context was rendered into `#details`, an element carrying
+   display:none since the first prototype commit. Every store-level test passed; nothing
+   was ever visible. So this is checked in a real browser, against the real render path,
+   by reading what a person would actually see. */
+const contextSurface = await evaluate(`(() => {
+  localStorage.clear();
+  location.reload();
+  return true;
+})()`);
+await sleep(1600);
+
+const contextVisible = await evaluate(`(async () => {
+  // A Hearth with two people and something told about each.
+  PEOPLE = [
+    {id:1,name:'Jenny Alvarez',cat:'friends',meta:'Friend',intent:'maintain',details:[],dates:[]},
+    {id:2,name:'Sarah Nguyen',cat:'friends',meta:'Friend',intent:'maintain',details:[],dates:[]}
+  ];
+  nextId = 3; save();
+  window.HearthLifeContext.record({kind:'life_event',personIds:['1'],text:'Jenny is moving in September'});
+  window.HearthLifeContext.record({kind:'fact',personIds:['1'],text:'Starting a new job afterward'});
+  window.HearthLifeContext.record({kind:'preference',personIds:['2'],text:'Sarah loves Korean food'});
+
+  openPerson(1);
+  await new Promise(r=>setTimeout(r,120));
+  const cover = document.getElementById('personBookCover');
+  const coverText = cover ? cover.innerText : '';
+  const coverShown = cover && cover.offsetParent !== null;
+
+  return {
+    coverShown: !!coverShown,
+    showsMove: coverText.includes('Jenny is moving in September'),
+    showsJob: coverText.includes('Starting a new job afterward'),
+    leaksSarah: coverText.includes('Korean'),
+    marksSource: coverText.toLowerCase().includes('you told hearth'),
+    hasSeeAll: !!cover.querySelector('.cover-seeall'),
+    // The containers that used to swallow this must be gone entirely.
+    hiddenDetails: !!document.getElementById('details'),
+    hiddenGoal: !!document.getElementById('sheetGoal')
+  };
+})()`);
+check(
+  'What Hearth was told is visible on the person cover, marked, and not leaked across people',
+  contextVisible.coverShown && contextVisible.showsMove && contextVisible.showsJob
+    && !contextVisible.leaksSarah && contextVisible.marksSource && contextVisible.hasSeeAll
+    && !contextVisible.hiddenDetails && !contextVisible.hiddenGoal,
+  contextVisible
+);
+
+const contextCorrection = await evaluate(`(async () => {
+  openPersonContext(1);
+  await new Promise(r=>setTimeout(r,120));
+  const sheet = document.getElementById('personContextSheet');
+  const listed = sheet ? sheet.innerText : '';
+  const rows = sheet ? sheet.querySelectorAll('.pc-item').length : 0;
+
+  /* Correct one specific claim through the surface the user would use. Targeted by its
+     text rather than by position: the rows are newest-first and two notes recorded in the
+     same millisecond can order either way, which made an earlier version of this check
+     correct whichever note happened to sort first and then assert about the other one. */
+  const moveRow = [...sheet.querySelectorAll('.pc-item')]
+    .find(row => row.innerText.includes('Jenny is moving in September'));
+  const correctBtn = moveRow.querySelector('[data-pc-correct]');
+  correctBtn.click();
+  await new Promise(r=>setTimeout(r,120));
+  const correctSheetUp = document.getElementById('contextCorrectSheet').classList.contains('show');
+  document.getElementById('contextCorrectText').value = 'Jenny is moving in October';
+  hearthSaveContextCorrection();
+  await new Promise(r=>setTimeout(r,120));
+
+  const current = window.HearthLifeContext.forPerson(1).map(n=>n.text);
+  const everything = window.HearthLifeContext.all().length;
+
+  // And let one go — again by name, for the same reason.
+  const jobRow = [...document.getElementById('personContextSheet').querySelectorAll('.pc-item')]
+    .find(row => row.innerText.includes('Starting a new job afterward'));
+  const forgetBtn = jobRow.querySelector('[data-pc-forget]');
+  const before = window.HearthLifeContext.forPerson(1).length;
+  forgetBtn.click();
+  await new Promise(r=>setTimeout(r,120));
+  const after = window.HearthLifeContext.forPerson(1).length;
+
+  closePersonContext();
+  return {
+    rows,
+    listedMove: listed.includes('Jenny is moving in September'),
+    correctSheetUp,
+    correctedCurrent: current.includes('Jenny is moving in October'),
+    oldGone: !current.includes('Jenny is moving in September'),
+    nothingDeleted: everything >= 4,
+    letGoRemoved: after === before - 1
+  };
+})()`);
+check(
+  'Life context can be inspected, corrected, and let go — and a correction supersedes rather than erases',
+  contextCorrection.rows >= 2 && contextCorrection.listedMove && contextCorrection.correctSheetUp
+    && contextCorrection.correctedCurrent && contextCorrection.oldGone
+    && contextCorrection.nothingDeleted && contextCorrection.letGoRemoved,
+  contextCorrection
+);
+
+/* ── A promise is not asked about before it is due ────────────────────────── */
+const commitmentTiming = await evaluate(`(async () => {
+  const DAY = 86400000;
+  COMMITMENTS = [
+    {id:'p-future',personId:1,personName:'Jenny Alvarez',text:'call her',kind:'promise',dueAt:Date.now()+3*DAY,made:Date.now(),status:'open'},
+    {id:'i-now',personId:2,personName:'Sarah Nguyen',text:'call Sarah this week',kind:'intention',dueAt:Date.now(),made:Date.now()-DAY,status:'open'}
+  ];
+  saveExtras();
+  go('home');
+  renderFollowUp();
+  await new Promise(r=>setTimeout(r,150));
+  const card = document.getElementById('tendingFollowUp');
+  const asked = card ? card.innerText : '';
+  const tending = document.getElementById('people').innerText + document.getElementById('peopleRest').innerText;
+  return {
+    asked,
+    asksHowItWent: /how did it go/i.test(asked),
+    asksTheIntention: asked.includes('You wanted to call Sarah this week'),
+    mentionsFuturePromise: asked.includes('call her'),
+    futureNotOnTending: !tending.includes('You told Jenny'),
+    intentionOnTending: tending.includes('You wanted to')
+  };
+})()`);
+check(
+  'A promise due in three days is not asked about, and an intention is never described as a promise',
+  !commitmentTiming.asksHowItWent && commitmentTiming.asksTheIntention
+    && !commitmentTiming.mentionsFuturePromise && commitmentTiming.futureNotOnTending,
+  commitmentTiming
+);
+
+const commitmentAnswer = await evaluate(`(async () => {
+  const occurrencesBefore = window.HearthCalendarStack?.occurrences?.interactions?.(2)?.length ?? 0;
+  answerCommitment('i-now','did');
+  await new Promise(r=>setTimeout(r,150));
+  const record = COMMITMENTS.find(c=>c.id==='i-now');
+  const occurrencesAfter = window.HearthCalendarStack?.occurrences?.interactions?.(2)?.length ?? 0;
+  return {
+    status: record.status,
+    outcome: record.outcome,
+    noInteractionInvented: occurrencesAfter === occurrencesBefore
+  };
+})()`);
+check(
+  'Keeping an intention closes it without inventing a meeting that never happened',
+  commitmentAnswer.status === 'closed' && commitmentAnswer.outcome === 'kept' && commitmentAnswer.noInteractionInvented,
+  commitmentAnswer
+);
+
+/* ── A backup now carries what Hearth knows, and a restore does not graft ──── */
+const backupCoverage = await evaluate(`(() => {
+  const backup = (function gather(){
+    const keys = window.HEARTH_BACKED_UP;
+    const out = {};
+    keys.forEach(k=>{ const v = localStorage.getItem(k); if(v!==null) out[k]=v; });
+    return out;
+  })();
+  return {
+    total: window.HEARTH_BACKED_UP.length,
+    carriesLifeContext: 'hearth_life_context_v1' in backup,
+    carriesOccurrences: window.HEARTH_BACKED_UP.includes('hearth_occurrences_v1'),
+    carriesSelf: window.HEARTH_BACKED_UP.includes('hearth_self_v1'),
+    carriesPersona: window.HEARTH_BACKED_UP.includes('hearth_persona_v1'),
+    excludesEndpoint: !window.HEARTH_BACKED_UP.includes('hearth_intelligence_endpoint_v1'),
+    excludesContacts: !window.HEARTH_BACKED_UP.includes('hearth_contact_directory_v1'),
+    excludesConsent: !window.HEARTH_BACKED_UP.includes('hearth_realtime_consent_v1')
+  };
+})()`);
+check(
+  'A backup carries the Life Model and still refuses credentials, consents and the contacts index',
+  backupCoverage.carriesLifeContext && backupCoverage.carriesOccurrences && backupCoverage.carriesSelf
+    && backupCoverage.carriesPersona && backupCoverage.excludesEndpoint
+    && backupCoverage.excludesContacts && backupCoverage.excludesConsent,
+  backupCoverage
+);
+
+const restoreIsolation = await evaluate(`(async () => {
+  // Person #1 has history. Restore a file whose person #1 is somebody else entirely.
+  const strangerNotes = window.HearthLifeContext.forPerson(1).length;
+  window.confirm = () => true;
+  const backup = {
+    _hearth_backup: 1,
+    exported: '2026-08-19T00:00:00.000Z',
+    data: { fireside_people: JSON.stringify([{id:1,name:'Someone Else',cat:'friends',details:[],dates:[]}]), hearth_has_onboarded:'true' }
+  };
+  const file = new File([JSON.stringify(backup)], 'hearth-backup.json', {type:'application/json'});
+  hearthImportBackup({target:{files:[file],value:'hearth-backup.json'}});
+  await new Promise(r=>setTimeout(r,900));
+  return {
+    strangerNotes,
+    leftBehind: localStorage.getItem('hearth_life_context_v1'),
+    occurrencesLeftBehind: localStorage.getItem('hearth_occurrences_v1')
+  };
+})()`);
+check(
+  'A restore does not graft the previous person #1’s history onto the restored person #1',
+  restoreIsolation.strangerNotes > 0
+    && (restoreIsolation.leftBehind === null || JSON.parse(restoreIsolation.leftBehind).notes.length === 0)
+    && restoreIsolation.occurrencesLeftBehind === null,
+  restoreIsolation
+);
+
 const report = {
   passed: checks.every(item => item.passed),
   checks,

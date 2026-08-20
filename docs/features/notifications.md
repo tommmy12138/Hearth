@@ -4,7 +4,7 @@
 
 **Status:** Proposed  
 **Owner approval:** Required  
-**Last reviewed:** 2026-07-17
+**Last reviewed:** 2026-08-19
 
 ## Outcome
 
@@ -14,10 +14,23 @@ Notifications help the user remember an intention without exposing sensitive det
 
 ## Notification categories
 
-- plan reminder
-- promise or follow-up reminder
-- Hearth Gathering reminder
-- important-date reminder
+What `buildGentleNotificationQueue` actually emits, as of 2026-08-19. Verified against
+`js/app.js`; an "important-date reminder" was listed here for a year and has never existed.
+
+| Type | Raised for |
+|---|---|
+| `confirmed_plan` | A plan with an exact time, shortly before it |
+| `promise` | An open plan the user meant to act on |
+| `followup` | A commitment that is still open, at its `dueAt` |
+| `gathering` | The weekly Gathering, at the hour the user set |
+| `on_your_mind` | Someone the user said yes to at a Gathering and made no plan for. One reminder, mid-week, then it expires. Nothing is owed |
+
+Governed by three rules applied in order: nothing during quiet hours (21:00–08:00), nothing
+within 45 minutes of anything else, and never more than seven in a week. A confirmed plan and
+the Gathering keep their hour because the user chose it.
+
+**Not built:** notification actions. Tapping opens the right place; there are no buttons on
+the notification itself. Deferred until delivery is verified on a physical device.
 
 ## Non-goals
 

@@ -21,6 +21,7 @@ Begin with the relevant active authority file and check `FEATURE-MAP.md` before 
 | Product scope or behavior | `PRODUCT.md`, `DECISIONS.md` |
 | Product loop or stage behavior | `PRODUCT.md`, `product/core-loop.md`, `DECISIONS.md` |
 | "Is this built, and where does it live?" | `FEATURE-MAP.md`, then the code it points at |
+| Adding a store, or asking where one is displayed | `architecture/surface-contract.md`, `architecture/life-model.md` |
 | Adding, moving, or removing a capability | `FEATURE-MAP.md`, `DECISIONS.md`, `product/v1-scope.md` |
 | UI, interaction, navigation, motion, or accessibility | `DESIGN.md`, `FEATURE-MAP.md`, relevant code |
 | Copy or terminology | `COPY.md`, `DECISIONS.md` |

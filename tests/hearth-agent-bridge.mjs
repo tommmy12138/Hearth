@@ -705,6 +705,109 @@ test('a promise carries its due time and who it was made to, and completes once'
   assert.equal(again.ok, false);
   assert.equal(again.status, 'tool_error');
   assert.match(again.message, /already settled/);
+
+  /* Nothing said what "check in" would be, so nothing is claimed about whether they spoke. */
+  assert.equal(done.value.interactionRecorded, false);
+  assert.deepEqual((await run(setup, 'get_recent_interactions', { person_id: '1' })).value.interactions, []);
+});
+
+/* The same invariant the Tending answer holds, reached the other way. A model closing a
+   promise to call someone is the user confirming contact, and it has to land in the one
+   occurrence store the question "when did I last talk to them" is answered from. */
+test('completing a promise whose action was contact records it, exactly once', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  await run(setup, 'create_commitment', {
+    mutation_id: 'turn-call',
+    person_ref: 'Maya',
+    text: 'call her tomorrow',
+    kind: 'promise',
+    completion_effect: 'interaction'
+  });
+  const open = await run(setup, 'get_open_commitments', {});
+  assert.equal((await run(setup, 'get_recent_interactions', { person_id: '1' })).value.interactions.length, 0,
+    'promising is not doing');
+
+  const done = await run(setup, 'complete_commitment', { commitment_id: open.value.commitments[0].id });
+  assert.equal(done.value.status, 'closed');
+  assert.equal(done.value.interactionRecorded, true, 'the model is told what was written, so it does not write it again');
+
+  const asked = await run(setup, 'get_recent_interactions', { person_id: '1' });
+  assert.equal(asked.value.interactions.length, 1);
+  assert.equal(asked.value.interactions[0].channelKnown, false, 'Hearth was told it happened, not how');
+  assert.equal(evaluate(setup, 'HearthCalendarStack.occurrences.all().length'), 1);
+});
+
+test('completing a commitment that was an errand claims no contact', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  await run(setup, 'create_commitment', {
+    mutation_id: 'turn-gift',
+    person_ref: 'Maya',
+    text: 'order flowers for her',
+    kind: 'intention',
+    completion_effect: 'non_interaction'
+  });
+  const open = await run(setup, 'get_open_commitments', {});
+  const done = await run(setup, 'complete_commitment', { commitment_id: open.value.commitments[0].id });
+
+  assert.equal(done.value.status, 'closed');
+  assert.equal(done.value.interactionRecorded, false);
+  assert.deepEqual((await run(setup, 'get_recent_interactions', { person_id: '1' })).value.interactions, []);
+});
+
+/* "I just called Maya" while a promise to call her is open. The model records the call and
+   closes the promise, and says which commitment the call was — so one phone call leaves one
+   record, and the completion reports honestly that the contact is held rather than that it
+   wrote nothing. Nothing here depends on the two landing close together in time. */
+test('recording a call as the doing of a commitment leaves one record when it is closed', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  await run(setup, 'create_commitment', {
+    mutation_id: 'turn-promise', person_ref: 'Maya', text: 'call her', kind: 'promise', completion_effect: 'interaction'
+  });
+  const open = await run(setup, 'get_open_commitments', {});
+  const commitmentId = open.value.commitments[0].id;
+
+  const spoken = await run(setup, 'record_interaction', {
+    mutation_id: 'turn-called', person_refs: ['Maya'], channel: 'phone',
+    title: 'Called Maya', completes_commitment_id: commitmentId
+  });
+  assert.equal(spoken.value.written.interactions.length, 1);
+
+  const done = await run(setup, 'complete_commitment', { commitment_id: commitmentId });
+  assert.equal(done.value.status, 'closed');
+  assert.equal(done.value.interactionRecorded, true,
+    'the contact is on record, whether or not this call was the one that wrote it');
+
+  const asked = await run(setup, 'get_recent_interactions', { person_id: '1' });
+  assert.equal(asked.value.interactions.length, 1, 'one call, one record');
+  assert.equal(asked.value.interactions[0].channel, 'phone', 'and the record the model wrote is the one kept');
+  assert.equal(evaluate(setup, 'HearthCalendarStack.occurrences.all().length'), 1);
+});
+
+/* Two calls with the same person on the same afternoon are two calls. Nothing about their
+   proximity may collapse them, and only a claim that they are the same action could. */
+test('two separate calls with the same person stay two records', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  await run(setup, 'record_interaction', {
+    mutation_id: 'turn-noon', person_refs: ['Maya'], channel: 'phone',
+    title: 'I called Maya about the move', occurred_at: '2026-08-19T12:00:00Z'
+  });
+  await run(setup, 'record_interaction', {
+    mutation_id: 'turn-evening', person_refs: ['Maya'], channel: 'phone',
+    title: 'Maya called me back about her sister', occurred_at: '2026-08-19T17:00:00Z'
+  });
+
+  const asked = await run(setup, 'get_recent_interactions', { person_id: '1' });
+  assert.equal(asked.value.interactions.length, 2, 'both happened, so Hearth holds both');
+  assert.match(asked.value.interactions[0].title, /her sister/, 'newest first');
+  assert.equal(evaluate(setup, 'HearthCalendarStack.occurrences.all().length'), 2);
 });
 
 test('cancelling one commitment leaves everything else from that moment alone', async () => {

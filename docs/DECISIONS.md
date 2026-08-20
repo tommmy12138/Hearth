@@ -2481,3 +2481,510 @@ model about sources that do not exist would invite it to imagine them.
 
 Accepted. Extends, and does not supersede, "A contact is an identity; a Hearth Person is a
 relationship" — that separation is unchanged; this generalizes what sits on the identity side.
+
+---
+
+## 2026-08-18 — Hearth is met before it is set up
+
+### Context
+
+Onboarding was five forms. It asked for people, categories, phone numbers and groups, and the
+first thing a person did in a product about being cared for was data entry on behalf of a
+database. Whatever Hearth said about itself afterwards was contradicted by what it had just
+made them do.
+
+### Decision
+
+Four quiet screens, then a conversation. The screens are a promise ("Live more fully"), a
+name, a way of being, and a voice. Then the shell dissolves, the firelight comes up
+underneath, and Hearth says the user's name. It asks what they want to stop holding and who
+is on their mind, then says that is plenty for now. No tour, no feature list, no permission
+wall, and nothing that explains Tending or Tales — the names of rooms are no use to someone
+who has not walked into the house.
+
+Every Hearth is called Hearth until its user calls it something else. The founder's is called
+Andie; that is lore, said once, and never becomes anybody's default.
+
+Four records exist underneath it, each in its own file because each answers a question the
+meeting only happens to be the first to ask:
+
+- `js/domain/self-model.js` — the user's own record. The Life Model held every person in their
+  world except them, and a note requires at least one person id, so "I'm at BYU studying
+  strategy" had nowhere to go: it would have had to become a Person in their own My Folks, or
+  be dropped. The smallest thing that can be true, not a mirror of the person schema.
+- `js/agent/hearth-persona.js` — name, manner, voice. The manner is an instruction sentence
+  rather than an enum, because "be warm but challenge me when I'm making excuses" does not
+  survive being reduced to one of three buttons.
+- `js/agent/hearth-voice.js` — two voices and the mapping to provider ids, so a provider id
+  never reaches a screen. Ten voices would be a configuration task; two is a choice.
+- `js/agent/usage-allowance.js` — the free allowance, counted in turns that actually reached a
+  model.
+
+### Rationale
+
+The first meeting is the one conversation Hearth cannot afford to cut short, and it happens
+before anyone has a reason to trust it. Asking for a database first spends that trust on the
+wrong thing.
+
+The beats that must happen — the greeting, the naming, "that's plenty for now" — happen because
+`js/onboarding/onboarding-script.js` writes them and a state machine plays them, not because a
+prompt was asked nicely to remember. A first meeting a model could improvise its way out of is
+a first meeting that will one day forget to end. When a model is attached it answers inside
+this skeleton; it never replaces it.
+
+### Consequences
+
+- Onboarding creates no people. Someone mentioned during "tell me about you" is a sentence in
+  `HearthSelf`, not a Person — promotion stays a deliberate act with a stated reason.
+- `docs/features/onboarding.md` describes a flow that no longer exists and is marked superseded.
+- The guided tour ("Want me to show you around?") remains the intended ending and is not built.
+
+### Status
+
+Accepted.
+
+---
+
+## 2026-08-19 — What Hearth was told is shown to the person it is about
+
+### Context
+
+Life context — everything Hearth is told in conversation — was written to
+`hearth_life_context_v1`, retrievable by the agent, and rendered into `#details`, an element
+carrying `display:none` since the first prototype commit. The store worked. The tools worked.
+`STATUS.md`, `AI.md` and the Life Model doctrine all said the notes appeared on the person's
+page. They appeared nowhere. The capability was built, tested, documented as visible, and had
+never rendered a pixel.
+
+The consequence was not cosmetic. The only correction path was `correct_life_context`,
+reachable by talking to the model about its own mistake — the one witness that cannot be
+trusted about it. And a live-model evaluation would have been grading judgment nobody could see.
+
+### Decision
+
+**What Hearth remembers is a real section of the person cover**, showing current life context
+first, marked as something the user told Hearth, capped at three with the whole record one tap
+away. **"See all" opens a sheet listing everything Hearth holds about that person**, with the
+kind, the date, where it came from, whether the user hedged — and two actions per claim:
+
+- **Put it right** records the corrected version and supersedes the original against it.
+- **Not true** supersedes without a replacement.
+
+Neither deletes. A correction that erases its own mistake explains nothing, and the
+disagreement between two claims is frequently the useful part.
+
+**The hidden compatibility containers are deleted** — `#details`, `#sheetGoal`, and the
+`sheet-compat-hidden` head. A hidden layer that still accepts writes is a place for work to
+disappear into, and it did.
+
+**The development surface gets its own view.** "What Hearth kept", in the conversation sheet,
+reads `all()` rather than `current()` and shows the metadata the consumer surface deliberately
+leaves out: exact text, person, kind, confidence, dates, provenance, superseded state. Two
+audiences, two views, one store.
+
+### Rationale
+
+`docs/VISION.md`: "The app is where correction lives. The more Hearth understands, the more it
+will be wrong about, and being wrong is survivable only if the user can see and fix what
+Hearth believes." That sentence was doctrine with no implementation behind it.
+
+The cover is capped rather than complete because a person's page that opens with fourteen
+stored facts is a database report. `docs/DESIGN.md` and the product standard both say the
+interface should help the user notice people, not software.
+
+### Consequences
+
+- Correction is a first-class user operation rather than a settings screen or a tool call.
+- Typed details stay a separate thing, edited where they were written. Three stores hold
+  "things about a person"; two of them are the user's words and one is Hearth's paraphrase of
+  them, and the surface says which is which.
+- `tests/person-context-surface.mjs` covers the store semantics and the wiring; the browser
+  smoke suite covers the real render path in Chrome.
+
+### Status
+
+Accepted.
+
+---
+
+## 2026-08-19 — A commitment is asked about according to what kind of thing it is
+
+### Context
+
+`fireside_commitments` gained `kind` (promise · intention · reminder · follow_up) and `dueAt`
+when `js/domain/commitment.js` landed. Its only reader, the Tending follow-up card, was never
+taught either. Every commitment was asked about with "How did it go with X?", sorted by
+creation time.
+
+So "I told Dad I'd call him tomorrow" was asked about today, and every available answer was
+untrue: three of the four wrote records claiming contact had occurred, and one reset the
+outreach clock. `dueAt` — added precisely so "tomorrow" would survive the sentence it arrived
+in — changed nothing the user ever saw.
+
+### Decision
+
+The card branches on kind, and nothing is raised before it is nearly due:
+
+| Kind | Hearth says | Answers |
+|---|---|---|
+| `promise` | "You told Dad you'd call him." | I did · Not yet · Let it go |
+| `intention` | "You wanted to call Grandma this week." | I did · Not yet · Let it go |
+| `reminder` | "You asked me to remind you: …" | Done · Remind me again · Let it go |
+| `follow_up` | "How did it go with Alex?" | We connected · Waiting to hear back · It felt hard · I didn't reach out |
+
+Only `promise` names another person. Only `follow_up` asks how something went. Ordering is
+`dueAt` first and creation time only as a fallback. A commitment that is not a follow-up is
+suppressed until it is within twelve hours of due.
+
+**"I did" writes no interaction.** It closes the commitment and moves the outreach clock, and
+nothing else. Some kept promises are contact and some are not — "buy Mom a birthday present"
+is a promise kept with nobody spoken to — so inventing an occurrence from either would put a
+meeting in the record that never happened. A memory is offered, never assumed.
+
+Records written before `kind` existed default to `follow_up`, which is what they were.
+
+### Rationale
+
+Saying "you told Grandma you would" about an intention the user formed privately manufactures
+an obligation to another person that they never made, which `docs/PRODUCT.md` forbids outright.
+Asking how something went before it has happened is the same failure in the other direction:
+it presumes an outcome and then offers only untrue ways to report it.
+
+### Consequences
+
+- Tending now shows up to three ripe commitments beside the plans, as light rows rather than
+  cards. A commitment has no time, no place and nobody to meet; giving it the weight of a
+  dinner would turn the surface into a task list.
+- `tests/commitment-surface.mjs` covers all four kinds, the ordering, and what must not be
+  written.
+
+### Status
+
+Accepted, except the paragraph beginning **"I did" writes no interaction** — superseded by
+*A completed commitment records contact only when the action was contact* (2026-08-19).
+
+---
+
+## 2026-08-19 — One declared inventory of every store, and a restore that does not graft
+
+### Context
+
+Three lists of storage keys existed and drifted. `resetState` was kept meticulously current.
+`HEARTH_KEYS` — which drives backup, restore and the native crash mirror — was not updated when
+the domain modules landed, so life context, occurrences, calendar links, the self model and the
+persona were absent from all three. An exported Hearth carried the user's people and nothing
+Hearth knew about them; a WebView data purge destroyed the same stores permanently.
+
+Worse, `replaceStoredSnapshot` cleared only the keys it was about to write. Person ids are
+sequential integers, so a restored person #3 inherited whatever the previous occupant of id 3
+had said and done — and it would read exactly like Hearth remembering.
+
+### Decision
+
+`HEARTH_STORAGE_INVENTORY` in `js/app.js` declares every key Hearth writes with one of eight
+dispositions — canonical, preference, consent, credential, cache, device, diagnostic, dead —
+and backup, reset and the mirror are derived from it. Every exclusion carries its reason inline.
+Keys keyed by person id are marked `personScoped` and are cleared on restore whether or not the
+incoming file has a replacement for them.
+
+`tests/storage-inventory.mjs` fails when a key exists in the source with no entry, and its
+failure message asks the author to decide which disposition it has.
+
+### Rationale
+
+The cost of adding a store should include deciding, once and in writing, whether it belongs in
+a backup. Keeping three hand-written lists in step was a thing someone had to remember, and
+remembering is not a mechanism.
+
+A restore that loses a store the file did not carry is honest. A restore that silently grafts
+one stranger's history onto another is not.
+
+### Consequences
+
+- Backup covers 32 keys, up from 27, and drops two dead ones.
+- Consents, credentials, the Contacts index, the free allowance and the dev trace stay out of
+  backups, each with its reason recorded where the exclusion is made.
+- `docs/architecture/surface-contract.md` records where each canonical store is displayed.
+
+### Status
+
+Accepted.
+
+---
+
+## 2026-08-19 — Internal ranking is allowed; showing its arithmetic is not
+
+### Context
+
+`hearthPriorityCandidates` scores every person on timeliness, event weight, closeness, recency,
+overdue-ness and a rest term. It also built a `chips` array — "Timely: birthday", "Weight:
+meaningful", "Closeness: Mentors" — that nothing rendered. Separately, four progression tiers
+(`HEARTH_STAGES`) awarded by counting people tended and memories saved per month sat unused,
+along with `person.warmth`, `person.why`, `daysLabel()` and a hidden "Your goal with X".
+
+### Decision
+
+**Keep the scoring.** Hearth may weigh closeness, recency, important dates, life events,
+promises, intentions, calendar opportunity, recent interaction, cooldown and situational
+urgency. That is infrastructure, and the rest term in particular is why the same four names do
+not arrive every week.
+
+**Expose reasons, never scores.** No relationship health score, warmth number, priority number,
+closeness metric, neglected label, overdue-friendship label, or optimization language reaches a
+user. Deleted: the `chips` array, `HEARTH_STAGES`/`hearthStage`/`checkHearthMilestone`,
+`person.warmth`, `person.why`, `daysLabel()`, `#sheetGoal` and its styling.
+
+**`person.intent` is kept and completed rather than retired.** `maintain` and `spark` both have
+writers and produce distinguishable copy. The third value, `deepen`, is retired: nothing ever
+wrote it, it shared the label "Keep close" with `maintain` so it was invisible even if
+something had, and it silently shortened the cadence through a branch that could not fire.
+`hearthNormalizePerson` coerces unrecognised values to `maintain`, so old installs migrate
+themselves.
+
+### Rationale
+
+A monthly memory quota is a streak wearing warmer words. A closeness label beside a person's
+name is a score with a friendlier font. Neither belongs in a product whose standard is that the
+user should never feel measured — but the ranking underneath is what lets Hearth bring forward
+a few people rather than all of them, and finite attention is the point.
+
+### Consequences
+
+- Dead code that contradicted doctrine can no longer be revived by someone assuming it was
+  meant to run.
+- `js/agent/hearth-instructions.js` already forbids the model from ranking or scoring; this
+  makes the deterministic half match.
+
+### Status
+
+Accepted.
+
+---
+
+## 2026-08-19 — The persona reaches the model on the next sentence
+
+### Context
+
+`withPersona` was composed once, when the agent bridge installed. The user names their Hearth
+during the first meeting — which happens after that. So somebody who had just told Hearth to
+call itself Andie went on being answered by something that had never heard the name, until the
+next launch.
+
+### Decision
+
+`instructions` accepts a function as well as a string. The typed runtime resolves it per turn;
+the realtime coordinator resolves it at connect. Neither throws into a turn: a persona store
+that cannot be read is a reason to answer without a name, not to fail the sentence.
+
+### Consequences
+
+Connect is as late as the realtime path can resolve — the transport is handed its instruction
+when the session opens and has no way to be given a new one mid-session, so a rename made while
+speaking reaches the next session. That is the transport's limit, recorded rather than papered
+over with prompt text.
+
+### Status
+
+Accepted.
+
+---
+
+## 2026-08-19 — The permission prompts say what Hearth actually does
+
+### Context
+
+`NSCalendarsFullAccessUsageDescription` — the string iOS shows on the *write* permission prompt
+— read "it never adds, changes, or shares anything on your calendar". Hearth has written events
+since 2026-08-04. `NSContactsUsageDescription` still described the bulk address-book import
+retired on 2026-08-17.
+
+### Decision
+
+Both rewritten to match the in-app copy, which was already correct. Calendar: Hearth reads the
+week, adds or updates the plans the user approves, never invites anyone, and events it adds
+travel wherever their calendar already syncs. Contacts: Hearth reads contacts so it can tell
+who the user means, and nobody is added to Hearth unless they choose them.
+
+### Rationale
+
+`docs/COPY.md`: say what appears where, and say what does not happen as well as what does. The
+system prompt is the one string a user is guaranteed to read, and it was the only place in the
+product still making a promise Hearth had stopped keeping.
+
+### Status
+
+Accepted.
+
+---
+
+## 2026-08-19 — A completed commitment records contact only when the action was contact
+
+### Context
+
+Confirming a commitment closed it and moved the outreach clock, and wrote nothing else. For
+"buy Mom a birthday present" that is right. For "I told Dad I'd call him tomorrow" it left the
+two halves of the Life Model disagreeing: the outreach clock said Dad had been reached today,
+and the interaction history said nobody had been reached at all. "When did I last talk to Dad?"
+is answered from the second, so Hearth could contradict the thing the user had just confirmed
+with their own thumb.
+
+The tempting fix — promise and intention write an occurrence, reminder does not — is wrong.
+`kind` describes where a commitment came from, not what the action is. "I told Dad I'd call
+him" and "I told Mom I'd order her flowers" are both promises, and only one of them is a
+conversation once it is done.
+
+### Decision
+
+The action carries its own field, `completionEffect`, on the record in `fireside_commitments`:
+`interaction`, `non_interaction`, or `unknown`. It is decided once, when the commitment is
+created and the sentence that produced it is still in view — the model supplies it through
+`create_commitment` / `remember_life_context` — and read deterministically at completion. There
+is no keyword matching of the commitment text at completion time.
+
+- **`interaction`** — confirming it closes the commitment, records one canonical occurrence in
+  `hearth_occurrences_v1` with an unknown channel, and moves the outreach clock.
+- **`non_interaction`** — it closes, and nothing about the relationship changes. The outreach
+  clock does not move either, or it would go on claiming a contact the history denies.
+- **`unknown`** — the same as `non_interaction`. This is the default, and it is what every
+  record written before the field existed reads as.
+
+"We connected", on a follow-up Hearth raised about an outreach the user had already begun,
+also records one — that answer is the user stating contact rather than Hearth inferring it.
+"Waiting to hear back" and "It felt hard" do not.
+
+One commitment can produce at most one occurrence: the occurrence carries a provenance
+`mutationId` derived from the commitment id, so any second completion, by any surface, finds
+the first record instead of writing beside it. Contact already on record for that person within
+six hours of the confirmation also counts as the same contact, which is what keeps a model that
+records "I called Dad" and then closes the promise in one turn from writing it twice.
+
+### Rationale
+
+Occurrence history has to be trustworthy or it is worse than absent, and it is the only honest
+answer to when two people last spoke — `lastTended` has never been that, and `docs/…/life-model.md`
+says so. Under-recording is recoverable: the user can still say "I talked to Dad". A fabricated
+meeting is not, because the user will not know it is there to correct.
+
+### Alternatives considered
+
+- **Derive it from `kind`.** Records a conversation with Mom because a present was bought.
+- **Read the commitment text at completion.** `text.includes('call')` is a guess, made late,
+  about a sentence Hearth already understood once. If interpretation is needed it belongs at
+  creation, written into the canonical record.
+- **Record an occurrence for every completion.** The failure this entry exists to prevent.
+- **Keep moving the outreach clock for errands.** It would restore the same disagreement in a
+  quieter form.
+
+### Consequences
+
+- `fireside_commitments` gains one field. No new store, no new key, no second contact log, and
+  backup and restore carry it because it is embedded in a store the inventory already declares.
+- Legacy commitments complete exactly as before except that they no longer move the outreach
+  clock, because Hearth was never told what they were.
+- `tests/commitment-completion.mjs` covers the scenarios end to end; the agent path is covered
+  in `tests/hearth-agent-bridge.mjs`.
+
+### Status
+
+Accepted, except for the six-hour clause in the Decision above, which is superseded by
+**2026-08-19 — Occurrences are deduplicated by cause, never by clock**. Everything else in this
+entry — `completionEffect`, the three values, the outreach rule, the derived mutation id — is
+still in force.
+
+## 2026-08-19 — Occurrences are deduplicated by cause, never by clock
+
+### Context
+
+The entry above ended with a second, quieter rule: contact already on record for that person
+within six hours of a confirmed completion counted as the same contact. It was there to stop one
+real duplicate — a model that records "I called Dad" and then closes the promise to call him in
+the same turn, writing one phone call twice.
+
+It is the wrong rule, and it is wrong about an ordinary Tuesday:
+
+```
+12:00  I called Dad about school.
+17:00  Dad called me about the car.
+```
+
+Two calls, five hours apart. Under the six-hour rule the second one was never written. The
+history said one call, the user's day held two, and nothing anywhere said which had been
+dropped. The same rule swallowed a text at two o'clock and a call back at half past.
+
+Under-recording was described in the entry above as the recoverable error, and for a commitment
+Hearth was never told about it is. Silently discarding a conversation the user *did* report is
+not the same thing. Correction is only possible where the user can see there is something to
+correct, and a record that was never written leaves nothing to see.
+
+### Decision
+
+**Commitment-generated occurrences use deterministic causal provenance for idempotency. Hearth
+does not deduplicate independent interactions merely because they involve the same person within
+a short time window.** There is no time window, of any length, anywhere in occurrence identity.
+
+Two writes are the same occurrence only when provenance says they came from the same underlying
+action. That identity is carried on the occurrence itself, in two fields with two different jobs:
+
+- `provenance.mutationId` — *has this exact write already been made*. Derived from the
+  commitment as `commitment-completion:<commitmentId>`, unchanged from the entry above. This is
+  what makes a double tap, a UI retry, an agent retry, a replay, a restored session, and the UI
+  and the agent both closing one commitment produce one record.
+- `provenance.sourceId` — *what, in the user's life, is this a record of*. `commitment:<id>` for
+  an occurrence that represents one commitment being done. It survives being written by a
+  different turn, a different surface, or months later, which `mutationId` does not.
+
+`sourceId` is what solves the duplicate the six-hour rule was built for. `record_interaction`
+and `remember_life_context` take an optional `completes_commitment_id`: the model saying *this
+contact was the doing of that commitment*. The interaction is then written carrying that
+commitment's causal id, and completing the commitment afterwards finds it and reuses it. Either
+order works, and the order does not matter.
+
+The claim is checked, never believed. A `completes_commitment_id` is honoured only when the
+commitment exists and belongs to one of the people the interaction is with. An unverifiable link
+is dropped and the interaction is written as its own record.
+
+Where no provenance links two records, they stay two records. A call about the car at two and a
+promise to talk about school completed at quarter past are not merged, and the school
+conversation stays open until the user actually has it.
+
+Two answers that had been one are now separate on the way back out. `recordCompletionInteraction`
+returns `interaction` — whether the two of them actually spoke — alongside `created` — whether
+this call was the one that wrote it down. Anything that follows from contact reads the first.
+The agent tool reports `interactionRecorded` from whether Hearth now holds the record, not from
+whether this execution created it, so a model that finds its own earlier write is not invited to
+write it again.
+
+### Rationale
+
+False duplication is visible and correctable. False deletion of real history is neither, because
+the user never learns it is missing. Between the two, canonical history favours faithful
+recording.
+
+Proximity was never evidence in the first place. It is a proxy for causality that is right often
+enough to look like it works and wrong exactly where people are closest — the person you speak to
+twice in an afternoon is the person you speak to most.
+
+### Alternatives considered
+
+- **A shorter window — one hour, three hours, the same day.** Every threshold has a Tuesday it
+  is wrong about. A one-hour rule still loses the text at two and the call at half past.
+- **Fuzzy matching on title or channel.** Inferring sameness from similarity, which is the same
+  mistake with more machinery. Two calls about different things are two calls.
+- **Let the model decide after the fact whether two records are one.** Merging is destructive and
+  cannot be undone by the person it happened to. Deterministic software decides what is one
+  thing; the model may only assert the link at the moment it writes.
+- **Have the model close the commitment instead of recording the interaction.** Correct when the
+  model does it, and Hearth cannot depend on that. The link makes both orders safe.
+
+### Consequences
+
+- `hearth_occurrences_v1` provenance gains `sourceId`. No new store and no new key; records
+  written before it exists carry `null`, and are still found by their derived `mutationId`.
+- Two agent tools gain one optional field. Nothing requires it, and nothing is merged without it.
+- Two interactions with one person minutes apart are two records, which is the point.
+- `tests/commitment-completion.mjs` holds the invariant in both directions; the tool path is
+  covered in `tests/hearth-agent-bridge.mjs`.
+
+### Status
+
+Accepted.

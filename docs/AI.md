@@ -52,6 +52,8 @@ Three model-backed capabilities exist, all optional, all off by default, and non
 
 That last one narrows a claim made above, and the narrowing should be stated rather than glossed. Hearth still does not infer what a memory meant, and still makes no claim about a relationship it was not told. But a note kept from conversation is the model's wording of what the user said, not a transcript of it, and a paraphrase can be wrong. That is why every note is shown back on the person's page marked as something the user told Hearth, and why correction is a first-class operation rather than an edit. The user must be able to see what Hearth thinks it heard, and to say no.
 
+**That surface exists as of 2026-08-19, and did not before.** Until then the notes were rendered into an element carrying `display:none`, so the sentence above was doctrine with nothing behind it: a model's judgment about what to keep was, in the product, unobservable and uncorrectable. **Person → What Hearth remembers** now shows the current notes, and **See all** opens the whole record with two actions per claim — *Put it right*, which supersedes with a replacement, and *Not true*, which supersedes without one. Neither deletes. `docs/architecture/surface-contract.md` records where every canonical store appears, and exists specifically so this cannot happen again.
+
 Two standing consequences:
 
 - **Do not describe Hearth's recommendations as AI** in product copy, positioning, or documentation. Say what is true: Hearth uses what the user told it.
@@ -88,6 +90,25 @@ Holding the thread ourselves means carrying the model's reasoning ourselves. Und
 
 `tests/support/openai-proxy.mjs` is a working reference implementation of that contract, used by the live evaluations so they exercise the real credential boundary rather than a shortcut where the adapter is handed a key. It additionally refuses to forward any request that does not carry `store: false`, because a deployer endpoint that quietly allowed retention would undo the guarantee above with nothing downstream noticing.
 
+### Who the model thinks it is talking to
+
+The instruction carries three facts that are the user's rather than ours: their name, the name
+they gave their Hearth, and how they asked it to be with them. All three are set during the
+first meeting, which happens after the agent bridge has installed — so composing the instruction
+once at construction meant somebody who had just told Hearth to call itself Andie went on being
+answered by something that had never heard the name, until the next launch.
+
+`instructions` therefore accepts a function. The typed runtime resolves it per turn; the realtime
+coordinator resolves it at connect, which is as late as that transport allows — a session is
+handed its instruction when it opens and cannot be given a new one mid-conversation, so a rename
+made while speaking reaches the next session. That is the transport's limit, recorded rather than
+papered over with prompt text. Neither path throws into a turn: a persona that cannot be read is
+a reason to answer without a name, not to fail the sentence the user just typed.
+
+A style is a baseline for an ordinary moment and never a licence. Somebody who chose "keep things
+brief" in a calm minute did not consent to being answered briskly on the worst day of their year,
+and `withPersona` says so in as many words.
+
 ### The development trace, and what it will not keep
 
 `turn-trace.js` holds the last twenty-five turns in memory and dies with the tab. `dev-trace-store.js` is the durable half, for diagnosing something a day old, and it is **disabled by default and never enabled in a shipped build**.
@@ -120,6 +141,14 @@ When the kernel parks an action, the token it issues is stripped by the runtime 
 An action record carries the status the kernel decided. The application renders from those records; nothing anywhere parses the assistant's sentence to work out whether something happened.
 
 Two layers are kept distinct, because conflating them is how "saved" gets said about nothing: a tool call can succeed while the operation inside it fails — a refused storage write, an alias that would have been ambiguous. The record says `failed` for the second case, with the reason.
+
+For evaluating a model rather than debugging a turn, the conversation surface carries a second
+panel — **What Hearth kept** — which reads the life-context store's `all()` rather than
+`current()` and shows the metadata the person page deliberately leaves out: exact text, which
+person it was filed under, which of the five kinds the model chose, whether it recorded that the
+user hedged, the dates it attached, and whether a claim has since been superseded. Two audiences,
+two views, one store: a person's page that opened with fourteen stored facts would be a database
+report, and an evaluation that could only see three of them could not grade anything.
 
 For development, a turn also carries `groundingWarnings`: a labelled heuristic that flags an answer reading like a completion when an action actually failed. It is evidence for an eval, never an input to application state.
 
@@ -182,6 +211,8 @@ Durable context heard in conversation is kept in its own versioned store (`heart
 **Contact that happened is an interaction, not a memory.** It records who, when, and how — in person, phone, video, text — and needs no plan behind it, because running into someone after church is as real as a dinner arranged three weeks ahead. When the user did not say how, the channel stays unknown and Hearth says so rather than promoting it to "saw". "When did I last see Ryan?" is answered from this record and from nothing else; `lastTended` is an outreach clock and would report an unanswered text as a meeting.
 
 **A promise is not a reminder.** Something the user told another person they would do carries who it was owed to and when. Something they resolved privately, or asked to be reminded of, does not. Hearth may say "you told your dad you'd call" only about the first; saying it about the others manufactures an obligation to another person, which the product forbids outright.
+
+**Keeping a commitment also means saying what doing it would be.** Contacting the person — calling, texting, seeing them, asking them something — is an interaction; buying them a present, booking a table, or planning a party is not. The model records that judgment once, when the commitment is created and the sentence is still in view, because completing it later must be a lookup rather than a second reading of "call him". Completing a commitment does not by itself prove interpersonal contact: Hearth writes an occurrence only when the action was contact and the user confirms they did it. If the model cannot tell, it leaves the field out, and Hearth holds no record rather than a conversation that never happened.
 
 Moments worth keeping still become canonical Memories. Those stores already exist and nothing here duplicates them.
 

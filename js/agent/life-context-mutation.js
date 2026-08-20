@@ -58,7 +58,17 @@
      without needing the stores loaded. Each store re-checks its own value on write, so a
      drift between the two lists is caught rather than persisted. */
   const COMMITMENT_KINDS = new Set(['promise', 'intention', 'reminder', 'follow_up']);
+  /* What doing the thing would amount to, which `kind` does not say. See
+     js/domain/commitment.js — an unrecognised or absent value stays unknown and writes no
+     interaction when the commitment is completed. */
+  const COMPLETION_EFFECTS = new Set(['interaction', 'non_interaction']);
   const INTERACTION_CHANNELS = new Set(['in_person', 'phone', 'video', 'text', 'other']);
+  /* The causal identity js/domain/commitment.js gives an occurrence that represents one
+     commitment being completed, mirrored here for the same reason the two vocabularies
+     above are: this file plans a mutation without needing the domain modules loaded. The
+     two constructions are asserted to agree in tests/commitment-completion.mjs, so a drift
+     fails loudly rather than quietly splitting one phone call into two records. */
+  const commitmentSourceId = commitmentId => `commitment:${String(commitmentId)}`;
 
   /* A time the model offered, or nothing. `Date.parse` of nonsense is NaN and `Number('')`
      is 0, so both have to be rejected before anything is coerced — a due date that
@@ -130,6 +140,24 @@
         }
       }
       return { resolved, questions };
+    }
+
+    /* The commitment an interaction claims to be the doing of, checked rather than
+       believed.
+
+       The claim is only honoured when the commitment exists and belongs to one of the
+       people this interaction is with. Everything else is dropped and the interaction is
+       written as its own record: an unverifiable link would let one wrong id fold a call
+       the user really made into a different one, and there is no correction path for
+       something the user never learns is missing. A spare record of the same call is the
+       error Hearth would rather make. */
+    function completedCommitmentFor(reference, resolved) {
+      if (reference === null || reference === undefined || reference === '') return null;
+      if (!commitmentPort || typeof commitmentPort.find !== 'function') return null;
+      const commitment = commitmentPort.find(String(reference));
+      if (!commitment) return null;
+      const participants = new Set(resolved.map(person => String(person.personId)));
+      return participants.has(String(commitment.personId)) ? String(commitment.id) : null;
     }
 
     /* Deterministic admission control. Everything here is a mechanical property of the
@@ -297,6 +325,11 @@
           personName: resolved[0].name,
           text: check.text,
           kind,
+          /* Whether doing this would mean contacting them. Decided here, once, while the
+             sentence that created the commitment is still in view — so completing it later
+             is a lookup rather than a second interpretation of "call him". Anything the
+             model did not say stays unknown, and unknown writes nothing. */
+          completionEffect: COMPLETION_EFFECTS.has(item?.completion_effect) ? item.completion_effect : 'unknown',
           // A promise names who it was made to even when that is the same person.
           owedToPersonId: owedToPersonId || (kind === 'promise' ? resolved[0].personId : null),
           dueAt,
@@ -328,6 +361,12 @@
           channel: INTERACTION_CHANNELS.has(item?.channel) ? item.channel : null,
           occurredAt,
           intention: clean(item?.note, 500) || null,
+          /* Which open commitment this contact *was*, when the model can say so. This is
+             the only thing that lets Hearth tell "I called Dad" recorded here from the
+             promise to call him closed a moment later — one call, one record — without
+             falling back on the two being close together, which would also swallow the
+             second call Dad made that afternoon about something else. */
+          completesCommitmentId: completedCommitmentFor(item?.completes_commitment_id, resolved),
           idempotencyKey: `${mutationId}:interaction:${index}`
         });
       });
@@ -406,6 +445,7 @@
           personName: planned.personName,
           text: planned.text,
           kind: planned.kind,
+          completionEffect: planned.completionEffect,
           owedToPersonId: planned.owedToPersonId,
           dueAt: planned.dueAt,
           idempotencyKey: planned.idempotencyKey,
@@ -435,7 +475,20 @@
           ? occurrences.byMutationId(mutationId).find(o => o.title === planned.title && o.occurredAt === planned.occurredAt)
           : null;
         if (existing) { receipt.duplicates.push({ what: 'interaction', id: existing.id }); continue; }
-        const recorded = occurrences.recordInteraction({ ...planned, provenance });
+        const { completesCommitmentId, ...fields } = planned;
+        /* The same call, already on record — because completing that commitment wrote it
+           first, in this turn or an earlier one. One action, one occurrence, whichever
+           side of it Hearth heard about first. */
+        const causal = completesCommitmentId && typeof occurrences.bySourceId === 'function'
+          ? occurrences.bySourceId(commitmentSourceId(completesCommitmentId))[0] || null
+          : null;
+        if (causal) { receipt.duplicates.push({ what: 'interaction', id: causal.id }); continue; }
+        const recorded = occurrences.recordInteraction({
+          ...fields,
+          provenance: completesCommitmentId
+            ? { ...provenance, sourceId: commitmentSourceId(completesCommitmentId) }
+            : provenance
+        });
         if (!recorded.ok) return fail('interaction', recorded.reason);
         receipt.written.interactions.push(String(recorded.occurrence.id));
       }

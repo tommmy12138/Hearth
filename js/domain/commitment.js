@@ -46,6 +46,37 @@
   });
   const KIND_VALUES = Object.freeze(Object.values(COMMITMENT_KIND));
 
+  /* What doing the thing would actually amount to — which is a different question from
+     what kind of commitment it is, and the one that decides whether "I did" is evidence
+     two people spoke.
+
+     `kind` describes the origin of the commitment: whether the user told someone, resolved
+     privately, or asked to be reminded. It says nothing about the action. "I told Dad I'd
+     call him" and "I told Mom I'd buy her a present" are both promises; only one of them
+     is contact when it is done. Deriving contact from `kind` would have Hearth recording a
+     conversation with Mom because a present was bought, and the record of when the user
+     last spoke to someone has to be trustworthy or it is worse than absent.
+
+     So the action carries its own field, decided once when the commitment is created and
+     read deterministically at completion:
+
+       interaction      doing it means contacting or being with that person — call, text,
+                        visit, ask them something. Completing it is contact.
+       non_interaction  doing it involves the person but not their company — buy a gift,
+                        book a table, plan a party, order flowers.
+       unknown          Hearth was not told, and does not guess.
+
+     `unknown` is the default and it writes nothing. Every commitment stored before this
+     field existed reads as unknown, which is the honest reading: Hearth genuinely does not
+     know what those actions were. Under-recording is recoverable — the user can still say
+     "I talked to Dad" — and a fabricated meeting is not. */
+  const COMPLETION_EFFECT = Object.freeze({
+    INTERACTION: 'interaction',
+    NON_INTERACTION: 'non_interaction',
+    UNKNOWN: 'unknown'
+  });
+  const COMPLETION_EFFECT_VALUES = Object.freeze(Object.values(COMPLETION_EFFECT));
+
   /* The states app.js already uses. `waiting` is a real and important one — the user did
      reach out and is waiting to hear back — and it is neither open nor resolved. */
   const COMMITMENT_STATUS = Object.freeze({
@@ -107,6 +138,10 @@
       owedToPersonId: raw.owedToPersonId !== undefined
         ? personId(raw.owedToPersonId)
         : (raw.kind === COMMITMENT_KIND.PROMISE ? personId(raw.personId) : null),
+      /* Absent means unknown, never "no". A record written before this field existed is
+         one Hearth was never told about, and it must not be read as a task with nobody in
+         it any more than as a conversation. */
+      completionEffect: oneOf(raw.completionEffect, COMPLETION_EFFECT_VALUES, COMPLETION_EFFECT.UNKNOWN),
       dueAt: finite(raw.dueAt, finite(raw.remindAt, null)),
       status: oneOf(raw.status === 'done' ? COMMITMENT_STATUS.CLOSED : raw.status, STATUS_VALUES, COMMITMENT_STATUS.OPEN),
       outcome: raw.outcome === undefined ? null : raw.outcome,
@@ -117,6 +152,125 @@
       provenance: normalizeProvenance(raw.provenance),
       idempotencyKey: raw.idempotencyKey == null ? null : String(raw.idempotencyKey).slice(0, 200)
     };
+  }
+
+  /* ── Completing a commitment, and what that does or does not prove ──────────────────
+
+     Completion alone is not evidence of contact. Hearth writes an occurrence only when the
+     action itself was contact *and* the user said they did it. Everything below is the one
+     implementation of that rule; both the Tending answer and the agent's
+     complete_commitment call it, because two implementations of "did they speak" would
+     eventually disagree and the user would have no way to tell which record was true. */
+
+  const completionEffectOf = commitment =>
+    oneOf(commitment?.completionEffect, COMPLETION_EFFECT_VALUES, COMPLETION_EFFECT.UNKNOWN);
+
+  /* Contact needs somebody to have contacted. A group commitment with no person on it
+     resolves to nobody, and an occurrence with no participant answers no question. */
+  const completionIsInteraction = commitment =>
+    completionEffectOf(commitment) === COMPLETION_EFFECT.INTERACTION
+    && personId(commitment?.personId) !== null;
+
+  /* One commitment, one completion occurrence, forever. The id is derived from the
+     commitment rather than generated, so a second completion — by another surface, after a
+     reload, in a restored backup — finds the first record instead of writing beside it. */
+  const completionMutationId = commitmentId => `commitment-completion:${String(commitmentId)}`;
+
+  /* The thing in the user's life that a completion occurrence *is*, named so that any
+     write representing it can say so.
+
+     `mutationId` above answers "has this exact write already been made", which catches a
+     double tap and a replayed command and nothing else. This answers the larger question:
+     is the call the user is describing the call this commitment was about. The agent can
+     stamp it on an interaction it records in one turn, and the completion of that
+     commitment a turn later finds it and reuses it rather than writing a second record of
+     one phone call.
+
+     Time is deliberately not part of this and never becomes part of it. Hearth used to
+     treat any contact with the same person within six hours as the same contact, which
+     read "I called Dad about school at noon" and "Dad called me about the car at five" as
+     one event and quietly threw the second away. Two records may only be treated as one
+     when something says they came from the same action. */
+  const COMPLETION_SOURCE_TYPE = 'commitment_completion';
+  const completionSourceId = commitmentId => `commitment:${String(commitmentId)}`;
+  const completionProvenance = (commitmentId, at = null) => ({
+    sourceType: COMPLETION_SOURCE_TYPE,
+    sourceId: completionSourceId(commitmentId),
+    mutationId: completionMutationId(commitmentId),
+    createdAt: finite(at, null)
+  });
+
+  /* The occurrence Hearth already holds for this exact commitment being completed, if
+     there is one.
+
+     Both lookups are causal. The first finds what a completion wrote — including every
+     record written before `sourceId` existed, which carries only the derived mutation id.
+     The second finds an interaction some other path recorded *as* this commitment's
+     completion. Neither asks what else happened near it in time, because proximity is not
+     evidence: false duplication is a nuisance, and falsely deleting something the user
+     actually did is not recoverable, because they will never know it is missing. */
+  function findCompletionOccurrence(occurrences, commitmentId) {
+    if (!occurrences || commitmentId === undefined || commitmentId === null || commitmentId === '') return null;
+    const written = typeof occurrences.byMutationId === 'function'
+      ? occurrences.byMutationId(completionMutationId(commitmentId))
+      : [];
+    if (written.length) return written[0];
+    const causal = typeof occurrences.bySourceId === 'function'
+      ? occurrences.bySourceId(completionSourceId(commitmentId))
+      : [];
+    return causal[0] || null;
+  }
+
+  /* Write the interaction a completed commitment proves, if it proves one.
+
+     `occurrences` is the canonical occurrence store, injected rather than imported: this
+     file must not decide where interactions live, and the caller already holds the one
+     store there is. Returns a reason for every case that wrote nothing, so a caller can
+     tell "not contact" from "could not write" and never report the second as the first.
+
+     `interaction` and `created` are separate answers, and keeping them separate is the
+     point. `interaction` is whether the two of them actually spoke. `created` is only
+     whether this particular call was the one that wrote it down. A completion that finds
+     the record another surface wrote a moment earlier did not create anything and the
+     contact still happened, so anything that follows from contact — the outreach clock
+     above all — has to read the first answer rather than the second. */
+  function recordCompletionInteraction({
+    commitment, occurrences, at = null, channel = null, confirmedInteraction = false,
+    now = Date.now
+  } = {}) {
+    if (!commitment) return { ok: false, interaction: false, created: false, reason: 'not_found' };
+    /* `confirmedInteraction` is the user saying contact happened, not Hearth deciding it
+       did. Exactly one answer sets it: "We connected", on a follow-up Hearth raised about
+       an outreach the user had already begun. It outranks the stored effect because the
+       person answering knows better than the reading of the sentence that created the
+       record. Nothing else may pass it — a plain "I did" is not this answer, and using it
+       for one would put the whole invariant back where it started. */
+    const contact = (confirmedInteraction === true && personId(commitment?.personId) !== null)
+      || completionIsInteraction(commitment);
+    if (!contact) return { ok: true, interaction: false, created: false, reason: 'not_an_interaction' };
+    if (!occurrences || typeof occurrences.recordInteraction !== 'function') {
+      // The contact still happened. Hearth simply has nowhere to put it, and says so.
+      return { ok: false, interaction: true, created: false, reason: 'occurrences_unavailable' };
+    }
+
+    const already = findCompletionOccurrence(occurrences, commitment.id);
+    if (already) {
+      return { ok: true, interaction: true, created: false, occurrenceId: String(already.id), reason: 'already_recorded' };
+    }
+
+    const when = finite(at, finite(commitment.completedAt, now()));
+    const created = occurrences.recordInteraction({
+      participantIds: [String(commitment.personId)],
+      title: commitment.text || 'Reached out',
+      // Unknown is a real answer. Hearth was told it happened, not how.
+      channel,
+      occurredAt: when,
+      provenance: completionProvenance(commitment.id, when)
+    });
+    if (!created || created.ok === false) {
+      return { ok: false, interaction: true, created: false, reason: (created && created.reason) || 'persistence_failed' };
+    }
+    return { ok: true, interaction: true, created: true, occurrenceId: String(created.occurrence.id) };
   }
 
   /* `list()` returns the live array this store works on, and `persist()` writes it. Both
@@ -254,6 +408,9 @@
 
   return Object.freeze({
     STORAGE_KEY, COMMITMENT_KIND, COMMITMENT_STATUS, KIND_VALUES, STATUS_VALUES, UNRESOLVED,
+    COMPLETION_EFFECT, COMPLETION_EFFECT_VALUES, COMPLETION_SOURCE_TYPE,
+    completionEffectOf, completionIsInteraction, completionMutationId, completionSourceId,
+    completionProvenance, findCompletionOccurrence, recordCompletionInteraction,
     normalizeCommitment, createCommitmentStore
   });
 });

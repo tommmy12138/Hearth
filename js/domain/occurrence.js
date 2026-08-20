@@ -172,14 +172,22 @@
     };
   }
 
-  /* Deliberately the same five fields the life-context store records, and deliberately
-     nullable throughout: a record with no provenance is one written before Hearth tracked
-     it, which is a different thing from one claiming to be a direct user statement. */
+  /* Deliberately the same fields the life-context store records, and deliberately nullable
+     throughout: a record with no provenance is one written before Hearth tracked it, which
+     is a different thing from one claiming to be a direct user statement.
+
+     `sourceId` is the one field here that is not about the write. `mutationId` answers
+     "was this exact write already made", which a retry of the same turn needs and nothing
+     else does. `sourceId` names the thing in the user's life that this record *is* — the
+     commitment whose completion it represents, say — so two writes made by different
+     turns, different surfaces, months apart, can still be recognised as the same phone
+     call. It is the only ground on which Hearth may treat two records as one. */
   function normalizeProvenance(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const at = finite(raw.createdAt, null);
     return {
       sourceType: text(raw.sourceType, 40) || 'manual',
+      sourceId: raw.sourceId == null ? null : text(raw.sourceId, 128),
       sessionId: raw.sessionId == null ? null : text(raw.sessionId, 128),
       turnId: raw.turnId == null ? null : text(raw.turnId, 128),
       mutationId: raw.mutationId == null ? null : text(raw.mutationId, 128),
@@ -276,6 +284,15 @@
     const linkable = () => load().filter(o => CALENDAR_ELIGIBLE.includes(o.lifecycleStatus) && o.startDate !== null);
     const byLegacyPlanId = planId => load().find(o => o.legacyPlanId !== null && o.legacyPlanId === String(planId)) || null;
     const byMutationId = mutationId => load().filter(o => o.provenance && o.provenance.mutationId === String(mutationId));
+    /* Every record Hearth holds of one underlying thing that happened, oldest first.
+
+       This is the whole of what deduplication is allowed to rest on. Two records match
+       because something says they came from the same action, never because they are near
+       each other in time: a call at noon and a call at five are two calls, and a store that
+       folds them together has deleted an afternoon of somebody's life. */
+    const bySourceId = sourceId => (sourceId === null || sourceId === undefined || sourceId === '')
+      ? []
+      : load().filter(o => o.provenance && o.provenance.sourceId === String(sourceId));
 
     /* Everything that actually happened with this person, newest first.
 
@@ -409,7 +426,7 @@
 
     return Object.freeze({
       storageKey, version: SCHEMA_VERSION,
-      all, find, forPerson, linkable, byLegacyPlanId, byMutationId,
+      all, find, forPerson, linkable, byLegacyPlanId, byMutationId, bySourceId,
       interactions, lastInteraction,
       create, update, cancel, remove, recordInteraction, markOccurred, migrateFromPlans, reload
     });

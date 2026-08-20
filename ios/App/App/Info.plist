@@ -28,12 +28,22 @@
 	<string>Hearth listens only while you choose to speak and lets you review your words before anything is saved.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Hearth turns the words you choose to share into a transcript you review before saving.</string>
+	<!-- Hearth writes to the calendar. It has since 2026-08-04, and this string said the
+	     opposite for a fortnight — on the full-access prompt, which is the write prompt.
+	     What it says now is what actually happens: Hearth reads the week, and adds or
+	     changes the plans the user approved, one at a time. The boundary that still holds
+	     is the one worth stating — nobody is invited and nothing is sent — and so is the
+	     part users cannot see, which is that an event they approve travels wherever their
+	     calendar already syncs. See docs/COPY.md, "Where a plan actually goes". -->
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Hearth looks at your week to suggest good times to reach out — it never adds, changes, or shares anything on your calendar.</string>
+	<string>Hearth reads your week so it can suggest times that are actually free, and adds or updates the plans you approve. It never invites anyone and never sends anything. Events it adds travel wherever your calendar already syncs.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Hearth looks at your week to suggest good times to reach out — it never adds, changes, or shares anything on your calendar.</string>
+	<string>Hearth reads your week so it can suggest times that are actually free, and adds or updates the plans you approve. It never invites anyone and never sends anything. Events it adds travel wherever your calendar already syncs.</string>
+	<!-- The bulk address-book import this described was retired on 2026-08-17. Contacts is
+	     an identity provider now, not a roster: access lets Hearth work out who "Daniel"
+	     means, and creates nobody. The in-app row says the same thing in the same terms. -->
 	<key>NSContactsUsageDescription</key>
-	<string>Hearth reads Contacts only when you choose to pick someone or import your address book. Contact details stay in your private Hearth on this device.</string>
+	<string>Hearth reads your contacts so it can tell who you mean when you say a name. Nobody is added to Hearth unless you choose them, and your contacts stay on this device.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

@@ -2,7 +2,7 @@
 
 > **Planning reference:** This file does not override approved current-product documents, accepted decisions in `docs/DECISIONS.md`, or verified current behavior.
 
-**Status:** Audit in progress against the available browser repository  
+**Status:** Archived 2026-08-19 — a July 2026 point-in-time inventory that never completed. `docs/FEATURE-MAP.md` replaced it and is the only evidence a capability exists. Kept for history; do not read as current.
 **Last reviewed:** 2026-07-17
 
 ## Purpose

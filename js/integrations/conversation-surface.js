@@ -217,12 +217,58 @@
         : '<p class="conv-act">Nothing yet.</p>';
     }
 
+    renderKept();
+
     const send = q('conversationSend');
     if (send) {
       send.disabled = sending || !status.available;
       send.textContent = sending ? 'Thinking…' : 'Send';
     }
   }
+
+  /* Everything in the life-context store, newest first, with the fields the person page
+     deliberately does not show.
+
+     The consumer surface is a calm summary and should stay one. Evaluating a model is a
+     different job: it needs the exact text kept, which person it was filed under, which of
+     the five kinds it chose, whether it hedged, what date it attached, whether the claim is
+     still current or has been superseded, and where it says it came from. Reading `all()`
+     rather than `current()` on purpose — a superseded note is evidence that a correction
+     worked, and it disappears from every other view.
+
+     No writes, no actions. This is a window, and it is the only place in Hearth where a
+     store is shown in its own vocabulary rather than the user's. */
+  function renderKept() {
+    const host = q('conversationMemory');
+    if (!host) return;
+    const store = root.HearthLifeContext;
+    if (!store?.all) { host.innerHTML = '<p class="conv-act">No life-context store in this build.</p>'; return; }
+    let notes = [];
+    try { notes = store.all().slice().sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)); }
+    catch (error) { host.innerHTML = '<p class="conv-act">The store could not be read.</p>'; return; }
+    if (!notes.length) { host.innerHTML = '<p class="conv-act">Nothing kept yet.</p>'; return; }
+
+    const nameFor = id => {
+      const person = (root.PEOPLE || []).find(p => String(p.id) === String(id));
+      return person ? person.name : `#${id}`;
+    };
+    const current = new Set((store.current?.() || []).map(note => note.id));
+    host.innerHTML = notes.map(note => {
+      const who = (note.personIds || []).map(nameFor).join(', ') || 'nobody';
+      const live = current.has(note.id);
+      const bits = [
+        `<code>${esc(note.kind)}</code>`,
+        esc(who),
+        note.confidence === 'uncertain' ? 'uncertain' : 'stated',
+        note.occurredOn ? `on ${esc(note.occurredOn)}` : null,
+        note.validUntil ? `until ${esc(note.validUntil)}` : null,
+        note.provenance?.source ? `via ${esc(note.provenance.source)}` : null,
+        live ? null : (note.status === 'superseded' ? 'SUPERSEDED' : 'not current')
+      ].filter(Boolean);
+      return `<p class="conv-act conv-act-${live ? 'ok' : 'stale'}">${esc(note.text)}<br><span class="conv-kept-meta">${bits.join(' · ')}</span></p>`;
+    }).join('');
+  }
+  root.renderHearthKept = renderKept;
   root.renderHearthConversation = render;
 
   root.hearthConversationSend = async function hearthConversationSend() {

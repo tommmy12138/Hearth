@@ -104,7 +104,7 @@
       <section id="talesDefault" class="tales-default-shell">
         <h2 class="t-headline ui">Tales</h2>
         <div class="tales-intro ui">
-          Your shelf of living memory books — the pieces of care that have been saved, resurfaced, and kept warm.
+          Everything you've kept — by person, by group, and by when it happened.
         </div>
 
         <div id="talesHero" class="tales-hero-wrap"></div>
@@ -338,21 +338,17 @@
     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
   </button>
 
-  <!-- Compatibility head: kept for existing JS, hidden visually. The visible header lives inside the Cover. -->
-  <div class="sheet-head sheet-compat-hidden">
-    <div class="avatar" id="sheetAvatar"><div class="ring" id="sheetRing"></div><span id="sheetInit"></span></div>
-    <div>
-      <div class="sheet-name" id="sheetName"></div>
-      <div class="sheet-meta ui" id="sheetMeta"></div>
-    </div>
-  </div>
+  <!-- The compatibility head, #sheetGoal and #details used to sit here: five elements
+       written on every open and displayed never. They were not harmless. Life context —
+       everything Hearth is told in conversation — was rendered into #details, which has
+       carried display:none since the first commit, so a capability that was built,
+       tested and documented as visible never reached a single pixel. A hidden layer that
+       still accepts writes is a place for work to disappear into, so it is gone: the
+       cover is the only header, and what Hearth was told is shown there and in the
+       "What Hearth remembers" sheet below. -->
 
   <div id="dateBanner" style="display:none"></div>
   <div id="personBookCover" class="person-book-cover ui"></div>
-
-  <!-- Hidden compatibility containers. Their content is now rendered inside the Cover. -->
-  <div class="sheet-goal" id="sheetGoal" style="display:none"></div>
-  <div id="details" style="display:none"></div>
 
   <section class="history-nest ui" aria-label="History of caring">
     <div class="history-head">
@@ -371,6 +367,36 @@
        quietly, on the person it concerns — and it says plainly what it does, while the
        sheet it opens still offers keeping them at a distance as the first answer. -->
   <button type="button" class="edit-remove-link ui" id="personRemoveLink" onclick="openRemovePersonSheet(openPersonId)">Delete profile</button>
+</div>
+
+<!-- Everything Hearth currently holds about one person, and the only place any of it can
+     be corrected.
+
+     This exists because correction has to live somewhere a person can reach. Hearth will
+     be wrong — a paraphrase of what someone said is not a transcript — and being wrong is
+     only survivable if the user can see what Hearth believes and say no to it. The cover
+     shows the few that matter; this shows all of them, says where each came from, and
+     lets each one be corrected or retired. Corrections supersede rather than erase, so
+     the record still explains itself afterwards. -->
+<div class="sheet" id="personContextSheet" role="dialog" aria-modal="true" aria-labelledby="personContextTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="sheet-name" id="personContextTitle" tabindex="-1" style="margin-bottom:4px">What Hearth remembers</div>
+  <div class="sheet-meta ui" id="personContextSub"></div>
+  <div class="pc-list" id="personContextList"></div>
+</div>
+
+<!-- Correcting one thing Hearth was told. Opens over the sheet above, so the list the
+     user is fixing is still behind it. -->
+<div class="sheet" id="contextCorrectSheet" role="dialog" aria-modal="true" aria-labelledby="contextCorrectTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="sheet-name" id="contextCorrectTitle" tabindex="-1" style="margin-bottom:4px">Put this right</div>
+  <div class="sheet-meta ui">Hearth will keep the corrected version and stop treating the old one as true.</div>
+  <div class="field ui">
+    <textarea id="contextCorrectText" rows="3" maxlength="600" autocapitalize="sentences" aria-label="The corrected version"></textarea>
+  </div>
+  <div class="sheet-meta ui" id="contextCorrectError" role="alert"></div>
+  <button class="save ui" id="contextCorrectSave" onclick="hearthSaveContextCorrection()">Save the correction</button>
+  <button type="button" class="story-save ui" onclick="closeContextCorrect()">Never mind</button>
 </div>
 
 <!-- Edit person sheet: stacks above the profile sheet, but below the detail sheet and the
@@ -640,6 +666,15 @@
   <details class="conv-dev ui" id="conversationDev">
     <summary>What Hearth actually did</summary>
     <div id="conversationTrace"></div>
+  </details>
+  <!-- What the model actually stored, in full, with the metadata the consumer surface
+       deliberately leaves out. The person page answers "is Hearth right about my friend";
+       this answers "did the model choose the right kind, the right person, the right date,
+       and did it decline to keep filler" — which is the question a live-model evaluation
+       exists to answer and cannot ask of a calm summary. -->
+  <details class="conv-dev ui" id="conversationMemoryDev">
+    <summary>What Hearth kept</summary>
+    <div id="conversationMemory"></div>
   </details>
   <button type="button" class="story-save ui" onclick="hearthConversationReset()">Start over</button>
 </div>

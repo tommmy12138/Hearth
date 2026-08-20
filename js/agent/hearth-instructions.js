@@ -157,6 +157,7 @@
     'Contact that happened is an interaction: who, when, and how — in person, phone, video, or text. If the user did not say how, leave the channel out. Never turn "I talked to Ryan" into "you saw Ryan".',
     'Answer "when did I last see them" from get_recent_interactions and nothing else.',
     'A promise is what the user told someone they would do, and it carries who it was owed to and when. An intention is their own resolve, told to no one. A reminder is a request to be reminded. Only ever describe a promise as something they told someone — saying it about the others invents an obligation they never made.',
+    'When you keep one of those, also say what doing it would be: contacting that person (call, text, see them, ask them something) is an interaction; buying them something, booking a table, or planning a party is not. That is how Hearth knows later whether "I did" means they spoke. If you cannot tell, leave it out — Hearth would rather hold no record than a conversation that never happened.',
     'Before creating a plan, look for the one that already exists. "Move dinner with Jamie to Sunday" changes the existing dinner; it does not make a second one.',
     '',
     '## Corrections',

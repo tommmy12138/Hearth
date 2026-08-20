@@ -4,7 +4,7 @@
 **Authority:** Source of truth for Hearth's conceptual architecture — the Life Model, the layer separation, the tool boundary, provenance, temporal state, and agency tiers.
 **Applies to:** Both tracks. Unlike the rest of `docs/architecture/`, this document is not future-native-only: it governs the direction of the current browser implementation as well as any later native rebuild.
 **Does not decide:** what is built. That is `docs/FEATURE-MAP.md` and the code.
-**Last reviewed:** 2026-08-16
+**Last reviewed:** 2026-08-19
 
 ---
 
@@ -76,8 +76,14 @@ Two rules about the boundaries between these:
 | Calendar link | `hearth_calendar_links_v1` › `js/domain/calendar-link.js` | Own record, identity on external event id, ten sync states |
 | Facts, preferences, observations, context | `hearth_life_context_v1` › `js/domain/life-context.js` | Five kinds, provenance, validity window, confidence, correction trail |
 | Groups | `hearth_groups_v1` | Versioned, explicit membership |
-| Commitments / follow-ups | `fireside_commitments` › `js/domain/commitment.js` | The same array Tending renders, with kind, `owedToPersonId`, `dueAt`, provenance |
+| Commitments / follow-ups | `fireside_commitments` › `js/domain/commitment.js` | The same array Tending renders, with kind, `completionEffect`, `owedToPersonId`, `dueAt`, provenance |
 | Events | `fireside_events` | Legacy array, read by look-back, memories, and backup |
+| The user themselves | `hearth_self_v1` › `js/domain/self-model.js` | A name they chose and sentences they said about themselves, with source and time. Deliberately not a mirror of the person schema: no occupation field, no goals list, no inferred interests |
+| The Hearth they named | `hearth_persona_v1` › `js/agent/hearth-persona.js` | Name, manner as an instruction sentence, voice |
+| Identities Hearth can recognise | `hearth_contact_directory_v1` › `js/integrations/apple-contacts-provider.js` | A searchable index, not a roster. Nobody in it is a Hearth Person |
+| Where the first meeting reached | `hearth_onboarding_v2` › `js/onboarding/onboarding-state.js` | Nine flags; the phase is derived from them rather than stored beside them |
+
+One line above needs correcting rather than leaving: this table used to say the Life Model had never held the user, and `js/domain/self-model.js` says the same in its own header as the reason it exists. Since 2026-08-18 it does hold them — the smallest thing that can be true about a person, not a profile — because a note requires at least one person id and “I'm at BYU studying strategy” had nowhere else to go.
 
 The modules under `js/domain/` are the shape the rest should move toward: one record, versioned, injected storage, testable without a browser, with a header explaining why it exists. The remaining legacy arrays in `js/app.js` are not that.
 
@@ -116,7 +122,7 @@ Two consequences worth stating plainly. A plan whose occurrence has been removed
 
 ### Commitment
 
-**CURRENT.** `fireside_commitments` was kept and extended rather than replaced: the same array, the same records, the same Tending surface, plus `kind`, `owedToPersonId`, `dueAt`, and provenance.
+**CURRENT.** `fireside_commitments` was kept and extended rather than replaced: the same array, the same records, the same Tending surface, plus `kind`, `completionEffect`, `owedToPersonId`, `dueAt`, and provenance.
 
 `kind` is a small typed field rather than a `promised` boolean, because the domain has several origins and booleans accumulate:
 
@@ -128,6 +134,10 @@ Two consequences worth stating plainly. A plan whose occurrence has been removed
 | `follow_up` | Hearth's bookkeeping after an outreach the user began | nothing about obligation |
 
 Only `promise` carries an owed party, and only `promise` may be described back as something owed to another person. Saying it about the other three manufactures an obligation the user never made, which the product forbids.
+
+`completionEffect` is a second typed field, and it answers a different question: not where the commitment came from but what doing it would be — `interaction`, `non_interaction`, or `unknown`. `kind` cannot stand in for it, because "I told Dad I'd call him" and "I told Mom I'd order her flowers" are both promises and only one of them is a conversation once it is done. It is decided when the commitment is created, while the sentence is still in view, and read deterministically at completion; the commitment text is never re-read for keywords.
+
+**Completing a commitment does not by itself prove interpersonal contact.** Hearth records an occurrence only when the completed action represents an actual interaction and the user confirms it occurred. `unknown` is the default, is what every record written before the field existed reads as, and writes nothing — Hearth would rather under-record, which the user can correct by saying "I talked to Dad", than fabricate a conversation, which they will never know is there. When the action *was* contact, completion writes one canonical occurrence and moves the outreach clock together, so the two can never disagree; when it was not, neither moves.
 
 ### Life context semantics
 
@@ -187,6 +197,7 @@ The rules that already hold, and must keep holding:
 - **Inference is never presented as something the user said.** A note kept from conversation is the model's wording, not a transcript, and it is shown back marked as such.
 - **A string cannot be corrected.** This is why life context is not `person.details`. Any future store of things Hearth believes needs the same shape, for the same reason.
 - **Nothing is written about a person Hearth could not identify.** Ambiguity is a question, never a coin toss. `js/agent/entity-resolver.js` enforces it; no person is created or merged from conversation.
+- **Two records are one only when provenance says they came from the same action.** Occurrences carry a `sourceId` naming what in the user's life they are a record of — `commitment:<id>` for the doing of a commitment — and a derived `mutationId` for "has this exact write already been made". Time proximity is never evidence: two conversations with the same person in one afternoon are two conversations. False duplication is visible and correctable; falsely deleting something the user did is neither.
 
 ## 6. Temporal state is first-class
 
@@ -292,7 +303,7 @@ The practical consequence: a tool whose name or arguments would have to change i
 - **Completion and correction** — complete a plan; confirm something happened; correct a belief; remove one; undo a recent action
 - **Proactive surface** (FUTURE) — raise something in Tending; prepare a Gathering item; schedule a reminder; hold a follow-up
 
-**CURRENT:** 34 typed tools are registered in `js/integrations/hearth-agent-bridge.js` across reads, remembering, proposals, and external writes. Every one has a JSON schema the kernel validates and a policy the kernel enforces.
+**CURRENT:** 37 typed tools are registered in `js/integrations/hearth-agent-bridge.js` across reads, remembering, proposals, and external writes. Every one has a JSON schema the kernel validates and a policy the kernel enforces.
 
 The life-domain tools added in the substrate pass — `record_interaction`, `get_recent_interactions`, `create_commitment`, `complete_commitment`, `cancel_commitment`, `get_open_commitments`, `update_person_alias`, `forget_moment` — sit beside `remember_life_context` and are deliberately **not** screen-scoped, for the reason §13 gives: none of them is about the screen, none writes outside the device, and all are reversible. `search_hearth_context` no longer requires `person_ids`, so a question that names nobody has an entry point.
 
@@ -386,6 +397,12 @@ Named so that a later reader can tell a decision from an oversight:
 ## 16. Questions for the harness audit
 
 Answered in `docs/audits/life-model-harness-audit.md` and, for the substrate pass that followed it, in `docs/audits/substrate-completion.md`. The remaining open questions are §15's intentionally-unimplemented list.
+
+## 16b. Where each store actually appears
+
+`docs/architecture/surface-contract.md` records, for every canonical store, who writes it, who reads it, **which surface a user sees it on**, whether it is backed up, and how a correction works.
+
+It exists because of a specific failure. Life context was built, tested, whitelisted for the agent, and documented in three places as visible on the person's page — and was rendered into an element carrying `display:none`. Every test passed. Nobody ever saw a note, so nobody could correct one. A store with no surface is a store the user cannot correct, and adding a row to that file is part of adding a store.
 
 ## 17. Relationship to the rest of `docs/architecture/`
 
