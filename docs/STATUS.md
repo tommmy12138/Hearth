@@ -1,7 +1,7 @@
 # Hearth Documentation Status
 
 **Product track:** Active product development
-**Last reviewed:** 2026-08-20
+**Last reviewed:** 2026-08-25
 
 ## Pre-API baseline
 
@@ -29,6 +29,45 @@ Nothing in this repository is evidence about model judgment.
 **No credential is configured anywhere** — not in the tree, not in the environment, not in a
 fixture. `hearth_intelligence_endpoint_v1` is empty, as it is designed to be until a deployer
 fills it.
+
+## The proactive loop — 2026-08-24 / 2026-08-25
+
+Hearth notices that something it was already told has become timely, surfaces it in Tending
+without being asked, and the conversational agent reads the same judgment.
+
+```text
+canonical life context → notice() → OpportunityCandidate → evaluate() → tending
+                                                              │
+                                          ┌───────────────────┴──────────────────┐
+                                          ▼                                      ▼
+                                    Tending rows                  get_current_opportunities
+```
+
+Explicit dated life context only; deterministic throughout; Tending and an on-request answer are
+the ceiling. `background` candidates are withheld from the model, there is no clock argument, and
+no notification path is reachable.
+
+**Verified, by execution.** 595 node tests, 574 passing, 0 failing, 20 skipped (live evals, no
+credential), 0 todo. 155 of 155 browser checks against a real Chrome over CDP, no runtime errors,
+no horizontal overflow at 390px.
+
+**Fixed, 2026-08-25.** Correcting only the date of a fact used to destroy it — the replacement was
+refused as a duplicate of the claim it was correcting, which was then superseded against itself.
+`record()` now takes the ids a write is replacing, and a note may never be its own successor.
+Covered by `tests/correction-integrity.mjs`.
+
+**Personalized retrieval, 2026-08-25.** Asking about one person is one call: `get_person_context`
+composes seven canonical domains, each with its own current-state rule and bound, in roughly a
+kilobyte. Opportunities are now scoped to the person asked about, because a global cap could
+omit them. `docs/architecture/life-model.md` §9b.
+
+**Time retrieval, 2026-08-25.** `get_scheduled_occurrences` closes the last measured retrieval
+gap: what the user has on between two times, without needing an id or a person first. Hearth now
+has four orthogonal entrances into one life model — who, when, what deserves attention, what is
+owed — and a broad week question composes three of them in a single model round. §9c.
+
+See `docs/architecture/life-model.md` §9b–§9c and §14a–§14c, and the 2026-08-24 and 2026-08-25
+entries in `docs/DECISIONS.md`.
 
 ## Authority order
 

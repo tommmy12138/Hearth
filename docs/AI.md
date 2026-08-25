@@ -192,7 +192,7 @@ Every tool the agent can call is registered with a policy the kernel enforces, a
 
 | Tier | Policy | Where it is offered |
 |---|---|---|
-| Reads — screen context, people, plans, occurrences, calendar authorization, free windows, who a name means, what Hearth was told, when contact actually happened, what is still owed | `read` | Wherever the user is. They leave nothing behind |
+| Reads — screen context, people, plans, occurrences, calendar authorization, free windows, who a name means, what Hearth was told, when contact actually happened, what is still owed, and what Hearth noticed and already judged worth raising | `read` | Wherever the user is. They leave nothing behind |
 | Keeping — durable life context, an interaction that happened, a commitment, a name someone is called, correcting any of it, withdrawing a whole moment | `local_reversible` | Wherever the user is. See below |
 | Starting to hold a relationship — promoting an identity Hearth can recognise, or adding someone it cannot | `local_reversible` | Wherever the user is. Requires a stated reason; undone by archiving |
 | Proposals — draft a plan, change a draft, hold a message, open a memory for review | `local_reversible` | Where planning is what the screen is for. These write nothing external |

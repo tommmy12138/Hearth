@@ -19,7 +19,11 @@
     'resolve_person', 'search_hearth_context', 'get_recent_interactions', 'get_open_commitments',
     // Working out who a name belongs to is a read, and the user can be anywhere when they
     // say one. It reaches the identity sources only; nobody joins Hearth by being found.
-    'search_identities'
+    'search_identities',
+    /* What Hearth noticed. Not screen-scoped for the same reason as the rest of this list —
+       "what should I do this week" is a question about the user's life, not about whatever
+       they happen to be looking at — and it derives from canonical state without touching it. */
+    'get_current_opportunities'
   ]);
   /* True wherever the user is standing, because what they are standing on has nothing to do
      with it. See the life-context tools below for why these are not screen-scoped: each
@@ -154,7 +158,7 @@
                         approve is about something they can see. The kernel holds these
                         until the user approves, and HearthCommands refuses outright when
                         no confirmer is wired, so a missing gate fails closed. */
-  const CALENDAR_READS = Object.freeze(['get_calendar_authorization_status', 'get_occurrence', 'list_calendar_attention', 'check_calendar_availability']);
+  const CALENDAR_READS = Object.freeze(['get_calendar_authorization_status', 'get_occurrence', 'get_scheduled_occurrences', 'list_calendar_attention', 'check_calendar_availability']);
   const CALENDAR_PROPOSE = Object.freeze(['propose_occurrence', 'propose_occurrence_change']);
   const CALENDAR_EDITS = Object.freeze(['commit_occurrence', 'update_calendar_event', 'cancel_occurrence', 'unlink_calendar_event', 'resolve_calendar_conflict']);
   function availableActions(screen, presentation, hasUnsavedChanges = false) {
@@ -382,7 +386,7 @@
      Only active notes, newest first, bounded like every other list here. Superseded
      claims are deliberately excluded: a correction the user made is not context, and
      handing back both versions is how Hearth ends up repeating something already fixed. */
-  registerTool('get_person_context', 'Everything Hearth currently holds about one person: what it has been told about them, when contact actually happened, upcoming plans, what is still owed them, and recent memories. Use this to answer "what\'s going on with X". Needs a person id from resolve_person — never a name. Corrected and expired claims are already left out.', POLICIES.READ,
+  registerTool('get_person_context', 'Everything Hearth currently holds about one person, in one call: what it has been told about them, when contact actually happened, upcoming plans, what is still owed them, recent memories, and anything Hearth has noticed about them that is worth raising now. Use this to answer "what\'s going on with X" or to prepare for seeing them — you should not need a second lookup. Needs a person id from resolve_person — never a name. Corrected, expired and already-resolved things are left out for you.', POLICIES.READ,
     { type: 'object', properties: { person_id: identifierSchema }, required: ['person_id'], additionalProperties: false },
     ({ person_id }) => {
       const person = byPersonId(person_id);
@@ -428,7 +432,28 @@
           remindAt: item.remindAt || null
         })),
         memories: memories().filter(memory => (memory.personIds || []).some(personId => id(personId) === id(person_id))).slice(0, 4)
-          .map(memory => ({ id: id(memory.id), text: String(memory.text || '').slice(0, 300), savedAt: memory.ts || null }))
+          .map(memory => ({ id: id(memory.id), text: String(memory.text || '').slice(0, 300), savedAt: memory.ts || null })),
+        /* What Hearth worked out about them on its own, as distinct from what it was told.
+           Every other field here is the user's own words handed back; this one is Hearth's
+           judgment that a date among them has come close enough to matter, which is a
+           different kind of claim and stays a separate field for that reason.
+
+           Person-scoped rather than a slice of the global list, and that is the point of
+           including it here at all: `get_current_opportunities` fills its cap with whoever's
+           date is soonest, so asking about one person could return three other people and
+           silently omit them. Narrowing before capping is what makes this answer the question
+           that was asked.
+
+           `tending` only, from the same `surfaced()` every other consumer uses. A background
+           candidate is Hearth deciding not yet, and person context is not a way around that. */
+        opportunities: (noticing()?.surfaced({ personId: id(person_id), limit: 3 }) || []).map(candidate => ({
+          id: candidate.id,
+          text: candidate.text,
+          date: candidate.date,
+          daysAway: Math.max(0, Math.round((candidate.relevantUntil - Date.now()) / 86400000)),
+          // The claim it rests on, which is also in `context` above — so it can be corrected.
+          noteIds: candidate.evidence.map(item => item.id)
+        }))
       };
     });
 
@@ -750,6 +775,73 @@
       return { occurrence: compactOccurrence(occurrence), sync: c.get_sync_state(occurrence_id) };
     });
 
+  /* The "when" way in.
+
+     Hearth could already answer *who* — everything about one person, in one call — and *what
+     deserves attention*, and *what is owed*. What it could not answer was the plainest question
+     of the four: what have I got on. Every route into a plan required an identifier or a person
+     the asker was supposed to name first, which is precisely what someone asking "what do I
+     have going on this week" does not have.
+
+     Ranges over Occurrences rather than `PLANS`, because `js/domain/plan-bridge.js` makes the
+     Occurrence the canonical record of the activity itself. That is not a preference: a plan
+     and its occurrence are the same dinner, and ranging over the canonical one is what makes it
+     impossible to hand the user two copies of an evening they are having once.
+
+     The window is the user's requested period, and nothing here is a clock. Deciding what "this
+     week" means is the model's job — it is told today's date and the local time every turn —
+     while deciding what is *current*, what is cancelled and what has already happened stays
+     with the store. Those are different questions and only one of them is safe to let a
+     sentence choose. */
+  registerTool('get_scheduled_occurrences', 'What the user has on between two times — the answer to "what have I got this week", "what am I doing today", "anything on this weekend". Give the period as local ISO times; today\'s date and local time are in your context. Returns plans that are still standing, soonest first, with who is coming. Says nothing about their Apple Calendar, and returns nothing when the period is empty rather than reaching for something nearby.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: {
+        start_at: timeField(),
+        end_at: timeField(),
+        limit: { type: 'integer', minimum: 1, maximum: 25 }
+      },
+      required: ['start_at', 'end_at'],
+      additionalProperties: false
+    },
+    ({ start_at, end_at, limit }) => {
+      const store = occurrenceStore();
+      if (!store) throw new Error('Hearth cannot read plans in this build');
+      const from = new Date(start_at).getTime();
+      const to = new Date(end_at).getTime();
+      if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error('Give a start and an end Hearth can read');
+      if (to < from) throw new Error('The period ends before it starts');
+      /* Two months is the outer edge of a question with a useful answer. "What have I got this
+         year" is not a schedule question, and answering it would mean handing back a year of
+         someone's evenings to be summarised badly. */
+      if (to - from > 62 * 86400000) throw new Error('Ask about a period of no more than two months');
+
+      const found = store.scheduled({ from, to, limit: limit || 10 });
+      return {
+        window: { startAt: new Date(from).toISOString(), endAt: new Date(to).toISOString() },
+        occurrences: found.map(occurrence => ({
+          id: occurrence.id,
+          title: occurrence.title || null,
+          startsAt: new Date(occurrence.startDate).toISOString(),
+          endsAt: Number.isFinite(occurrence.endDate) ? new Date(occurrence.endDate).toISOString() : null,
+          allDay: occurrence.allDay === true,
+          location: occurrence.location || null,
+          /* Named here so the model does not have to resolve every participant separately to
+             say who a dinner is with. Archiving someone does not remove them from an evening
+             that exists — letting a relationship go is not a claim about who is coming to
+             dinner — so this names whoever the occurrence says, exactly as `get_person_context`
+             does. An id with no person behind it has no name to give and drops out. */
+          people: occurrence.participantIds.map(byPersonId).filter(Boolean)
+            .map(person => ({ personId: id(person.id), name: String(person.name || 'Someone') })),
+          /* A draft evening and a confirmed one are both on the user's week and mean different
+             things to them; Hearth reports which and does not decide what that is worth. */
+          state: occurrence.lifecycleStatus,
+          planId: occurrence.legacyPlanId || null
+        })),
+        found: found.length
+      };
+    });
+
   registerTool('list_calendar_attention', 'List plans whose calendar link needs the user: conflicts, missing events, or refused permission.', POLICIES.READ,
     { type: 'object', properties: {}, required: [], additionalProperties: false },
     () => ({ links: requireCommands().list_needing_attention() }));
@@ -1047,6 +1139,34 @@
      Union rather than either/or, because a person on screen and a person just discussed are
      both legitimately in scope. If that leaves two candidates for "him", the resolver
      returns ambiguity and the model asks, which is the right outcome. */
+  /* One noticing projection, for every consumer.
+
+     Tending builds its own over the same stores in `js/app.js`; this is the bridge's, and the
+     thing that matters is that neither contains any logic — both are thin constructions over
+     `js/domain/opportunity.js`, which is the single place an opportunity is derived and the
+     single place attention is decided. Two consumers, one interpretation. A second
+     implementation of "what deserves attention" is precisely the shadow state this whole
+     architecture exists to prevent.
+
+     No clock is passed. The projection defaults to the application's own, and there is
+     deliberately no seam here through which a caller — least of all a model — could decide
+     what "now" means: relevance is a function of the real date, or it is not a judgment about
+     the user's life at all. Tests inject a clock by constructing their own projection. */
+  let opportunityProjection = null;
+  function noticing() {
+    if (!opportunityProjection) {
+      try {
+        opportunityProjection = globalObject.HearthOpportunity?.createOpportunityProjection?.({
+          lifeContext: lifeContextStore,
+          getPeople: people,
+          getOccurrences: occurrenceStore,
+          getCommitments: commitments
+        }) || null;
+      } catch (error) { return null; }
+    }
+    return opportunityProjection;
+  }
+
   /* Assigned near the bottom of this file, where the runtime is built. Declared here as a
      mutable holder rather than a `const` down there, because `focusPersonIds` below closes
      over it and a `const` would leave that call in the temporal dead zone. */
@@ -1534,6 +1654,56 @@
           globalObject.HearthStateSync?.refresh?.('people', 'hearth');
           return { restored, mutationId: receipt.mutationId };
         }
+      };
+    });
+
+  /* What Hearth has noticed on its own, and judged worth the user's attention.
+
+     Everything else in this file answers a question the user just asked. This answers one they
+     did not: it returns things Hearth worked out for itself from facts they mentioned once,
+     which is why the boundary around it is drawn where it is.
+
+     **Only what has already earned attention.** The projection sorts candidates into discard,
+     background and tending, and this returns tending alone. Background is Hearth deciding *not
+     yet* — a dated fact it is holding quietly because the date is still far off — and handing
+     that to a model would let a fluent sentence undo a deliberate silence. The judgment is the
+     application's, made before the model sees anything, and there is no argument here that can
+     widen it.
+
+     **No clock argument, deliberately.** Relevance is computed against the application's own
+     time. A `now` parameter would let a model ask what deserves attention on a date of its
+     choosing, which is the same bypass wearing a different hat.
+
+     **A read, and only a read.** Nothing here promotes, resolves, dismisses or schedules
+     anything. The model may use what it is given when answering; it cannot change what Hearth
+     thinks. */
+  registerTool('get_current_opportunities', 'Things Hearth noticed on its own that are worth the user\'s attention now — a date they mentioned once that is coming up soon. Use it when they ask what is going on, what they should do, or what they might be forgetting; not when they asked about one particular person, which get_person_context answers better. Everything returned has already been judged worth raising, so it can simply be mentioned. Returns nothing when Hearth has noticed nothing, which is a real and common answer.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: { limit: { type: 'integer', minimum: 1, maximum: 5 } },
+      additionalProperties: false
+    },
+    ({ limit }) => {
+      const projection = noticing();
+      if (!projection) return { opportunities: [], found: 0, status: 'unavailable' };
+      const found = projection.surfaced({ limit: limit || 3 });
+      return {
+        /* Deliberately narrower than the candidate itself. The model gets what it needs to
+           say something useful — who, what it was told, when, and a note id it could correct
+           against — and none of the machinery: no fingerprints, no mutation ids, no internal
+           hashes, no attention tier to reason about. Developer tracing may know more; the
+           model does not need to. */
+        opportunities: found.map(candidate => ({
+          opportunityId: candidate.id,
+          personId: candidate.subject.personId,
+          name: candidate.subject.name,
+          // What the user themselves said. Not a summary, and not Hearth's interpretation of it.
+          text: candidate.text,
+          date: candidate.date,
+          daysAway: Math.max(0, Math.round((candidate.relevantUntil - Date.now()) / 86400000)),
+          noteIds: candidate.evidence.map(item => item.id)
+        })),
+        found: found.length
       };
     });
 
@@ -2085,6 +2255,59 @@
     } catch (e) { return false; }
   };
 
+  /* ── The durable half of the trace ────────────────────────────────────────────────
+     `trace` above answers "what just happened" and dies with the tab, which is the right
+     default and the wrong tool for the question that actually gets asked: Hearth filed
+     something under the wrong person yesterday, and nobody was watching at the time.
+
+     A diagnostic nobody remembered to switch on before the bad turn is a diagnostic that
+     was never there, so the switch is remembered rather than re-set each launch. What it
+     enables is deliberately narrow — `dev-trace-store.js` keeps the operational skeleton of
+     a turn and refuses tokens, credentials and free-text arguments whatever mode it is in,
+     so the store cannot become a transcript by accident.
+
+     Rebuilt rather than mutated when the switch moves, because `enabled` and `retainText`
+     are read once at construction; the records themselves live under the store's own key
+     and survive being rebuilt around. */
+  const DEV_TRACE_ENABLED_KEY = 'hearth_dev_trace_enabled_v1';
+  function devTraceSettings() {
+    try {
+      const parsed = JSON.parse(readKey(DEV_TRACE_ENABLED_KEY) || 'null');
+      return { enabled: parsed?.enabled === true, retainText: parsed?.retainText === true };
+    } catch (e) { return { enabled: false, retainText: false }; }
+  }
+  let devTrace = null;
+  function buildDevTrace() {
+    const settings = devTraceSettings();
+    devTrace = globalObject.HearthDevTraceStore?.createDevTraceStore?.({
+      storage,
+      enabled: settings.enabled,
+      retainText: settings.retainText
+    }) || null;
+    return devTrace;
+  }
+  buildDevTrace();
+
+  /* One finished turn, kept past the tab. Reads the runtime's own public turn and action
+     records rather than assembling a parallel account of them, so what is traced is what
+     actually happened. Never throws into a turn: a diagnostic that can break a conversation
+     is worse than no diagnostic. */
+  function recordDevTrace(userText, result) {
+    if (!devTrace) return false;
+    try {
+      return devTrace.recordTurn({
+        turnId: result?.turnId || null,
+        sessionId: conversation?.getStatus?.()?.sessionId || null,
+        model: readKey(INTELLIGENCE_MODEL_KEY) || globalObject.HearthOpenAIResponses?.DEFAULT_MODEL || null,
+        turn: result?.turn || null,
+        actions: Array.isArray(result?.actions) ? result.actions : [],
+        status: result?.turn?.status || result?.status || null,
+        userText,
+        replyText: result?.text || null
+      });
+    } catch (e) { return false; }
+  }
+
   function conversationConsent() {
     try {
       const raw = globalObject.localStorage?.getItem(CONVERSATION_CONSENT_KEY);
@@ -2179,7 +2402,13 @@
       if (!conversation) return { ok: false, status: 'unavailable', message: 'Hearth’s intelligence is not part of this build.' };
       if (!intelligenceEndpoint()) return { ok: false, status: 'not_configured', message: 'Hearth has no intelligence endpoint configured yet.' };
       if (!conversationConsent()) return { ok: false, status: 'consent_required', message: 'Hearth needs your agreement before it can send anything.' };
-      return conversation.send(text);
+      /* Traced after the turn rather than during it, so a turn that failed is recorded with
+         the status that explains why. The three refusals above are deliberately not traced:
+         nothing ran, and a trace of a turn that never reached the model would only dilute
+         the record with configuration state that `describePolicy` already reports. */
+      const result = await conversation.send(text);
+      recordDevTrace(text, result);
+      return result;
     },
     /* Answering a held action. The token comes from the runtime's own record — the model has
        never seen one — so this is a person approving, which is the only kind that counts. */
@@ -2213,6 +2442,25 @@
     turns: () => trace?.list() || [],
     lastTurn: () => trace?.last() || null,
     describeTurn: turnId => trace?.describe(turnId) || '',
+    /* The durable trace and its switch. `policy()` is first on purpose: enabling this has a
+       privacy cost, and what the store is currently holding — and under which promises —
+       should be readable before anything is believed about it. */
+    devTrace: Object.freeze({
+      policy: () => devTrace?.describePolicy() || null,
+      records: () => devTrace?.all() || [],
+      clear: () => devTrace?.clear() || false,
+      /* `retainText` keeps the sentence that caused a misclassification, which is sometimes
+         the only way to diagnose one. Separate, explicit, and stamped onto every record it
+         touches, so a store holding text can never be mistaken for one that does not. */
+      enable: ({ retainText = false } = {}) => {
+        writeKey(DEV_TRACE_ENABLED_KEY, JSON.stringify({ enabled: true, retainText: retainText === true }));
+        return buildDevTrace()?.describePolicy() || null;
+      },
+      disable: () => {
+        writeKey(DEV_TRACE_ENABLED_KEY, '');
+        return buildDevTrace()?.describePolicy() || null;
+      }
+    }),
     workingSet: () => workingSet?.describe() || null,
     notes: personId => (personId == null ? (lifeContextStore?.active() || []) : (lifeContextStore?.forPerson(personId) || [])),
     interactions: personId => occurrenceStore()?.interactions(personId) || [],
@@ -2228,6 +2476,11 @@
       commitments: commitmentStore?.byMutationId(mutationId) || [],
       memories: globalObject.HearthMemories?.byMutationId?.(mutationId) || []
     }),
+    /* One noticing run, as the surface would see it: which canonical records were considered,
+       what each became, and why anything went quiet. Built here rather than read off Tending
+       so it can be asked for from a console without a screen being open, and structural only —
+       ids, dates and decisions, never the sentence a candidate came from. */
+    noticing: () => noticing()?.describe() || null,
     planLinks: () => (occurrenceStore()?.all() || []).map(occurrence => ({
       occurrenceId: occurrence.id,
       legacyPlanId: occurrence.legacyPlanId,

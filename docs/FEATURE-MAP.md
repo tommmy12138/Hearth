@@ -196,12 +196,28 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | One declared inventory of every store | built — eight dispositions, backup/reset/mirror all derived from it, guarded by a test that fails on an undeclared key | `js/app.js` › `HEARTH_STORAGE_INVENTORY`, `tests/storage-inventory.mjs` | — | keep |
 | A restore that does not graft one person's history onto another | built — person-scoped stores are cleared whether or not the incoming file replaces them | `js/app.js` › `replaceStoredSnapshot` | — | keep |
 | The persona reaches the model on the next sentence | built — `instructions` resolved per turn (typed) and at connect (voice) | `js/agent/intelligence-runtime.js` › `resolveInstructions` | — | keep |
+| Noticing that a dated fact has become timely | built 2026-08-24 — a read-only projection over current life context; explicit `occurredOn` only, `stated` confidence only, no text parsed for dates | `js/domain/opportunity.js` › `notice()` | — | keep |
+| A deterministic attention policy, capped at Tending | built 2026-08-24 — `discard` · `background` · `tending`; frozen with no notification value, so the ceiling is structural rather than conventional | `js/domain/opportunity.js` › `evaluate()`, `ATTENTION` | — | keep |
+| Opportunities deduplicated and expired without a store | built 2026-08-24 — identity is a hash of kind, people and evidence ids, so repeated scans yield one candidate; reading `current()` means corrections and passed dates simply stop producing one | `js/domain/opportunity.js` › `candidateId`, `notice()` | — | keep |
+| What Hearth noticed, shown on Tending | built 2026-08-24 — up to two rows below the plans and commitments, quoting the user's own fact with its date; opens the person and nothing else | `js/app.js` › `tendingOpportunities`, `opportunityRowMarkup` | 1 | keep |
+| A noticing run, for a developer | built 2026-08-24 — ids, dates, evidence and the attention decision for each candidate; carries no note text | `js/domain/opportunity.js` › `describe()`, `HearthAgentInspector.noticing()` | — | keep |
+| One person's present situation in one call | built 2026-08-25 — seven canonical domains composed, ~1KB, each with its own current-state rule and bound | `js/integrations/hearth-agent-bridge.js` › `get_person_context` | — | keep |
+| Opportunities scoped to the person asked about | built 2026-08-25 — `surfaced({ personId })` narrows before capping, so a global cap cannot omit the person in question | `js/domain/opportunity.js` › `surfaced()` | — | keep |
+| Discovering what is on, by time | built 2026-08-25 — one `read` over a requested window; ranges canonical Occurrences so a plan and its occurrence cannot be two rows | `js/domain/occurrence.js` › `scheduled()`, `js/integrations/hearth-agent-bridge.js` › `get_scheduled_occurrences` | — | keep |
+| A broad week question composed from existing reads | built 2026-08-25 — occurrences + commitments + opportunities requested in one model round, no focus engine | `js/agent/hearth-instructions.js`, verified in `tests/scheduled-retrieval.mjs` | — | keep |
+| Person + time in one call | not built — two reads compose it; the entrances stay orthogonal | — | — | see `life-model.md` §9c |
+| What Hearth noticed, reachable in conversation | built 2026-08-25 — one `read` tool over the same projection Tending renders; identical set asserted by id and order | `js/integrations/hearth-agent-bridge.js` › `get_current_opportunities`, `noticing()` | — | keep |
+| Background opportunities withheld from the model | built 2026-08-25 — only `tending` crosses the tool boundary, filtered before the model sees anything; no clock argument exists to move the window | `js/domain/opportunity.js` › `surfaced()`, and the tool's schema | — | keep |
+| A correction that changes only a date keeps the fact | built 2026-08-25 — `record()` takes the ids a write is replacing, so a target cannot be the reason its own replacement is refused; a replayed correction is a true no-op | `js/domain/life-context.js` › `record({ replacing })`, `js/agent/life-context-mutation.js` › `correct()` | — | keep |
+| Proactive notification | not built — Tending is the maximum proactive surface; `ATTENTION` has no notification value to pass | — | — | blocked — see `life-model.md` §14b |
 | Per-person frequency control | not built | — | — | blocked — see `core-loop.md` §2 |
 | Recommendation reason feedback | not built | — | — | blocked — see `core-loop.md` §2 |
 | Adaptive timing | not built | — | — | blocked — see `core-loop.md` §2 |
 | Contextual retrieval of the one relevant detail | not built | — | — | blocked — see `core-loop.md` §2 |
 
-The four `blocked` rows are the whole of the unbuilt "Learn" direction. They are listed so their absence is visible rather than implied. None may be built without an owner decision resolving whether learned per-person state differs meaningfully from the relationship scores Hearth forbids.
+The four `core-loop.md` §2 rows are the whole of the unbuilt "Learn" direction. They are listed so their absence is visible rather than implied. None may be built without an owner decision resolving whether learned per-person state differs meaningfully from the relationship scores Hearth forbids.
+
+The 2026-08-24 proactive slice deliberately leaves all four untouched. The ruling that permitted it drew a line those rows sit on the far side of: Hearth may reason from high-confidence explicit canonical state — a date the user *stated* arriving — and may not infer relationship behaviour. Nothing in `js/domain/opportunity.js` counts how long it has been since anything, and `tests/opportunity.mjs` fails if it starts to.
 
 ## Dead code carrying no capability
 

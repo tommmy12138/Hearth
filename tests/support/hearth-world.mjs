@@ -24,6 +24,7 @@ const MODULES = [
   '../../js/domain/calendar-link.js',
   '../../js/domain/plan-bridge.js',
   '../../js/domain/life-context.js',
+  '../../js/domain/opportunity.js',
   '../../js/domain/commitment.js',
   '../../js/domain/person-identity.js',
   '../../js/domain/identity-registry.js',
@@ -174,7 +175,11 @@ export const SEED_CONTACTS = () => ([
   { contactId: 'c-jamie', name: 'Jamie Rivera', phone: '555-0105', email: 'jamie@example.com' }
 ]);
 
-export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS(), contactAccess = 'granted', provider, endpoint = 'https://hearth.example/intelligence', consent = true } = {}) {
+/* `storage` stands for the same device on a later launch: pass a previous world's map and
+   this one boots on top of whatever that one left behind, seeding nothing. Without it every
+   world starts empty, which is right for grading a conversation and useless for grading
+   anything that is supposed to outlive the tab. */
+export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS(), contactAccess = 'granted', provider, endpoint = 'https://hearth.example/intelligence', consent = true, storage: existingStorage = null } = {}) {
   const elements = new Map();
   const add = (id, options) => { const value = element(id, options); elements.set(id, value); return value; };
   const screens = [
@@ -190,7 +195,7 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
     'fsText', 'hearthListeningLine'
   ]) add(id);
 
-  const storage = new Map([
+  const storage = existingStorage || new Map([
     ['hearth_calendar_context', 'off'],
     ['fireside_people', JSON.stringify(people)],
     ['fireside_plans', '[]'],
@@ -369,7 +374,17 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
     directory: () => JSON.parse(evaluate('JSON.stringify(HearthIdentity.appleContacts.describe())')),
     registry: () => JSON.parse(evaluate('JSON.stringify(HearthIdentity.registry.describe())')),
     openCommitments: () => JSON.parse(evaluate('JSON.stringify(COMMITMENTS.filter(c => c.status === "open" || c.status === "waiting"))')),
-    occurrences: () => JSON.parse(evaluate('JSON.stringify(HearthCalendarStack.occurrences.all())'))
+    occurrences: () => JSON.parse(evaluate('JSON.stringify(HearthCalendarStack.occurrences.all())')),
+    /* Noticing, over this world's own canonical state. Built here rather than in the sandbox
+       preamble so a test can move the clock forward — which is the entire point of a layer
+       whose job is to notice that time has passed. */
+    noticing: ({ now = Date.now } = {}) => globalObject.HearthOpportunity.createOpportunityProjection({
+      lifeContext: globalObject.HearthLifeContext,
+      getPeople: () => JSON.parse(evaluate('JSON.stringify(PEOPLE)')),
+      getOccurrences: () => globalObject.HearthCalendarStack.occurrences,
+      getCommitments: () => JSON.parse(evaluate('JSON.stringify(COMMITMENTS)')),
+      now
+    })
   };
 }
 

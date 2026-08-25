@@ -51,7 +51,11 @@ This repository has an unusually strong habit of distinguishing what is built fr
 
 Never document a future capability as though it exists. A reader who cannot tell the difference will build on a promise.
 
-**As of 2026-08-16, the honest summary is:** Hearth is a browser prototype wrapped for iOS, with a real command layer, a real two-way calendar link, a closed agent harness with typed tools and a policy tier per tool, and a durable life-context store with provenance and correction. No language model has ever driven any of it — no realtime transport has been attached to a live provider in this repository. The intelligence is designed for and not yet present.
+**As of 2026-08-24, the honest summary is:** Hearth is a browser prototype wrapped for iOS, with a real command layer, a real two-way calendar link, a closed agent harness with typed tools and a policy tier per tool, and a durable life-context store with provenance and correction.
+
+The conversational loop is now built end to end — `js/agent/intelligence-runtime.js` drives model reasoning, typed tool calls, kernel validation and canonical persistence, with an OpenAI Responses adapter behind it and an evaluation suite that grades the resulting Life Model rather than the wording. **No language model has ever actually driven it in this repository:** no credential is configured, `tests/live-intelligence-evals.mjs` skips itself without one, and no realtime transport has been attached to a live provider. Nothing here is evidence about model judgment.
+
+What remains genuinely absent is the other half — the loop from canonical state back out to the user's attention. Nothing notices an opportunity, weighs it, or decides whether it deserves interrupting anyone. See `docs/audits/personalized-agent-audit.md`.
 
 ---
 

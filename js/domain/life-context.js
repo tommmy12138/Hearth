@@ -302,8 +302,23 @@
        The fingerprint catches the human duplicate: the same fact said again in different
        words on a different day. That one only counts against notes that are still active,
        because a fact that was corrected and then said again is the user reinstating it,
-       and reinstating should work. */
-    function record(input = {}) {
+       and reinstating should work.
+
+       `replacing` names the notes this write is deliberately taking the place of, and is the
+       one thing an ordinary caller never knows. A correction does: it has already decided
+       which claim it is retiring, and it must write the replacement *before* retiring it so a
+       failure cannot leave the user with less than they started with. That ordering means the
+       note being replaced is still active when the fingerprint check runs — so without this,
+       correcting only a *date* ("actually he leaves on the 10th") matched its own target,
+       returned the old note as a duplicate, wrote nothing, and then superseded that note
+       against itself. The fact disappeared entirely, silently, and only for the corrections
+       that left the wording alone.
+
+       Deliberately an exemption for named ids rather than a change to what a fingerprint
+       means. Two notes with one fingerprint are still one fact for every other caller; this
+       only says that a record on its way out cannot be the reason its own replacement is
+       refused. A genuine duplicate somewhere else in the store still wins. */
+    function record(input = {}, { replacing = [] } = {}) {
       const at = now();
       const note = normalizeNote({ ...input, createdAt: input.createdAt ?? at }, { createdAt: at, id: createId() });
       if (!note) return { ok: false, reason: 'invalid_note' };
@@ -314,7 +329,10 @@
         const seen = list.find(item => item.idempotencyKey && item.idempotencyKey === note.idempotencyKey);
         if (seen) return { ok: true, note: seen, duplicate: true, reason: 'idempotency_key' };
       }
-      const twin = list.find(item => item.status === NOTE_STATUS.ACTIVE && item.fingerprint === note.fingerprint);
+      const beingReplaced = new Set(uniqueIds(replacing));
+      const twin = list.find(item => item.status === NOTE_STATUS.ACTIVE
+        && item.fingerprint === note.fingerprint
+        && !beingReplaced.has(item.id));
       if (twin) {
         /* Certainty is the one thing a repeat can change. Saying "I think Jamie's birthday
            might be April 12" and later "Jamie's birthday is April 12" is the same claim

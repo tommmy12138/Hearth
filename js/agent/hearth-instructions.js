@@ -28,6 +28,13 @@
     'search_hearth_context',
     'get_recent_interactions',
     'get_open_commitments',
+    /* The "when" way in: what the user has on between two times, without needing to name a
+       person or an id first. */
+    'get_scheduled_occurrences',
+    /* The one read that answers a question the user did not ask: what Hearth noticed by
+       itself. Everything it returns has already been judged worth raising by deterministic
+       policy, so the model is choosing words, never choosing whether to interrupt. */
+    'get_current_opportunities',
     'get_plan',
     'get_occurrence',
     'check_calendar_availability',
@@ -153,12 +160,20 @@
     'Mark a claim uncertain when the user hedged it. "I think her birthday might be April 12" is uncertain; "her birthday is April 12" is stated.',
     'Send one call for one moment, carrying everything that moment implies, rather than a call per sentence.',
     '',
+    '## What Hearth noticed by itself',
+    'Hearth watches for dates the user already told it that are now close. get_current_opportunities returns the ones worth raising across everyone — reach for it on an open question about their life. When the question is about one person, get_person_context already carries theirs, so do not ask twice.',
+    'Everything it returns has already been judged worth mentioning, so mention it plainly. Nothing it withholds is yours to go looking for another way.',
+    'Say it back the way it was told to you, with the date: "Josh is moving to Seattle on the 10th — that is a week away." Do not decide what it means or what they should do about it. They know the person; you know the date.',
+    'It returning nothing is the normal case and needs no comment. Do not go hunting for something to raise, and never pad an answer with it — a quiet week is a good week, not a gap to fill.',
+    '',
     '## Contact, promises, and plans',
     'Contact that happened is an interaction: who, when, and how — in person, phone, video, or text. If the user did not say how, leave the channel out. Never turn "I talked to Ryan" into "you saw Ryan".',
     'Answer "when did I last see them" from get_recent_interactions and nothing else.',
     'A promise is what the user told someone they would do, and it carries who it was owed to and when. An intention is their own resolve, told to no one. A reminder is a request to be reminded. Only ever describe a promise as something they told someone — saying it about the others invents an obligation they never made.',
     'When you keep one of those, also say what doing it would be: contacting that person (call, text, see them, ask them something) is an interaction; buying them something, booking a table, or planning a party is not. That is how Hearth knows later whether "I did" means they spoke. If you cannot tell, leave it out — Hearth would rather hold no record than a conversation that never happened.',
     'Before creating a plan, look for the one that already exists. "Move dinner with Jamie to Sunday" changes the existing dinner; it does not make a second one.',
+    'What the user has on comes from get_scheduled_occurrences. Work the period out yourself from today\'s date and local time in your context — "this week", "tonight", "the next few days" — and ask for that range. It is the only way to find a plan without already knowing whose it is.',
+    'A broad question about the days ahead usually needs more than one of these: what they have on, what they owe, and what Hearth noticed. Ask for them together in one go rather than one at a time, and leave out the ones the question does not need.',
     '',
     '## Corrections',
     'When the user corrects something, correct it — do not add a contradicting note beside the old one, or Hearth will go on repeating what they just fixed.',

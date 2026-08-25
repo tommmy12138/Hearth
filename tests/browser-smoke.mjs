@@ -462,6 +462,55 @@ const addedPeople = await evaluate(`(async () => {
 check('People are added through My Folks, without the keyboard rising on its own', addedPeople.count === 2
   && addedPeople.newest === 'Second Person' && !addedPeople.firstAutofocus && !addedPeople.secondAutofocus, addedPeople);
 
+/* Something Hearth was told once, arriving in Tending on its own.
+
+   Seeded as canonical life context rather than as a plan or a reminder, because that is the
+   whole claim being tested: nothing was scheduled when the fact was learned, and Tending is
+   reading a projection over what Hearth already knew. The date is ten days out, inside the
+   relevance window, so the same record would have surfaced nothing a month ago. */
+const noticed = await evaluate(`(async () => {
+  const personId = String(JSON.parse(localStorage.getItem('fireside_people')||'[]').find(p => p.name === 'Draft Person')?.id);
+  const soon = new Date(Date.now() + 10 * 86400000);
+  const dateOnly = soon.getFullYear() + '-' + String(soon.getMonth()+1).padStart(2,'0') + '-' + String(soon.getDate()).padStart(2,'0');
+  const written = HearthLifeContext.record({
+    kind: 'life_event', personIds: [personId], text: 'Moving to Seattle',
+    occurredOn: dateOnly, confidence: 'stated', provenance: { sourceType: 'conversation' }
+  });
+  go('home');
+  renderPeople();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const rows = () => [...document.querySelectorAll('[data-opportunity-id]')];
+  const firstPass = rows().map(row => row.dataset.opportunityId);
+
+  // Rendering again must not accumulate. The identity is derived, so this is one row forever.
+  renderPeople();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const secondPass = rows().map(row => row.dataset.opportunityId);
+
+  const line = rows()[0]?.querySelector('.tc-line')?.textContent || '';
+  const label = rows()[0]?.querySelector('.tc-label')?.textContent || '';
+
+  /* Tending is the loudest it may get. The notification queue is built from the same live
+     state and must not have grown an entry for any of this. */
+  const queue = typeof buildGentleNotificationQueue === 'function' ? buildGentleNotificationQueue() : [];
+  const queueMentionsIt = JSON.stringify(queue).includes('Seattle')
+    || queue.some(item => String(item.id||'').startsWith('opp-') || String(item.type||'') === 'opportunity');
+
+  // Retiring the fact retires the row, with nothing to clean up.
+  HearthLifeContext.supersede(written.note.id);
+  renderPeople();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const afterSupersede = rows().length;
+
+  return { personId, firstPass, secondPass, line, label, queueMentionsIt, afterSupersede, noteWritten: !!written.ok };
+})()`);
+check('A dated fact Hearth was told once reaches Tending on its own', noticed.noteWritten
+  && noticed.firstPass.length === 1 && /Moving to Seattle/.test(noticed.line) && /Coming up/.test(noticed.label), noticed);
+check('Rendering Tending again does not duplicate what Hearth noticed', noticed.secondPass.length === 1
+  && noticed.secondPass[0] === noticed.firstPass[0], noticed);
+check('Nothing Hearth noticed becomes a notification', !noticed.queueMentionsIt, noticed);
+check('Retiring the fact retires what Hearth noticed', noticed.afterSupersede === 0, noticed);
+
 const onboardingGroupCreate = await evaluate(`(async () => {
   const firstPersonId = JSON.parse(localStorage.getItem('fireside_people')||'[]').find(person => person.name === 'Draft Person')?.id;
   go('circle'); renderCircle();

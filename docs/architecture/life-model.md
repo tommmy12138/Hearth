@@ -4,7 +4,7 @@
 **Authority:** Source of truth for Hearth's conceptual architecture — the Life Model, the layer separation, the tool boundary, provenance, temporal state, and agency tiers.
 **Applies to:** Both tracks. Unlike the rest of `docs/architecture/`, this document is not future-native-only: it governs the direction of the current browser implementation as well as any later native rebuild.
 **Does not decide:** what is built. That is `docs/FEATURE-MAP.md` and the code.
-**Last reviewed:** 2026-08-19
+**Last reviewed:** 2026-08-25
 
 ---
 
@@ -355,7 +355,7 @@ Trust is earned progressively. New capabilities enter at the tier their conseque
 
 ## 14. Proactivity
 
-**FUTURE.** The old shape — context, rule, notification — is not wrong, but it is too small to be the whole intelligence.
+The old shape — context, rule, notification — is not wrong, but it is too small to be the whole intelligence.
 
 > Life Model → interpretation → noticing what may matter → reasoning → deciding whether anything should happen → choosing the moment and the channel
 
@@ -365,7 +365,125 @@ The standard: surface something when the expected value of the interruption exce
 
 **Do not build architecture that assumes a detected condition becomes a notification.** A notification is one channel.
 
-None of this is built. `docs/FEATURE-MAP.md` records four `blocked` rows constituting the unbuilt "Learn" direction; they remain blocked pending an owner decision on whether learned per-person state differs meaningfully from the relationship scores Hearth forbids.
+### 14a. What is built — explicit-state noticing
+
+**CURRENT**, as of 2026-08-24. The first slice of the loop above exists, deliberately narrow:
+
+> canonical life context → `notice()` → OpportunityCandidate → `evaluate()` → Tending
+
+`js/domain/opportunity.js` holds both halves and nothing else does. Its properties are the point:
+
+| Property | How it is held |
+|---|---|
+| **Read-only** | An opportunity is a projection, not a record. There is no opportunity store, nothing to migrate, and nothing to keep in step. Running noticing cannot change canonical state. |
+| **Derived identity** | A candidate's id is a hash of its kind, its people, and its evidence ids. The same evidence is the same opportunity, so repeated scans deduplicate with no bookkeeping. |
+| **Explicit dates only** | Only `occurredOn` — the structured date the agent already recorded — is read. No text is parsed for dates and no deadline is manufactured from a vague sentence. |
+| **Stated confidence only** | A note recorded as `uncertain` never becomes a date. A hedge stays a hedge. |
+| **Expiry by construction** | Noticing reads `current()`, so corrected, superseded and expired notes produce nothing. A passed date produces nothing. There are no stale opportunity records because there are no opportunity records. |
+| **Resolution** | A plan already made with that person before the date, or something already owed to them, discards the candidate — and the candidate says which, so silence is explainable. |
+| **Tending is the ceiling** | `ATTENTION` is a frozen object with exactly three values: `discard`, `background`, `tending`. There is no notification value to pass, which is the enforcement rather than a convention. |
+
+What is surfaced is the user's own sentence with its date — "Ryan — Moving to Seattle", "Coming up · Next week". Hearth does not say what to do about it. Deciding that someone moving away is an occasion to visit would be interpreting what Hearth did not hear, and the row is deliberately the fact handed back rather than a recommendation.
+
+**The model has no part in deciding.** Noticing and attention are wholly deterministic. A model may phrase a candidate; promotion between attention levels is application policy and stays that way.
+
+**V1 resolution semantics, and they are provisional.** A candidate is treated as resolved when an active plan with that person falls before the date, or something is already owed to them by then. That is a useful first approximation and not a permanent claim: an unrelated appointment that happens to involve Josh does not really mean "see Josh before he moves" has been taken care of. Richer semantic resolution is future work and is deliberately not attempted here.
+
+## 9b. Composed person retrieval
+
+**CURRENT**, as of 2026-08-25. §9 says retrieval should be targeted, bounded and progressive. For questions about one person that is now one call rather than five.
+
+`get_person_context` composes seven canonical domains and returns roughly a kilobyte:
+
+| Domain | Included when | Excluded when | Bound |
+|---|---|---|---|
+| Person | always | archived / not found (throws) | one record |
+| Life context | `current()` for that person | corrected, past `validUntil`, aged-out observation | 8 |
+| Interactions | contact actually happened | — (newest first) | 3 |
+| Plans | not done, that person | completed | 4 |
+| Commitments | unresolved | kept or let go | 4 |
+| Memories | that person | — | 4 |
+| **Opportunities** | **`tending`, that person** | **`background`, `discard`, resolved, expired** | **3** |
+
+The last row is what was added, and the reason it was added is not the round trip it saves. `get_current_opportunities` fills its cap with whoever's date is soonest **across everyone**, so a model compensating for the missing field could ask about Josh and be handed three other people — the person actually being asked about falling out of the answer. `surfaced({ personId })` narrows before capping. Proven in `tests/person-context-retrieval.mjs`.
+
+Three properties hold across the whole composition:
+
+- **The domains stay distinct.** "He said he is moving", "you owe him photos", "you have dinner tonight" and "Hearth thinks this is timely now" are four different kinds of claim. Flattening them into one list of sentences would lose exactly what the user relies on.
+- **Current means current.** Every domain uses its own store's notion of still-true. A correction propagates to the composed read and to the opportunity derived from it, and the superseded version appears nowhere.
+- **Attention is not bypassed.** A `background` candidate stays invisible here as everywhere. The underlying fact remains legitimate context — it is something the user said — but Hearth's judgment that it is *timely* is withheld, because it has decided it is not.
+
+**Person is the first slice, not the root.** The composition lives in one tool handler over canonical stores; nothing about it assumes all useful context begins with a person. Time-, event- and situation-scoped retrieval can be added beside it without replacing it.
+
+**Not built:** there is no way to enumerate plans without an id. `get_plan` and `get_occurrence` take identifiers, and `get_person_context` takes a person — so a question about the week ahead can reach commitments and opportunities but not the user's own plans. See §9c.
+
+## 9c. The four ways in
+
+**CURRENT**, as of 2026-08-25. Four bounded reads, four questions, one canonical life model. They are entrances, not intelligences — each one composes or ranges over the same stores every surface reads.
+
+| Question | Read | Scoped by |
+|---|---|---|
+| **Who?** | `get_person_context` | one resolved person |
+| **When?** | `get_scheduled_occurrences` | a requested time window |
+| **What deserves attention?** | `get_current_opportunities` | deterministic attention policy |
+| **What do I owe?** | `get_open_commitments` | unresolved obligations |
+| A specific known thing | `get_plan`, `get_occurrence`, `get_recent_interactions` | an identifier |
+
+Until 2026-08-25 the second row did not exist, and its absence had a precise shape: every route into a plan required an occurrence id, a plan id, or a person — and naming one of those is exactly what somebody asking "what have I got on this week" cannot do. Hearth held the dinner, dated and canonical, with no way in.
+
+`get_scheduled_occurrences` ranges over **Occurrences, not `PLANS`**. §"The plan / occurrence relationship" makes the Occurrence canonical for the activity itself, so ranging over it means a dinner and its Tending workflow can never be returned as two evenings. That is a property of what is being queried rather than a filter applied afterwards.
+
+The store owns the state rules, and `js/domain/occurrence.js` › `scheduled()` is the exact complement of `interactions()`: one filters `occurredAt === null` and answers *what is standing*, the other filters `occurredAt !== null` and answers *what happened*. Between them they partition the store, so no caller has to decide which of two answers to believe. Cancelled is excluded — letting a plan go is the user saying it is not happening. An occurrence with no `startDate` is an intention without a time and is reachable through its person instead.
+
+**The window is the model's; what is current is not.** The model works the period out from today's date and the local time it is given each turn. Whether something is cancelled, past or still standing stays with the store. There is no `now` argument, here or in any other read.
+
+Bounds: a window of at most two months, at most 25 results, default 10. "What have I got this year" is refused, because it is not a question with a usefully bounded answer.
+
+**Broad questions compose these reads rather than needing a new one.** "What should I focus on this week?" is answered by asking for the week's occurrences, the open commitments and the current opportunities **in a single model round** — three deterministic local reads, one model → tools → model boundary. Verified in `tests/scheduled-retrieval.mjs`. No focus engine exists and none is needed: the domains stay semantically distinct and the model reasons over them.
+
+**Not built.** Person + time in one call ("what do I have with Jamie this week") requires two reads today. Left as composition rather than a widened API, because person retrieval is already strong and the entrances should stay orthogonal.
+
+---
+
+### 14c.---
+
+### 14c. What is built — the same opportunities, reachable in conversation
+
+**CURRENT**, as of 2026-08-25. Tending knowing something the conversation did not know was two Hearths, so the agent reads the *same projection* through one typed tool:
+
+```text
+              js/domain/opportunity.js
+             notice() → evaluate() → tending
+                        │
+            ┌───────────┴───────────┐
+            ▼                       ▼
+      Tending rows           get_current_opportunities
+   (js/app.js)               (read; js/integrations/hearth-agent-bridge.js)
+```
+
+One interpretation, one attention judgment, two consumers. Neither contains any deriving logic of its own, and `tests/conversational-opportunity.mjs` asserts the two sets are identical by id and order rather than merely similar.
+
+Three boundaries make this safe to expose:
+
+- **Only `tending` crosses the tool boundary.** `background` is Hearth deciding *not yet*, and a model that could read it could talk about it — which would turn a deliberate silence into a suggestion. The filter is applied before the model sees anything, and there is no argument that widens it.
+- **No clock argument.** Relevance is computed against the application's own time. A `now` parameter would let a model ask what deserves attention on a date of its choosing, which is the same bypass in a different shape.
+- **Read only.** No tool promotes, dismisses, resolves, snoozes or schedules an opportunity, and none exists to be added by accident. The model may use what it is handed when answering; it cannot change what Hearth thinks.
+
+The model receives who, what it was told, the date, how far off it is, and the canonical note ids — so it can correct the fact if the user says the plan changed. It does not receive fingerprints, mutation ids, internal hashes, or the attention tier. Developer tracing knows more; the model does not need to.
+
+### 14b. What is not built, and is not authorized by 14a
+
+**FUTURE.** Named so a later reader can tell a decision from an omission:
+
+- **Proactive notification.** The maximum proactive surface is Tending, now joined by conversation — but only when the user asks. A notification is a different promise, because it reaches them when they are not asking, and getting there requires an owner decision rather than a new branch.
+- **Background opportunities in conversation.** Deliberately unreachable, see §14c. A question about one particular person that happens to touch a fact Hearth is holding quietly should eventually be answered through broader cross-domain retrieval — the future Life Index — and never by letting the opportunity API step around attention.
+- **A background scheduler.** Noticing runs when something asks it to. Nothing runs it while the app is closed, which is sufficient while Tending and conversation are the only consumers and becomes the blocker the moment they are not.
+- **Dismiss and snooze.** The user cannot yet say "not this one". That needs the first genuinely persistent state in this layer and has not been designed.
+- **Learned relationship behaviour.** No cadence, no expected contact frequency, no per-person importance, no "overdue". A stated fact becoming timely is not an invented expectation, and that boundary is enforced in `tests/opportunity.mjs`, which fails if those concepts appear in the source at all.
+- **Behavioural or external opportunity generation.** Calendar contents, location, patterns of use, and social context generate nothing. The candidate shape carries `evidence` and `provenance` so other evidence classes can be added later without a new intelligence architecture — that is a shape, not a licence.
+- **Adaptive timing.** The relevance lead is one fixed window for every kind of event. Choosing a different lead per event kind would mean deciding what each kind of life event deserves, which is the inference this layer will not make.
+
+`docs/FEATURE-MAP.md` records four `blocked` rows constituting the unbuilt "Learn" direction. They remain blocked. The 2026-08-24 ruling that permitted 14a turned on a distinction that leaves them untouched: Hearth may reason from high-confidence explicit canonical state, and may not infer relationship behaviour.
 
 ---
 
@@ -391,8 +509,8 @@ Named so that a later reader can tell a decision from an oversight:
 - **Relationship as a record.** `person.cat` is still a display category with no direction, start, or history. Aliases closed the resolution gap it was standing in for; the record itself has no second reader yet.
 - **Cross-domain "what changed recently".** Retrieval is per-person and per-kind. There is no ranking of who deserves attention, and there will not be one — see `docs/PRODUCT.md`.
 - **Record-scoped revisions.** Revision is screen-scoped; the session working set covers staleness in practice, as session memory rather than a kernel guarantee.
-- **Durable observability.** The turn trace is in-memory and dies with the tab, which is right for privacy and insufficient for supporting a bad answer from yesterday.
-- **Proactive evaluation.** Notification generation remains condition → queue → cap, with no judgment step.
+- ~~**Durable observability.**~~ **Built, 2026-08-24.** `js/agent/dev-trace-store.js` keeps the operational skeleton of a turn past the tab — tools, kernel verdicts, canonical record ids, latency, tokens — and structurally refuses tokens, credentials and free-text arguments. Disabled by default, bounded by count and age, wired into `HearthIntelligence.send` and reachable at `HearthAgentInspector.devTrace`. `js/agent/turn-trace.js` remains the in-memory stage log for the current tab; the two are complementary rather than duplicates.
+- **Proactive evaluation.** ~~No judgment step.~~ **Partly built, 2026-08-24** — see §14a. Noticing and a deterministic attention policy exist for dated explicit life context, reaching Tending only. *Notification* generation is untouched and remains condition → queue → cap: nothing in the proactive path can reach it.
 
 ## 16. Questions for the harness audit
 

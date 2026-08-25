@@ -333,6 +333,7 @@ const HEARTH_STORAGE_INVENTORY = Object.freeze([
 
   // ── Development only ──
   {key:'hearth_dev_trace_v1',                disposition:'diagnostic', why:'disabled by default and never enabled in a shipped build'},
+  {key:'hearth_dev_trace_enabled_v1',        disposition:'diagnostic', why:'whether a developer switched the trace on, remembered so that diagnosing a bad turn does not require having predicted it'},
 
   // ── Written by nothing ──
   {key:'hearth_onboarding_draft_v1',         disposition:'dead', why:'the draft store of an onboarding that no longer exists'},
@@ -12092,6 +12093,47 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     </div>`;
   }
 
+  /* Something Hearth was told once, whose date has come close enough to be worth seeing
+     again. Derived on every read from canonical life context — there is no opportunity
+     store, and nothing here is remembered between renders — so this is a third projection
+     alongside plans and commitments rather than a fourth thing to keep in step.
+
+     Two at most, and below both of them on the screen. A plan and a promise are things the
+     user decided; this is only Hearth noticing, and it should never outrank either. */
+  const TENDING_OPPORTUNITY_LIMIT = 2;
+  let opportunityProjection = null;
+  function tendingOpportunities(){
+    if(!window.HearthOpportunity || !window.HearthLifeContext) return [];
+    if(!opportunityProjection){
+      try{
+        opportunityProjection = window.HearthOpportunity.createOpportunityProjection({
+          lifeContext: window.HearthLifeContext,
+          getPeople: () => (typeof PEOPLE!=='undefined' && Array.isArray(PEOPLE)) ? PEOPLE : [],
+          getOccurrences: () => window.HearthCalendarStack?.occurrences || null,
+          getCommitments: () => (typeof COMMITMENTS!=='undefined' && Array.isArray(COMMITMENTS)) ? COMMITMENTS : []
+        });
+      }catch(e){ return []; }
+    }
+    try{ return opportunityProjection.surfaced({limit:TENDING_OPPORTUNITY_LIMIT}); }catch(e){ return []; }
+  }
+
+  /* Hearth hands the fact back with its date and stops there. It does not say what the user
+     should do about someone moving away, because it does not know — and a suggestion built
+     from a sentence it half-understood is exactly the kind of confident wrongness that makes
+     a person stop trusting the rest. The row is the user's own words and a date. */
+  function opportunityRowMarkup(o){
+    const first=String(o.subject?.name||'').split(' ')[0]||'them';
+    const when=bucketFor(o.relevantUntil);
+    const line=`${first} — ${String(o.text||'').trim()}`;
+    return `<div class="tending-commitment" data-opportunity-id="${esc(String(o.id))}">
+      <div class="tc-main">
+        <div class="tc-label">Coming up${when?` · ${esc(when)}`:''}</div>
+        <div class="tc-line">${esc(line)}</div>
+      </div>
+      <button type="button" class="tc-open" data-opportunity-open="${esc(String(o.subject?.personId||''))}" aria-label="${esc(`Open ${first}`)}">Open</button>
+    </div>`;
+  }
+
   /* What is worth putting on the screen now. Ripe commitments only — a promise due next
      week is being held, not surfaced — and capped, because capacity is finite and a
      surface that shows everything is a surface that shows nothing. */
@@ -12110,22 +12152,29 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     if(!peopleHost)return;
     const open=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).slice().sort((a,b)=>planSortValue(a)-planSortValue(b));
     const commitments=tendingCommitments();
+    const opportunities=tendingOpportunities();
     peopleHost.innerHTML='';if(restHost)restHost.innerHTML='';
     const sectionRow=document.querySelector('#screen-home .section-row');
     /* "Also this week" heads the rest of the list, so it appears once there is a rest of
-       the list — whether that is a second plan or a commitment sitting under the first. */
-    if(sectionRow)sectionRow.style.display=(open.length+commitments.length)>1?'flex':'none';
-    if(!open.length && !commitments.length){
+       the list — whether that is a second plan, a commitment, or something Hearth noticed
+       sitting under the first. */
+    if(sectionRow)sectionRow.style.display=(open.length+commitments.length+opportunities.length)>1?'flex':'none';
+    if(!open.length && !commitments.length && !opportunities.length){
       const hasPeople=(PEOPLE||[]).some(person=>!person.archived);
       peopleHost.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?'Nothing needs you right now.':'This is where what deserves your attention lives.'}</div><div class="today-empty-sub">${hasPeople?'That is a good week, not an empty one. Hearth is still holding everything you told it.':'Add someone who matters, or just tell Hearth what’s on your mind.'}</div>${hasPeople?'':'<button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>'}</div>`;
     }else if(!open.length){
-      /* Commitments and no plans. They lead, because they are the only thing asking. */
-      peopleHost.innerHTML=commitments.map(commitmentRowMarkup).join('');
+      /* No plans. Commitments lead, because they are the only thing asking; anything Hearth
+         merely noticed follows them, because it is not asking for anything. */
+      peopleHost.innerHTML=[
+        ...commitments.map(commitmentRowMarkup),
+        ...opportunities.map(opportunityRowMarkup)
+      ].join('');
     }else{
       peopleHost.innerHTML=cardMarkup(open[0],0);
       const rest=[
         ...open.slice(1).map((plan,index)=>cardMarkup(plan,index+1)),
-        ...commitments.map(commitmentRowMarkup)
+        ...commitments.map(commitmentRowMarkup),
+        ...opportunities.map(opportunityRowMarkup)
       ];
       if(restHost)restHost.innerHTML=rest.join('');
     }
@@ -12460,6 +12509,17 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       if(typeof window.hearthAskCommitment==='function' && window.hearthAskCommitment(id)){
         document.getElementById('tendingFollowUp')?.scrollIntoView({block:'nearest',behavior:'smooth'});
       }
+      return;
+    }
+    /* Something Hearth noticed opens the person it is about, and nothing else. There is no
+       opportunity sheet and no "act on this" — the row said what Hearth was told, and what
+       to do with it is a decision that belongs on their page, next to everything else the
+       user knows about them. */
+    const opportunity=event.target.closest('[data-opportunity-open]');
+    if(opportunity){
+      event.preventDefault();event.stopPropagation();
+      const personId=opportunity.dataset.opportunityOpen;
+      if(personId && typeof window.openPerson==='function')window.openPerson(personId);
       return;
     }
     const button=event.target.closest('[data-lifecycle-action]');if(!button)return;

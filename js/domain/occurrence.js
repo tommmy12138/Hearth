@@ -313,6 +313,40 @@
     }
     const lastInteraction = (personId, options = {}) => interactions(personId, { ...options, limit: 1 })[0] || null;
 
+    /* What the user has coming up between two moments.
+
+       The exact complement of `interactions()`, and deliberately so: that one answers "what
+       happened" and filters on `occurredAt !== null`; this one answers "what is standing" and
+       filters on `occurredAt === null`. Between them they partition the store by whether a
+       thing has happened yet, which means a dinner can never be returned by both and no caller
+       has to work out which of two answers to believe.
+
+       Ranged on `startDate`, which is the only field that says when a planned thing is. An
+       occurrence with no `startDate` is an intention without a time — real, and not something
+       the user "has on" at any particular hour — so it is invisible here and reachable through
+       the person it belongs to.
+
+       Cancelled is excluded because letting go of a plan is the user saying it is not
+       happening; returning it would be Hearth arguing. Every other lifecycle state is
+       included and carried out as `lifecycleStatus`, because a draft and a confirmed dinner
+       are both things on the user's week and only they can say what the difference means.
+
+       Chronological, with a stable tiebreak, so two things at the same hour keep their order
+       between calls. */
+    function scheduled({ from = null, to = null, limit = 20 } = {}) {
+      const start = finite(from, null);
+      const end = finite(to, null);
+      if (start === null || end === null || end < start) return [];
+      return load()
+        .filter(o => o.startDate !== null
+          && o.occurredAt === null
+          && o.lifecycleStatus !== OCCURRENCE_STATUS.CANCELLED
+          && o.startDate >= start
+          && o.startDate <= end)
+        .sort((a, b) => a.startDate - b.startDate || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .slice(0, Math.max(1, Math.min(50, Number(limit) || 20)));
+    }
+
     /* An interaction that needed no plan. "I ran into Ryan after church" is a real record
        of real contact, and requiring a Plan first would mean inventing an intention the
        user never had purely to satisfy a schema. It has no startDate, so it is invisible
@@ -427,7 +461,7 @@
     return Object.freeze({
       storageKey, version: SCHEMA_VERSION,
       all, find, forPerson, linkable, byLegacyPlanId, byMutationId, bySourceId,
-      interactions, lastInteraction,
+      interactions, lastInteraction, scheduled,
       create, update, cancel, remove, recordInteraction, markOccurred, migrateFromPlans, reload
     });
   }

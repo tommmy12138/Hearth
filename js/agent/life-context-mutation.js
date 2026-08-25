@@ -614,6 +614,11 @@
           receipt.questions.push(...questions);
           return fail('replacement', 'unresolved_person');
         }
+        /* The targets are named as being replaced, so none of them can be mistaken for a
+           duplicate of the thing replacing it. Without this a correction that changes only a
+           date — same sentence, new `occurred_on` — is refused as a repeat of the very claim
+           it is correcting, and the fact is then superseded with nothing to take its place.
+           A genuine duplicate elsewhere in the store still refuses the write. */
         const written = lifeContext.record({
           kind: proposal.replacement.kind || 'fact',
           personIds: resolved.map(person => person.personId),
@@ -624,7 +629,7 @@
           supersedes: targets.length ? targets[0].id : null,
           provenance: provenanceFor(mutationId, sessionId, turnId),
           idempotencyKey: `${mutationId}:correction`
-        });
+        }, { replacing: targets.map(target => target.id) });
         if (!written.ok) return fail('replacement', written.reason);
         replacementId = written.note.id;
         if (!written.duplicate) receipt.written.notes.push(replacementId);
@@ -632,6 +637,15 @@
       }
 
       for (const target of targets) {
+        /* A note may never be its own successor, and there is one way to arrive here asking
+           for exactly that: the same correction delivered twice. The second delivery finds the
+           replacement written by the first — it is now the only active claim, so the search
+           for what to correct lands on it — and the idempotency key hands that same note back
+           as the replacement. Superseding it would retire the corrected fact against itself
+           and leave the user with nothing, which is the failure the mutation id exists to
+           prevent rather than to cause. Skipping is the whole no-op: the correction has
+           already been applied, so there is nothing left to retire. */
+        if (replacementId && target.id === replacementId) continue;
         const result = lifeContext.supersede(target.id, { replacementId });
         if (!result.ok) return fail('supersede', result.reason);
         receipt.superseded.push(target.id);
