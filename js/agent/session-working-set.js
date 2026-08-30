@@ -91,13 +91,26 @@
     }
 
     /* Called after every successful mutation, with everyone the mutation touched. Drops
-       loaded content and deliberately keeps entity resolutions. */
+       loaded content and deliberately keeps entity resolutions.
+
+       An entry owned by nobody is dropped by any write at all. `personIds` on a cached
+       result names who it is *about*, and an empty list does not mean "about nobody" — it
+       means the question named nobody, so the answer was drawn from across everyone. A
+       search for "anything I said I'd get back to" is exactly that shape, and under the
+       owner test alone it could never match an affected id and so could never be dropped:
+       the user tells Hearth something, asks again in the same breath, and is told there is
+       nothing — from a copy taken before they spoke.
+
+       Deliberately blunt rather than clever. Working out whether a particular write would
+       have changed a particular cross-person answer means re-running the query, which costs
+       exactly what re-running it costs — and a wrong guess here is the one failure the whole
+       cache is not allowed to have. */
     function invalidatePeople(personIds) {
       const affected = new Set((Array.isArray(personIds) ? personIds : [personIds]).filter(id => id != null).map(String));
       if (!affected.size) return [];
       const dropped = [];
       for (const [cacheKey, entry] of [...loaded]) {
-        if (entry.personIds.some(id => affected.has(id))) {
+        if (!entry.personIds.length || entry.personIds.some(id => affected.has(id))) {
           loaded.delete(cacheKey);
           dropped.push(cacheKey);
         }

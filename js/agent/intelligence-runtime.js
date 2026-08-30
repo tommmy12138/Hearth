@@ -101,6 +101,16 @@
     createSessionId = () => defaultCreateId('conv'),
     onTrace = null,
     onStateChange = null,
+    /* Told when this runtime's conversation starts and when it ends, with the session id or
+       null. The runtime does not own session-scoped working state — it owns a transcript —
+       and something outside it does: the resolver's memory of who "Alex" turned out to be,
+       and the results a turn already looked up. Both belong to *this* conversation and must
+       not outlive it.
+
+       A callback rather than the runtime reaching for that store itself, because the runtime
+       must stay ignorant of people, resolution and canonical state. It knows only that a
+       conversation began and ended, which is the one fact it is entitled to publish. */
+    onSessionChange = null,
     situation = null,         // () -> small object describing today and the screen
     limits = {}
   } = {}) {
@@ -527,7 +537,16 @@
     /* ── Session lifecycle ────────────────────────────────────────────────
        Explicit, because transient conversational state that outlives its conversation is
        how Hearth would answer about the Alex from last time. Nothing here is canonical, so
-       throwing all of it away is always safe. */
+       throwing all of it away is always safe.
+
+       `publishSession` never throws into a turn, for the same reason `resolveInstructions`
+       does not: a listener that fails is a reason to carry on with a colder cache, not a
+       reason to lose the sentence the user just typed. */
+    function publishSession(nextSessionId) {
+      if (typeof onSessionChange !== 'function') return;
+      try { onSessionChange(nextSessionId); } catch (error) { /* a listener is not a turn */ }
+    }
+
     function begin() {
       sessionId = String(createSessionId());
       startedAt = now();
@@ -536,6 +555,7 @@
       sessionPersonIds = [];
       actionsById.clear();
       trace('session:begin', { sessionId });
+      publishSession(sessionId);
       announce();
       return sessionId;
     }
@@ -548,6 +568,9 @@
       lastTurnPersonIds = [];
       sessionPersonIds = [];
       actionsById.clear();
+      /* Published before the state change is announced, so anything rendering from
+         `describe()` cannot read a live session id whose working state has already gone. */
+      publishSession(null);
       announce();
       return true;
     }

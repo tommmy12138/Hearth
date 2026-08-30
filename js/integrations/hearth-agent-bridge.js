@@ -324,8 +324,21 @@
   const identifierSchema = { type: 'string', minLength: 1, maxLength: 128 };
   const shortTextSchema = { type: 'string', minLength: 1, maxLength: 500 };
 
+  /* Every handler runs inside its own conversation's session scope.
+
+     Wrapped here rather than at each of the thirty-seven call sites, and here rather than in
+     `sessionActions.execute`, because this is the point at which the work actually happens:
+     the kernel queues calls and then runs handler bodies one at a time, so a scope opened
+     here cannot overlap another. Opened around the outer `execute` instead, two sessions
+     waiting on the same queue could interleave and one could read the other's memory.
+
+     `execution.sessionId` is the kernel's, not the model's — a call arriving with no session
+     is refused before it ever reaches a handler. */
   function registerTool(name, description, policy, inputSchema, handler) {
-    kernel.tools.register({ name, description, policy, inputSchema, handler });
+    kernel.tools.register({
+      name, description, policy, inputSchema,
+      handler: (args, execution) => withSession(execution?.sessionId, () => handler(args, execution))
+    });
   }
 
   function compactPerson(person) {
@@ -1198,7 +1211,98 @@
   const occurrenceStore = () => globalObject.HearthCalendarStack?.occurrences || null;
 
   const trace = globalObject.HearthTurnTrace?.createTurnTrace?.({ limit: 25 }) || null;
-  const workingSet = globalObject.HearthSessionWorkingSet?.createSessionWorkingSet?.({ maxEntries: 24 }) || null;
+
+  /* ── Session-scoped working state ─────────────────────────────────────────────────
+     One working set per conversation, not one for Hearth.
+
+     There is a typed conversation and there is a voice session, and they are two different
+     conversations that can both be alive at once: a typed session survives its sheet being
+     closed, and the hearth control sits in the bottom bar on every screen. For as long as a
+     single mutable working set was shared between them, whichever transport last called
+     `begin()` owned everybody's session state — so holding the hearth to say one sentence
+     silently emptied a typed conversation's memory of who "Alex" was, and the typed side
+     was never wired to `begin()` at all, so its state simply never ended.
+
+     Both faults are the same fault: session state was owned by the module rather than by
+     the session. So it is keyed by session id now, and the entry point is the one place
+     every tool call already declares whose it is — the kernel hands `execution.sessionId`
+     to every handler, having refused the call outright if there is no session.
+
+     `workingSet` below is a facade over "the session currently executing a tool", which is
+     what lets the resolver, the mutation coordinator and the search cache go on holding a
+     single reference and needing to know none of this. The kernel serializes every handler
+     body on one queue, so exactly one session is ever executing, and the facade can never
+     hand one conversation another's memory. */
+  const SESSION_WORKING_SETS = 4;   // typed + voice + a little slack; not a cache of conversations
+  const workingSets = new Map();
+  let executingSessionId = null;
+  /* The two conversations that can be alive, tracked separately so ending one cannot end
+     the other. Each is the id of that transport's current session, or null. */
+  let typedSessionId = null;
+  let voiceSessionId = null;
+
+  const newWorkingSet = () => globalObject.HearthSessionWorkingSet?.createSessionWorkingSet?.({ maxEntries: 24 }) || null;
+
+  function openSession(sessionId) {
+    const key = sessionId == null ? null : String(sessionId);
+    if (!key) return null;
+    let set = workingSets.get(key);
+    if (!set) {
+      set = newWorkingSet();
+      if (!set) return null;
+      workingSets.set(key, set);
+    }
+    set.begin(key);
+    /* Oldest out first. A bound rather than unbounded growth for the same reason the
+       working set bounds its own entries: a long-running app should not accumulate the
+       residue of every conversation it has ever held. */
+    while (workingSets.size > SESSION_WORKING_SETS) {
+      const oldest = workingSets.keys().next();
+      if (oldest.done || oldest.value === key) break;
+      workingSets.delete(oldest.value);
+    }
+    return set;
+  }
+
+  const closeSession = sessionId => {
+    const key = sessionId == null ? null : String(sessionId);
+    return key ? workingSets.delete(key) : false;
+  };
+
+  /* Created on demand, because a session may reach a tool without having been announced —
+     a test harness driving the kernel directly, or a transport this file does not own. The
+     alternative is silently losing resolution memory for that whole conversation. */
+  function workingSetFor(sessionId) {
+    const key = sessionId == null ? null : String(sessionId);
+    if (!key) return null;
+    return workingSets.get(key) || openSession(key);
+  }
+
+  /* Runs a tool handler with its own session's working state in scope. Restores rather than
+     clears, so a nested execution — a confirmed action running inside another — leaves the
+     outer one exactly as it found it. */
+  async function withSession(sessionId, run) {
+    const previous = executingSessionId;
+    executingSessionId = sessionId == null ? null : String(sessionId);
+    try { return await run(); }
+    finally { executingSessionId = previous; }
+  }
+
+  const activeWorkingSet = () => workingSetFor(executingSessionId);
+  /* The same shape `createSessionWorkingSet` returns, minus `begin`: starting a session is
+     a lifecycle decision and belongs to the two functions above, never to a tool handler. */
+  const workingSet = Object.freeze({
+    rememberEntity: (...args) => activeWorkingSet()?.rememberEntity(...args) ?? false,
+    recallEntity: (...args) => activeWorkingSet()?.recallEntity(...args) ?? null,
+    forgetEntity: (...args) => activeWorkingSet()?.forgetEntity(...args) ?? false,
+    remember: (kind, key, value, options) => { activeWorkingSet()?.remember(kind, key, value, options); return value; },
+    recall: (...args) => activeWorkingSet()?.recall(...args) ?? null,
+    invalidatePeople: (...args) => activeWorkingSet()?.invalidatePeople(...args) ?? [],
+    invalidateAll: (...args) => activeWorkingSet()?.invalidateAll(...args) ?? [],
+    getSessionId: () => activeWorkingSet()?.getSessionId() ?? null,
+    describe: () => activeWorkingSet()?.describe() || null
+  });
+
   const resolver = globalObject.HearthEntityResolver?.createEntityResolver?.({ getPeople: people, workingSet }) || null;
   /* The one store the domain module already installed. Creating a second over the same key
      would give each its own stale copy. */
@@ -1287,7 +1391,17 @@
     if (!lifeContext || !lifeContextStore || !resolver) throw new Error('Hearth cannot keep new context in this build');
     return lifeContext;
   };
-  const sessionIdNow = () => globalObject.HearthAgent?.getStatus?.().sessionId || null;
+  /* Which conversation is making this write.
+
+     Read from the tool call in hand rather than from a transport, which is the whole
+     correction: this used to ask the realtime coordinator, so a note kept during a typed
+     conversation was stamped with whatever voice session happened to be open — null on the
+     ordinary path, and somebody else's id on the path where both are alive. Neither is the
+     conversation that said it.
+
+     Every caller is inside a handler, so `executingSessionId` is set. The fallback covers a
+     write made outside a tool call at all, which today means none. */
+  const sessionIdNow = () => executingSessionId || globalObject.HearthAgent?.getStatus?.().sessionId || null;
 
   const personRefSchema = () => ({ type: 'string', minLength: 1, maxLength: 120 });
   const noteKindSchema = () => ({ type: 'string', enum: ['fact', 'preference', 'life_event', 'observation', 'context'] });
@@ -2439,16 +2553,21 @@
       await coordinator.start();
       /* A conversation starts knowing nothing it has not looked up. Carrying a previous
          session's resolutions or loaded context across a restart is how Hearth would
-         answer about the Alex from last time. */
+         answer about the Alex from last time.
+
+         Scoped to this voice session rather than begun globally: a typed conversation may
+         be open at the same time, and starting to speak is not a reason to empty it. */
       const status = agentStatus();
-      workingSet?.begin(status.sessionId);
+      voiceSessionId = status.sessionId || null;
+      openSession(voiceSessionId);
       trace?.begin({ sessionId: status.sessionId });
       return status;
     },
     async stop() {
       await coordinator.stop();
       trace?.end();
-      workingSet?.begin(null);
+      closeSession(voiceSessionId);
+      voiceSessionId = null;
       return agentStatus();
     },
     async toggle({ origin = 'in_app_quick_action' } = {}) {
@@ -2597,6 +2716,19 @@
          which is the same recovery the realtime coordinator performs by hand. */
       getContextRevision: () => kernel.context.getRevision(),
       refreshContext: reason => kernel.context.refresh({ reason }),
+      /* The typed half of session ownership. The runtime opens a conversation the first time
+         somebody sends into it and closes it on `end()`; this is where that becomes a working
+         set that lives and dies with it.
+
+         Only the typed session is touched here. A voice session open at the same time keeps
+         its own, which is the property that makes the two conversations independent rather
+         than merely ordered. */
+      onSessionChange(nextSessionId) {
+        const next = nextSessionId == null ? null : String(nextSessionId);
+        if (typedSessionId && typedSessionId !== next) closeSession(typedSessionId);
+        typedSessionId = next;
+        if (typedSessionId) openSession(typedSessionId);
+      },
       onTrace: (stage, detail) => trace?.record(stage, detail)
     })
     : null;
@@ -2696,7 +2828,17 @@
         return buildDevTrace()?.describePolicy() || null;
       }
     }),
-    workingSet: () => workingSet?.describe() || null,
+    /* Session-scoped working state, per conversation rather than as one heap. `owner` is the
+       question a reader actually has — a session belonging to neither transport is one that
+       reached a tool without announcing itself, which is worth being able to see. */
+    sessions: () => [...workingSets].map(([sessionId, set]) => ({
+      sessionId,
+      owner: sessionId === typedSessionId ? 'typed' : sessionId === voiceSessionId ? 'voice' : 'unattributed',
+      executing: sessionId === executingSessionId,
+      ...(set.describe() || {})
+    })),
+    typedSessionId: () => typedSessionId,
+    voiceSessionId: () => voiceSessionId,
     notes: personId => (personId == null ? (lifeContextStore?.active() || []) : (lifeContextStore?.forPerson(personId) || [])),
     interactions: personId => occurrenceStore()?.interactions(personId) || [],
     commitments: personId => (personId == null ? (commitmentStore?.all() || []) : (commitmentStore?.forPerson(personId) || [])),
