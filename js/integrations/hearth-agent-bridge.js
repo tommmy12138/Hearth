@@ -23,7 +23,13 @@
     /* What Hearth noticed. Not screen-scoped for the same reason as the rest of this list —
        "what should I do this week" is a question about the user's life, not about whatever
        they happen to be looking at — and it derives from canonical state without touching it. */
-    'get_current_opportunities'
+    'get_current_opportunities',
+    /* Both belong here for the same reason as the rest of the list, and neither is screen-
+       scoped. "Who haven't I seen in a while" and "what do you know about me" are questions
+       about a life; where the user is standing when they ask has nothing to do with the
+       answer, and gating them on a screen would mean Hearth could only be asked while the
+       user happened to be in the right place. */
+    'list_people', 'get_self_context'
   ]);
   /* True wherever the user is standing, because what they are standing on has nothing to do
      with it. See the life-context tools below for why these are not screen-scoped: each
@@ -454,6 +460,106 @@
           // The claim it rests on, which is also in `context` above — so it can be corrected.
           noteIds: candidate.evidence.map(item => item.id)
         }))
+      };
+    });
+
+  /* The question whose answer is a person the user cannot name.
+
+     Every read above this one needs an identifier first — a person, a plan, an occurrence — and
+     "who haven't I seen in a while" is the question where naming the thing is exactly what the
+     user cannot do. `find_person` searches by name, which is no help when the name is the answer.
+
+     The filtering, the arithmetic and the ordering all live in `js/domain/people-query.js`, and
+     deliberately not here: a tool adapter that computed "days since" itself would be the second
+     place in Hearth that knows what contact means, and the first place — the Occurrence store —
+     would stop being the only one. This handler reads three canonical collections, hands them
+     over, and shapes the result.
+
+     Two properties of that module are the reason this tool is safe to expose, and both are
+     tested in `tests/people-query.mjs`:
+
+     - **`neverRecorded` is a separate list.** Somebody Hearth has no interaction record for is
+       not the person the user has neglected longest; they are somebody Hearth was never told
+       about. Sorting the two together is how an absence of data becomes an accusation.
+     - **Nothing here holds an expectation.** There is no cadence, no "overdue", no per-person
+       importance. `least_recent_contact` orders by a date the user's own records contain and
+       never compares it against a standard, because Hearth has none to compare it against.
+
+     `needs_attention` returns only people with something concrete and dated pending — an
+     unresolved commitment or a plan still standing. What Hearth has *noticed* on its own remains
+     `get_current_opportunities`, which owns the attention policy; asking both and reading them
+     together is composition, and re-deriving that judgment here would be a second attention
+     engine quietly disagreeing with the first. */
+  registerTool('list_people', 'Find people by what is true of them rather than by name — the answer to "who haven\'t I seen in a while", "who am I forgetting to get back to", "who have I got something coming up with". Use it when the user\'s question is about people in general and you do not already know which person they mean; use get_person_context when you do. Dates are local ISO times. People Hearth has no record of contact for come back separately in never_recorded, and saying so plainly is the honest answer — it means Hearth was never told, not that the user has not seen them.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: {
+        no_interaction_since: { type: 'string', minLength: 10, maxLength: 40 },
+        interaction_since: { type: 'string', minLength: 10, maxLength: 40 },
+        has_open_commitment: { type: 'boolean' },
+        has_upcoming_occurrence: { type: 'boolean' },
+        upcoming_within: { type: 'string', minLength: 10, maxLength: 40 },
+        category: { type: 'string', minLength: 1, maxLength: 40 },
+        sort: { type: 'string', enum: ['least_recent_contact', 'most_interactions', 'needs_attention', 'name'] },
+        limit: { type: 'integer', minimum: 1, maximum: 25 }
+      },
+      required: [],
+      additionalProperties: false
+    },
+    (args) => {
+      const factory = globalObject.HearthPeopleQuery;
+      if (!factory) throw new Error('Hearth cannot read across people in this build');
+      const store = occurrenceStore();
+      if (!store) throw new Error('Hearth cannot read interactions in this build');
+
+      /* An unparseable date must not become `null` and quietly widen the query to everybody.
+         The model is told today's date every turn; a date it cannot form is a bug worth
+         surfacing, not one worth answering around. */
+      const moment = (value, label) => {
+        if (value === undefined) return null;
+        const parsed = new Date(value).getTime();
+        if (!Number.isFinite(parsed)) throw new Error(`Choose a valid ${label}`);
+        return parsed;
+      };
+
+      const result = factory.createPeopleQuery({
+        people: people(),
+        occurrences: store.all(),
+        commitments: commitmentStore ? commitmentStore.all() : commitments(),
+        now: Date.now
+      }).query({
+        noInteractionSince: moment(args.no_interaction_since, 'date to look back from'),
+        interactionSince: moment(args.interaction_since, 'date to look forward from'),
+        hasOpenCommitment: args.has_open_commitment === true,
+        hasUpcomingOccurrence: args.has_upcoming_occurrence === true,
+        upcomingWithin: moment(args.upcoming_within, 'date to look ahead to'),
+        category: args.category || null,
+        sort: args.sort || 'name',
+        limit: args.limit || 10
+      });
+
+      const when = value => (Number.isFinite(value) ? new Date(value).toISOString() : null);
+      return {
+        people: result.people.map(row => ({
+          personId: row.personId,
+          name: row.name,
+          category: row.category,
+          /* The date and the count of days both travel. The date is the canonical fact; the
+             count is arithmetic the model would otherwise do itself, and would eventually do
+             wrong in a sentence the user reads as Hearth being sure. */
+          lastInteractionAt: when(row.lastInteractionAt),
+          daysSinceLastInteraction: row.daysSinceLastInteraction,
+          interactionCount: row.interactionCount,
+          openCommitmentCount: row.openCommitmentCount,
+          nextCommitmentDueAt: when(row.nextCommitmentDueAt),
+          upcomingCount: row.upcomingCount,
+          nextOccurrenceAt: when(row.nextOccurrenceAt)
+        })),
+        neverRecorded: result.neverRecorded,
+        found: result.found,
+        /* So a model can say "and a few others" honestly rather than implying the capped list
+           was the whole of it. */
+        totalMatched: result.totalMatched
       };
     });
 
@@ -1358,13 +1464,15 @@
       return { ok: true, status: result.status, created: true, personId: result.personId, name: result.name };
     });
 
-  registerTool('search_hearth_context', 'Search what Hearth has been told, by words. Give person ids to search about particular people, or leave them out to search across everyone — which is how a question that names nobody ("is there anyone I said I\'d get back to?") gets an answer. Prefer get_person_context when you already know who you mean. Returns nothing when Hearth knows nothing, which is a real answer.', POLICIES.READ,
+  registerTool('search_hearth_context', 'Search what Hearth has been told, by words. Give person ids to search about particular people, or leave them out to search across everyone — which is how a question that names nobody ("is there anyone I said I\'d get back to?") gets an answer. since and until bound it by when Hearth was told, which is how "what was I talking about this summer" is asked. Prefer get_person_context when you already know who you mean, and get_self_context for what the user said about themselves. Returns nothing when Hearth knows nothing, which is a real answer.', POLICIES.READ,
     {
       type: 'object',
       properties: {
         person_ids: { type: 'array', items: idField(), maxItems: 6 },
         query: { type: 'string', minLength: 1, maxLength: 200 },
         kinds: { type: 'array', items: noteKindSchema(), maxItems: 3 },
+        since: { type: 'string', minLength: 10, maxLength: 40 },
+        until: { type: 'string', minLength: 10, maxLength: 40 },
         limit: { type: 'integer', minimum: 1, maximum: 12 }
       },
       required: [],
@@ -1375,15 +1483,28 @@
        model had to guess a name before it could look anything up. Leaving it out searches
        everyone, still bounded by the same limit and still returning nothing when Hearth
        knows nothing. */
-    ({ person_ids, query, kinds, limit }) => {
+    ({ person_ids, query, kinds, since, until, limit }) => {
       if (!lifeContextStore) throw new Error('Hearth cannot read saved context in this build');
       const personIds = uniqueIds(person_ids);
       const everyone = personIds.length === 0;
-      const cacheKey = `${personIds.join(',')}|${query || ''}|${(kinds || []).join(',')}|${limit || 8}`;
+      /* An unparseable bound must not fall through as "no bound", which would answer a question
+         about one season with every season Hearth holds. */
+      const moment = (value, label) => {
+        if (value === undefined) return null;
+        const parsed = new Date(value).getTime();
+        if (!Number.isFinite(parsed)) throw new Error(`Choose a valid ${label}`);
+        return parsed;
+      };
+      const floor = moment(since, 'start date');
+      const ceiling = moment(until, 'end date');
+      if (floor !== null && ceiling !== null && ceiling < floor) throw new Error('The end of the period comes before its start');
+      /* The window is part of the question, so it is part of the key. Without it the second
+         search of a session would be served the first one's answer for a different period. */
+      const cacheKey = `${personIds.join(',')}|${query || ''}|${(kinds || []).join(',')}|${floor}|${ceiling}|${limit || 8}`;
       const cached = workingSet?.recall('search', cacheKey);
       if (cached) { trace?.record('search:cached', { personIds, query: query || null }); return cached; }
 
-      const notes = lifeContextStore.search({ personIds, query: query || '', kinds: kinds || [], limit: limit || 8 })
+      const notes = lifeContextStore.search({ personIds, query: query || '', kinds: kinds || [], since: floor, until: ceiling, limit: limit || 8 })
         .map(note => ({
           id: note.id, kind: note.kind, text: note.text,
           personIds: note.personIds, occurredOn: note.occurredOn,
@@ -1397,6 +1518,11 @@
            answer and reads as Hearth changing the subject. */
         .filter(memory => (everyone ? terms.length > 0 : true)
           && (!terms.length || terms.some(term => String(memory.text || '').toLocaleLowerCase().includes(term))))
+        /* Memories carry `ts`, so the same window applies to them. A memory with no timestamp
+           cannot answer a question about a period and stays out of a bounded search rather than
+           being handed back as though its date were known. */
+        .filter(memory => floor === null || (Number.isFinite(memory.ts) && memory.ts >= floor))
+        .filter(memory => ceiling === null || (Number.isFinite(memory.ts) && memory.ts <= ceiling))
         .slice(0, 4).map(compactMemory);
       const openIntentions = (commitmentStore
         ? commitmentStore.unresolved({ limit: 12 })
@@ -1586,22 +1712,35 @@
     ? 'contact of an unrecorded kind'
     : ({ in_person: 'in person', phone: 'by phone', video: 'by video', text: 'by text', other: 'some other way' })[channel];
 
-  registerTool('get_recent_interactions', 'When contact with one person actually happened, newest first. Answers "when did I last see them". Returns nothing when Hearth has no record rather than guessing from anything else.', POLICIES.READ,
+  registerTool('get_recent_interactions', 'When contact with one person actually happened, newest first. Answers "when did I last see them" and, with since and until, "what happened with them last month". Both bounds are local ISO times and both are inclusive; leave them out for the most recent contact of any date. Returns nothing when Hearth has no record rather than guessing from anything else — including when the period asked about is simply empty.', POLICIES.READ,
     {
       type: 'object',
       properties: {
         person_id: idField(),
         channels: { type: 'array', items: channelSchema(), maxItems: 5 },
+        since: { type: 'string', minLength: 10, maxLength: 40 },
+        until: { type: 'string', minLength: 10, maxLength: 40 },
         limit: { type: 'integer', minimum: 1, maximum: 20 }
       },
       required: ['person_id'],
       additionalProperties: false
     },
-    ({ person_id, channels, limit }) => {
+    ({ person_id, channels, since, until, limit }) => {
       const store = occurrenceStore();
       if (!store) throw new Error('Hearth cannot read interactions in this build');
       if (!byPersonId(person_id)) throw new Error('Person not found');
-      const found = store.interactions(person_id, { channels: channels || [], limit: limit || 10 });
+      /* A date the model could not form must not silently become "no bound at all", which
+         would answer a question about March with everything Hearth has ever held. */
+      const moment = (value, label) => {
+        if (value === undefined) return null;
+        const parsed = new Date(value).getTime();
+        if (!Number.isFinite(parsed)) throw new Error(`Choose a valid ${label}`);
+        return parsed;
+      };
+      const floor = moment(since, 'start date');
+      const ceiling = moment(until, 'end date');
+      if (floor !== null && ceiling !== null && ceiling < floor) throw new Error('The end of the period comes before its start');
+      const found = store.interactions(person_id, { channels: channels || [], since: floor, until: ceiling, limit: limit || 10 });
       return {
         /* The channel travels back exactly as stored, null included. A model asked "have
            I seen Ryan recently" must be able to tell "yes, on the 14th, in person" from
@@ -1707,20 +1846,116 @@
       };
     });
 
-  registerTool('get_open_commitments', 'What the user said they would do and has not resolved, soonest due first. Never returns anything already kept or let go.', POLICIES.READ,
+  /* `due_before` and `overdue` were the store's already and reached nothing. `unresolved()` has
+     always taken a `dueBefore` ceiling and `overdue()` has always been derived from it, so "what
+     have I got to do this week" was answerable by the domain and unanswerable by the model,
+     which had to ask for everything and filter dates in a sentence. Both are the same read with
+     a ceiling: `overdue` is that ceiling set to now, by the store's own clock rather than by an
+     argument, for the same reason no other read here takes a `now`.
+
+     Undated commitments are the reason `overdue` excludes rather than includes them. "Send Josh
+     the photos" with no date is not late — nothing was ever promised about when — and calling it
+     overdue would manufacture a failure out of the user never having named a day. */
+  /* What the user has said about themselves — the one part of the Life Model the model could
+     not see.
+
+     `js/domain/self-model.js` has held this since the first meeting: the name they asked Hearth
+     to call them, and the sentences they gave about their own life, each with where it came from
+     and when. Onboarding writes it, `HearthSelf.notes()` reads it, and until now the only thing
+     that ever crossed the tool boundary was the name — pulled out inside `personaForModel` to
+     address them correctly. So Hearth could greet somebody by name and had no way to answer
+     "what do you know about me", which is a stranger failure than not knowing: it had been told,
+     and could not reach it.
+
+     Deliberately not `get_person_context` pointed at the user. The user is not a Person in
+     Hearth — putting them in their own My Folks was the design this store exists to avoid — and
+     they have no interactions with themselves, no plans with themselves, and no commitments owed
+     to themselves. A composed person read aimed here would return six empty domains and one
+     full one, which is a worse answer than the small true one.
+
+     Sentences, not a profile. The store keeps what the user said and does not parse it into
+     fields; this hands the same sentences over so the model can reason from them. There is no
+     occupation, no goals array, no interests list, because every one of those would be Hearth
+     making a claim about somebody rather than repeating one — and the first time it is wrong,
+     the user learns Hearth invents things. `source` travels so the model can say "you told me
+     when we met" rather than implying it worked something out. */
+  registerTool('get_self_context', 'What the user has told Hearth about themselves: the name they asked to be called, and their own words about their life. The answer to "what do you know about me", "what did I say I wanted", "do you remember what I told you about myself". These are sentences they said, not conclusions Hearth drew — repeat them as theirs. Returns nothing when Hearth has been told nothing, which is a real answer and common early on.', POLICIES.READ,
     {
       type: 'object',
       properties: {
-        person_id: idField(),
-        kinds: { type: 'array', items: commitmentKindSchema(), maxItems: 4 },
+        query: { type: 'string', minLength: 1, maxLength: 200 },
         limit: { type: 'integer', minimum: 1, maximum: 20 }
       },
       required: [],
       additionalProperties: false
     },
-    ({ person_id, kinds, limit }) => {
+    ({ query, limit }) => {
+      const store = globalObject.HearthSelf;
+      if (!store) throw new Error('Hearth cannot read what it knows about the user in this build');
+      const cap = Math.max(1, Math.min(20, Number(limit) || 8));
+      const all = store.notes?.() || [];
+      /* The same tokenized overlap `life-context.js` uses, borrowed from the self store's own
+         `meaningfulWords` so "weekends" matches a sentence about weekends and "the" matches
+         nothing. Without a query this is simply the most recent, which is what "what do you know
+         about me" means. */
+      const terms = query
+        ? [...new Set(globalObject.HearthSelfModel?.meaningfulWords?.(query) || [])]
+        : [];
+      const scored = terms.length
+        ? all
+          .map(note => {
+            const bag = new Set(globalObject.HearthSelfModel?.meaningfulWords?.(note.text) || []);
+            return { note, score: terms.filter(term => bag.has(term)).length };
+          })
+          .filter(entry => entry.score > 0)
+          .sort((a, b) => b.score - a.score || b.note.createdAt - a.note.createdAt)
+          .map(entry => entry.note)
+        : all;
+      return {
+        // Empty string rather than null when unset, so a model never says the user is called "null".
+        name: store.getName?.() || '',
+        notes: scored.slice(0, cap).map(note => ({
+          id: note.id,
+          text: note.text,
+          source: note.source,
+          savedAt: new Date(note.createdAt).toISOString()
+        })),
+        found: Math.min(scored.length, cap),
+        totalHeld: all.length
+      };
+    });
+
+  registerTool('get_open_commitments', 'What the user said they would do and has not resolved, soonest due first. Never returns anything already kept or let go. Use due_before for "what is due this week" — a local ISO time — or overdue for what is already past its date. Something the user never gave a date to is never overdue.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: {
+        person_id: idField(),
+        kinds: { type: 'array', items: commitmentKindSchema(), maxItems: 4 },
+        due_before: { type: 'string', minLength: 10, maxLength: 40 },
+        overdue: { type: 'boolean' },
+        limit: { type: 'integer', minimum: 1, maximum: 20 }
+      },
+      required: [],
+      additionalProperties: false
+    },
+    ({ person_id, kinds, due_before, overdue, limit }) => {
       if (!commitmentStore) throw new Error('Hearth cannot read commitments in this build');
-      const found = commitmentStore.unresolved({ personId: person_id || null, kinds: kinds || [], limit: limit || 10 });
+      let ceiling = null;
+      if (due_before !== undefined) {
+        ceiling = new Date(due_before).getTime();
+        if (!Number.isFinite(ceiling)) throw new Error('Choose a valid date to look up to');
+      }
+      if (overdue === true) {
+        const now = Date.now();
+        // The tighter of the two, so asking for both cannot widen either.
+        ceiling = ceiling === null ? now : Math.min(ceiling, now);
+      }
+      const found = commitmentStore.unresolved({
+        personId: person_id || null,
+        kinds: kinds || [],
+        dueBefore: ceiling,
+        limit: limit || 10
+      });
       return {
         commitments: found.map(item => ({
           id: id(item.id),

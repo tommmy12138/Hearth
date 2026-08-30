@@ -301,12 +301,18 @@
        Ryan" with a phone call, so an unknown channel is excluded from a channel-specific
        question and included in the general one. The caller can tell the difference,
        because the record still carries its null. */
-    function interactions(personId, { channels = [], since = null, limit = 20 } = {}) {
+    /* `until` is the other half of `since`, and its absence had a precise cost: "what happened
+       with Josh last month" could only be asked as "the last ten things", so a month with
+       nothing in it came back full of other months. Both bounds are inclusive, which is what
+       a caller passing the last millisecond of a day means by it. */
+    function interactions(personId, { channels = [], since = null, until = null, limit = 20 } = {}) {
       const wanted = (Array.isArray(channels) ? channels : []).filter(c => CHANNEL_VALUES.includes(c));
       const floor = finite(since, null);
+      const ceiling = finite(until, null);
       return load()
         .filter(o => o.occurredAt !== null && o.participantIds.includes(String(personId)))
         .filter(o => floor === null || o.occurredAt >= floor)
+        .filter(o => ceiling === null || o.occurredAt <= ceiling)
         .filter(o => !wanted.length || wanted.includes(o.channel))
         .sort((a, b) => b.occurredAt - a.occurredAt)
         .slice(0, Math.max(1, Math.min(50, Number(limit) || 20)));

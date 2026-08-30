@@ -3124,3 +3124,47 @@ Broad questions needed no new machinery. "What should I focus on this week?" is 
 Hearth now has four orthogonal entrances into one canonical life model: person, time, attention, obligation. They are entrances and not intelligences, and new domains — places, projects, events — should join them rather than being folded into the existing ones.
 
 Person + time in one call is deliberately not built; two reads compose it. Calendar contents remain outside model context, unchanged. Nothing here touches attention: `get_current_opportunities` is still the only opportunity read, `background` candidates remain unreachable, and the new read queries no opportunity state at all.
+
+---
+
+## 2026-08-26 — "Which person?" becomes a way in, and §15 is reversed to let it
+
+### Context
+
+Hearth could answer *who* (given a person), *when* (given a window), *what deserves attention*, and *what is owed*. It could not answer a question whose **answer is a person**. "Who haven't I seen in a while?", "Who am I forgetting to get back to?", "Who have I got something coming up with?" — every existing read needed a person, an id, or a window first, and `find_person` needs a name, which is no help when the name is what is being asked for. Hearth held every record required and there was no entrance.
+
+`docs/architecture/life-model.md` §15 forbade this in terms: *"Retrieval is per-person and per-kind. There is no ranking of who deserves attention, and there will not be one."*
+
+The audit also found three smaller gaps of the same shape — a canonical store that could answer a question, wrapped in a tool that could not ask it. `get_recent_interactions` had no date range, so "what happened with Josh last month" degraded to "the last ten things". `get_open_commitments` had no `due_before` or `overdue`, though `unresolved()` has always taken a ceiling. And `js/domain/self-model.js` — written at the first meeting, holding the user's own words about their life — reached the model only as a name inside the persona block, so Hearth could greet somebody and could not say what it had been told about them.
+
+### Decision
+
+The owner reversed §15 on 2026-08-26 after the conflict was raised, and the boundary was redrawn rather than removed.
+
+`js/domain/people-query.js` — a pure function over people, occurrences and commitments — plus `list_people` at `read`. Filters: no interaction since, interaction since, has open commitment, has upcoming occurrence, category. Sorts: least recent contact, most interactions, needs attention, name. Bounded at 25.
+
+Three rules make it safe, and each is tested:
+
+- **No expectation anywhere.** Nothing knows a cadence, an expected contact frequency, a per-person importance, or an "overdue" relationship. Ordering is by dates the user's own records contain, never against a standard. Guarded as source the way `tests/opportunity.mjs` guards noticing.
+- **Silence is not evidence.** Someone with no interaction record returns in a separate `neverRecorded` list carrying no date and no day count. Merged into the ranked list they would come first, and Hearth would say something confident and false about a year of neglect built out of an absence of data.
+- **`needs_attention` is concretely pending, never quiet.** Only an unresolved commitment or a standing occurrence qualifies anyone. `get_current_opportunities` remains the only thing that decides what Hearth has *noticed*.
+
+Alongside it, three windows the stores already supported were exposed: `since`/`until` on `get_recent_interactions` (and `until` added to `occurrence.js` › `interactions()`), `due_before`/`overdue` on `get_open_commitments`, `since`/`until` on `search_hearth_context` (and on `life-context.js` › `search()`). And `get_self_context` at `read`, over the existing self model.
+
+### Rationale
+
+§15 was written to protect a real thing and drawn one step too wide. The thing it protects is that Hearth must not hold an opinion about how often somebody should be seen, and must not measure the user against it. What it also blocked was a factual question the user can plainly ask about their own records. The distinction that makes the reversal safe is the same one that permitted §14a: Hearth may reason from high-confidence explicit canonical state, and may not infer relationship behaviour.
+
+The filter lives in the domain rather than the tool handler because "days since contact" is arithmetic, and a tool adapter computing it would be the second place in Hearth that knows what contact means — with `lastTended` already standing nearby as the wrong answer to that question. It reads completed Occurrences, never `lastTended`, which is an outreach clock and would report an unanswered text as a meeting.
+
+An unparseable date now fails loudly in every windowed read. Falling through to "no bound" would answer a question about March with every month Hearth holds, which is worse than failing.
+
+No new store, no new storage key, no index, no vector database, and no external service. Semantic search was not added: `search_hearth_context` remains lexical, and the tool contract would not change if the ranking behind it did.
+
+### Consequences
+
+Five orthogonal entrances now: person, time, **which person**, attention, obligation. Plus the user themselves, which is not a person in Hearth and deliberately does not go through `get_person_context`.
+
+`docs/PRODUCT.md` still governs the surface — the product shows one person at a time and displays nobody ranked against anybody. This is retrieval answering a question the user asked, not a leaderboard, and nothing in Tending or My Folks changed.
+
+Still blocked, and recorded in `docs/architecture/retrieval-contract.md` §6: commitments require a person, so a personless commitment ("return the library book") cannot be stored or retrieved — the single largest remaining obstacle to whole-life assistance. Genuinely semantic memory search remains future work.

@@ -371,15 +371,32 @@
        embedding, nothing that could return a confident wrong answer. A retrieval that
        finds nothing must be able to say so, because "I do not have that" is a true answer
        and a guess is not. */
-    function search({ personIds = [], query = '', kinds = [], limit = 8, includeExpired = false } = {}) {
+    /* `since` and `until` bound the search by when Hearth was told, which is the only date every
+       note has — `occurredOn` is optional and describes the world rather than the telling. That
+       distinction matters for the question this enables: "what kept coming up for me this
+       summer" is a question about a season of the user's conversations, not about events dated
+       within it. Both bounds are inclusive; an absent bound is no bound.
+
+       `Number(null)` is 0, so an absent bound has to be rejected before it is coerced — the same
+       guard every store here carries, for the same reason. */
+    function search({ personIds = [], query = '', kinds = [], since = null, until = null, limit = 8, includeExpired = false } = {}) {
       const wanted = uniqueIds(personIds);
       const kindFilter = (Array.isArray(kinds) ? kinds : []).filter(kind => KIND_VALUES.includes(kind));
       const terms = [...new Set(meaningfulWords(query))];
       const cap = Math.max(1, Math.min(20, Number(limit) || 8));
+      const bound = value => {
+        if (value === null || value === undefined || value === '') return null;
+        const n = Number(value);
+        return Number.isFinite(n) ? n : null;
+      };
+      const floor = bound(since);
+      const ceiling = bound(until);
 
       return (includeExpired ? active() : current())
         .filter(note => !wanted.length || note.personIds.some(id => wanted.includes(id)))
         .filter(note => !kindFilter.length || kindFilter.includes(note.kind))
+        .filter(note => floor === null || note.createdAt >= floor)
+        .filter(note => ceiling === null || note.createdAt <= ceiling)
         .map(note => {
           if (!terms.length) return { note, score: 1 };
           const bag = new Set(meaningfulWords(note.text));

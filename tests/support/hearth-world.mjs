@@ -26,6 +26,8 @@ const MODULES = [
   '../../js/domain/life-context.js',
   '../../js/domain/opportunity.js',
   '../../js/domain/commitment.js',
+  '../../js/domain/people-query.js',
+  '../../js/domain/self-model.js',
   '../../js/domain/person-identity.js',
   '../../js/domain/identity-registry.js',
   '../../js/integrations/apple-contacts-provider.js',

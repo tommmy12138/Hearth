@@ -28,6 +28,14 @@
     'search_hearth_context',
     'get_recent_interactions',
     'get_open_commitments',
+    /* The "who?" way in, when the answer is a person the user cannot name. `find_person` is
+       withheld below because it invites a name-substring guess; this one is the opposite —
+       it takes no name at all and filters on what the canonical records actually say. */
+    'list_people',
+    /* What the user said about themselves. Held since the first meeting and, until now,
+       reachable only as a name inside the persona block — so Hearth could greet someone and
+       could not answer what it had been told about them. */
+    'get_self_context',
     /* The "when" way in: what the user has on between two times, without needing to name a
        person or an id first. */
     'get_scheduled_occurrences',

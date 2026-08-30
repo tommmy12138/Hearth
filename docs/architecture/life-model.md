@@ -417,17 +417,23 @@ Three properties hold across the whole composition:
 
 **Not built:** there is no way to enumerate plans without an id. `get_plan` and `get_occurrence` take identifiers, and `get_person_context` takes a person — so a question about the week ahead can reach commitments and opportunities but not the user's own plans. See §9c.
 
-## 9c. The four ways in
+## 9c. The ways in
 
-**CURRENT**, as of 2026-08-25. Four bounded reads, four questions, one canonical life model. They are entrances, not intelligences — each one composes or ranges over the same stores every surface reads.
+**CURRENT**, as of 2026-08-26. Bounded reads, one canonical life model. They are entrances, not intelligences — each one composes or ranges over the same stores every surface reads.
 
 | Question | Read | Scoped by |
 |---|---|---|
 | **Who?** | `get_person_context` | one resolved person |
 | **When?** | `get_scheduled_occurrences` | a requested time window |
+| **Which person?** | `list_people` | filters over canonical records — see §15 |
 | **What deserves attention?** | `get_current_opportunities` | deterministic attention policy |
-| **What do I owe?** | `get_open_commitments` | unresolved obligations |
-| A specific known thing | `get_plan`, `get_occurrence`, `get_recent_interactions` | an identifier |
+| **What do I owe?** | `get_open_commitments` | unresolved obligations, optionally by due date |
+| **What about me?** | `get_self_context` | the self model — the user is not a Person in Hearth |
+| A specific known thing | `get_plan`, `get_occurrence`, `get_recent_interactions` | an identifier, optionally a period |
+
+The row that was missing longest is **which person?**, and its absence had the same shape as the missing **when?** row before it: every read needed an identifier, and naming one is exactly what somebody asking "who haven't I seen in a while" cannot do. It was forbidden by §15 until the owner reversed that on 2026-08-26; the reversal and the boundary that replaced it are recorded there.
+
+`docs/architecture/retrieval-contract.md` holds the full contract — the hierarchy, every question class, the rules every read obeys, and the known gaps. It is written to be read during live-model tool-selection work, so that a wrong tool choice can be told apart from a missing tool.
 
 Until 2026-08-25 the second row did not exist, and its absence had a precise shape: every route into a plan required an occurrence id, a plan id, or a person — and naming one of those is exactly what somebody asking "what have I got on this week" cannot do. Hearth held the dinner, dated and canonical, with no way in.
 
@@ -507,7 +513,17 @@ Named so that a later reader can tell a decision from an oversight:
 
 - **Goal.** "I want to spend more time with my family" is a statement about the user, not a person, and every near-term use is served by a preference or a series of plans. Building it now would create a store with no writer and no reader. Revisit when proactive intelligence needs something to weigh candidates against.
 - **Relationship as a record.** `person.cat` is still a display category with no direction, start, or history. Aliases closed the resolution gap it was standing in for; the record itself has no second reader yet.
-- **Cross-domain "what changed recently".** Retrieval is per-person and per-kind. There is no ranking of who deserves attention, and there will not be one — see `docs/PRODUCT.md`.
+- ~~**Cross-domain "what changed recently".**~~ **Reversed by the owner, 2026-08-26.** This read "retrieval is per-person and per-kind; there is no ranking of who deserves attention, and there will not be one". It was written to protect a real thing and drawn one step too wide. The thing it protects is that Hearth must not hold an opinion about how often somebody should be seen and must not measure the user against it. What it also blocked was a *factual* question the user can plainly ask — "who haven't I seen since June", "who am I forgetting to get back to" — whose answer is a person, and which Hearth held every record needed to answer and had no entrance for.
+
+  `js/domain/people-query.js` is that entrance, and the boundary now sits where the real risk is rather than one step short of it:
+
+  - **Filters over canonical records, and no expectation anywhere.** Nothing knows a cadence, an expected frequency, a per-person importance or an "overdue" relationship. `least_recent_contact` orders by a date the user's own records contain and never compares it against a standard, because Hearth has none to compare it against. Guarded as source in `tests/people-query.mjs` the way `tests/opportunity.mjs` guards noticing.
+  - **Silence is not evidence, and this is the load-bearing rule.** Somebody with no interaction record is not the person the user has neglected longest; they are somebody Hearth was never told about. They return in a separate `neverRecorded` list carrying no date and no day count, so nothing downstream can turn an absence of data into an accusation. Sorted into one list they would rank first, and Hearth would produce a fluent, confident sentence about a year of neglect built out of nothing.
+  - **`needs_attention` is what is concretely pending, never what is quiet.** A person appears only when something dated is genuinely outstanding — an unresolved commitment, an occurrence still standing. Being quiet qualifies nobody. What Hearth *noticed* on its own remains `get_current_opportunities` and its attention policy; re-deriving that judgment in a filter would be the second attention engine §14c warns about.
+
+  `docs/PRODUCT.md` still governs the surface: the product shows one person at a time and does not display people ranked against each other. This is a retrieval capability answering a question the user asked, not a leaderboard.
+
+  See `docs/architecture/retrieval-contract.md` for the full contract.
 - **Record-scoped revisions.** Revision is screen-scoped; the session working set covers staleness in practice, as session memory rather than a kernel guarantee.
 - ~~**Durable observability.**~~ **Built, 2026-08-24.** `js/agent/dev-trace-store.js` keeps the operational skeleton of a turn past the tab — tools, kernel verdicts, canonical record ids, latency, tokens — and structurally refuses tokens, credentials and free-text arguments. Disabled by default, bounded by count and age, wired into `HearthIntelligence.send` and reachable at `HearthAgentInspector.devTrace`. `js/agent/turn-trace.js` remains the in-memory stage log for the current tab; the two are complementary rather than duplicates.
 - **Proactive evaluation.** ~~No judgment step.~~ **Partly built, 2026-08-24** — see §14a. Noticing and a deterministic attention policy exist for dated explicit life context, reaching Tending only. *Notification* generation is untouched and remains condition → queue → cap: nothing in the proactive path can reach it.
