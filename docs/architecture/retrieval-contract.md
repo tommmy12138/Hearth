@@ -1,6 +1,7 @@
 # The retrieval contract
 
-**CURRENT**, as of 2026-08-26.
+**CURRENT**, as of 2026-08-30. Verified against behaviour rather than intention: §3's rules and
+§7's suites were walked end to end, and §6 separates what was decided from what is missing.
 
 This is an engineering contract, not product documentation. It exists to be read during the
 next milestone — a live model choosing and sequencing these tools — so that when the model
@@ -89,6 +90,22 @@ question about March to every month Hearth holds is worse than failing.
 **No tool calls a model.** Retrieval is deterministic all the way down. Nothing in `js/domain/` or
 in any read handler makes a network call.
 
+**Every identifier a read requires is handed out by a read that needs none.** Four reads take a
+canonical id — `get_person_context` and `get_recent_interactions` take a person, `get_occurrence`
+takes an occurrence, `get_plan` takes a plan. A model has none of those; it has a name, a date or a
+topic. So each is reachable only because an entrance produces the id it wants: `resolve_person` and
+`list_people` name people, `get_scheduled_occurrences` names occurrences, `get_person_context` names
+plans. A read added later that requires an id nothing hands out makes its records unreachable in
+conversation however correct the store is, and the failure is invisible — every test of that read
+passes and the model simply never gets to call it. `tests/retrieval-graph.mjs` derives the list of
+id-taking reads from the registry and walks each chain, so a new one fails there rather than in
+someone's hands.
+
+**A retrieval result is disposable; the store is not.** Nothing cached inside a session may outlive
+the canonical state it was copied from. A write invalidates the loaded context of everyone it
+touched, and an answer drawn from across everyone — a search that named nobody — is invalidated by
+any write at all, because it can never match an affected id. See `js/agent/session-working-set.js`.
+
 ---
 
 ## 4. What is deliberately not here
@@ -153,6 +170,20 @@ Listed so a later reader can tell a decision from an oversight.
   no `personId` and no `groupActivity` (`unresolved_person`). "Return the library book tomorrow" —
   a real commitment with no relationship in it — cannot be stored, so no retrieval can find it.
   This blocks whole-life assistance and is a domain change, not a retrieval one. Not attempted here.
+- **A memory listing with neither a person nor a topic.** `search_hearth_context` returns memories
+  when the question names somebody (`person_ids`, no query needed) or names a subject (`query`), and
+  `get_person_context` carries a person's own. What it will not do is hand back every memory Hearth
+  holds when the question narrows on nothing, and that is deliberate: the result would be "the four
+  most recent memories", which is a dump rather than an answer and reads as Hearth changing the
+  subject. Verified reachable both ways in `tests/retrieval-graph.mjs`; the unfiltered browse belongs
+  to the Journal, alongside the day-scoped read below, and should be designed there rather than
+  arrived at by loosening a search.
+
+- **A day-scoped read across kinds.** "What happened on the 12th" would compose occurrences,
+  interactions, memories and reflections for one day. Every part supports date bounds and nothing
+  composes them, which is intentional: *what was scheduled that day* and *what happened that day* are
+  different questions, and the second is the Journal's to define. Deferred — Journal prerequisite.
+
 - **Genuinely semantic memory search.** Lexical retrieval finds "moving" in a sentence containing
   "moving". It does not find "thinking about leaving the city". "What themes kept coming up for me
   this summer" remains out of reach. The tool contract would not change if the ranking behind it did,
@@ -181,3 +212,5 @@ Listed so a later reader can tell a decision from an oversight.
 | `tests/person-context-retrieval.mjs` | The composed person read |
 | `tests/scheduled-retrieval.mjs` | The time window read |
 | `tests/opportunity.mjs` | The attention policy, and the guard that noticing holds no cadence |
+| `tests/retrieval-graph.mjs` | The joins: every id-taking read reached from an entrance, and retrieval staying current after a moment is withdrawn |
+| `tests/session-context.mjs` | Session-scoped caching: what one conversation may keep, what a write drops, and what neither transport may take from the other |

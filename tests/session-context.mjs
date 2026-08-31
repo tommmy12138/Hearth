@@ -306,3 +306,78 @@ test('a conversation’s working set is bounded to the same 24 entries as before
   assert.ok(described, 'the session exists');
   assert.ok(described.resolvedEntities.length <= 24, 'and is bounded');
 });
+
+/* ── 10. A conversation still being had is never evicted ───────────────────────── */
+
+/* The registry is bounded so that a long-running app does not accumulate the residue of
+   every conversation it has ever held — a session nobody closed, a voice session whose
+   transport failed before `stop()` could run. Those are what the bound is for.
+
+   A live conversation is not residue. Evicting one empties a conversation that is still
+   happening: the next tool call quietly builds a fresh working set and Hearth asks again
+   which Ryan was meant, halfway through talking about him. */
+
+const kernelOf = world => world.globalObject.HearthAgentKernelInstance;
+
+/* Sessions that reach a tool without either transport claiming them — an unannounced
+   caller, or a voice session abandoned before it could be closed. Exactly what fills the
+   registry in practice. */
+async function crowdRegistry(world, count) {
+  const kernel = kernelOf(world);
+  for (let index = 1; index <= count; index += 1) {
+    await kernel.tools.execute({
+      name: 'resolve_person',
+      arguments: { reference: 'Kelly' },
+      contextRevision: kernel.context.getRevision()
+    }, { sessionId: `unclaimed-${index}` });
+  }
+}
+
+test('a live typed conversation is not evicted when the registry fills', async () => {
+  const provider = scriptedProvider([RESOLVE_RYAN, { text: 'ok' }]);
+  const world = createWorld({ provider });
+
+  await world.intelligence.send('how is Ryan?');
+  const typed = world.intelligence.getStatus().sessionId;
+
+  await crowdRegistry(world, 4);
+
+  const survivor = sessionFor(world, typed);
+  assert.ok(survivor, 'the conversation still being had is still there');
+  assert.deepEqual(
+    referencesIn(survivor), ['ryan'],
+    'and it has not quietly forgotten who was being discussed'
+  );
+  assert.equal(inspector(world).typedSessionId(), typed, 'it is still the claimed typed session');
+});
+
+test('a live voice session is not evicted when the registry fills', async t => {
+  const world = createWorld({ provider: scriptedProvider([{ text: 'ok' }]) });
+  const voice = await startVoice(t, world);
+
+  const kernel = kernelOf(world);
+  await kernel.tools.execute({
+    name: 'resolve_person',
+    arguments: { reference: 'Ryan' },
+    contextRevision: kernel.context.getRevision()
+  }, { sessionId: voice });
+
+  await crowdRegistry(world, 4);
+
+  const survivor = sessionFor(world, voice);
+  assert.ok(survivor, 'the voice session survives');
+  assert.deepEqual(referencesIn(survivor), ['ryan'], 'with what it had resolved');
+});
+
+test('sessions nobody is having are still evicted, so the registry stays bounded', async () => {
+  const world = createWorld({ provider: scriptedProvider([{ text: 'ok' }]) });
+
+  await crowdRegistry(world, 8);
+
+  const held = sessions(world);
+  assert.ok(held.length <= 4, `the registry stays bounded, held ${held.length}`);
+  assert.ok(
+    held.every(entry => entry.owner === 'unattributed'),
+    'and what it kept is the most recent unclaimed sessions'
+  );
+});

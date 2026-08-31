@@ -1253,16 +1253,26 @@
       workingSets.set(key, set);
     }
     set.begin(key);
-    /* Oldest out first. A bound rather than unbounded growth for the same reason the
-       working set bounds its own entries: a long-running app should not accumulate the
-       residue of every conversation it has ever held. */
-    while (workingSets.size > SESSION_WORKING_SETS) {
-      const oldest = workingSets.keys().next();
-      if (oldest.done || oldest.value === key) break;
-      workingSets.delete(oldest.value);
+    /* Oldest out first, but never a conversation that is still being had.
+
+       The bound exists to stop a long-running app accumulating the residue of every
+       conversation it has ever held — sessions nobody closed, a voice session whose
+       transport failed before `stop()` could run. Those are exactly what should go.
+
+       A live session is not residue. Evicting one empties a conversation that is still
+       happening: the next tool call quietly builds a fresh working set, and Hearth asks
+       again which Ryan was meant halfway through talking about him. So liveness is the
+       invariant and the cap yields to it — which costs nothing, because the number of
+       conversations that can be live at once is the number of transports, and that is two. */
+    for (const candidate of [...workingSets.keys()]) {
+      if (workingSets.size <= SESSION_WORKING_SETS) break;
+      if (candidate === key || isLiveSession(candidate)) continue;
+      workingSets.delete(candidate);
     }
     return set;
   }
+
+  const isLiveSession = sessionId => sessionId === typedSessionId || sessionId === voiceSessionId;
 
   const closeSession = sessionId => {
     const key = sessionId == null ? null : String(sessionId);
