@@ -183,14 +183,22 @@
           toolRetries: turn.totals.toolRetries ?? null,
           tokens: { ...(turn.totals.tokens || {}) },
           latency: { ...(turn.totals.latency || {}) },
-          contextChars: { ...(turn.totals.contextChars || {}) },
+          /* Copied group by group rather than spread, because a shallow spread would store
+             three shared references and a reader would have no way to tell which of the three
+             kinds of figure they were holding. The group name is the semantics here — see
+             `turnTotals` in the runtime — so losing the grouping would lose the meaning. */
+          contextChars: {
+            finalRequest: { ...(turn.totals.contextChars?.finalRequest || {}) },
+            cumulative: { ...(turn.totals.contextChars?.cumulative || {}) },
+            unique: { ...(turn.totals.contextChars?.unique || {}) }
+          },
           writes: {
             created: (turn.totals.writes?.created || []).slice(0, 12),
             corrected: (turn.totals.writes?.corrected || []).slice(0, 12),
             reverted: (turn.totals.writes?.reverted || []).slice(0, 12),
             failedActions: turn.totals.writes?.failedActions ?? 0
           },
-          cost: { ...(turn.totals.cost || {}) }
+          cost: { ...(turn.totals.cost || {}) }   // carries rateSetId; the per-call rates are below
         } : null,
 
         /* Per provider invocation, so a turn's total can be broken back down into the calls
@@ -211,15 +219,28 @@
           } : null,
           requestChars: call.requestChars ? { ...call.requestChars } : null,
           toolsOffered: call.toolsOffered ?? null,
-          /* The amount and the version that produced it. The usage above is kept beside it on
-             purpose: a price list changes, and a stored cost with no usage behind it can never
-             be corrected — this way any past turn can be repriced. */
+          /* The amount, and enough beside it to defend the amount.
+
+             The usage above and the rates here are the two halves of that. A stored cost with
+             neither is a number nobody can check: rates are configuration and configuration
+             changes, so an estimate recorded in March is meaningless in June unless the March
+             rates travelled with it. `pricingVersion` cannot stand in for them — it names the
+             *shape* of a rate and is identical across two completely different price lists.
+             `rateSetId` fingerprints the actual numbers, so a reader can see at a glance that
+             the book has moved since; `rates` is what lets them recompute the old figure
+             anyway rather than merely knowing it is unverifiable.
+
+             Five numbers and two short strings per model call. Cheap, and the alternative is
+             a cost history that quietly becomes fiction the first time somebody edits a
+             config value. */
           cost: call.cost ? {
             available: call.cost.available === true,
             amount: call.cost.amount ?? null,
             currency: call.cost.currency ?? null,
             pricingVersion: call.cost.pricingVersion ?? null,
-            reason: call.cost.reason ?? null
+            rateSetId: call.cost.rateSetId ?? null,
+            reason: call.cost.reason ?? null,
+            rates: call.cost.basis?.rates ? { ...call.cost.basis.rates } : null
           } : null
         })),
 
@@ -327,14 +348,32 @@
       lines.push(`  model(s)  ${models.length ? models.join(', ') : show(record.model)}`);
       lines.push(`  input     ${show(tokens.input)}   cached ${show(tokens.cachedInput)}`);
       lines.push(`  output    ${show(tokens.output)}   reasoning ${show(tokens.reasoning)} (inside output)`);
-      lines.push(`  cost      ${cost.available ? `${cost.amount} ${cost.currency || ''} · ${cost.pricingVersion || ''}` : `unavailable (${show(cost.reason)})`}`);
+      /* `rateSetId` rather than `pricingVersion`, because the version names the shape of a
+         rate and is identical across two completely different price lists — printing it beside
+         an amount would suggest the amount had been identified when it had not. The id carries
+         the version as its prefix, so nothing is lost. */
+      lines.push(`  cost      ${cost.available ? `${cost.amount} ${cost.currency || ''} · ${cost.rateSetId || cost.pricingVersion || ''}` : `unavailable (${show(cost.reason)})`}`);
 
+      /* Two columns, because one column was the ambiguity. A single list of context numbers
+         under a heading reads as "this turn's context" no matter what the values mean, and
+         three of them were one request's while one was the turn's. Printing the per-request
+         and whole-turn figures side by side makes the re-send visible: on a four-call turn
+         the descriptor column is four times as wide as the request that carried it. */
+      const calls = record.modelCalls || [];
+      const final = context.finalRequest || {};
+      const cumulative = context.cumulative || {};
+      const unique = context.unique || {};
+      const row = (label, a, b) => `  ${label.padEnd(10)}${show(a).padStart(9)} ${show(b).padStart(11)}`;
       lines.push('');
-      lines.push('CONTEXT  (characters, not tokens)');
-      lines.push(`  core      ${show(context.core)}`);
-      lines.push(`  session   ${show(context.session)}`);
-      lines.push(`  retrieved ${show(context.retrieved)}`);
-      lines.push(`  tools     ${show(context.toolDescriptors)}`);
+      lines.push(`CONTEXT  (characters, not tokens; ${calls.length || '?'} model call${calls.length === 1 ? '' : 's'})`);
+      lines.push(`  ${''.padEnd(10)}${'final req'.padStart(9)} ${'turn total'.padStart(11)}`);
+      lines.push(row('core', final.core, cumulative.core));
+      lines.push(row('session', final.session, cumulative.session));
+      lines.push(row('retrieved', final.retrieved, cumulative.retrieved));
+      lines.push(row('tools', final.toolDescriptors, cumulative.toolDescriptors));
+      lines.push(row('request', final.total, cumulative.total));
+      lines.push(`  distinct retrieved material entering the turn: ${show(unique.retrieved)}`);
+      lines.push('  final req = the last request alone · turn total = summed over every call');
 
       lines.push('');
       lines.push('TOOLS / RETRIEVAL');

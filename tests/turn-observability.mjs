@@ -218,6 +218,206 @@ test('the rate book ships empty, so nothing is priced until somebody sets a pric
   assert.equal(bare.describeCost({ model: 'test-model', usage: { inputTokens: 10, outputTokens: 1 } }).available, false);
 });
 
+/* ── Pricing provenance: can a historical estimate survive a rate change? ── */
+
+test('a recorded estimate can be reproduced after the active price list changes', () => {
+  /* The closure question. A cost figure is configuration-dependent, and configuration gets
+     edited. If a stored estimate keeps only its amount and a version string that never moves,
+     then the first time somebody corrects a rate every historical number silently becomes
+     unfalsifiable — still displayed, no longer checkable, and indistinguishable from a number
+     produced under completely different rates. */
+  const listA = { 'm': { inputPerMillion: 10, cachedInputPerMillion: 1, outputPerMillion: 100, snapshot: '2026-01-01', source: 'list A' } };
+  const listB = { 'm': { inputPerMillion: 99, cachedInputPerMillion: 9, outputPerMillion: 999, snapshot: '2026-08-30', source: 'list B' } };
+  const usage = { inputTokens: 1000, cachedInputTokens: 400, outputTokens: 200, reasoningTokens: 150 };
+
+  const bookA = TurnCost.createPricing({ rates: listA });
+  const original = bookA.describeCost({ model: 'm', usage });
+
+  const store = DevTraceStore.createDevTraceStore({ enabled: true });
+  store.recordTurn({
+    turnId: 'turn-priced-under-a', sessionId: 'conv-1', status: 'completed',
+    turn: {
+      status: 'completed', roundTrips: 1, toolCalls: 0, durationMs: 5,
+      usage: [usage], groundingWarnings: [], toolsOffered: 1,
+      modelCalls: [{ sequence: 1, model: 'm', status: 'ok', latencyMs: 5, usage, cost: original }],
+      totals: { modelCalls: 1, tokens: {}, latency: {}, contextChars: {}, writes: {}, cost: bookA.describeTurnCost([original]) }
+    },
+    actions: []
+  });
+
+  // ── the deployer edits the price list ──
+  const bookB = TurnCost.createPricing({ rates: listB });
+  const stored = store.all()[0].modelCalls[0];
+
+  assert.notEqual(stored.cost.rateSetId, bookB.rateSetId, 'the identifier moved when the numbers did');
+  assert.equal(stored.cost.pricingVersion, bookB.describe().pricingVersion,
+    'while the shape version did not — which is exactly why it could never have identified the list');
+
+  /* Reproduced from the record alone, using only what the record stored. */
+  const reproduced = TurnCost.describeCost({ model: 'm', usage: stored.usage, rates: { m: stored.cost.rates } });
+  assert.equal(reproduced.amount, stored.cost.amount, 'the original estimate is recomputable');
+  assert.equal(reproduced.rateSetId, stored.cost.rateSetId,
+    'and the rates it was recomputed from are provably the ones that produced it');
+
+  /* And today's rates cannot be mistaken for the original. Both the amount and the
+     identifier differ, so a repricing is a visibly different operation rather than a quiet
+     overwrite of history. */
+  const repriced = bookB.describeCost({ model: 'm', usage: stored.usage });
+  assert.notEqual(repriced.amount, stored.cost.amount);
+  assert.notEqual(repriced.rateSetId, stored.cost.rateSetId);
+});
+
+test('two different price lists cannot share an identifier, and one list is stable', () => {
+  const one = TurnCost.createPricing({ rates: { m: { inputPerMillion: 10, outputPerMillion: 100 } } });
+  const same = TurnCost.createPricing({ rates: { m: { outputPerMillion: 100, inputPerMillion: 10 } } });
+  const other = TurnCost.createPricing({ rates: { m: { inputPerMillion: 10, outputPerMillion: 101 } } });
+
+  assert.equal(one.rateSetId, same.rateSetId, 'property order is not a difference in price');
+  assert.notEqual(one.rateSetId, other.rateSetId, 'a single changed digit is');
+  assert.equal(TurnCost.createPricing().rateSetId, 'hearth-pricing-v1/empty',
+    'and no price list says so plainly rather than hashing nothing');
+});
+
+test('a turn total that mixed two price lists would refuse to claim one', () => {
+  const a = TurnCost.createPricing({ rates: { m: { inputPerMillion: 10, outputPerMillion: 100 } } })
+    .describeCost({ model: 'm', usage: { inputTokens: 100, outputTokens: 10 } });
+  const b = TurnCost.createPricing({ rates: { m: { inputPerMillion: 20, outputPerMillion: 200 } } })
+    .describeCost({ model: 'm', usage: { inputTokens: 100, outputTokens: 10 } });
+
+  assert.equal(TurnCost.describeTurnCost([a, a]).rateSetId, a.rateSetId, 'one book, one id');
+  assert.equal(TurnCost.describeTurnCost([a, b]).rateSetId, 'mixed',
+    'a total spanning two books says so rather than naming whichever came first');
+});
+
+test('the persisted estimate carries everything needed to defend it, and nothing else', () => {
+  const book = TurnCost.createPricing({ rates: RATES });
+  const usage = { inputTokens: 1000, cachedInputTokens: 400, outputTokens: 200, reasoningTokens: 150 };
+  const store = DevTraceStore.createDevTraceStore({ enabled: true });
+  store.recordTurn({
+    turnId: 't', sessionId: 's', status: 'completed',
+    turn: {
+      status: 'completed', roundTrips: 1, toolCalls: 0, durationMs: 1, usage: [usage],
+      groundingWarnings: [], toolsOffered: 1,
+      modelCalls: [{ sequence: 1, model: 'test-model', status: 'ok', latencyMs: 1, usage, cost: book.describeCost({ model: 'test-model', usage }) }],
+      totals: { modelCalls: 1, tokens: {}, latency: {}, contextChars: {}, writes: {}, cost: {} }
+    },
+    actions: []
+  });
+
+  const cost = store.all()[0].modelCalls[0].cost;
+  for (const field of ['amount', 'currency', 'pricingVersion', 'rateSetId', 'rates']) {
+    assert.ok(cost[field] !== undefined && cost[field] !== null, `${field} is persisted`);
+  }
+  assert.equal(cost.rates.inputPerMillion, 10);
+  assert.equal(cost.rates.snapshot, '2026-08-30', 'including when the deployer read the price');
+  // Rates are configuration, not anybody's life. Nothing personal rides along with them.
+  assert.deepEqual(Object.keys(cost.rates).sort(),
+    ['cachedInputPerMillion', 'currency', 'inputPerMillion', 'outputPerMillion', 'snapshot', 'source']);
+});
+
+/* ── Multi-call context semantics ───────────────────────────────────────── */
+
+test('every model call re-sends core, session and the whole tool set', async () => {
+  /* The fact the turn summary has to survive. If this ever stops being true, the cumulative
+     figures below stop meaning what they say. */
+  const h = harness({
+    script: [
+      { toolCalls: [{ name: 'resolve_person', arguments: { reference: 'Jamie' } }] },
+      { toolCalls: [{ name: 'big_read', arguments: {} }] },
+      { text: 'ok' }
+    ]
+  });
+  await h.runtime.send('go');
+
+  assert.equal(h.model.calls.length, 3);
+  for (const request of h.model.calls) {
+    assert.equal(request.instructions, 'core instruction text', 'the instruction goes whole, every time');
+    assert.ok(request.tools.length > 0, 'and so does the entire tool set');
+    assert.ok(request.input.some(item => item.role === 'system'), 'and the situation block');
+  }
+  // The transcript and working material grow, which is why later requests are bigger.
+  assert.ok(h.model.calls[2].input.length > h.model.calls[0].input.length);
+});
+
+test('per-request and whole-turn context are separate figures that cannot be confused', async () => {
+  /* The ambiguity this closes: a four-call turn reporting one descriptor number reads as the
+     turn's descriptor footprint, when it is one request's and the turn sent four of them. */
+  const h = harness({
+    script: [
+      { toolCalls: [{ name: 'resolve_person', arguments: { reference: 'Jamie' } }] },
+      { toolCalls: [{ name: 'big_read', arguments: {} }] },
+      { text: 'ok' }
+    ]
+  });
+  const result = await h.runtime.send('go');
+  const { finalRequest, cumulative, unique } = result.turn.totals.contextChars;
+  const calls = result.turn.modelCalls;
+
+  assert.equal(calls.length, 3);
+
+  // finalRequest is exactly the last call, component by component.
+  assert.equal(finalRequest.core, calls[2].contextChars.core);
+  assert.equal(finalRequest.session, calls[2].contextChars.session);
+  assert.equal(finalRequest.retrieved, calls[2].contextChars.retrieved);
+  assert.equal(finalRequest.toolDescriptors, calls[2].requestChars.tools);
+  assert.equal(finalRequest.total, calls[2].requestChars.total);
+
+  // cumulative is exactly the sum over calls, component by component.
+  const summed = field => calls.reduce((total, call) => total + call.contextChars[field], 0);
+  assert.equal(cumulative.core, summed('core'));
+  assert.equal(cumulative.session, summed('session'));
+  assert.equal(cumulative.retrieved, summed('retrieved'));
+  assert.equal(cumulative.toolDescriptors, calls.reduce((total, call) => total + call.requestChars.tools, 0));
+  assert.equal(cumulative.total, calls.reduce((total, call) => total + call.requestChars.total, 0));
+
+  // The two are genuinely different, which is the whole reason they are named apart.
+  assert.equal(cumulative.toolDescriptors, finalRequest.toolDescriptors * 3);
+  assert.ok(cumulative.core > finalRequest.core);
+
+  // And unique is neither: distinct results, counted once.
+  assert.equal(unique.retrieved, result.actions.reduce((total, action) => total + action.resultChars, 0));
+  assert.ok(unique.retrieved < cumulative.retrieved, 'because re-sends are counted in cumulative and not in unique');
+});
+
+test('a context component that differs between calls is reported per call, not flattened', async () => {
+  const h = harness({
+    script: [
+      { toolCalls: [{ name: 'big_read', arguments: {} }] },
+      { text: 'ok' }
+    ]
+  });
+  const result = await h.runtime.send('go');
+  const [first, second] = result.turn.modelCalls;
+
+  assert.equal(first.contextChars.retrieved, 0, 'the first call had retrieved nothing');
+  assert.ok(second.contextChars.retrieved > 0, 'the second carried the result');
+  assert.equal(first.contextChars.core, second.contextChars.core, 'while core was identical on both');
+
+  // The turn keeps both readings rather than picking one and losing the other.
+  const { finalRequest, cumulative } = result.turn.totals.contextChars;
+  assert.equal(finalRequest.retrieved, second.contextChars.retrieved);
+  assert.equal(cumulative.retrieved, first.contextChars.retrieved + second.contextChars.retrieved);
+});
+
+test('the rendered trace labels which column is one request and which is the whole turn', async () => {
+  const world = worldWithRates(REMEMBER_TURN);
+  world.evaluate('HearthAgentInspector.devTrace.enable()');
+  await world.intelligence.send('Ryan is moving to Seattle next month.');
+
+  const text = world.evaluate('HearthAgentInspector.devTrace.describe()');
+  assert.match(text, /final req\s+turn total/, 'two columns, both named');
+  assert.match(text, /final req = the last request alone · turn total = summed over every call/);
+  assert.match(text, /distinct retrieved material entering the turn/);
+  assert.match(text, /CONTEXT {2}\(characters, not tokens; \d+ model calls?\)/,
+    'and the call count, so a per-request figure is never read as a turn figure');
+
+  /* The reading that used to be available by default must now be impossible: the descriptor
+     line has to show both numbers, and on a multi-call turn they differ. */
+  const toolsLine = text.split('\n').find(line => line.trim().startsWith('tools'));
+  const [perRequest, wholeTurn] = toolsLine.trim().split(/\s+/).slice(1).map(Number);
+  assert.ok(perRequest > 0 && wholeTurn > perRequest, 'the turn transmitted more descriptors than any one request carried');
+});
+
 /* ── Provider normalization, from synthetic response payloads ───────────── */
 
 test('the adapter reports every usage dimension the provider gives, and null for the rest', () => {
@@ -368,7 +568,7 @@ test('result size measures what the model was handed, so a big read is visibly b
      the model, which is recoverable from the request the next pass actually sent. */
   const handed = h.model.calls[2].input.find(item => item.role === 'tool' && item.name === 'big_read');
   assert.equal(large.resultChars, JSON.stringify(handed.output).length);
-  assert.equal(result.turn.totals.contextChars.retrieved, small.resultChars + large.resultChars);
+  assert.equal(result.turn.totals.contextChars.unique.retrieved, small.resultChars + large.resultChars);
 });
 
 /* ── E. Context decomposition ───────────────────────────────────────────── */
@@ -391,8 +591,8 @@ test('a request is decomposed into core, session and retrieved at the boundary t
   /* The instruction is re-sent whole every pass. Summing it across passes would report this
      turn as carrying two instructions, which is the kind of number that makes an optimization
      chase something that was never there. */
-  assert.equal(result.turn.totals.contextChars.core, first.contextChars.core);
-  assert.equal(result.turn.totals.contextChars.toolDescriptors, 5000, 'descriptor size comes from the adapter, which is the only place it is serialized');
+  assert.equal(result.turn.totals.contextChars.finalRequest.core, first.contextChars.core);
+  assert.equal(result.turn.totals.contextChars.finalRequest.toolDescriptors, 5000, 'descriptor size comes from the adapter, which is the only place it is serialized');
 });
 
 test('per-request context figures are not the turn\'s, and summing them would double-count', async () => {
@@ -412,13 +612,14 @@ test('per-request context figures are not the turn\'s, and summing them would do
   const totals = result.turn.totals.contextChars;
 
   const naiveCore = calls.reduce((total, call) => total + call.contextChars.core, 0);
-  assert.equal(naiveCore, totals.core * 3, 'three passes carried the same instruction three times');
-  assert.equal(totals.core, calls[2].contextChars.core, 'the turn reports it once');
+  assert.equal(totals.finalRequest.core, calls[2].contextChars.core, 'the final request carried one instruction');
+  assert.equal(totals.cumulative.core, naiveCore, 'and the turn transmitted it three times');
+  assert.equal(totals.cumulative.core, totals.finalRequest.core * 3, 'which is the whole point of separating them');
 
-  assert.ok(calls[2].contextChars.retrieved > totals.retrieved,
-    'the last request carried more than entered the turn, because it re-carried earlier results');
-  assert.equal(totals.retrieved, result.actions.reduce((total, action) => total + action.resultChars, 0),
-    'and the turn counts each distinct result exactly once');
+  assert.ok(totals.finalRequest.retrieved > totals.unique.retrieved,
+    'the last request re-carried earlier results, so it exceeds what entered the turn');
+  assert.equal(totals.unique.retrieved, result.actions.reduce((total, action) => total + action.resultChars, 0),
+    'and the unique figure counts each distinct result exactly once');
 });
 
 test('the adapter measures the request it actually sent, tool descriptors included', async () => {
@@ -654,7 +855,7 @@ test('the new measurements reach the durable trace without carrying any of the c
   // The measurements arrived.
   assert.ok(record.totals, 'the turn totals are durable');
   assert.equal(record.modelCalls.length, 3);
-  assert.ok(record.totals.contextChars.retrieved > 0, 'retrieved context was sized');
+  assert.ok(record.totals.contextChars.unique.retrieved > 0, 'retrieved context was sized');
   assert.ok(record.actions.every(action => Number.isFinite(action.resultChars)), 'every tool result was sized');
   assert.deepEqual(record.totals.writes.created.length > 0, true, 'and the write is pointed at');
 
@@ -703,7 +904,7 @@ test('one turn reads as a few lines a person can act on', async () => {
   const text = world.evaluate('HearthAgentInspector.devTrace.describe()');
   assert.match(text, /HEARTH TURN TRACE/);
   assert.match(text, /MODEL/);
-  assert.match(text, /CONTEXT {2}\(characters, not tokens\)/, 'the unit is stated, so nobody reads it as tokens');
+  assert.match(text, /CONTEXT {2}\(characters, not tokens; \d+ model calls?\)/, 'the unit is stated, so nobody reads it as tokens');
   assert.match(text, /TOOLS \/ RETRIEVAL/);
   assert.match(text, /1\. resolve_person/);
   assert.match(text, /2\. remember_life_context/);
@@ -739,7 +940,7 @@ test('the store keeps null as null when it aggregates a turn', () => {
         modelCalls: 1, modelCallsFailed: 0, toolRetries: 0,
         tokens: { input: 100, cachedInput: null, output: 20, reasoning: null },
         latency: { totalMs: 100, modelMs: 90, toolMs: 0, retryMs: 0, otherMs: 10 },
-        contextChars: { core: 10, session: 20, retrieved: 0, toolDescriptors: 500 },
+        contextChars: { finalRequest: { core: 10, session: 20, retrieved: 0, toolDescriptors: 500, total: 530 }, cumulative: { core: 10, session: 20, retrieved: 0, toolDescriptors: 500, total: 530 }, unique: { retrieved: 0 } },
         writes: { created: [], corrected: [], reverted: [], failedActions: 0 },
         cost: { available: false, reason: 'no_rates_for_model', amount: null }
       }
@@ -752,6 +953,31 @@ test('the store keeps null as null when it aggregates a turn', () => {
   assert.equal(record.totals.tokens.reasoning, null);
   assert.equal(record.totals.tokens.input, 100);
   assert.equal(record.totals.cost.available, false);
+});
+
+test('a record stored under the previous flat context shape still renders', () => {
+  /* The dev trace is bounded by a week, so a developer's store can hold records written
+     before the grouping existed. A formatter that threw on one of them would take out the
+     tool being used to diagnose something. */
+  const store = DevTraceStore.createDevTraceStore({ enabled: true });
+  store.recordTurn({
+    turnId: 'turn-flat', sessionId: 'conv-flat', status: 'completed',
+    turn: {
+      status: 'completed', roundTrips: 2, toolCalls: 1, durationMs: 40, usage: [{ inputTokens: 10, outputTokens: 2 }],
+      groundingWarnings: [], toolsOffered: 2, modelCalls: [],
+      totals: {
+        modelCalls: 2, tokens: {}, latency: {}, writes: {}, cost: {},
+        contextChars: { core: 10, session: 20, retrieved: 5, toolDescriptors: 500 }
+      }
+    },
+    actions: []
+  });
+
+  const text = store.describeTurn('turn-flat');
+  assert.match(text, /HEARTH TURN TRACE/);
+  assert.match(text, /CONTEXT/);
+  assert.match(text, /final req/, 'the columns are still labelled');
+  assert.ok(!text.includes('undefined'), 'and absent groups read as unknown rather than as undefined');
 });
 
 test('a turn recorded before these fields existed still renders', () => {

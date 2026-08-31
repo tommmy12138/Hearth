@@ -815,17 +815,51 @@
           otherMs: record.durationMs == null ? null : Math.max(0, record.durationMs - modelMs - toolMs)
         }),
 
-        /* The last request's core and session sizes rather than a sum, and a sum of distinct
-           results for `retrieved`. Three different rules for three fields, because the three
-           quantities behave differently across passes and one rule would be wrong for two of
-           them — see the note where these are measured. What this reports is "how much of
-           each kind of context this turn involved", with nothing counted twice. */
+        /* ── Context, in three groups that cannot be mistaken for each other ──
+           These used to be five flat keys, and four of them were one request's footprint
+           while the fifth was a whole-turn sum. Nothing in the names said so, which made the
+           single most misleading reading available by default: a four-call turn showing
+           `toolDescriptors: 20466` looks like twenty thousand characters of descriptors, when
+           every one of those four calls carried its own copy and the turn actually put
+           roughly eighty thousand on the wire.
+
+           Every model call re-sends the instruction whole, the transcript whole, and the
+           entire tool set — see the request construction in `send`. So there are genuinely
+           two different true answers to "how big was the context", and the fix is to make the
+           question explicit rather than to pick one:
+
+             finalRequest    what the last request carried. The right number for "is a single
+                             request getting too big for the model or the latency budget".
+             cumulative      summed over every model call — what actually crossed the wire for
+                             this turn. The right number for "what did this turn cost to
+                             transmit", and the one a descriptor-size optimization would move.
+             unique          distinct material that entered the turn once, counted once. The
+                             right number for "how much life context did retrieval actually
+                             pull in", which is the Phase 5 question.
+
+           `unique.retrieved` is smaller than `cumulative.retrieved` by exactly the re-sends,
+           and that gap is not waste to be alarmed by — it is what carrying a conversation
+           costs. It is reported so it can be seen, not so it can be minimized here. */
         contextChars: Object.freeze({
-          core: calls.length ? (calls[calls.length - 1].contextChars?.core ?? 0) : 0,
-          session: calls.length ? (calls[calls.length - 1].contextChars?.session ?? 0) : 0,
-          retrieved: sum(actions.map(action => action.resultChars)),
-          toolDescriptors: calls.length ? (calls[calls.length - 1].requestChars?.tools ?? null) : null,
-          lastRequestTotal: calls.length ? (calls[calls.length - 1].requestChars?.total ?? null) : null
+          finalRequest: Object.freeze({
+            core: calls.length ? (calls[calls.length - 1].contextChars?.core ?? 0) : 0,
+            session: calls.length ? (calls[calls.length - 1].contextChars?.session ?? 0) : 0,
+            retrieved: calls.length ? (calls[calls.length - 1].contextChars?.retrieved ?? 0) : 0,
+            toolDescriptors: calls.length ? (calls[calls.length - 1].requestChars?.tools ?? null) : null,
+            total: calls.length ? (calls[calls.length - 1].requestChars?.total ?? null) : null
+          }),
+          cumulative: Object.freeze({
+            core: sum(calls.map(call => call.contextChars?.core)),
+            session: sum(calls.map(call => call.contextChars?.session)),
+            retrieved: sum(calls.map(call => call.contextChars?.retrieved)),
+            /* `null` rather than 0 when no call reported a wire measurement, because a turn
+               whose adapter does not measure descriptors is not a turn that sent none. */
+            toolDescriptors: totalReported(calls.map(call => call.requestChars), 'tools'),
+            total: totalReported(calls.map(call => call.requestChars), 'total')
+          }),
+          unique: Object.freeze({
+            retrieved: sum(actions.map(action => action.resultChars))
+          })
         }),
 
         writes: writeSummary(actions),

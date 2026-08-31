@@ -33,9 +33,13 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function turnCostFactory() {
   'use strict';
 
-  /* Stamped onto every estimate. Bumped when the *shape* of a rate changes, not when a
-     number does — a rate change is recorded in the snapshot the deployer registers, which is
-     where "which price list was this" actually belongs. */
+  /* The *shape* of a rate, not its value. Bumped when a rate gains or loses a field, never
+     when a number changes.
+
+     Which is exactly why it cannot answer "which price list produced this figure". Two
+     completely different price lists both report `hearth-pricing-v1`, so a stored cost
+     carrying only this is a number nobody can check. `rateSetId` below is the part that
+     changes when the numbers do. */
   const PRICING_MODEL_VERSION = 'hearth-pricing-v1';
 
   /* Deliberately empty. See the header. */
@@ -80,6 +84,40 @@
     });
   }
 
+  /* ── Which price list this was ────────────────────────────────────────────
+     A fingerprint of the rate book's actual contents, so that changing a number changes the
+     identifier. Without it the version string is a label that survives the thing it names:
+     a turn priced at $0.026 under one list and a turn priced at $0.263 under another both
+     record `hearth-pricing-v1`, and there is no way afterwards to tell which happened.
+
+     FNV-1a over canonical JSON — keys sorted at both levels so that two books differing only
+     in property order fingerprint the same. Not a security hash and not trying to be: this
+     detects an honest edit to a config value, and nobody is attacking their own price list.
+
+     The fingerprint says *whether* the rates differ. The rates stored beside each estimate
+     say *what they were*. Both are needed: one lets a reader notice the list moved, the other
+     lets them recompute the old number anyway. */
+  function fingerprintRates(book) {
+    const canonical = JSON.stringify(
+      Object.keys(book).sort().map(model => [
+        model,
+        Object.keys(book[model]).sort().map(key => [key, book[model][key]])
+      ])
+    );
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < canonical.length; index += 1) {
+      hash ^= canonical.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(16).padStart(8, '0');
+  }
+
+  /* `hearth-pricing-v1/empty` when nothing is configured, so a trace can say plainly that no
+     price list was in force rather than showing a hash of nothing. */
+  const rateSetIdFor = (book, version) => (
+    Object.keys(book).length ? `${version}/${fingerprintRates(book)}` : `${version}/empty`
+  );
+
   /* Usage as this file needs it, from usage as the adapter normalized it. Tolerant of both
      spellings because the adapter speaks camelCase and a stored record read back from an
      older trace may not have every field. */
@@ -97,11 +135,24 @@
 
      Returns a reason rather than a number whenever a number would be a guess: no rate for
      this model, or a provider that did not report the counts the rate applies to. */
-  function describeCost({ model = null, usage = null, rates = DEFAULT_RATES, version = PRICING_MODEL_VERSION } = {}) {
+  function describeCost({ model = null, usage = null, rates = DEFAULT_RATES, version = PRICING_MODEL_VERSION, rateSetId = null } = {}) {
     const name = model == null ? null : String(model);
-    const base = { model: name, pricingVersion: String(version), currency: CURRENCY };
+    /* Normalized before fingerprinting so that the id identifies the rates as *applied*,
+       including the cached-rate fallback, rather than as written. Two books that behave
+       identically should not read as different price lists. */
+    const book = {};
+    for (const [key, rate] of Object.entries(rates || {})) {
+      const normalized = normalizeRate(rate);
+      if (normalized) book[String(key)] = normalized;
+    }
+    const base = {
+      model: name,
+      pricingVersion: String(version),
+      rateSetId: rateSetId || rateSetIdFor(book, String(version)),
+      currency: CURRENCY
+    };
 
-    const rate = normalizeRate(name ? (rates || {})[name] : null);
+    const rate = name ? (book[name] || null) : null;
     if (!rate) return Object.freeze({ ...base, available: false, reason: 'no_rates_for_model', amount: null });
 
     const counts = normalizeUsage(usage);
@@ -161,7 +212,8 @@
         amount: null,
         calls: entries.length,
         priced: 0,
-        pricingVersion: entries[0].pricingVersion || PRICING_MODEL_VERSION
+        pricingVersion: entries[0].pricingVersion || PRICING_MODEL_VERSION,
+        rateSetId: entries[0].rateSetId || null
       });
     }
 
@@ -178,7 +230,14 @@
       currency: priced[0].currency || CURRENCY,
       calls: entries.length,
       priced: priced.length,
-      pricingVersion: priced[0].pricingVersion || PRICING_MODEL_VERSION
+      pricingVersion: priced[0].pricingVersion || PRICING_MODEL_VERSION,
+      /* One id for the turn only when every priced call used the same book. It always does
+         today — pricing is built once per bridge install — but a total that silently claimed
+         one price list while its calls used two would be the exact failure this id exists to
+         prevent, so the claim is checked rather than assumed. */
+      rateSetId: [...new Set(priced.map(entry => entry.rateSetId))].length === 1
+        ? priced[0].rateSetId
+        : 'mixed'
     });
   }
 
@@ -189,12 +248,15 @@
       const normalized = normalizeRate(rate);
       if (normalized) book[String(model)] = normalized;
     }
+    const id = rateSetIdFor(book, String(version));
     return Object.freeze({
       forModel: model => book[String(model)] || null,
-      describeCost: ({ model, usage }) => describeCost({ model, usage, rates: book, version }),
+      describeCost: ({ model, usage }) => describeCost({ model, usage, rates: book, version, rateSetId: id }),
       describeTurnCost,
+      rateSetId: id,
       describe: () => Object.freeze({
         pricingVersion: String(version),
+        rateSetId: id,
         models: Object.keys(book).sort(),
         /* The thing to print before believing a cost figure. An empty list is the resting
            state and means every estimate will say `no_rates_for_model`. */
@@ -204,7 +266,7 @@
   }
 
   return Object.freeze({
-    createPricing, describeCost, describeTurnCost,
+    createPricing, describeCost, describeTurnCost, fingerprintRates,
     PRICING_MODEL_VERSION, DEFAULT_RATES, CURRENCY
   });
 });
