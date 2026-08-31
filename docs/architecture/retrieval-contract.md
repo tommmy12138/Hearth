@@ -166,10 +166,22 @@ canonical records. The tool handler reads three collections, hands them over, an
 
 Listed so a later reader can tell a decision from an oversight.
 
-- **Commitments require a person.** `js/domain/commitment.js` › `create` rejects a commitment with
-  no `personId` and no `groupActivity` (`unresolved_person`). "Return the library book tomorrow" —
-  a real commitment with no relationship in it — cannot be stored, so no retrieval can find it.
-  This blocks whole-life assistance and is a domain change, not a retrieval one. Not attempted here.
+- **Commitments require a person.** "Return the library book tomorrow" cannot be stored, so no
+  retrieval can find it. Investigated in Phase 3 and left in place deliberately; the shape of it is
+  pinned in `tests/durable-responsibility.mjs`.
+
+  The block is three checks deep — the tool schema requires `person_ref`, the coordinator resolves
+  it or rejects the write, and the store refuses `personId: null` without `groupActivity`. But the
+  store is *not* the obstacle: a Gathering group plan already writes a commitment with no person
+  and is filed happily, so making the person optional is a one-line change.
+
+  It is the wrong one. Every surface that shows a commitment is person-scoped — Tending's
+  follow-ups filter on `personId === person.id`, and the notification queue drops any commitment
+  whose person it cannot find. A personless intention would be written, would come back from
+  `get_open_commitments`, and would appear nowhere the user looks; Hearth would say it had kept it
+  and never mention it again. Giving it a home means deciding whether Tending holds errands about
+  nobody, which `AGENTS.md` ("Hearth is not a task manager", "relationships are not tasks") and
+  whole-life assistance answer differently. That is a product-model decision, not a capture fix.
 - **A memory listing with neither a person nor a topic.** `search_hearth_context` returns memories
   when the question names somebody (`person_ids`, no query needed) or names a subject (`query`), and
   `get_person_context` carries a person's own. What it will not do is hand back every memory Hearth
