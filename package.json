@@ -10,7 +10,9 @@
     "test": "node --test tests/*.mjs",
     "autopilot": "node .hearth/autopilot.mjs",
     "autopilot:status": "node .hearth/autopilot.mjs status",
-    "autopilot:dry-run": "node .hearth/autopilot.mjs dry-run"
+    "autopilot:dry-run": "node .hearth/autopilot.mjs dry-run",
+    "autopilot:doctor": "node .hearth/autopilot.mjs doctor",
+    "autopilot:lint": "node .hearth/autopilot.mjs roadmap lint"
   },
   "dependencies": {
     "@capacitor-community/contacts": "^8.0.0",

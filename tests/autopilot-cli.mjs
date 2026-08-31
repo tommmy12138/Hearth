@@ -8,7 +8,9 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { autopilot } from '../.hearth/lib/orchestrator.mjs';
-import { buildArgv, unwrapOutput } from '../.hearth/lib/runner.mjs';
+import * as codex from '../.hearth/lib/providers/codex.mjs';
+import * as claude from '../.hearth/lib/providers/claude.mjs';
+import { READ_ONLY, WORKSPACE_WRITE, capabilityFor } from '../.hearth/lib/capabilities.mjs';
 import { extractJson, validateAudit, validateImplementation, validatePlan, SchemaError } from '../.hearth/lib/schema.mjs';
 import { loadConfig } from '../.hearth/lib/config.mjs';
 import { makeSandbox, scriptedRunner, roadmapOf, phase, json, PLAN_OK, REPORT_OK, AUDIT_PASS } from './support/autopilot-sandbox.mjs';
@@ -102,52 +104,68 @@ test('an unknown option is refused rather than ignored', () => {
   assert.match(output, /unknown option "--yolo"/);
 });
 
-/* ---- the Claude invocation ---- */
+/* ---- the provider boundary ---- */
 
-test('the invocation is built from configuration, one argument per value, with no shell', () => {
+test('each provider builds one argument per value, and never interpolates a shell', () => {
   const config = loadConfig('/nonexistent.json', { repo_root: '.' });
-  const argv = buildArgv(config, 'planner', 'the prompt; rm -rf /');
-  assert.equal(argv[0], 'claude');
-  assert.equal(argv.at(-1), 'the prompt; rm -rf /', 'the prompt is one argument and is never interpolated');
-  assert.ok(argv.includes('--model') && argv.includes('claude-opus-5'));
-  assert.ok(argv.includes('--max-turns') && argv.includes('40'));
-  assert.ok(argv.includes('--output-format') && argv.includes('json'));
-  assert.ok(argv.includes('--allowed-tools'));
-  assert.equal(argv.includes('--dangerously-skip-permissions'), false);
+  const settings = { ...codex.defaultSettings(), executable: 'codex' };
+  const argv = codex.buildArgv({ settings, capability: READ_ONLY, cwd: '/repo', prompt: 'the prompt; rm -rf /', lastMessagePath: '/tmp/last.txt' });
+  assert.equal(argv.at(-1), 'the prompt; rm -rf /', 'the prompt is one argument');
+  assert.ok(argv.includes('exec'));
+  assert.equal(argv[argv.indexOf('-C') + 1], '/repo');
+  assert.equal(config.agent.provider, 'auto');
 });
 
-test('each role gets its own turn limit, tools and permission mode', () => {
-  const config = loadConfig('/nonexistent.json', { repo_root: '.' });
-  const planner = buildArgv(config, 'planner', 'x');
-  const implementer = buildArgv(config, 'implementer', 'x');
-  assert.equal(planner[planner.indexOf('--allowed-tools') + 1].includes('Write'), false,
-    'the planner may not write to the repository');
-  assert.equal(planner[planner.indexOf('--allowed-tools') + 1].includes('Edit'), false);
-  assert.ok(implementer[implementer.indexOf('--allowed-tools') + 1].includes('Edit'));
-  assert.notEqual(planner[planner.indexOf('--max-turns') + 1], implementer[implementer.indexOf('--max-turns') + 1]);
+test('READ_ONLY and WORKSPACE_WRITE map to a real constraint in each provider', () => {
+  const codexSettings = { ...codex.defaultSettings() };
+  const read = codex.buildArgv({ settings: codexSettings, capability: READ_ONLY, cwd: '/r', prompt: 'x', lastMessagePath: '/tmp/l' });
+  const write = codex.buildArgv({ settings: codexSettings, capability: WORKSPACE_WRITE, cwd: '/r', prompt: 'x', lastMessagePath: '/tmp/l' });
+  assert.equal(read[read.indexOf('-s') + 1], 'read-only');
+  assert.equal(write[write.indexOf('-s') + 1], 'workspace-write');
+
+  const claudeSettings = { ...claude.defaultSettings() };
+  const cRead = claude.buildArgv({ settings: claudeSettings, capability: READ_ONLY, prompt: 'x' });
+  const cWrite = claude.buildArgv({ settings: claudeSettings, capability: WORKSPACE_WRITE, prompt: 'x' });
+  assert.equal(cRead[cRead.indexOf('--permission-mode') + 1], 'plan');
+  assert.equal(cWrite[cWrite.indexOf('--permission-mode') + 1], 'acceptEdits');
+  assert.ok(cRead.includes('--disallowed-tools'), 'read-only names the write tools it forbids');
+  assert.equal(cRead[cRead.indexOf('--allowed-tools') + 1].includes('Write'), false);
+  assert.ok(cWrite[cWrite.indexOf('--allowed-tools') + 1].includes('Edit'));
 });
 
-test('a flag set to null is omitted, so a CLI rename costs a config edit and not a code change', () => {
-  const config = loadConfig('/nonexistent.json', {
-    repo_root: '.',
-    claude: { flags: { print: '--print', model: null, max_turns: '--turns', output_format: null, allowed_tools: null, permission_mode: null } }
-  });
-  const argv = buildArgv(config, 'auditor', 'x');
-  assert.deepEqual(argv, ['claude', '--print', '--turns', '60', 'x']);
+test('no provider can be asked for a capability outside the two Autopilot defines', () => {
+  for (const provider of [codex, claude]) {
+    assert.equal(provider.supports('DANGER_FULL_ACCESS'), false);
+    assert.equal(provider.supports('ADMIN'), false);
+    assert.throws(() => provider.buildArgv({ settings: provider.defaultSettings(), capability: 'DANGER_FULL_ACCESS', cwd: '/r', prompt: 'x', lastMessagePath: '/tmp/l' }), /cannot enforce/);
+  }
 });
 
-test('extra arguments are appended, and the prompt still comes last', () => {
-  const config = loadConfig('/nonexistent.json', { repo_root: '.', claude: { extra_args: ['--verbose'] } });
-  const argv = buildArgv(config, 'auditor', 'the prompt');
-  assert.equal(argv.at(-1), 'the prompt');
-  assert.equal(argv.at(-2), '--verbose');
+test('the role-to-capability map is fixed, and gives no role more than it needs', () => {
+  assert.equal(capabilityFor('planner'), READ_ONLY);
+  assert.equal(capabilityFor('auditor'), READ_ONLY);
+  assert.equal(capabilityFor('implementer'), WORKSPACE_WRITE);
+  assert.equal(capabilityFor('repairer'), WORKSPACE_WRITE);
+  assert.throws(() => capabilityFor('committer'), /no capability is defined/);
 });
 
-test('the CLI JSON envelope is unwrapped, and anything else falls through as text', () => {
-  assert.equal(unwrapOutput('{"type":"result","result":"the answer"}').text, 'the answer');
-  assert.equal(unwrapOutput('plain text').text, 'plain text');
-  assert.equal(unwrapOutput('  ').text, '');
-  assert.equal(unwrapOutput('{"no_result_field":1}').text, '{"no_result_field":1}');
+test('codex is run without persisting a session, so no role can resume another', () => {
+  const argv = codex.buildArgv({ settings: codex.defaultSettings(), capability: READ_ONLY, cwd: '/r', prompt: 'x', lastMessagePath: '/tmp/l' });
+  assert.ok(argv.includes('--ephemeral'));
+  const claudeArgv = claude.buildArgv({ settings: claude.defaultSettings(), capability: READ_ONLY, prompt: 'x' });
+  assert.equal(claudeArgv.includes('--session-id'), false, 'no session id is ever supplied');
+  assert.equal(claudeArgv.includes('--resume'), false);
+});
+
+test('each provider extracts its own output shape, and the orchestrator sees only text', () => {
+  assert.equal(claude.extractOutput({ stdout: '{"type":"result","result":"the answer"}' }).text, 'the answer');
+  assert.equal(claude.extractOutput({ stdout: 'plain text' }).text, 'plain text');
+  assert.equal(claude.failureFrom({ stdout: '{"is_error":true,"subtype":"max_turns"}' }), 'the session reported an error: max_turns');
+  assert.equal(claude.failureFrom({ stdout: '{"is_error":false,"result":"fine"}' }), null);
+
+  const events = ['{"item":{"text":"first"}}', 'not json', '{"item":{"text":"final"}}'].join('\n');
+  assert.equal(codex.extractOutput({ stdout: events, lastMessagePath: '/nonexistent/none.txt' }).text, 'final');
+  assert.equal(codex.metadataFrom({ stdout: events }).events, 2);
 });
 
 /* ---- structured output ---- */

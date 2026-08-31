@@ -22,19 +22,27 @@ export function run(argv, { cwd = process.cwd(), timeoutSeconds = 600, input = n
     let timedOut = false;
     let settled = false;
 
-    const timer = timeoutSeconds > 0
-      ? setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutSeconds * 1000)
-      : null;
-
+    /* Settling here rather than waiting for 'close' is deliberate. Killing a process that
+       spawned children of its own leaves those children holding the inherited stdio pipes,
+       so 'close' may never arrive and the timeout would not be a timeout at all. */
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
 
+    let timer = null;
     const finish = (code, signal, spawnError = null) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       resolve({ argv, code, signal, stdout, stderr, timedOut, spawnError, durationMs: Date.now() - started });
     };
+
+    if (timeoutSeconds > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        finish(null, 'SIGKILL');
+      }, timeoutSeconds * 1000);
+    }
 
     child.on('error', (error) => finish(null, null, String(error.message)));
     child.on('close', (code, signal) => finish(code, signal));

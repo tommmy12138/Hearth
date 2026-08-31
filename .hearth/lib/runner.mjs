@@ -1,70 +1,98 @@
-/* The Claude Code boundary.
+/* The agent boundary.
 
-   Every role is a fresh non-interactive session: no shared conversation, no carried
-   context. What one role knows about another is only what was written to disk — the
-   execution specification, the reports, the diff, the test log. That is the whole point of
-   the separation, so this module deliberately offers no way to continue a session.
+   Everything provider-shaped stops here. Above this file the orchestrator sees one
+   normalized result and one vocabulary — role, capability, ok, output, metadata — and has
+   no idea whether a sandbox flag or a tool allowlist produced it.
 
-   The CLI's flag names come from configuration rather than from this file, because the
-   installed CLI is the authority on its own interface and Autopilot should not need a code
-   change to track it. */
+   Every invocation is a fresh session. No provider session, thread or conversation id is
+   ever carried from one role to the next; Codex is run `--ephemeral` and Claude is given no
+   `--session-id`, so there is nothing for a later role to resume even by accident. What one
+   role knows about another was written to a file first. */
 
+import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 import { run } from './process.mjs';
+import { capabilityFor, CapabilityError } from './capabilities.mjs';
+import { select } from './providers/index.mjs';
 
-export function buildArgv(config, role, prompt) {
-  const settings = config.roles[role];
-  if (!settings) throw new Error(`no configuration for role "${role}"`);
-  const { flags } = config.claude;
-  const argv = [config.claude.executable];
-
-  if (flags.print) argv.push(flags.print);
-  if (flags.output_format && config.claude.output_format) argv.push(flags.output_format, config.claude.output_format);
-  if (flags.model && config.claude.model) argv.push(flags.model, config.claude.model);
-  if (flags.max_turns) argv.push(flags.max_turns, String(settings.max_turns));
-  if (flags.permission_mode && settings.permission_mode) argv.push(flags.permission_mode, settings.permission_mode);
-  if (flags.allowed_tools && settings.allowed_tools.length > 0) argv.push(flags.allowed_tools, settings.allowed_tools.join(','));
-  argv.push(...config.claude.extra_args);
-  /* The prompt goes last and is passed as one argument, never through a shell. */
-  argv.push(prompt);
-  return argv;
+/* A normalized failure. The orchestrator treats every one of these as a stop — never as a
+   verdict, and never as a reason to retry a role that may have half-finished its work. */
+function failed(role, provider, error, extra = {}) {
+  return { ok: false, provider, role, error, output: '', metadata: {}, ...extra };
 }
 
-/* The CLI's JSON envelope carries the assistant's answer in `result`. Anything else —
-   a plain-text build, a future envelope shape — falls back to raw stdout, which the schema
-   layer then either parses or refuses. */
-export function unwrapOutput(stdout) {
-  const trimmed = stdout.trim();
-  if (trimmed === '') return { text: '', envelope: null };
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const text = typeof parsed.result === 'string' ? parsed.result : trimmed;
-      return { text, envelope: parsed };
+export function makeAgentRunner(config, selection) {
+  const { module, settings, name: provider } = selection;
+
+  return async function runAgent(role, prompt, { runDir = null, label = null } = {}) {
+    const capability = capabilityFor(role);
+    if (!module.supports(capability)) {
+      /* Never widen. A provider that cannot enforce what the role requires is a stop. */
+      throw new CapabilityError(
+        `the ${provider} provider cannot enforce ${capability}, which the ${role} role requires. `
+        + 'Autopilot will not run the role with broader permissions.'
+      );
     }
-  } catch { /* not an envelope */ }
-  return { text: trimmed, envelope: null };
-}
 
-export function makeClaudeRunner(config) {
-  return async function runAgent(role, prompt) {
-    const argv = buildArgv(config, role, prompt);
-    const result = await run(argv, {
-      cwd: config.repo_root,
-      timeoutSeconds: config.claude.timeout_seconds
-    });
+    const artifactLabel = label ?? role;
+    const paths = module.resolvePaths ? module.resolvePaths(runDir ?? config.repo_root, artifactLabel) : {};
+    const lastMessagePath = paths.lastMessagePath ?? join(runDir ?? config.repo_root, `${artifactLabel}.last-message.txt`);
+    if (module.resolvePaths) writeFileSync(lastMessagePath, '', 'utf8');
+
+    const argv = module.buildArgv({ settings, capability, cwd: config.repo_root, prompt, lastMessagePath });
+    const timeoutSeconds = config.agent.timeout_seconds;
+
+    const result = await run(argv, { cwd: config.repo_root, timeoutSeconds });
+
+    /* Raw provider output is persisted before anything is read out of it. */
+    let artifactPath = null;
+    if (runDir) {
+      artifactPath = join(runDir, `${artifactLabel}.${provider}-stdout.log`);
+      writeFileSync(artifactPath, result.stdout ?? '', 'utf8');
+      writeFileSync(join(runDir, `${artifactLabel}.${provider}-stderr.log`), result.stderr ?? '', 'utf8');
+      writeFileSync(join(runDir, `${artifactLabel}.${provider}-argv.json`), `${JSON.stringify({ argv: argv.slice(0, -1), promptBytes: prompt.length, capability, timeoutSeconds }, null, 2)}\n`, 'utf8');
+    }
+
     if (result.spawnError) {
-      return { ok: false, role, argv, error: `could not start ${config.claude.executable}: ${result.spawnError}`, raw: result };
+      return failed(role, provider, `could not start ${settings.executable}: ${result.spawnError}`, { argv, artifactPath });
     }
     if (result.timedOut) {
-      return { ok: false, role, argv, error: `the ${role} session exceeded ${config.claude.timeout_seconds}s and was stopped`, raw: result };
+      return failed(role, provider, `the ${role} session exceeded ${timeoutSeconds}s and was stopped`, { argv, artifactPath });
     }
-    const { text, envelope } = unwrapOutput(result.stdout);
     if (result.code !== 0) {
-      return { ok: false, role, argv, error: `the ${role} session exited ${result.code}: ${result.stderr.trim().slice(0, 2000) || text.slice(0, 2000)}`, raw: result, text, envelope };
+      const detail = (result.stderr || result.stdout || '').trim().slice(0, 2000);
+      return failed(role, provider, `the ${role} session exited ${result.code}: ${detail}`, { argv, artifactPath });
     }
-    if (envelope && envelope.is_error === true) {
-      return { ok: false, role, argv, error: `the ${role} session reported an error: ${String(envelope.subtype ?? envelope.result ?? 'unknown')}`, raw: result, text, envelope };
+
+    const providerFailure = module.failureFrom?.({ stdout: result.stdout }) ?? null;
+    if (providerFailure) {
+      return failed(role, provider, `the ${role} session failed: ${providerFailure}`, { argv, artifactPath });
     }
-    return { ok: true, role, argv, text, envelope, raw: result };
+
+    const extracted = module.extractOutput({ stdout: result.stdout, lastMessagePath });
+    if (!extracted.text || extracted.text.trim() === '') {
+      /* A session that ended without a final message is an unknown outcome, not an empty
+         one. Unknown is always a stop. */
+      return failed(role, provider, `the ${role} session produced no final message`, { argv, artifactPath });
+    }
+
+    return {
+      ok: true,
+      provider,
+      role,
+      capability,
+      output: extracted.text,
+      /* Kept for the orchestrator's existing call sites, which read `.text`. */
+      text: extracted.text,
+      metadata: { ...(module.metadataFrom?.({ stdout: result.stdout }) ?? {}), outputSource: extracted.source, durationMs: result.durationMs },
+      argv,
+      artifactPath
+    };
   };
+}
+
+/* Convenience for callers that have a config but no selection yet. */
+export async function makeRunnerFor(config) {
+  const selection = await select(config);
+  return { selection, runAgent: makeAgentRunner(config, selection) };
 }

@@ -19,7 +19,16 @@ export const EMPTY = Object.freeze({
   history: []
 });
 
-export const STATUSES = Object.freeze(['idle', 'planning', 'implementing', 'verifying', 'auditing', 'repairing', 'committing', 'blocked']);
+export const STATUSES = Object.freeze([
+  'idle', 'planning', 'implementing', 'verifying', 'auditing', 'repairing', 'committing',
+  'blocked', 'interrupted'
+]);
+
+/* Statuses that mean a phase was underway when the process last wrote state. If one of
+   these is found on a later run, the previous run did not finish — it was killed. */
+export const MID_PHASE_STATUSES = Object.freeze([
+  'planning', 'implementing', 'verifying', 'auditing', 'repairing', 'committing'
+]);
 
 export function loadState(path) {
   if (!existsSync(path)) return { ...EMPTY, history: [] };

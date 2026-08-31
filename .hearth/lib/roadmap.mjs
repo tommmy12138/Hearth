@@ -9,7 +9,8 @@ export const STATUSES = Object.freeze(['pending', 'in_progress', 'completed', 'b
 
 const REQUIRED = ['id', 'name', 'objective', 'status'];
 const KNOWN = Object.freeze([
-  ...REQUIRED, 'depends_on', 'acceptance_criteria', 'notes', 'completed_at', 'blocked_reason'
+  ...REQUIRED, 'depends_on', 'acceptance_criteria', 'non_goals', 'verification',
+  'notes', 'completed_at', 'blocked_reason'
 ]);
 
 export class RoadmapError extends Error {
@@ -23,6 +24,32 @@ function asList(value, field, phaseId) {
     if (typeof entry !== 'string') throw new RoadmapError(`${phaseId}: "${field}" must contain only text`);
     return entry.trim();
   });
+}
+
+/* Depth-first search returning the first cycle found, as a readable path. */
+function findCycle(phases) {
+  const byId = new Map(phases.map((phase) => [phase.id, phase]));
+  const state = new Map();
+  const stack = [];
+  let found = null;
+
+  const visit = (id) => {
+    if (found) return;
+    const mark = state.get(id);
+    if (mark === 'done') return;
+    if (mark === 'open') {
+      found = [...stack.slice(stack.indexOf(id)), id];
+      return;
+    }
+    state.set(id, 'open');
+    stack.push(id);
+    for (const next of byId.get(id)?.depends_on ?? []) visit(next);
+    stack.pop();
+    state.set(id, 'done');
+  };
+
+  for (const phase of phases) visit(phase.id);
+  return found;
 }
 
 export function parseRoadmap(source) {
@@ -65,6 +92,8 @@ export function parseRoadmap(source) {
       status,
       depends_on: asList(raw.depends_on, 'depends_on', id),
       acceptance_criteria: asList(raw.acceptance_criteria, 'acceptance_criteria', id),
+      non_goals: asList(raw.non_goals, 'non_goals', id),
+      verification: asList(raw.verification, 'verification', id),
       notes: raw.notes === null || raw.notes === undefined ? '' : String(raw.notes),
       completed_at: raw.completed_at ? String(raw.completed_at) : null,
       blocked_reason: raw.blocked_reason ? String(raw.blocked_reason) : null
@@ -76,6 +105,13 @@ export function parseRoadmap(source) {
       if (!seen.has(dependency)) throw new RoadmapError(`${phase.id}: depends on unknown phase "${dependency}"`);
       if (dependency === phase.id) throw new RoadmapError(`${phase.id}: depends on itself`);
     }
+  }
+  const cycle = findCycle(phases);
+  if (cycle) {
+    /* A cycle is not merely unschedulable — selectNextPhase would skip the whole group
+       forever and report "waiting on a dependency", which reads like patience rather than
+       a broken roadmap. Refuse it at load. */
+    throw new RoadmapError(`dependency cycle: ${cycle.join(' -> ')}`);
   }
   return { version: doc.version ?? 1, phases };
 }

@@ -1,7 +1,8 @@
 # Hearth Autopilot
 
-**Status:** Bootstrap implementation, 2026-08-31. Verified by its own tests; **not yet run
-against a real Claude Code session.** Read §Limitations before enabling it.
+**Status:** Runtime-qualified, 2026-08-31. Provider-agnostic; qualified against
+**Codex CLI 0.146.0-alpha.9.2** by running the real lifecycle end to end. Read §Limitations
+before enabling unattended runs.
 
 Autopilot is development tooling. It is not part of Hearth, it ships nothing to a user, and
 nothing in `js/`, `css/` or `index.html` knows it exists.
@@ -27,9 +28,9 @@ The distinction it is built around:
 
 ## Architecture
 
-Four roles, each a **fresh non-interactive Claude Code session** with no memory of the
-others. Nothing is passed between them in a conversation; everything one role knows about
-another was written to a file first.
+Four roles, each a **fresh non-interactive agent session** with no memory of the others.
+Nothing is passed between them in a conversation; everything one role knows about another
+was written to a file first.
 
 ```text
 roadmap phase
@@ -59,30 +60,109 @@ told what happened by reading those.
 The auditor is separate from the implementer on purpose. An agent that grades its own work
 is not an audit, and Autopilot commits on the verdict.
 
+### The provider boundary
+
+The orchestrator does not know which coding agent it is driving. It asks for a **logical
+capability** and the provider layer either enforces it or refuses to run.
+
+```text
+orchestrator  ──►  runner  ──►  provider  ──►  codex | claude
+   roles,           one          flags,
+capabilities     normalized     sandboxes,
+                   result       output shapes
+```
+
+| Role | Capability | Codex | Claude |
+|---|---|---|---|
+| planner, auditor | `READ_ONLY` | `--sandbox read-only` (OS-enforced) | `--permission-mode plan` + write tools in `--disallowed-tools` |
+| implementer, repairer | `WORKSPACE_WRITE` | `--sandbox workspace-write` | `--permission-mode acceptEdits` |
+
+There are exactly two capabilities and no "unrestricted". A provider that cannot enforce
+what a role requires **stops the run** — it is never given more instead.
+
+The role→capability map is fixed in code, not configuration, so no config edit can hand the
+auditor the ability to fix what it is meant to be judging.
+
+**Role isolation is enforced at the provider, not by convention.** Codex runs `--ephemeral`,
+so no session file survives for a later role to resume; Claude is never given a
+`--session-id` or `--resume`. There is nothing to carry even by accident.
+
+### Provider selection
+
+`agent.provider` is `auto`, `codex`, or `claude`.
+
+- **`auto`** picks the first *available* provider in a documented priority order:
+  **codex, then claude.** Codex is preferred because its read-only mode is an operating
+  system sandbox, where Claude's is a tool allowlist the model is asked to respect.
+- **An explicitly named provider is never substituted.** If `agent.provider` is `codex` and
+  Codex is missing, Autopilot stops — even when Claude is installed and would work. Running
+  a different model than the operator named is exactly the surprise this prevents.
+
 ## Commands
 
 ```bash
-node .hearth/autopilot.mjs status              # where things stand
-node .hearth/autopilot.mjs dry-run             # validate setup; change nothing
-node .hearth/autopilot.mjs run --once          # at most the next phase, then stop
-node .hearth/autopilot.mjs run --phase phase-01
-node .hearth/autopilot.mjs run                 # pending phases until one stops the run
-node .hearth/autopilot.mjs unblock             # clear a recorded block, once resolved
+npm run autopilot -- status              # where things stand
+npm run autopilot -- doctor              # repository, roadmap, provider and qualification health
+npm run autopilot -- roadmap lint        # validate the roadmap; launches no agent
+npm run autopilot -- dry-run             # validate setup; change nothing
+npm run autopilot -- plan --phase <id>   # ONLY a fresh read-only planner; saves the spec
+npm run autopilot -- qualify             # prove the real provider through the whole lifecycle
+npm run autopilot -- run --once          # at most the next phase, then stop
+npm run autopilot -- run --phase <id>    # one named phase
+npm run autopilot -- run                 # pending phases until one stops the run
+npm run autopilot -- recover --audit     # verify interrupted work, put it to a fresh auditor
+npm run autopilot -- recover --abandon   # clear an interrupted run you reverted yourself
+npm run autopilot -- unblock             # clear a recorded block once resolved
 ```
 
-Also available as `npm run autopilot -- <args>`, `npm run autopilot:status`, and
-`npm run autopilot:dry-run`.
+Each is also `node .hearth/autopilot.mjs <command>`. Shorthands: `npm run autopilot:status`,
+`autopilot:doctor`, `autopilot:lint`, `autopilot:dry-run`. `qualify` deliberately has no
+shorthand — it launches real sessions and costs real money.
 
 Options: `--dry-run`, `--once`, `--phase <id>`, `--max-attempts <n>`, `--no-push`.
 
 Exit codes: `0` success or nothing to do, `1` stopped and needs a person, `2` configuration
 or roadmap problem.
 
-**Resuming after an interruption.** Just run it again. If the working tree is clean, the
-phase restarts from the planner and says it is resuming. If the working tree holds the
-killed run's half-finished work, Autopilot stops and lists it — it will not decide for you
-whether that work is worth keeping.
+### `roadmap lint`
 
+`parseRoadmap` answers "is this well-formed". Lint answers the harder question: **is this
+roadmap safe to hand to an autonomous engineer?** The dangerous phase is not the malformed
+one — that fails loudly at load. It is the well-formed phase whose acceptance criteria are
+so vague that an auditor can honestly return PASS while the intended behaviour stays broken,
+and Autopilot commits on a PASS.
+
+Fails (exit 1) on: malformed syntax, duplicate ids, unknown or self dependencies,
+**dependency cycles**, unsupported status, missing objective, missing or empty
+`acceptance_criteria`, blank or too-short criteria, placeholder criteria (`TBD`, `...`,
+`Criterion one`), criteria that cannot be failed (*"works correctly"*, *"looks good"*,
+*"no bugs"*), objectives that name an activity rather than an outcome (*"Improve AI"*,
+*"Fix UI"*), and objectives phrased as product decisions (*"Should Hearth…?"*,
+*"Decide whether…"*).
+
+Warns (does not fail) on: empty `non_goals`, empty `verification`, a lone acceptance
+criterion. Completed phases are exempt — history is not rewritten to satisfy a linter.
+
+### `plan --phase <id>` — planner-only preview
+
+Runs Git and roadmap preflight, then launches **only** a fresh `READ_ONLY` planner, writes
+the execution specification, prints where it is, and stops successfully.
+
+It does not launch an implementer, modify product files, mark a phase in progress, spend an
+attempt, mark a phase completed, commit, or push. It is safe to run repeatedly — which is
+the point: read the generated specification, and if it is vague or wrong, improve the
+roadmap phase and run it again.
+
+Qualification is *not* required for the preview, since a preview is one of the ways an
+operator establishes qualification. Every other guard still applies.
+
+### `doctor`
+
+Reports repository, roadmap, provider availability, selection, capability enforcement,
+qualification, prompts, and state — and finishes with `Ready for Hearth run: YES/NO` plus
+the reason. It reports READY only when every precondition actually holds.
+
+## The roadmap
 ## The roadmap
 
 `docs/HEARTH_ROADMAP.yaml` is the only thing that tells Autopilot what to build.
@@ -167,6 +247,74 @@ explicitly forbidding further file changes — and then stops.
 inferred from damaged output, from a session that crashed, or from a report's own claim to
 have succeeded.
 
+### Preflight — the gate in front of a real run
+
+`run` launches nothing until **all** of these hold:
+
+```text
+git repository  AND  non-protected, configured branch  AND  clean working tree
+AND  roadmap parses and passes lint
+AND  the selected provider is available
+AND  it can enforce every role's capability
+AND  the runtime is qualified
+AND  there is no unresolved block or interrupted run
+```
+
+Any failure is reported as a list — an operator fixing one at a time should not learn about
+the next from another failed launch.
+
+### Qualification
+
+A qualification record says: *this provider, at this version, at this executable path,
+driven by this Autopilot code, has been observed completing the real lifecycle.*
+
+`qualify` proves four things against the real provider:
+
+1. **Read-only smoke** — a fresh `READ_ONLY` planner against Hearth itself, returning facts
+   that are checked against the repository independently, with HEAD and the working tree
+   compared before and after to prove READ_ONLY was *real* rather than merely requested.
+2. **PASS lifecycle** — a disposable Git repository (never Hearth) taken through planner →
+   implementer → verification → fresh auditor → commit.
+3. **RETRY lifecycle** — the same, on a task with many small criteria stated only as
+   criteria and covered by no test.
+4. **BLOCKED lifecycle** — a phase containing a genuine unresolved product decision, which
+   must stop rather than be answered.
+
+The record is bound to the provider name, its version, its executable path, and a
+**fingerprint of the seven files that decide how an agent is launched and how its answer is
+believed** (`runner`, `capabilities`, the three provider modules, `orchestrator`, `schema`).
+Change any of them and qualification lapses immediately — otherwise the record would certify
+code that was never run. Absent, unreadable, negative, or mismatched all mean NOT QUALIFIED.
+Fail closed.
+
+Qualification is machine-local and git-ignored: it is a property of one machine's runtime,
+not of the repository. The record also stores the Autopilot commit at the moment it was
+taken, which is informational only — the fingerprint is what decides whether a record
+still applies, so committing unrelated files does not lapse it and editing a runner file
+does.
+
+### Interrupted runs
+
+If a run is killed while an agent is working, the next invocation finds a mid-phase status
+and a dirty tree. Autopilot marks the run **interrupted** and stops. It does not reset,
+clean, discard, launch another implementer over the work, or advance to the auditor as
+though the work were finished.
+
+```bash
+npm run autopilot -- recover              # show what was left behind
+npm run autopilot -- recover --audit      # verify it, then a fresh auditor judges it
+npm run autopilot -- recover --abandon    # after you have reverted it yourself
+```
+
+`recover --audit` carries the abandoned work exactly where it was going anyway: verification,
+then an auditor that has never seen any of it, told plainly that no implementation report
+exists and that every claim about the work is unverified. If it passes, it was good work. If
+not, nothing is committed. `--abandon` refuses while the tree is still dirty — Autopilot will
+not revert anything on your behalf.
+
+A run killed with a *clean* tree simply starts that phase again from the planner, and says
+it is resuming.
+
 ### Retries
 
 Three implementation attempts per phase by default (`max_attempts`): one implementer, then
@@ -182,38 +330,42 @@ configuration validation, so they cannot be reached by editing `config.json`.
 
 ## Configuration
 
-`.hearth/config.json` overrides the defaults in `.hearth/lib/config.mjs`. An unknown key is
-an error rather than a typo that silently does nothing.
+`.hearth/config.json` is shared and committed. `.hearth/config.local.json` is git-ignored and
+holds what is true of one machine only — most obviously the path to a provider binary that
+lives inside an application bundle rather than on PATH. Both layer over the defaults in
+`.hearth/lib/config.mjs`. An unknown key is an error, not a typo that silently does nothing.
 
 | Key | Default | Meaning |
 |---|---|---|
+| `agent.provider` | `auto` | `auto` · `codex` · `claude`. An explicit choice is never substituted |
+| `agent.timeout_seconds` | `3600` | Per agent session. This is the runaway bound — neither installed CLI exposes a turn cap |
+| `agent.codex.executable` | `codex` | Path or name |
+| `agent.codex.model` | `null` | `null` uses the provider's own default |
+| `agent.codex.ephemeral` | `true` | No session files, so no session survives for another role |
+| `agent.codex.extra_args` | `[]` | Appended verbatim; may not widen capability |
+| `agent.claude.executable` | `claude` | Path or name |
+| `agent.claude.model` | `null` | |
+| `agent.claude.extra_args` | `[]` | |
 | `git.branch` | `codex/hearth-core-loop-reliability` | The only branch Autopilot runs on |
-| `git.remote` | `origin` | Push target |
-| `git.push` | `true` | Push after each passed phase |
-| `git.commit_message_template` | `feat: complete {{name}}` | `{{name}}` and `{{id}}` are substituted |
+| `git.remote` / `git.push` | `origin` / `true` | Push after each passed phase |
+| `git.commit_message_template` | `feat: complete {{name}}` | `{{name}}` and `{{id}}` substituted |
 | `verify.command` | `["npm","test"]` | argv, run without a shell |
 | `verify.timeout_seconds` | `1800` | |
 | `verify.environmental_failures` | `["tests/browser-smoke.mjs"]` | Named to the agents as context; never used by Autopilot to decide a pass |
-| `claude.executable` | `claude` | |
-| `claude.model` | `claude-opus-5` | |
-| `claude.timeout_seconds` | `3600` | Per agent session |
-| `claude.flags` | see defaults | Flag names. Set one to `null` to omit it |
-| `claude.extra_args` | `[]` | Appended verbatim; may not disable permissions |
-| `roles.<role>.max_turns` | 40–200 | Per role |
-| `roles.<role>.allowed_tools` | per role | Planner and auditor cannot write |
-| `roles.<role>.permission_mode` | per role | |
 | `max_attempts` | `3` | Retry budget per phase |
 | `min_pass_confidence` | `0.7` | A less confident PASS becomes a stop |
 
-The CLI flag *names* are configuration because the installed Claude Code CLI is the
-authority on its own interface, and tracking a rename should not need a code change. Run
-`dry-run` after changing them — it prints the exact invocation it would use.
+**Permissions cannot be widened by configuration.** `extra_args` containing
+`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`,
+`--dangerously-bypass-hook-trust`, `--permission-prompt-tool`, `danger-full-access`, or
+`bypassPermissions` is rejected at config load, for either provider.
 
-`.hearth/state.json`, `.hearth/runs/` and `.hearth/reports/` are git-ignored. That is load-
-bearing: Autopilot demands a clean tree before every phase, so its own output has to be
-invisible to Git. `dry-run` checks this.
+`.hearth/state.json`, `.hearth/qualification.json`, `.hearth/config.local.json`,
+`.hearth/runs/` and `.hearth/reports/` are git-ignored. That is load-bearing: Autopilot
+demands a clean tree before every phase, so its own output must be invisible to Git.
+`dry-run` checks this.
 
-## Artifacts
+## Artifacts## Artifacts
 
 ```text
 .hearth/runs/<timestamp>-<phase-id>/
@@ -234,23 +386,39 @@ understood by reading a directory.
 
 ```bash
 node --test tests/autopilot-roadmap.mjs tests/autopilot-orchestrator.mjs \
-            tests/autopilot-git-safety.mjs tests/autopilot-cli.mjs
+            tests/autopilot-git-safety.mjs tests/autopilot-cli.mjs tests/autopilot-runtime.mjs
 ```
 
-They also run as part of `npm test`. They drive the whole lifecycle against a disposable Git
-repository and a scripted agent runner (`tests/support/autopilot-sandbox.mjs`) — **no
-network, no credential, and no paid CLI call.**
+108 tests, also run as part of `npm test`. They drive the whole lifecycle against a
+disposable Git repository and a scripted agent runner (`tests/support/autopilot-sandbox.mjs`).
+Provider availability is probed by running a real binary that is certainly present (`node`)
+and a name that certainly is not, and provider failure is driven by tiny local shell scripts
+that crash, hang, go silent, or return an error envelope.
+
+**No test in `npm test` invokes a paid agent, needs a network, needs authentication, or
+launches a real Codex or Claude session.** Live proof is a separate, explicit command:
+`npm run autopilot -- qualify`.
 
 ## Limitations
 
 Read these before enabling unattended runs.
 
-- **No agent has ever been launched by this code.** The Claude Code CLI is not installed on
-  the machine where Autopilot was built, so the subprocess layer, the flag names, and the
-  `--output-format json` envelope shape are **statically inspected, not tested against a real
-  CLI.** Everything above them is tested through a scripted runner. Run `dry-run` first: it
-  reports the CLI as missing, and prints the exact argv it would use. Expect to correct
-  `claude.flags` on first contact.
+- **The live repair cycle has not been exercised end to end.** In qualification the
+  implementer met every acceptance criterion on its first attempt, so no auditor returned
+  RETRY. A deterministic live RETRY cannot honestly be manufactured against a competent
+  implementer: everything an implementer is told about, a good one does, and the implementer
+  prompt tells it to run the whole suite and make it pass — so a hidden failing test does not
+  survive attempt 1 either. Forcing one would mean withholding information from an agent or
+  staging a failure after it ran, and either would prove something about the fixture rather
+  than about the repair path. The repair path is proven deterministically offline instead
+  (`tests/autopilot-orchestrator.mjs`), and qualification records the live cycle as
+  **NOT EXERCISED** rather than claiming it.
+- **The Codex binary lives inside `/Applications/ChatGPT.app`**, not on PATH. That path can
+  move or change version when the app updates. It is configuration
+  (`.hearth/config.local.json`), and `doctor` reports the version it actually found — but a
+  silent app update will lapse qualification, by design, rather than run an unproven build.
+- **Claude is installed but not qualified.** Selection prefers Codex, and switching providers
+  requires re-running `qualify`.
 - **The roadmap holds no product phases.** Nothing runs until a person writes one.
 - **Autopilot does not mark a phase `blocked` in the roadmap.** Doing so would leave an
   uncommitted edit that trips its own clean-tree guard on the next run. A block lives in
@@ -259,9 +427,8 @@ Read these before enabling unattended runs.
 - **Verification is one command.** It does not attribute individual test failures; it hands
   the log to the auditor, which judges. `tests/browser-smoke.mjs` needs a Chrome listening on
   CDP and fails without one — it is named in `verify.environmental_failures`.
-- **A phase resumed after an interruption is re-planned from scratch.** Planner work is not
-  resumed mid-flight.
-- **The audit is only as good as the acceptance criteria.** Vague criteria produce generous
-  audits, and Autopilot commits on a PASS. This is the weakest link in the system and it is a
-  human's to strengthen, one phase at a time.
+- **The audit is only as good as the acceptance criteria.** `roadmap lint` now refuses the
+  worst of them, but a criterion that is checkable and *wrong* will still pass lint and can
+  still be satisfied literally while the intended behaviour stays broken. This remains the
+  weakest link, and it is a human's to strengthen, one phase at a time.
 - Run `--once` and read the artifacts before running the unattended form.

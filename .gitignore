@@ -39,5 +39,11 @@ CLAUDE.local.md
 # working tree before every phase without tripping over its own output.
 .hearth/state.json
 .hearth/state.json.tmp
+.hearth/qualification.json
+.hearth/qualification.json.tmp
 .hearth/runs/
 .hearth/reports/
+
+# Machine-local Autopilot configuration. Provider binaries may live inside application
+# bundles rather than on PATH, and those paths are true of one machine only.
+.hearth/config.local.json

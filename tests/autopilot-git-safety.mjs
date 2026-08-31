@@ -186,9 +186,24 @@ test('a rename is reported as one change, not two', async () => {
   });
 });
 
-test('configuration cannot be used to disable the permission system', () => {
+test('configuration cannot be used to widen an agent past its capability', () => {
+  /* One per provider, because each has its own escape hatch and only one of them was ever
+     named in the bootstrap. */
+  for (const [provider, flag] of [
+    ['claude', '--dangerously-skip-permissions'],
+    ['codex', '--dangerously-bypass-approvals-and-sandbox'],
+    ['codex', '--dangerously-bypass-hook-trust'],
+    ['claude', '--permission-prompt-tool']
+  ]) {
+    assert.throws(
+      () => loadConfig('/nonexistent.json', { agent: { [provider]: { extra_args: [flag] } } }),
+      /may not contain/,
+      `${provider} ${flag} should have been refused`
+    );
+  }
+  /* And the sandbox mode that would turn READ_ONLY into full access. */
   assert.throws(
-    () => loadConfig('/nonexistent.json', { claude: { extra_args: ['--dangerously-skip-permissions'] } }),
-    /may not disable the permission system/
+    () => loadConfig('/nonexistent.json', { agent: { codex: { extra_args: ['-s', 'danger-full-access'] } } }),
+    /danger-full-access/
   );
 });

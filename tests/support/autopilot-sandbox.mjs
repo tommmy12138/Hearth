@@ -84,12 +84,19 @@ export function makeSandbox({ roadmap, configOverrides = {}, verifyExit = 0 } = 
 }
 
 export function phase(id, overrides = {}) {
+  /* These defaults are written to pass `roadmap lint`, because a fixture phase that could
+     not be linted would make every preflight in the suite fail for the wrong reason. */
   const fields = {
     name: `Phase ${id}`,
-    objective: 'Do the established thing.',
+    objective: 'Provide the established behaviour described by this fixture phase.',
     status: 'pending',
     depends_on: [],
-    acceptance_criteria: ['It is done'],
+    acceptance_criteria: [
+      'The established behaviour exists and is reachable from the entry point',
+      'A test asserts the behaviour and fails without it'
+    ],
+    non_goals: ['changing anything outside the fixture'],
+    verification: ['node verify.mjs'],
     ...overrides
   };
   const lines = [`  - id: ${id}`];

@@ -69,7 +69,7 @@ export async function dirtyPaths(git) {
 
 /* Called before a phase begins. Anything at all in the working tree is treated as the
    user's, because Autopilot has not written anything yet and so cannot own it. */
-export async function assertSafeToStart(git, config) {
+export async function assertSafeToStart(git, config, { allowDirty = false } = {}) {
   if (!await isRepository(git)) {
     throw new GitSafetyError(`${git.cwd} is not a Git repository`);
   }
@@ -85,7 +85,7 @@ export async function assertSafeToStart(git, config) {
     );
   }
   const dirty = await dirtyPaths(git);
-  if (dirty.length > 0) {
+  if (dirty.length > 0 && !allowDirty) {
     throw new GitSafetyError(
       'the working tree has changes Autopilot did not make. Commit, or set them aside yourself, '
       + 'and run again. Autopilot will not stash, reset or discard them.',

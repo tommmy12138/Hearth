@@ -1,6 +1,8 @@
-/* Configuration, with every value that could be wrong in a way Autopilot cannot detect
-   made overridable. The Claude Code CLI flag names live here rather than in the runner
-   because a CLI that renames a flag should cost a config edit, not a code change. */
+/* Configuration.
+
+   Every value that could be wrong in a way Autopilot cannot detect is overridable, and
+   every value that could be wrong in a way that matters is validated at load. An unknown
+   key is an error rather than a typo that silently does nothing. */
 
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -11,6 +13,7 @@ export const DEFAULTS = Object.freeze({
   runs_dir: '.hearth/runs',
   reports_dir: '.hearth/reports',
   state_file: '.hearth/state.json',
+  qualification_file: '.hearth/qualification.json',
   prompts_dir: '.hearth/prompts',
 
   git: {
@@ -30,43 +33,23 @@ export const DEFAULTS = Object.freeze({
     environmental_failures: ['tests/browser-smoke.mjs']
   },
 
-  claude: {
-    executable: 'claude',
-    model: 'claude-opus-5',
-    output_format: 'json',
+  agent: {
+    /* auto · codex · claude. An explicitly named provider is never substituted. */
+    provider: 'auto',
+    /* Runaway protection. Neither installed CLI exposes a turn cap, so the wall clock is
+       the bound; the process layer kills the session when it expires. */
     timeout_seconds: 3600,
-    /* Set any flag to null to omit it entirely. */
-    flags: {
-      print: '-p',
-      model: '--model',
-      max_turns: '--max-turns',
-      output_format: '--output-format',
-      allowed_tools: '--allowed-tools',
-      permission_mode: '--permission-mode'
+    codex: {
+      executable: 'codex',
+      model: null,
+      /* No session files on disk, so no session exists for a later role to resume. */
+      ephemeral: true,
+      extra_args: []
     },
-    extra_args: []
-  },
-
-  roles: {
-    planner: {
-      max_turns: 40,
-      permission_mode: 'plan',
-      allowed_tools: ['Read', 'Grep', 'Glob', 'Bash']
-    },
-    implementer: {
-      max_turns: 200,
-      permission_mode: 'acceptEdits',
-      allowed_tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash']
-    },
-    auditor: {
-      max_turns: 60,
-      permission_mode: 'plan',
-      allowed_tools: ['Read', 'Grep', 'Glob', 'Bash']
-    },
-    repairer: {
-      max_turns: 150,
-      permission_mode: 'acceptEdits',
-      allowed_tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash']
+    claude: {
+      executable: 'claude',
+      model: null,
+      extra_args: []
     }
   },
 
@@ -74,6 +57,17 @@ export const DEFAULTS = Object.freeze({
   /* A PASS the auditor is not confident in is a human's decision, not Autopilot's. */
   min_pass_confidence: 0.7
 });
+
+/* Flags that hand an agent more than the capability layer granted it. Rejected at load, in
+   any provider's extra_args, so the permission model cannot be undone by editing config. */
+const FORBIDDEN_ARGS = [
+  '--dangerously-skip-permissions',
+  '--dangerously-bypass-approvals-and-sandbox',
+  '--dangerously-bypass-hook-trust',
+  '--permission-prompt-tool',
+  'danger-full-access',
+  'bypassPermissions'
+];
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -111,31 +105,48 @@ function validate(config) {
   if (!Array.isArray(config.verify.command) || config.verify.command.length === 0) {
     fail('verify.command must be a non-empty argv array');
   }
-  if (!config.claude.executable) fail('claude.executable must be set');
-  for (const [role, settings] of Object.entries(config.roles)) {
-    if (!Number.isInteger(settings.max_turns) || settings.max_turns < 1) {
-      fail(`roles.${role}.max_turns must be a whole number of at least 1`);
-    }
-    if (!Array.isArray(settings.allowed_tools)) fail(`roles.${role}.allowed_tools must be a list`);
+  if (!['auto', 'codex', 'claude'].includes(config.agent.provider)) {
+    fail(`agent.provider must be auto, codex or claude, not "${config.agent.provider}"`);
   }
-  /* The one flag Autopilot must never be configured into. */
-  const args = [...config.claude.extra_args].join(' ');
-  if (/--dangerously-skip-permissions|--permission-prompt-tool/.test(args)) {
-    fail('claude.extra_args may not disable the permission system');
+  if (!Number.isInteger(config.agent.timeout_seconds) || config.agent.timeout_seconds < 1) {
+    fail('agent.timeout_seconds must be a whole number of seconds');
+  }
+  for (const provider of ['codex', 'claude']) {
+    const settings = config.agent[provider];
+    if (!settings.executable) fail(`agent.${provider}.executable must be set`);
+    if (!Array.isArray(settings.extra_args)) fail(`agent.${provider}.extra_args must be a list`);
+    const joined = settings.extra_args.join(' ');
+    for (const forbidden of FORBIDDEN_ARGS) {
+      if (joined.includes(forbidden)) {
+        fail(`agent.${provider}.extra_args may not contain "${forbidden}" — it would widen the capability Autopilot granted the role`);
+      }
+    }
   }
   return config;
 }
 
-export function loadConfig(path = '.hearth/config.json', overrides = {}) {
-  let onDisk = {};
-  if (existsSync(path)) {
-    try {
-      onDisk = JSON.parse(readFileSync(path, 'utf8'));
-    } catch (error) {
-      throw new ConfigError(`could not read ${path}: ${error.message}`);
-    }
+function readJson(path) {
+  if (!existsSync(path)) return {};
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new ConfigError(`could not read ${path}: ${error.message}`);
   }
-  const config = validate(merge(merge(DEFAULTS, onDisk), overrides));
+}
+
+/* Two layers on disk, deliberately. `config.json` is shared and committed; `config.local.json`
+   is git-ignored and holds what is true of one machine only — most obviously the path to a
+   provider binary that lives inside an application bundle rather than on PATH. Without the
+   split, making Autopilot run here would mean committing a path that is wrong everywhere
+   else. */
+export function localConfigPath(path) {
+  return path.replace(/\.json$/, '.local.json');
+}
+
+export function loadConfig(path = '.hearth/config.json', overrides = {}) {
+  const shared = readJson(path);
+  const local = readJson(localConfigPath(path));
+  const config = validate(merge(merge(merge(DEFAULTS, shared), local), overrides));
   config.repo_root = resolve(config.repo_root);
   return config;
 }

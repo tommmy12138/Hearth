@@ -18,7 +18,8 @@ import * as git from './git.mjs';
 import * as schema from './schema.mjs';
 import { openRun, writeReport, tail } from './runlog.mjs';
 import { loadRoadmap, selectNextPhase, writePhaseFields, counts } from './roadmap.mjs';
-import { loadState, saveState, note } from './state.mjs';
+import { loadState, saveState, note, MID_PHASE_STATUSES } from './state.mjs';
+import { preflight } from './preflight.mjs';
 
 export const OUTCOMES = Object.freeze(['completed', 'blocked', 'nothing_to_do', 'dry_run']);
 
@@ -61,7 +62,7 @@ async function askRole(ctx, role, prompt, validate, artifactName) {
   const attempts = [];
   for (const [index, text] of [prompt, `${prompt}\n\n---\n\n${CORRECTION[role]}`].entries()) {
     if (index === 1) ctx.log(`  ${role}: output was malformed; asking once for the JSON alone`);
-    const response = await runAgent(role, text);
+    const response = await runAgent(role, text, { runDir: runDir.dir, label: `${artifactName}${index === 1 ? '.retry' : ''}` });
     attempts.push(response);
     runDir.write(`${artifactName}.raw-${index + 1}.txt`, String(response.text ?? response.error ?? ''));
     if (!response.ok) {
@@ -210,13 +211,29 @@ async function commitAndPush(ctx, phase, report) {
 }
 
 /* One phase, start to finish. Returns an outcome; never throws for an expected stop. */
-export async function executePhase(ctx, phase, { previousReport = null } = {}) {
+export async function executePhase(ctx, phase, { previousReport = null, planOnly = false } = {}) {
   const { config, paths } = ctx;
-  ctx.setState((state) => ({ ...state, current_phase: phase.id, status: 'planning', next_action: 'planner', run_id: ctx.runDir.id, run_dir: ctx.runDir.dir, blocked_reason: null }));
+  if (!planOnly) {
+    ctx.setState((state) => ({ ...state, current_phase: phase.id, status: 'planning', next_action: 'planner', run_id: ctx.runDir.id, run_dir: ctx.runDir.dir, blocked_reason: null }));
+  }
 
   const planned = await plan(ctx, phase, previousReport);
   if (!planned.ok) return blocked(phase.id, planned.reason, { stage: 'planner', run: ctx.runDir.dir });
   const specification = planned.value.specification_markdown;
+
+  /* Planner-only preview stops here, deliberately before any state that would suggest the
+     phase had been started. Nothing is marked in progress, no attempt is spent, and the
+     preview can be run again as many times as it takes to get the phase definition right. */
+  if (planOnly) {
+    return {
+      outcome: 'planned',
+      phaseId: phase.id,
+      specPath: ctx.runDir.path('execution-spec.md'),
+      plannerPath: ctx.runDir.path('planner.json'),
+      run: ctx.runDir.dir,
+      plan: planned.value
+    };
+  }
 
   let report = null;
   let verdict = null;
@@ -312,8 +329,71 @@ function lastCompletedReport(config, roadmap) {
 
 /* The entry point. `deps` exists so tests can drive the whole lifecycle with a fake agent
    runner and no network, and so nothing here needs a special test mode. */
+/* Recovery for a run that was killed while an agent was working.
+
+   The tree holds changes Autopilot made and never audited. Discarding them is not an option
+   — that is the operator's call, never Autopilot's — and neither is launching another
+   implementer on top of them, which would let a half-finished attempt masquerade as a fresh
+   one. So the work is carried to exactly where it was going anyway: verification, and then a
+   fresh auditor that has never seen any of it. If the auditor passes it, it was good work.
+   If it does not, the ordinary repair path applies. */
+export async function recoverPhase(ctx, phase, { specification }) {
+  const { config } = ctx;
+  const attempt = Math.max(1, ctx.recoveredAttempt ?? 1);
+  ctx.log('  recovering: verifying the work left behind, then an independent audit of it');
+
+  ctx.setState((state) => ({ ...state, status: 'verifying', next_action: 'verify', current_attempt: attempt }));
+  const verification = await verify(ctx, `tests-recover-${String(attempt).padStart(2, '0')}`);
+  if (verification.spawnError) {
+    return blocked(phase.id, `the verification command could not be run: ${verification.spawnError}`, { stage: 'verify', attempt, run: ctx.runDir.dir });
+  }
+
+  ctx.setState((state) => ({ ...state, status: 'auditing', next_action: 'auditor' }));
+  const report = {
+    status: 'implemented',
+    blocked_reason: null,
+    summary: 'This work was left in the working tree by a run that was interrupted before it '
+      + 'could report. No implementation report exists for it. Judge the diff on its own terms.',
+    files_changed: [],
+    tests_run: [],
+    new_failures: [],
+    pre_existing_failures: [],
+    acceptance_criteria: [],
+    notes: 'Recovered work: treat every claim as unverified, because none was made.'
+  };
+  const audited = await audit(ctx, phase, attempt, specification, report, verification);
+  if (!audited.ok) return blocked(phase.id, audited.reason, { stage: 'auditor', attempt, run: ctx.runDir.dir });
+  const verdict = audited.value;
+  ctx.log(`  auditor: ${verdict.verdict} (confidence ${verdict.confidence})`);
+
+  if (verdict.verdict !== 'PASS') {
+    return blocked(phase.id, `the recovered work did not pass an independent audit (${verdict.verdict}): ${verdict.summary}`, { stage: 'auditor', attempt, verdict, run: ctx.runDir.dir });
+  }
+  if (verdict.confidence < config.min_pass_confidence) {
+    return blocked(phase.id, `the auditor passed the recovered work with confidence ${verdict.confidence}, below the configured minimum of ${config.min_pass_confidence}.`, { stage: 'auditor', attempt, verdict, run: ctx.runDir.dir });
+  }
+
+  ctx.setState((state) => ({ ...state, status: 'committing', next_action: 'commit' }));
+  const finished = await commitAndPush(ctx, phase, report);
+  if (!finished.ok) return blocked(phase.id, finished.reason, { stage: 'commit', attempt, sha: finished.sha ?? null, run: ctx.runDir.dir });
+  const reportPath = writeReport(config, phase.id, {
+    phase: { id: phase.id, name: phase.name, objective: phase.objective },
+    run: ctx.runDir.dir,
+    attempts: attempt,
+    recovered: true,
+    specification,
+    implementation: report,
+    audit: verdict,
+    commit: finished.sha,
+    pushed: finished.pushed.pushed,
+    completed_at: new Date().toISOString()
+  });
+  return { outcome: 'completed', phaseId: phase.id, sha: finished.sha, attempts: attempt, verdict, reportPath, pushed: finished.pushed.pushed, run: ctx.runDir.dir, recovered: true };
+}
+
 export async function autopilot(config, {
-  phaseId = null, once = false, dryRun = false, log = () => {}, runAgent = null, now = () => new Date()
+  phaseId = null, once = false, dryRun = false, planOnly = false, recover = false,
+  preflightResult = null, log = () => {}, runAgent = null, now = () => new Date()
 } = {}) {
   const paths = {
     roadmap: join(config.repo_root, config.roadmap),
@@ -332,6 +412,50 @@ export async function autopilot(config, {
     };
   }
 
+  /* The full-run gate. Computed by the caller so that this function stays drivable with a
+     scripted runner in tests, and refused here so that no path reaches an implementer with
+     a failing precondition. */
+  if (preflightResult && !preflightResult.ok) {
+    const failing = preflightResult.checks.filter((entry) => !entry.ok);
+    return {
+      outcome: 'blocked',
+      results,
+      reason: `preflight failed: ${failing.map((entry) => `${entry.name} — ${entry.detail}`).join('; ')}`,
+      details: { stage: 'preflight', checks: failing }
+    };
+  }
+
+  if (state.status === 'interrupted' && !dryRun && !recover) {
+    return {
+      outcome: 'blocked',
+      results,
+      reason: `an earlier run of ${state.current_phase ?? 'a phase'} was interrupted and its work is still in the working tree.\n`
+        + 'Autopilot will not discard it and will not build on it unaudited.\n'
+        + 'Inspect it, then choose: node .hearth/autopilot.mjs recover --audit   (verify it and put it to a fresh auditor)\n'
+        + '                     or: node .hearth/autopilot.mjs recover --abandon (after you have reverted it yourself)',
+      details: { stage: 'recovery', phase: state.current_phase }
+    };
+  }
+
+  /* A mid-phase status found on a new run means the previous process died. If the tree is
+     dirty, that work is Autopilot's own and must not be reset, cleaned, or built upon. */
+  if (MID_PHASE_STATUSES.includes(state.status) && !dryRun && !planOnly) {
+    const dirty = await git.dirtyPaths(gitCmd);
+    if (dirty.length > 0 && !recover) {
+      const reason = `an earlier run of ${state.current_phase ?? 'a phase'} stopped during "${state.status}" and left `
+        + `${dirty.length} uncommitted change(s) behind. Autopilot will not discard them and will not `
+        + 'launch another implementer over them.';
+      state = saveState(paths.state, note({ ...state, status: 'interrupted', blocked_reason: reason },
+        { event: 'interrupted', phase: state.current_phase, was: state.status, dirty: dirty.length }));
+      return {
+        outcome: 'blocked',
+        results,
+        reason: `${reason}\nInspect them, then: node .hearth/autopilot.mjs recover --audit  or  recover --abandon`,
+        details: { stage: 'recovery', phase: state.current_phase, dirty: dirty.map((entry) => `${entry.code} ${entry.path}`) }
+      };
+    }
+  }
+
   while (true) {
     const roadmap = loadRoadmap(paths.roadmap);
     const selection = selectNextPhase(roadmap, phaseId);
@@ -343,7 +467,7 @@ export async function autopilot(config, {
 
     let safety;
     try {
-      safety = await git.assertSafeToStart(gitCmd, config);
+      safety = await git.assertSafeToStart(gitCmd, config, { allowDirty: recover });
     } catch (error) {
       if (!(error instanceof git.GitSafetyError)) throw error;
       const stop = { outcome: 'blocked', phaseId: phase.id, reason: error.message, details: { stage: 'git', ...error.details } };
@@ -396,8 +520,28 @@ export async function autopilot(config, {
     };
     ctx.setState((current) => ({ ...current, current_phase: phase.id, current_attempt: 0, blocked_reason: null }));
 
-    const result = await executePhase(ctx, phase, { previousReport: lastCompletedReport(config, roadmap) });
+    let result;
+    if (recover) {
+      const specification = ctx.runDir.read('execution-spec.md')
+        ?? (state.run_dir ? openRun(config, phase.id, { runId: state.run_id ?? undefined }).read('execution-spec.md') : null);
+      if (!specification) {
+        return {
+          outcome: 'blocked',
+          results,
+          reason: 'the interrupted run left no execution specification, so there is nothing to audit the recovered work against. '
+            + 'Revert the working tree yourself and run the phase again from the planner.',
+          details: { stage: 'recovery', phase: phase.id }
+        };
+      }
+      result = await recoverPhase(ctx, phase, { specification });
+    } else {
+      result = await executePhase(ctx, phase, { previousReport: lastCompletedReport(config, roadmap), planOnly });
+    }
     results.push(result);
+
+    if (result.outcome === 'planned') {
+      return { outcome: 'planned', results, plan: result };
+    }
 
     if (result.outcome === 'completed') {
       state = saveState(paths.state, note({
