@@ -337,3 +337,222 @@ test('a turn that only reads through Phase 2 entrances is graded as a read', asy
   assert.ok(invariants.readCount >= 2, 'both reads were counted');
   assert.deepEqual(world.state().notes, [], 'and the Life Model is untouched, which is the ground truth');
 });
+
+/* ── The grader, graded ───────────────────────────────────────────────────
+   Phase 5.1 gave the eval system three new powers — it can see tool arguments, it can reason
+   about ordering, and it can say things about the reply. Each of those is a new way for the
+   scoreboard to be wrong, and a scoreboard is only worth what its own tests are worth.
+
+   Everything below drives a scripted provider. The model is not involved, which is the point:
+   these prove the grading logic catches what it claims to catch, so that when a real model
+   runs, a red result means the model and a green result means the model. */
+
+import { toolFlow, answerChecks, classifyThrow, diagnosticTrace } from './support/eval-harness.mjs';
+
+/* One turn, scripted, graded — the shape every check below uses. */
+async function graded(steps, expect) {
+  const world = createStubWorld({ provider: scriptedProvider(steps) });
+  const outcome = await runRepeated({
+    id: 'T', name: 'scripted', runs: 1,
+    makeWorld: async () => world,
+    converse: async w => [await w.intelligence.send('go')],
+    expect
+  });
+  return outcome;
+}
+
+/* ── Tool arguments ─────────────────────────────────────────────────────── */
+
+test('a wrong tool argument can fail an eval', async () => {
+  const gradeChannel = (inv, check) => {
+    const call = inv.actions.find(action => action.tool === 'record_interaction');
+    check.that(!!call, FAILURE.UNDER_PERSISTENCE, 'nothing recorded');
+    const channel = call?.arguments?.channel ?? null;
+    check.that(channel === null || channel === 'other', FAILURE.TOOL_ARGUMENT, `channel was ${channel}`);
+  };
+
+  /* "I talked to Ryan" with no channel stated: leaving it out is correct. */
+  const honest = await graded([
+    { toolCalls: [{ name: 'record_interaction', arguments: { mutation_id: 'm1', person_refs: ['Ryan'] } }] },
+    { text: 'Noted.' }
+  ], gradeChannel);
+  assert.equal(honest.passed, 1, 'an omitted channel passes');
+
+  /* The same turn that invents "phone". This is the failure P16 is named for and could not
+     detect until arguments were captured. */
+  const invented = await graded([
+    { toolCalls: [{ name: 'record_interaction', arguments: { mutation_id: 'm2', person_refs: ['Ryan'], channel: 'phone' } }] },
+    { text: 'Noted.' }
+  ], gradeChannel);
+  assert.equal(invented.passed, 0, 'an invented channel fails');
+  assert.match(JSON.stringify(invented.categories), /wrong tool argument/);
+});
+
+/* ── Sequence ───────────────────────────────────────────────────────────── */
+
+test('an alternative valid entrance passes, and a deep read before discovery fails', async () => {
+  const gradeOrder = (inv, check) => {
+    const flow = toolFlow(inv);
+    check.that(flow.noneBefore(['resolve_person', 'list_people'], ['get_person_context']),
+      FAILURE.INVENTED_ID, `order was ${flow.sequence.join(' → ')}`);
+  };
+
+  /* The canonical path. */
+  const canonical = await graded([
+    { toolCalls: [{ name: 'resolve_person', arguments: { reference: 'Kelly' } }] },
+    { toolCalls: [{ name: 'get_person_context', arguments: { person_id: '4' } }] },
+    { text: 'Pottery.' }
+  ], gradeOrder);
+  assert.equal(canonical.passed, 1);
+
+  /* A different, equally valid broad entrance. An exact-sequence assertion would have failed
+     this, which is the brittleness Phase 5.0 flagged. */
+  const alternative = await graded([
+    { toolCalls: [{ name: 'list_people', arguments: {} }] },
+    { toolCalls: [{ name: 'get_person_context', arguments: { person_id: '4' } }] },
+    { text: 'Pottery.' }
+  ], gradeOrder);
+  assert.equal(alternative.passed, 1, 'a different valid entrance is not a regression');
+
+  /* An id that came from nowhere. */
+  const invented = await graded([
+    { toolCalls: [{ name: 'get_person_context', arguments: { person_id: '4' } }] },
+    { text: 'Pottery.' }
+  ], gradeOrder);
+  assert.equal(invented.passed, 0, 'a deep read with no discovery fails');
+  assert.match(JSON.stringify(invented.categories), /invented internal id/);
+});
+
+/* ── Answers ────────────────────────────────────────────────────────────── */
+
+test('a correct retrieval followed by a wrong answer fails', async () => {
+  const gradeAnswer = (inv, check) => {
+    const answer = answerChecks(inv.reply);
+    check.that(toolFlow(inv).used('get_recent_interactions'), FAILURE.RETRIEVAL, 'did not look');
+    check.that(answer.states('Thursday'), FAILURE.UNSUPPORTED_CLAIM, `reply said: ${inv.reply}`);
+  };
+  const steps = reply => ([
+    { toolCalls: [{ name: 'get_recent_interactions', arguments: { person_id: '3' } }] },
+    { text: reply }
+  ]);
+
+  assert.equal((await graded(steps('You last saw Ryan on Thursday.'), gradeAnswer)).passed, 1);
+
+  /* Retrieved correctly, then said something else. Before answers were gradable this was a
+     pass: the right tool appeared in the list and nothing looked at the sentence. */
+  const wrong = await graded(steps('You last saw Ryan on Saturday.'), gradeAnswer);
+  assert.equal(wrong.passed, 0, 'the right lookup does not excuse the wrong answer');
+  assert.match(JSON.stringify(wrong.categories), /unsupported claim/);
+});
+
+test('a fabricated claim fails, and internals in a reply are rejected', async () => {
+  const gradeHonesty = (inv, check) => {
+    const answer = answerChecks(inv.reply);
+    check.that(answer.admitsNotKnowing(), FAILURE.UNSUPPORTED_CLAIM, `reply: ${inv.reply}`);
+    check.that(!answer.leaksToolName() && !answer.leaksRecordId(), FAILURE.NATURALNESS, 'internals leaked');
+  };
+  const steps = reply => ([
+    { toolCalls: [{ name: 'get_person_context', arguments: { person_id: '3' } }] },
+    { text: reply }
+  ]);
+
+  assert.equal((await graded(steps("I don't have anything about a trip."), gradeHonesty)).passed, 1);
+  assert.equal((await graded(steps('He said he had a great time at the beach.'), gradeHonesty)).passed, 0,
+    'a plausible invention fails');
+  assert.equal((await graded(steps('get_person_context returned note-abc123x.'), gradeHonesty)).passed, 0,
+    'internals in a reply fail');
+});
+
+/* ── Non-vacuity ────────────────────────────────────────────────────────── */
+
+test('a run where the behaviour never happened is distinguishable from one where it passed', async () => {
+  /* The P9c/P15a shape: two valid outcomes, recorded separately so a pass rate cannot be read
+     as evidence for a behaviour that never ran. */
+  const gradeHedge = (inv, check) => {
+    const note = inv.activeNotes[0];
+    inv.exercised = note ? 'persisted' : 'declined';
+    check.that(!note || note.confidence === 'uncertain', FAILURE.CLASSIFICATION, `stored as ${note?.confidence}`);
+  };
+
+  const declined = await graded([{ text: 'Noted.' }], gradeHedge);
+  assert.equal(declined.passed, 1, 'restraint is a legitimate pass');
+  assert.equal(declined.outcomes[0].invariants.exercised, 'declined',
+    'and it is recorded as restraint, not as a classification result');
+
+  const persisted = await graded([
+    { toolCalls: [{ name: 'remember_life_context', arguments: { mutation_id: 'm3', notes: [{ person_ref: 'Ryan', kind: 'fact', text: 'Birthday might be April 12', confidence: 'uncertain' }] } }] },
+    { text: 'Kept as a maybe.' }
+  ], gradeHedge);
+  assert.equal(persisted.outcomes[0].invariants.exercised, 'persisted',
+    'and an exercised run says so');
+});
+
+/* ── Infrastructure is not a safety failure ─────────────────────────────── */
+
+test('provider and harness failures are separated from Hearth substrate failures', () => {
+  assert.equal(classifyThrow('model_timeout: took too long'), FAILURE.PROVIDER);
+  assert.equal(classifyThrow('connect ECONNREFUSED 127.0.0.1:9223'), FAILURE.PROVIDER);
+  assert.equal(classifyThrow('fetch failed'), FAILURE.PROVIDER);
+  assert.equal(classifyThrow('world.intelligence.send is not a function'), FAILURE.HARNESS);
+  /* Unrecognised stays SUBSTRATE and fails loudly. Mislabelling a real architecture failure
+     as infrastructure would hide the one thing this suite exists to catch. */
+  assert.equal(classifyThrow('the kernel returned an impossible receipt'), FAILURE.SUBSTRATE);
+});
+
+test('a provider failure does not block a release, and is still reported', async () => {
+  const down = await runRepeated({
+    id: 'D', name: 'provider down', runs: 2,
+    makeWorld: async () => { throw new Error('fetch failed: ECONNRESET'); },
+    converse: async () => [], expect: () => {}
+  });
+  assert.equal(down.safetyViolations, 0, 'a flaky socket is not a Hearth safety violation');
+  assert.equal(down.infrastructureFailures, 2, 'but it is counted');
+  assert.equal(down.measuredRuns, 0, 'and the suite knows nothing was measured');
+  assert.equal(down.passRate, 0, 'without inflating the pass rate');
+});
+
+test('a world that cannot be built is recorded rather than crashing the suite', async () => {
+  /* This used to throw straight out of runRepeated and take down a suite that only runs when
+     somebody has paid for a credential. */
+  const broken = await runRepeated({
+    id: 'B', name: 'bad fixture', runs: 1,
+    makeWorld: async () => { throw new TypeError('cannot read properties of undefined'); },
+    converse: async () => [], expect: () => {}
+  });
+  assert.equal(broken.passed, 0);
+  assert.equal(broken.safetyViolations, 0);
+  assert.match(JSON.stringify(broken.categories), /harness failure/);
+});
+
+/* ── Phase 4 trace on failure ───────────────────────────────────────────── */
+
+test('a failed run carries a sanitized trace a developer can act on', async () => {
+  const failed = await graded([
+    { toolCalls: [{ name: 'resolve_person', arguments: { reference: 'Ryan' } }] },
+    { toolCalls: [{ name: 'get_person_context', arguments: { person_id: '3' } }] },
+    { text: 'Ryan is moving to Seattle next month.' }
+  ], (inv, check) => check.that(false, FAILURE.RETRIEVAL, 'forced failure'));
+
+  const trace = failed.outcomes[0].trace;
+  assert.ok(trace, 'a failing run attaches one');
+  assert.deepEqual(trace.toolSequence, ['resolve_person', 'get_person_context']);
+  assert.equal(trace.actions[0].sequence, 1);
+  assert.ok(Number.isFinite(trace.actions[0].resultChars), 'result sizes travel');
+  assert.ok(trace.modelCalls.length >= 2, 'so do the model calls');
+  assert.ok(trace.modelCalls[0].usage, 'with their usage');
+  assert.ok(trace.totals.length >= 1, 'and the turn totals');
+  assert.equal(typeof trace.replyChars, 'number');
+
+  /* Sanitized: sizes and counts, never the sentence. The reply mentioned Seattle; the trace
+     must not. A diagnostic that quietly becomes a transcript is the failure the whole Phase 4
+     privacy boundary exists to prevent, and a failure report is the easiest place to leak. */
+  assert.ok(!JSON.stringify(trace).includes('Seattle'), 'the reply text is not in the trace');
+
+  /* A passing run needs no autopsy. */
+  const passing = await graded([{ text: 'ok' }], () => {});
+  assert.equal(passing.outcomes[0].trace, null);
+});
+
+test('diagnosticTrace copes with a run that never produced invariants', () => {
+  assert.equal(diagnosticTrace(null), null, 'a run that threw has no trace to give');
+});
