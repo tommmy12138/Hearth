@@ -2685,6 +2685,28 @@
   const calendarWritesEnabled = () => readKey(CALENDAR_WRITES_VERIFIED_KEY) === 'device-verified';
   const conversationReady = () => !!intelligenceEndpoint() && !!conversationConsent();
 
+  /* ── What a turn costs ────────────────────────────────────────────────────────────
+     `js/agent/turn-cost.js` knows how to price usage and deliberately ships knowing no
+     prices, because a wrong per-token rate reports a confident wrong number where an absent
+     one reports "unavailable". The rates live under a key rather than in the source for the
+     same reason the calendar-write switch does: whoever checked the current price list is
+     the one who should be able to set it, without a code change.
+
+       localStorage.setItem('hearth_model_pricing_v1', JSON.stringify({
+         'gpt-5.6-terra': { inputPerMillion: 0, cachedInputPerMillion: 0, outputPerMillion: 0,
+                            snapshot: '2026-08-30', source: 'openai pricing page' }
+       }))
+
+     Until then every cost reads `no_rates_for_model`, and the usage facts are stored anyway
+     so any past turn can be repriced once the rates are known. */
+  const MODEL_PRICING_KEY = 'hearth_model_pricing_v1';
+  function buildPricing() {
+    let rates = {};
+    try { rates = JSON.parse(readKey(MODEL_PRICING_KEY) || '{}') || {}; } catch (e) { rates = {}; }
+    return globalObject.HearthTurnCost?.createPricing?.({ rates }) || null;
+  }
+  const pricing = buildPricing();
+
   const modelAdapter = globalObject.HearthOpenAIResponses?.createOpenAIResponsesAdapter?.({
     getEndpoint: intelligenceEndpoint,
     getModel: () => readKey(INTELLIGENCE_MODEL_KEY) || globalObject.HearthOpenAIResponses.DEFAULT_MODEL,
@@ -2721,6 +2743,7 @@
       instructions: () => globalObject.HearthInstructions.withPersona(globalObject.HearthInstructions.CONVERSATION_INSTRUCTIONS, personaForModel()),
       allowedTools: globalObject.HearthInstructions.conversationTools({ calendarWrites: calendarWritesEnabled() }),
       situation: conversationSituation,
+      pricing,
       /* The revision guard's two halves. The runtime stamps a turn with the revision it
          started on; when a call comes back stale it refreshes through here and retries once,
          which is the same recovery the realtime coordinator performs by hand. */
@@ -2825,6 +2848,11 @@
     devTrace: Object.freeze({
       policy: () => devTrace?.describePolicy() || null,
       records: () => devTrace?.all() || [],
+      /* One turn as a few readable lines. The whole point of Phase 4: what it retrieved, what
+         it spent, how long it took and why, without expanding four nested objects by hand. */
+      describe: turnId => devTrace?.describeTurn(turnId) || '',
+      /* Which rates are loaded, if any. First question to ask of any cost figure. */
+      pricing: () => pricing?.describe() || null,
       clear: () => devTrace?.clear() || false,
       /* `retainText` keeps the sentence that caused a misclassification, which is sometimes
          the only way to diagnose one. Separate, explicit, and stamped onto every record it

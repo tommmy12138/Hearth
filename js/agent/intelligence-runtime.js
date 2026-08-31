@@ -70,6 +70,42 @@
 
   const clean = (value, max = 4000) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
+  /* ── How everything in this file is measured ──────────────────────────────
+     One function, so that every size in a turn record is the same kind of number and can be
+     added to any other one.
+
+     **Characters.** UTF-16 code units of the value's JSON serialization, or of the string
+     itself when it is one. Not bytes: that would need an encoder this file cannot assume
+     exists everywhere Hearth runs. Not tokens: a tokenizer here would be a second full pass
+     over every request to approximate a number the provider reports exactly, and a
+     provider-specific one at that — which is precisely the coupling this file exists above.
+
+     So a `Chars` figure is a proxy for size and is named to say so. It is the right tool for
+     the question it is actually asked — *which part of this request was big, and did
+     retrieval grow* — and the wrong tool for predicting a bill. Tokens answer that, come
+     from the provider, and are recorded separately. */
+  function measureChars(value) {
+    if (value === null || value === undefined) return 0;
+    if (typeof value === 'string') return value.length;
+    try { return JSON.stringify(value)?.length || 0; } catch (e) { return 0; }
+  }
+
+  const sum = values => values.reduce((total, value) => total + (Number(value) || 0), 0);
+
+  /* Adds only the counts a provider actually reported, and keeps `null` when it reported
+     none of them across the whole turn. A turn totalling `0` cached tokens because caching
+     was off is a real measurement; a turn totalling `0` because nobody said is a fiction, and
+     a cost figure built on the second one is wrong in a way nothing downstream could detect. */
+  function totalReported(entries, field) {
+    let total = null;
+    for (const entry of entries) {
+      const value = entry?.[field];
+      if (!Number.isFinite(value)) continue;
+      total = (total === null ? 0 : total) + value;
+    }
+    return total;
+  }
+
   function defaultCreateId(prefix) {
     const c = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
     if (c && typeof c.randomUUID === 'function') return `${prefix}-${c.randomUUID()}`;
@@ -100,6 +136,14 @@
     createId = defaultCreateId,
     createSessionId = () => defaultCreateId('conv'),
     onTrace = null,
+    /* `{describeCost({model, usage}), describeTurnCost(costs)}` — a rate book, as built by
+       `js/agent/turn-cost.js`. Injected rather than imported, because a per-token price is a
+       provider's fact and this file is not allowed to hold one, for the same reason the model
+       itself arrives as an adapter. Both halves come from the same place so that a turn total
+       and the calls under it can never be summed by two different rules. Absent means every
+       cost reads "unavailable", which is the correct answer when nobody has said what a token
+       costs. */
+    pricing = null,
     onStateChange = null,
     /* Told when this runtime's conversation starts and when it ends, with the session id or
        null. The runtime does not own session-scoped working state — it owns a transcript —
@@ -226,10 +270,24 @@
       if (waiting.length) {
         lines.push(`Waiting for the user to approve: ${waiting.map(item => `${item.summary || item.tool} (${item.actionId})`).join('; ')}.`);
       }
-      input.push({ role: 'system', content: lines.join('\n') });
+      const situationText = lines.join('\n');
+      input.push({ role: 'system', content: situationText });
       for (const entry of turns) input.push({ role: entry.role, content: entry.text });
       if (pendingTurnText) input.push({ role: 'user', content: pendingTurnText });
-      return input;
+
+      /* Measured here rather than inferred later, because this is the only place that knows
+         which part of the request is which. Downstream everything is an undifferentiated
+         array of items, and "how much of this turn was retrieved context" — the question
+         Phase 5 has to answer to know whether progressive retrieval is behaving — cannot be
+         recovered from it. */
+      return {
+        items: input,
+        chars: {
+          situation: measureChars(situationText),
+          transcript: sum(turns.map(entry => measureChars(entry.text))),
+          pendingInput: measureChars(pendingTurnText)
+        }
+      };
     }
 
     /* ── Executing one requested capability ───────────────────────────────
@@ -250,7 +308,18 @@
         error: null,
         startedAt: startedAtCall,
         finishedAt: null,
-        durationMs: null
+        durationMs: null,
+        /* Position in the turn, stamped rather than left to array order. Order survives in
+           `turnRecord.actions` today, but it survives as a convention — anything that
+           filters, sorts or merges those records loses it silently, and "which tool did it
+           reach for first" is the single most useful thing about a retrieval trace. */
+        sequence: turnRecord.actions.length + 1,
+        attempts: 1,
+        retries: [],
+        /* Size of the receipt the tool returned, by the rule in `measureChars`. This is the
+           retrieved-context number: a tool result is how life context enters a turn, so the
+           sum of these is what retrieval actually put in front of the model. */
+        resultChars: 0
       };
 
       /* The whitelist is enforced here as well as in what was offered, because "the model
@@ -284,9 +353,23 @@
          and reporting that is more honest than looping. */
       if (raw?.status === 'stale_context' && Number.isInteger(raw.currentRevision)) {
         trace('tool:stale', { actionId, tool: record.tool, was: turnRevision, now: raw.currentRevision });
+        const retryStartedAt = now();
         turnRevision = raw.currentRevision;
         if (typeof refreshContext === 'function') { try { await refreshContext('mid-turn-stale'); } catch (e) {} }
         raw = await attempt(turnRevision);
+        /* The one retry that exists anywhere in a Hearth turn, and until now it was visible
+           only in a trace that dies with the tab. It costs a second execution of the tool and
+           a context refresh, so a turn that quietly did this twice looks — in every latency
+           number — like a turn where a tool was simply slow. Recording the attempt separates
+           "this tool is slow" from "this turn kept being overtaken", which have nothing to do
+           with each other and completely different fixes. */
+        record.attempts = 2;
+        record.retries.push({
+          attempt: 2,
+          reason: 'stale_context',
+          latencyMs: now() - retryStartedAt,
+          recovered: raw?.status !== 'stale_context'
+        });
       }
 
       record.finishedAt = now();
@@ -319,12 +402,19 @@
       actionsById.set(actionId, record);
       turnRecord.actions.push(actionId);
       noteMentions([...personIdsIn(call.arguments), ...personIdsIn(raw?.value)]);
+      /* Measured on what the model is actually handed, not on the raw receipt. The two differ
+         by the stripped tokens, and this number's whole job is to say how much context the
+         turn put in front of the model — so it has to be the thing the model got. */
+      const modelResult = forModel(record, raw);
+      record.resultChars = measureChars(modelResult);
+
       trace('tool:done', {
         actionId, tool: record.tool, status: record.status,
-        durationMs: record.durationMs, kernelStatus: raw?.status || null
+        durationMs: record.durationMs, kernelStatus: raw?.status || null,
+        resultChars: record.resultChars, attempts: record.attempts
       });
 
-      return { record, modelResult: forModel(record, raw) };
+      return { record, modelResult };
     }
 
     /* What the model is allowed to learn about what it just did.
@@ -387,7 +477,18 @@
       const turnRecord = {
         turnId, sessionId, at: now(), input: text,
         actions: [], roundTrips: 0, toolCalls: 0,
+        /* Kept as they were. Two flat arrays cannot express a model call that failed — the
+           usage entry is missing and the latency entry lines up with the wrong call — but
+           evals, the durable trace and the bridge all read them, and breaking those to fix a
+           gap that can be fixed by adding is not a trade worth making. `modelCalls` below is
+           the record that can express it; these two remain the summary they always were. */
         modelLatencyMs: [], usage: [], text: null,
+        /* One entry per provider invocation, in order, including the ones that threw. The
+           distinction this exists to protect: a *turn* is one thing the user said, and a
+           *model call* is one round trip inside it. Conflating them makes a turn that took
+           four passes look like four turns and makes its cost look like a quarter of what it
+           was. */
+        modelCalls: [],
         status: 'running', groundingWarnings: []
       };
       const startedTurn = now();
@@ -408,20 +509,81 @@
           if (now() > deadline) { failure = { status: 'turn_timeout' }; break; }
           turnRecord.roundTrips = pass + 1;
           const modelStart = now();
+          const instructionText = resolveInstructions();
+          const built = buildInput(pass === 0 ? text : null);
+          const offered = availableTools();
+          /* The semantic decomposition of this request, by Hearth's own three layers rather
+             than by the provider's item types. Measured before the call so it is recorded
+             even when the call fails — a request that was too big to answer is exactly the
+             one whose size you want.
+
+               core       the instruction: who Hearth is and what it may do. Constant-ish.
+               session    the situation block and the conversation so far. Grows with a turn.
+               retrieved  the within-turn working material this particular request carried:
+                          every tool result so far plus the model's own tool-call items,
+                          because all of it is re-sent on every subsequent pass.
+
+             **These are per-request figures and must not be summed across passes.** The
+             instruction is re-sent whole each time, so adding `core` over four passes reports
+             four instructions where there was one; `retrieved` re-carries every earlier
+             result, so adding it counts the first tool result four times. The turn totals
+             below take the last pass for the first two and sum the distinct action results
+             for the third, which is why a turn's `retrieved` total is smaller than its last
+             call's `retrieved` — one counts what entered the turn, the other what one request
+             carried, and both are worth having.
+
+             Tool descriptors are absent on purpose: they are counted at the adapter, which is
+             the only place they exist in the shape that goes on the wire. */
+          const contextChars = {
+            core: measureChars(instructionText),
+            session: built.chars.situation + built.chars.transcript + built.chars.pendingInput,
+            retrieved: sum(working.map(measureChars)),
+            sessionDetail: { ...built.chars }
+          };
+          const modelCall = {
+            sequence: turnRecord.modelCalls.length + 1,
+            pass: pass + 1,
+            model: null,
+            status: 'ok',
+            latencyMs: null,
+            usage: null,
+            contextChars,
+            requestChars: null,
+            toolsOffered: offered.length,
+            cost: null
+          };
+          turnRecord.modelCalls.push(modelCall);
+
           let response;
           try {
             response = await model.respond({
-              instructions: resolveInstructions(),
-              input: [...buildInput(pass === 0 ? text : null), ...working],
-              tools: availableTools(),
+              instructions: instructionText,
+              input: [...built.items, ...working],
+              tools: offered,
               signal
             });
           } catch (error) {
             failure = { status: error?.status || 'model_unavailable', message: String(error?.message || 'The model could not be reached') };
+            /* A failed call still spent time, and until now it spent it invisibly: the
+               latency push below was unreachable on this path, so the seconds a timeout
+               burned reappeared as unattributed turn overhead. A turn that timed out twice
+               and a turn that was slow for no reason produced the same numbers. */
+            modelCall.status = failure.status;
+            modelCall.latencyMs = now() - modelStart;
             trace('model:error', { turnId, pass, status: failure.status });
             break;
           }
-          turnRecord.modelLatencyMs.push(now() - modelStart);
+          modelCall.latencyMs = now() - modelStart;
+          modelCall.model = response?.model ?? null;
+          modelCall.usage = response?.usage ?? null;
+          modelCall.requestChars = response?.requestChars ?? null;
+          if (typeof pricing?.describeCost === 'function') {
+            /* Never allowed to end a turn. A rate book that throws is a configuration
+               problem; a conversation that dies because of one is a product failure. */
+            try { modelCall.cost = pricing.describeCost({ model: modelCall.model, usage: modelCall.usage }) || null; }
+            catch (e) { modelCall.cost = null; }
+          }
+          turnRecord.modelLatencyMs.push(modelCall.latencyMs);
           if (response?.usage) turnRecord.usage.push(response.usage);
 
           const toolCalls = Array.isArray(response?.toolCalls) ? response.toolCalls : [];
@@ -589,6 +751,13 @@
       summary: record.summary,
       error: record.error,
       durationMs: record.durationMs,
+      /* Observability, not authority. Nothing renders from these and nothing decides state
+         from them — they exist so a finished turn can be explained: in what order it reached
+         for things, how big what came back was, and whether it had to ask twice. */
+      sequence: record.sequence,
+      attempts: record.attempts,
+      retries: record.retries.map(retry => ({ ...retry })),
+      resultChars: record.resultChars,
       awaitingApproval: record.status === ACTION_STATUS.PENDING_CONFIRMATION,
       externalWritten: record.receipt?.value?.externalWritten === true,
       value: record.receipt?.value ?? null,
@@ -598,12 +767,131 @@
     const pendingActions = () => [...actionsById.values()]
       .filter(record => record.status === ACTION_STATUS.PENDING_CONFIRMATION)
       .map(publicAction);
+    /* ── What one turn came to ────────────────────────────────────────────
+       Every number here is derived from the per-call and per-action records rather than
+       accumulated alongside them, so a total can never drift from its parts.
+
+       **The timing semantics, stated exactly, because a plausible-looking number here would
+       be worse than none.** `toolMs` is the summed wall-clock duration of the tool calls —
+       and it is a genuine share of the turn's wall clock only because the loop in `send`
+       awaits each call in turn. Tools do not run concurrently in this runtime. If that ever
+       changes, this sum stops being a share of anything and must be renamed before it is
+       believed. `otherMs` is what is left after model and tool time: instruction composition,
+       serialization, the resolver, and the gaps between awaits. It is a remainder, not a
+       measurement, and it is floored at zero because a clock that moves backwards should not
+       produce a negative attribution.
+
+       **Retry latency is inside `toolMs`, not beside it.** A retried call's `durationMs`
+       spans both attempts, so adding `retryMs` to the total would count those milliseconds
+       twice. It is reported as the part *of* `toolMs` that a retry is responsible for. */
+    function turnTotals(record) {
+      const actions = record.actions.map(id => actionsById.get(id)).filter(Boolean);
+      const calls = record.modelCalls;
+      const usages = calls.map(call => call.usage).filter(Boolean);
+
+      const modelMs = sum(calls.map(call => call.latencyMs));
+      const toolMs = sum(actions.map(action => action.durationMs));
+      const retryMs = sum(actions.flatMap(action => action.retries.map(retry => retry.latencyMs)));
+
+      return Object.freeze({
+        modelCalls: calls.length,
+        modelCallsFailed: calls.filter(call => call.status !== 'ok').length,
+        toolCalls: actions.length,
+        toolRetries: sum(actions.map(action => action.attempts - 1)),
+
+        tokens: Object.freeze({
+          input: totalReported(usages, 'inputTokens'),
+          cachedInput: totalReported(usages, 'cachedInputTokens'),
+          output: totalReported(usages, 'outputTokens'),
+          /* Reported, never added to output. It is already inside it — see `turn-cost.js`. */
+          reasoning: totalReported(usages, 'reasoningTokens')
+        }),
+
+        latency: Object.freeze({
+          totalMs: record.durationMs ?? null,
+          modelMs,
+          toolMs,
+          retryMs,
+          otherMs: record.durationMs == null ? null : Math.max(0, record.durationMs - modelMs - toolMs)
+        }),
+
+        /* The last request's core and session sizes rather than a sum, and a sum of distinct
+           results for `retrieved`. Three different rules for three fields, because the three
+           quantities behave differently across passes and one rule would be wrong for two of
+           them — see the note where these are measured. What this reports is "how much of
+           each kind of context this turn involved", with nothing counted twice. */
+        contextChars: Object.freeze({
+          core: calls.length ? (calls[calls.length - 1].contextChars?.core ?? 0) : 0,
+          session: calls.length ? (calls[calls.length - 1].contextChars?.session ?? 0) : 0,
+          retrieved: sum(actions.map(action => action.resultChars)),
+          toolDescriptors: calls.length ? (calls[calls.length - 1].requestChars?.tools ?? null) : null,
+          lastRequestTotal: calls.length ? (calls[calls.length - 1].requestChars?.total ?? null) : null
+        }),
+
+        writes: writeSummary(actions),
+        cost: describeTurnCost(calls.map(call => call.cost))
+      });
+    }
+
+    /* What this turn did to canonical state, counted off the receipts the mutation layer
+       already returns. Counts and ids only: the records themselves stay where they belong,
+       and a telemetry store that copied them would be a second, unowned, un-corrected copy
+       of the user's life. */
+    function writeSummary(actions) {
+      const created = [];
+      const corrected = [];
+      const reverted = [];
+      let failed = 0;
+
+      for (const action of actions) {
+        const value = action.receipt?.value;
+        if (action.status === ACTION_STATUS.FAILED || action.status === ACTION_STATUS.REFUSED) failed += 1;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+        // `written`, `superseded`, `removed` and `reinstated` are the mutation layer's own
+        // receipt vocabulary — see js/agent/life-context-mutation.js.
+        for (const ids of Object.values(value.written || {})) {
+          if (Array.isArray(ids)) created.push(...ids.map(String));
+        }
+        for (const ids of Object.values(value.removed || {})) {
+          if (Array.isArray(ids)) reverted.push(...ids.map(String));
+        }
+        if (Array.isArray(value.superseded)) corrected.push(...value.superseded.map(String));
+        if (Array.isArray(value.reinstated)) reverted.push(...value.reinstated.map(String));
+      }
+
+      const unique = ids => [...new Set(ids)].slice(0, 24);
+      return Object.freeze({
+        created: unique(created),
+        corrected: unique(corrected),
+        reverted: unique(reverted),
+        failedActions: failed
+      });
+    }
+
+    /* Deliberately not a second implementation of the sum. Adding costs is pricing's job and
+       it already knows the rules — that a partial total must announce itself, and which
+       version priced it. A local copy here would be the same arithmetic maintained twice, and
+       the two would disagree the first time one of those rules changed. */
+    const describeTurnCost = costs => {
+      const entries = costs.filter(Boolean);
+      if (typeof pricing?.describeTurnCost !== 'function') {
+        return Object.freeze({ available: false, reason: 'no_pricing_configured', amount: null, calls: entries.length });
+      }
+      try { return pricing.describeTurnCost(entries); }
+      catch (e) { return Object.freeze({ available: false, reason: 'pricing_error', amount: null, calls: entries.length }); }
+    };
+
     const publicTurn = record => Object.freeze({
       turnId: record.turnId, status: record.status, roundTrips: record.roundTrips,
       toolCalls: record.toolCalls, durationMs: record.durationMs,
       modelLatencyMs: record.modelLatencyMs.slice(), usage: record.usage.slice(),
       groundingWarnings: record.groundingWarnings.slice(),
-      toolsOffered: availableTools().length
+      toolsOffered: availableTools().length,
+      /* Per-call detail alongside the totals, because an aggregate that cannot be broken back
+         down is a number nobody can act on: "this turn cost four cents" is only useful next
+         to which of its four calls spent them. */
+      modelCalls: record.modelCalls.map(call => Object.freeze({ ...call })),
+      totals: turnTotals(record)
     });
 
     const describe = () => Object.freeze({

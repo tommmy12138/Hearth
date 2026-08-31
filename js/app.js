@@ -365,6 +365,7 @@ const HEARTH_STORAGE_INVENTORY = Object.freeze([
   // ── Development only ──
   {key:'hearth_dev_trace_v1',                disposition:'diagnostic', why:'disabled by default and never enabled in a shipped build'},
   {key:'hearth_dev_trace_enabled_v1',        disposition:'diagnostic', why:'whether a developer switched the trace on, remembered so that diagnosing a bad turn does not require having predicted it'},
+  {key:'hearth_model_pricing_v1',            disposition:'diagnostic', why:'per-token rates a developer read off the provider’s price list, so a turn trace can report cost; empty by default, and never anything about the user'},
 
   // ── Written by nothing ──
   {key:'hearth_onboarding_draft_v1',         disposition:'dead', why:'the draft store of an onboarding that no longer exists'},

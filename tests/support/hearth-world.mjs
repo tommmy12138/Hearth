@@ -40,6 +40,7 @@ const MODULES = [
   '../../js/agent/life-context-mutation.js',
   '../../js/agent/turn-trace.js',
   '../../js/agent/dev-trace-store.js',
+  '../../js/agent/turn-cost.js',
   '../../js/agent/hearth-instructions.js',
   '../../js/agent/intelligence-runtime.js',
   '../../js/integrations/openai-responses.js',
@@ -140,9 +141,19 @@ export function scriptedProvider(steps) {
       return {
         ok: true, status: 200,
         async json() {
+          /* A step may state its own usage. The default stays exactly what it was, so no
+             existing scenario changes; the override exists because the dimensions that decide
+             whether a cost figure is right — cached input, reasoning tokens, and a provider
+             that omits a field rather than reporting zero — cannot be exercised against a
+             usage block that is the same on every request. `null` for the whole block models
+             a provider that reported no usage at all. */
+          const usage = resolved && 'usage' in resolved
+            ? resolved.usage
+            : { input_tokens: 400 + requests.length * 50, output_tokens: 30, total_tokens: 430 };
           return {
             id: `resp_${requests.length}`, status: 'completed', output,
-            usage: { input_tokens: 400 + requests.length * 50, output_tokens: 30, total_tokens: 430 }
+            ...(resolved?.model ? { model: resolved.model } : {}),
+            ...(usage === null ? {} : { usage })
           };
         }
       };

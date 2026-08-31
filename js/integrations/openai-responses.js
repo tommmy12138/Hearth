@@ -173,10 +173,26 @@
     return {
       text: text || null,
       toolCalls,
+      /* Every dimension the provider reports, and `null` for every one it does not.
+
+         `null` rather than `0` throughout, because the two mean opposite things and the
+         difference decides whether a cost figure can be trusted: a turn that used no cached
+         input and a turn whose provider did not mention caching look identical once both are
+         zero, and only one of them is priceable.
+
+         Two containment rules travel with these numbers and are relied on by
+         `turn-cost.js` — `cached_tokens` is a subset of `input_tokens`, and
+         `reasoning_tokens` is a subset of `output_tokens`. Neither is additive, and treating
+         either as a separate quantity double-counts it. */
       usage: payload?.usage ? {
         inputTokens: payload.usage.input_tokens ?? null,
         outputTokens: payload.usage.output_tokens ?? null,
         cachedInputTokens: payload.usage.input_tokens_details?.cached_tokens ?? null,
+        /* Billed inside `output_tokens` and invisible without this line. Worth its own
+           dimension anyway: it is the only measure of how much of a turn's spend went on
+           thinking rather than on the sentence, which is the number that tells you whether a
+           reasoning-effort setting was worth it. */
+        reasoningTokens: payload.usage.output_tokens_details?.reasoning_tokens ?? null,
         totalTokens: payload.usage.total_tokens ?? null
       } : null,
       raw: { responseId: payload?.id || null, status: payload?.status || null, replayItems }
@@ -238,6 +254,26 @@
       if (!body.tools.length) delete body.tools;
       const effort = getReasoningEffort();
       if (effort) body.reasoning = { effort: String(effort) };
+
+      /* What was actually put on the wire, measured after the body is final.
+
+         The runtime measures the *meaning* of a request — which part came from the
+         instruction, the transcript, or retrieval — and cannot measure this: it never sees a
+         tool descriptor serialized, because turning Hearth's schemas into a provider's tool
+         shape happens in this file and nowhere else. So the two measurements are deliberately
+         different views of the same request, taken at the only boundary where each is true.
+
+         Characters, not bytes and emphatically not tokens. `length` is UTF-16 code units of
+         the serialized JSON; it needs no encoder, means the same thing in every runtime
+         Hearth runs in, and is honest about being a proxy. A tokenizer here would cost a
+         second full pass over every request to produce a number the provider is about to
+         report anyway. */
+      const requestChars = {
+        instructions: body.instructions.length,
+        tools: body.tools ? JSON.stringify(body.tools).length : 0,
+        input: JSON.stringify(body.input).length
+      };
+      requestChars.total = requestChars.instructions + requestChars.tools + requestChars.input;
 
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       const timer = controller && typeof setTimeout === 'function'
@@ -303,6 +339,15 @@
           });
         } catch (e) { /* metrics must never break a turn */ }
       }
+      /* Which model actually served this call, reported by the call itself.
+
+         The bridge could read the configured model out of storage instead, and used to — but
+         that answers "what is configured now", not "what answered then". The two differ
+         across a mid-session model change and across every historical record, which is
+         exactly when a cost or latency figure most needs to say which model it belongs to.
+         The provider's own echo is preferred over the request when present. */
+      mapped.model = payload?.model ? String(payload.model) : body.model;
+      mapped.requestChars = requestChars;
       return mapped;
     }
 

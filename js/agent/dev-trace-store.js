@@ -168,6 +168,61 @@
         toolsOffered: turn?.toolsOffered ?? null,
         groundingWarnings: (turn?.groundingWarnings || []).map(warning => warning.kind),
 
+        /* The runtime's own totals, taken whole rather than recomputed.
+
+           The two lines above were the entire durable account of what a turn spent, and they
+           were lossy in a way that mattered: cached input was measured by the adapter and
+           dropped here, reasoning tokens were never measured at all, and both are the numbers
+           that decide whether a turn was expensive for a good reason. Recomputing them here
+           would also mean two files summing the same records by two rules, so this copies the
+           runtime's arithmetic instead of repeating it. `null` survives as `null` — a
+           provider that did not report caching must not read back as a turn that used none. */
+        totals: turn?.totals ? {
+          modelCalls: turn.totals.modelCalls ?? null,
+          modelCallsFailed: turn.totals.modelCallsFailed ?? null,
+          toolRetries: turn.totals.toolRetries ?? null,
+          tokens: { ...(turn.totals.tokens || {}) },
+          latency: { ...(turn.totals.latency || {}) },
+          contextChars: { ...(turn.totals.contextChars || {}) },
+          writes: {
+            created: (turn.totals.writes?.created || []).slice(0, 12),
+            corrected: (turn.totals.writes?.corrected || []).slice(0, 12),
+            reverted: (turn.totals.writes?.reverted || []).slice(0, 12),
+            failedActions: turn.totals.writes?.failedActions ?? 0
+          },
+          cost: { ...(turn.totals.cost || {}) }
+        } : null,
+
+        /* Per provider invocation, so a turn's total can be broken back down into the calls
+           that produced it. Which model answered is recorded per call rather than read off
+           configuration after the fact, because configuration says what is set now and this
+           has to say what answered then. No context or reply travels with it — sizes and
+           counts only. */
+        modelCalls: (Array.isArray(turn?.modelCalls) ? turn.modelCalls : []).slice(0, 8).map(call => ({
+          sequence: call.sequence ?? null,
+          model: call.model ?? null,
+          status: call.status ?? null,
+          latencyMs: call.latencyMs ?? null,
+          usage: call.usage ? { ...call.usage } : null,
+          contextChars: call.contextChars ? {
+            core: call.contextChars.core ?? null,
+            session: call.contextChars.session ?? null,
+            retrieved: call.contextChars.retrieved ?? null
+          } : null,
+          requestChars: call.requestChars ? { ...call.requestChars } : null,
+          toolsOffered: call.toolsOffered ?? null,
+          /* The amount and the version that produced it. The usage above is kept beside it on
+             purpose: a price list changes, and a stored cost with no usage behind it can never
+             be corrected — this way any past turn can be repriced. */
+          cost: call.cost ? {
+            available: call.cost.available === true,
+            amount: call.cost.amount ?? null,
+            currency: call.cost.currency ?? null,
+            pricingVersion: call.cost.pricingVersion ?? null,
+            reason: call.cost.reason ?? null
+          } : null
+        })),
+
         /* The heart of it: what was asked for, what the kernel said, and what came out. The
            `records` field is what makes a trace answer "and where did it end up". */
         actions: (Array.isArray(actions) ? actions : []).slice(0, 24).map(action => ({
@@ -179,7 +234,20 @@
           durationMs: action.durationMs ?? null,
           error: action.error ? String(action.error).slice(0, 120) : null,
           arguments: safeArguments(action.arguments ?? null),
-          records: canonicalIdsIn(action.value)
+          records: canonicalIdsIn(action.value),
+          /* Where in the turn this ran, how big what came back was, and whether it took more
+             than one go. `resultChars` is a size and never the payload: it separates "the
+             retrieval returned nothing" from "the retrieval returned the user's whole life",
+             which read identically in a trace that records only that a tool succeeded. */
+          sequence: action.sequence ?? null,
+          resultChars: action.resultChars ?? null,
+          attempts: action.attempts ?? null,
+          retries: (Array.isArray(action.retries) ? action.retries : []).slice(0, 4).map(retry => ({
+            attempt: retry.attempt ?? null,
+            reason: retry.reason ?? null,
+            latencyMs: retry.latencyMs ?? null,
+            recovered: retry.recovered === true
+          }))
         })),
 
         // Which families of context this turn actually went and read.
@@ -219,18 +287,101 @@
     const all = () => load();
     const clear = () => { memory = []; if (canPersist) { try { storage.write(STORAGE_KEY, '[]'); } catch (e) {} } return true; };
 
+    /* One turn, readable in a console.
+
+       Not a dashboard and not on the way to being one. The question this answers — *what did
+       that turn retrieve, what did it spend, where did the time go, and why* — currently
+       takes reading four nested objects in a devtools inspector, and the answer is usually
+       one line long. Everything printed here is already in the record; the only thing added
+       is a shape a person can read without expanding anything.
+
+       Renders only metadata, because that is all the record holds. A store in `retainText`
+       mode has text in it and this still will not print it — a formatter is exactly the place
+       where a sentence about someone's marriage ends up pasted into a bug report. */
+    function describeTurn(turnId = null) {
+      const records = load();
+      const record = turnId ? records.find(item => item.turnId === String(turnId)) : records[0];
+      if (!record) return '';
+
+      const totals = record.totals || {};
+      const tokens = totals.tokens || {};
+      const latency = totals.latency || {};
+      const context = totals.contextChars || {};
+      const writes = totals.writes || {};
+      const cost = totals.cost || {};
+      const show = value => (value === null || value === undefined ? '—' : String(value));
+      const ms = value => (Number.isFinite(value) ? `${value}ms` : '—');
+      const lines = [];
+
+      lines.push('HEARTH TURN TRACE');
+      lines.push('─'.repeat(56));
+      lines.push(`turn      ${show(record.turnId)}`);
+      lines.push(`session   ${show(record.sessionId)}`);
+      lines.push(`status    ${show(record.status)}${record.errorClass ? ` (${record.errorClass})` : ''}`);
+      lines.push(`duration  ${ms(record.latencyMs)}   model ${ms(latency.modelMs)} · tools ${ms(latency.toolMs)} · other ${ms(latency.otherMs)}`);
+
+      const models = [...new Set((record.modelCalls || []).map(call => call.model).filter(Boolean))];
+      lines.push('');
+      lines.push('MODEL');
+      lines.push(`  calls     ${show(totals.modelCalls ?? record.roundTrips)}${totals.modelCallsFailed ? ` (${totals.modelCallsFailed} failed)` : ''}`);
+      lines.push(`  model(s)  ${models.length ? models.join(', ') : show(record.model)}`);
+      lines.push(`  input     ${show(tokens.input)}   cached ${show(tokens.cachedInput)}`);
+      lines.push(`  output    ${show(tokens.output)}   reasoning ${show(tokens.reasoning)} (inside output)`);
+      lines.push(`  cost      ${cost.available ? `${cost.amount} ${cost.currency || ''} · ${cost.pricingVersion || ''}` : `unavailable (${show(cost.reason)})`}`);
+
+      lines.push('');
+      lines.push('CONTEXT  (characters, not tokens)');
+      lines.push(`  core      ${show(context.core)}`);
+      lines.push(`  session   ${show(context.session)}`);
+      lines.push(`  retrieved ${show(context.retrieved)}`);
+      lines.push(`  tools     ${show(context.toolDescriptors)}`);
+
+      lines.push('');
+      lines.push('TOOLS / RETRIEVAL');
+      if (!(record.actions || []).length) lines.push('  (none)');
+      for (const action of record.actions || []) {
+        const retried = action.attempts > 1 ? ` ×${action.attempts}` : '';
+        lines.push(`  ${show(action.sequence)}. ${show(action.tool)}${retried}  ${ms(action.durationMs)}  ${show(action.status)}  ${show(action.resultChars)} chars`);
+      }
+
+      lines.push('');
+      lines.push('WRITES');
+      lines.push(`  created   ${(writes.created || []).length}${(writes.created || []).length ? ` · ${writes.created.join(', ')}` : ''}`);
+      lines.push(`  corrected ${(writes.corrected || []).length}${(writes.corrected || []).length ? ` · ${writes.corrected.join(', ')}` : ''}`);
+      lines.push(`  reverted  ${(writes.reverted || []).length}${(writes.reverted || []).length ? ` · ${writes.reverted.join(', ')}` : ''}`);
+
+      const retries = (record.actions || []).flatMap(action => (action.retries || []).map(retry => ({ tool: action.tool, ...retry })));
+      if (retries.length) {
+        lines.push('');
+        lines.push('RETRIES');
+        for (const retry of retries) {
+          lines.push(`  ${show(retry.tool)} attempt ${show(retry.attempt)} · ${show(retry.reason)} · ${ms(retry.latencyMs)} · ${retry.recovered ? 'recovered' : 'still failing'}`);
+        }
+      }
+
+      const failures = (record.actions || []).filter(action => action.error);
+      if (failures.length || record.errorClass) {
+        lines.push('');
+        lines.push('FAILURES');
+        if (record.errorClass) lines.push(`  turn · ${record.errorClass} · ${show(record.status)}`);
+        for (const action of failures) lines.push(`  ${show(action.tool)} · ${show(action.error)}`);
+      }
+
+      return lines.join('\n');
+    }
+
     /* What this store is currently holding and under which promises — the thing to print
        before believing anything about a privacy boundary. */
     const describePolicy = () => Object.freeze({
       enabled, retainText, maxRecords: cap, maxAgeMs: horizon,
       persisted: canPersist, storageKey: canPersist ? STORAGE_KEY : null,
       records: load().length,
-      keeps: 'timestamps, session and turn ids, model and configuration, tool names and structural arguments, kernel receipt status, canonical record ids, latency, token counts, error classification',
-      neverKeeps: 'model reasoning, confirmation or rollback tokens, credentials, free-text tool arguments'
+      keeps: 'timestamps, session and turn ids, model and configuration, per-model-call usage and latency, tool names and structural arguments, kernel receipt status, canonical record ids, context and result sizes in characters, retry attempts, cost and its pricing version, error classification',
+      neverKeeps: 'model reasoning, confirmation or rollback tokens, credentials, free-text tool arguments, retrieved context bodies, tool result bodies, request or reply payloads'
         + (retainText ? '' : ', user text, model replies')
     });
 
-    return Object.freeze({ recordTurn, all, clear, describePolicy, classifyError, safeArguments });
+    return Object.freeze({ recordTurn, all, clear, describeTurn, describePolicy, classifyError, safeArguments });
   }
 
   return Object.freeze({
