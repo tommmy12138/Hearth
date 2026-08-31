@@ -88,7 +88,38 @@ function hearthPhoneDigits(value){
   const digits=String(value||'').replace(/\D/g,'');
   return digits.length>=7?digits:'';
 }
+/* Is this person already in Hearth?
+
+   One question, and after this it has one answer. `js/domain/person-lifecycle.js` owns it —
+   `findExisting` checks an identity link first, then a normalized phone, then an email, then
+   a name, and reports a name-only match as a *possible* duplicate rather than proof. The
+   rules below were a second, weaker implementation of the same question, and the two
+   disagreed in ways the user would meet as a second copy of someone they already had:
+
+     · email was never checked here at all;
+     · the phone check read the bare `phone` field, so somebody whose number arrived from
+       Contacts and lives in `contactPhones[]` was invisible to it.
+
+   Either one puts a fresh, empty record beside a person who already has every memory, plan
+   and detail attached to them — and nothing tells the user the two are the same person.
+
+   So this delegates. The old rules stay underneath as the answer for a build where the
+   identity stack did not load, because a weaker duplicate check is better than none. */
 function hearthFindLikelyDuplicate(candidate, list){
+  const lifecycle=(typeof window!=='undefined'&&window.HearthIdentity)?window.HearthIdentity.people:null;
+  if(lifecycle&&typeof lifecycle.findExisting==='function'){
+    const contactRecord=candidate&&candidate.contactRecord;
+    const found=lifecycle.findExisting({
+      provider:'apple_contacts',
+      providerId:String((candidate&&candidate.contactId)||contactRecord?.contactId||''),
+      displayName:candidate&&candidate.name,
+      phone:candidate&&candidate.phone,
+      email:candidate&&candidate.email,
+      phones:(contactRecord?.contactPhones||[]).map(item=>item&&item.number).filter(Boolean),
+      emails:(contactRecord?.contactEmails||[]).map(item=>item&&item.address).filter(Boolean)
+    });
+    return found?found.person:null;
+  }
   const norm=(typeof window!=='undefined'&&typeof window.hearthNormalizeWords==='function')
     ? window.hearthNormalizeWords
     : (v=>String(v||'').toLocaleLowerCase().trim());
@@ -2711,9 +2742,12 @@ function openDuplicatePersonSheet(values, existing){
   if(sub){
     const norm=(typeof window.hearthNormalizeWords==='function')?window.hearthNormalizeWords:(v=>String(v||'').toLocaleLowerCase().trim());
     const sameName = norm(values && values.name) === norm(existing.name);
+    /* "with this phone number" was true while a phone was the only thing besides a name that
+       could match. Duplicate detection now also recognises an email and an identity link, so
+       naming the phone specifically would sometimes tell the user something that is not so. */
     sub.textContent = sameName
       ? 'Hearth already knows someone by this name.'
-      : 'Hearth already knows someone with this phone number.';
+      : 'Hearth already knows someone with these contact details.';
   }
   const overlay=document.getElementById('duplicatePersonOverlay'), sheet=document.getElementById('duplicatePersonSheet');
   if(overlay) overlay.classList.add('show');
