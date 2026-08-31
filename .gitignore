@@ -32,3 +32,12 @@ CLAUDE.local.md
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+# Hearth Autopilot local run state
+# Run state, verbose agent logs and per-phase reports are local execution records, not
+# product history. Keeping them untracked is also what lets Autopilot require a clean
+# working tree before every phase without tripping over its own output.
+.hearth/state.json
+.hearth/state.json.tmp
+.hearth/runs/
+.hearth/reports/

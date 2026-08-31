@@ -1,0 +1,54 @@
+# Hearth Autopilot roadmap
+#
+# The list of established requirements Autopilot is allowed to act on, in order. This file
+# is the only thing that tells Autopilot what to build, so a phase that is not written down
+# here does not get built — which is the point. An empty roadmap is a valid state and
+# Autopilot reports it rather than inventing work.
+#
+# Deliberately empty of product phases as of 2026-08-31. No forward-looking phase plan
+# exists anywhere in this repository: `docs/UI-LOOP-ALIGNMENT-PLAN.md` is a completed 2026-07
+# plan, and `docs/STATUS.md` records what is built rather than what comes next. Populating
+# this from those documents would mean inventing phases, and a fabricated roadmap executed
+# autonomously is the worst thing this system could do. Add phases by hand, from a decision
+# the owner has actually made.
+#
+# Field reference
+#
+#   id                   required. Letters, digits, dot, dash, underscore. Becomes a
+#                        directory name under .hearth/runs/, and must be unique.
+#   name                 required. Short human name; used in the commit message.
+#   objective            required. What the phase accomplishes. Write it as an established
+#                        requirement, not as a question — Autopilot stops on questions.
+#   status               required. pending · in_progress · completed · blocked
+#   depends_on           optional. Phase ids that must be completed first.
+#   acceptance_criteria  optional but strongly advised. What the auditor checks against.
+#                        Vague criteria produce generous audits.
+#   notes                optional. Context for the planner.
+#   completed_at         written by Autopilot on success. Do not set by hand.
+#   blocked_reason       optional. Why a human marked this blocked.
+#
+# `id` must be the first key of each phase — Autopilot locates a phase by that line when it
+# writes the completed status back.
+#
+# What belongs here: established requirements. "Implement the agreed X."
+# What does not: product questions. "Decide whether Hearth should do X." Autopilot stops on
+# those by design, and a phase written as a question will simply block.
+
+version: 1
+
+phases: []
+
+# Example of the shape, kept as documentation rather than as work:
+#
+# phases:
+#   - id: phase-01
+#     name: Example Phase
+#     objective: >
+#       One or two sentences stating what this phase is supposed to accomplish, in terms of
+#       behaviour that either exists afterwards or does not.
+#     status: pending
+#     depends_on: []
+#     acceptance_criteria:
+#       - Something a fresh auditor can check by reading the code
+#       - Something a fresh auditor can check by running a test
+#     notes: ""
