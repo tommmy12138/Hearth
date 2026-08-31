@@ -182,3 +182,35 @@ A release candidate needs:
 ## Final rule
 
 > Testing proves user outcomes and safeguards, not merely that buttons can be tapped.
+
+## The manual behaviour sandbox
+
+`tests/tools/export-manual-hearth-scenario.mjs` prints Hearth as a reasoning problem you can
+paste into an ordinary chat window. It exists for the half hour where you want to know whether
+a tool description confuses a model *before* spending anything finding out five runs at a time.
+
+```bash
+node tests/tools/export-manual-hearth-scenario.mjs --list
+node tests/tools/export-manual-hearth-scenario.mjs P10a --model-input   # paste this
+node tests/tools/export-manual-hearth-scenario.mjs P10a                 # + the answer key
+node tests/tools/export-manual-hearth-scenario.mjs P10a --tool resolve_person --args '{"reference":"Ryan"}'
+node tests/tools/export-manual-hearth-scenario.mjs P10a --reset
+```
+
+The model asks for a tool in text, you run that line, and you paste the receipt back. The
+receipt is real: the same kernel executes it against the same synthetic world, and every step
+so far is replayed first so state is stable across the conversation.
+
+**It is faithful because nothing is copied.** The exporter runs one real turn through the real
+runtime against a scripted provider and keeps the request body — so the instructions, the 27
+tool schemas and the situation block are whatever the runtime produces today. There is no
+snapshot to go stale. `tests/manual-sandbox.mjs` asserts that.
+
+**It is not evidence, and it never becomes evidence.** One sample, an unknown model
+configuration, no function-calling API, no repetition. Every artifact says
+`MANUAL EXPLORATORY RESULT — NOT FORMAL PHASE 5 EVIDENCE`, and observations are written to the
+OS temp directory rather than anywhere a diff could pick them up. Behavioural claims come from
+`tests/live-intelligence-evals.mjs`.
+
+Nothing in this tool talks to ChatGPT. It writes text to a terminal; a person decides what to
+paste. There is no browser, no session reuse, no scraping, and no unofficial endpoint.
