@@ -3039,10 +3039,11 @@ function hearthContactsBridge(){
    it back out again if the write fails, so a person is never visible in My Folks while being
    absent from storage. The identity link itself is attached by the lifecycle rather than here,
    so that there is exactly one place that knows how a link is written. */
-function hearthCreatePersonRecord({name,identity=null,contactId='',phone='',email='',organization='',why='',provenance=null}={}){
+function hearthCreatePersonRecord({name,identity=null,contactId='',phone='',email='',organization='',why='',provenance=null,attributes=null}={}){
   const cleaned=String(name||'').replace(/\s+/g,' ').trim();
   if(!cleaned) return null;
-  const cat=hearthInferCat(cleaned,[organization,why].filter(Boolean).join(' '))||'friends';
+  const given=(attributes&&typeof attributes==='object')?attributes:{};
+  const cat=given.cat||hearthInferCat(cleaned,[organization,why].filter(Boolean).join(' '))||'friends';
   const person={
     id:nextId++, name:cleaned, cat, meta:CATEGORIES[cat]||'Someone who matters',
     intent:'maintain', details:[], dates:[],
@@ -3052,6 +3053,15 @@ function hearthCreatePersonRecord({name,identity=null,contactId='',phone='',emai
   if(organization) person.contactOrganization={company:organization,jobTitle:'',department:''};
   if(contactId) person.contactId=String(contactId);
   if(provenance?.source) person.createdVia=String(provenance.source).slice(0,40);
+  /* What the surface already knew and this record has no other way to carry — the category the
+     user picked, a detail they typed, the fields a contact picker filled in. Applied after the
+     defaults so a real answer beats an inferred one, and `id`, `name` and `createdAt` are held
+     back because they are this function's to decide. */
+  for(const [key,value] of Object.entries(given)){
+    if(key==='id'||key==='name'||key==='createdAt') continue;
+    if(value===undefined||value===null||value==='') continue;
+    person[key]=value;
+  }
   return person;
 }
 
@@ -3853,16 +3863,61 @@ function saveAddPerson(){
   if(!name) return;
   const existing = hearthFindLikelyDuplicate(values, PEOPLE);
   if(existing){ openDuplicatePersonSheet(values, existing); return; }
-  PEOPLE.unshift({
-    id: nextId++, name, cat, meta: CATEGORIES[cat] || "Someone who matters",
-    intent: 'spark',
+
+  /* Everything this form knows that the lifecycle has no opinion about. Passed through rather
+     than assembled into a record here, because the roster is the lifecycle's to write. */
+  const attributes = {
+    cat, intent: 'spark',
     details: detail ? [detail] : [], dates: Array.isArray(dates) ? dates : [],
-    phone: phone || '', email: email || '',
     photo: photo || null,
-    contactId:contactRecord?.contactId||'',contactPhones:contactRecord?.contactPhones||[],contactEmails:contactRecord?.contactEmails||[],contactUrls:contactRecord?.contactUrls||[],contactAddresses:contactRecord?.contactAddresses||[],contactOrganization:contactRecord?.contactOrganization||null,contactNote:contactRecord?.contactNote||'',contactBirthday:contactRecord?.contactBirthday||null,
-    createdAt: new Date().toISOString()
-  });
-  save();
+    contactId:contactRecord?.contactId||'',contactPhones:contactRecord?.contactPhones||[],contactEmails:contactRecord?.contactEmails||[],contactUrls:contactRecord?.contactUrls||[],contactAddresses:contactRecord?.contactAddresses||[],contactOrganization:contactRecord?.contactOrganization||null,contactNote:contactRecord?.contactNote||'',contactBirthday:contactRecord?.contactBirthday||null
+  };
+
+  /* One road to the roster.
+
+     This used to build the person and file it with `PEOPLE.unshift` followed by `save()`, whose
+     answer it threw away — so a write that failed left somebody visible in My Folks who was not
+     in storage, under a toast saying they had been saved. They survived until the next reload
+     and then vanished, taking anything said about them in between. `insert` inside the lifecycle
+     has always taken the person back out again when the write fails; the form simply was not
+     asking it to.
+
+     `allowNameMatch` is on because the duplicate question was already asked above, and asked
+     harder: `hearthFindLikelyDuplicate` reaches the same `findExisting` with the contact, phone
+     and email this form holds, where the lifecycle's own guard would see only a name. */
+  const people = window.HearthIdentity?.people;
+  if(people && typeof people.addPerson === 'function'){
+    const result = people.addPerson({
+      name,
+      reason: 'Added by hand in My Folks.',
+      provenance: { source: 'manual' },
+      allowNameMatch: true,
+      attributes
+    });
+    if(result?.reason === 'possible_duplicate'){
+      const candidate = PEOPLE.find(p => String(p.id) === String(result.candidates?.[0]?.personId));
+      if(candidate){ openDuplicatePersonSheet(values, candidate); return; }
+    }
+    if(!result?.ok){
+      // Never a toast saying someone was saved when they were not.
+      showToast('Hearth could not save that just now. Nothing was added.');
+      return;
+    }
+  } else {
+    // No identity stack in this build: the older direct write, which is better than no way in.
+    PEOPLE.unshift({
+      id: nextId++, name, meta: CATEGORIES[cat] || "Someone who matters",
+      phone: phone || '', email: email || '',
+      createdAt: new Date().toISOString(),
+      ...attributes
+    });
+    if(save() === false){
+      PEOPLE.shift();
+      showToast('Hearth could not save that just now. Nothing was added.');
+      return;
+    }
+  }
+
   closeSheet();
   renderPeople();
   showToast(`<b>${name}</b> is one of your people now.`);

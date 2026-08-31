@@ -226,7 +226,19 @@
        They still get an identity — a `manual` one, keyed to the person themselves — so that
        "has Hearth met this name before" is one question with one answer rather than two code
        paths that can disagree. */
-    function addPerson({ name, reason = '', provenance = null, allowNameMatch = false } = {}) {
+    /* `attributes` is whatever the surface already knows about this person and this file has no
+       opinion about — the category they chose, a detail they typed, a date, a photo, the contact
+       fields a picker filled in. It is handed to `createPerson` untouched.
+
+       It exists so that a form with a richer record than a promotion has does not need its own
+       road to the roster. Before it, the add-person form built its person and filed it by hand,
+       which meant it also missed what `insert` below guarantees: a write that fails takes the
+       person back out again. It did not, so a full disk left somebody visible in My Folks who
+       was not in storage, under a message saying they had been saved.
+
+       Deliberately opaque here. This file knows what makes a person *findable*; it does not
+       know what a category is, and adding a parameter per field would make it start to. */
+    function addPerson({ name, reason = '', provenance = null, allowNameMatch = false, attributes = null } = {}) {
       const cleaned = String(name || '').replace(/\s+/g, ' ').trim();
       if (!cleaned) return { ok: false, reason: 'name_required' };
       const why = String(reason || '').trim();
@@ -237,7 +249,7 @@
         return { ok: false, reason: 'possible_duplicate', candidates: existing.candidates || [compact(existing.person)] };
       }
 
-      const person = createPerson({ name: cleaned, identity: null, contactId: '', phone: '', email: '', organization: '', why, provenance });
+      const person = createPerson({ name: cleaned, identity: null, contactId: '', phone: '', email: '', organization: '', why, provenance, attributes });
       if (!person) return { ok: false, reason: 'not_created' };
       attach(person, { provider: MANUAL, providerId: String(person.id) });
       stampPromotion(person, why, provenance);
