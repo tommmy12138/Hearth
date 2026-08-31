@@ -7,11 +7,16 @@
    no prose in it — and then runs the same scenario enough times to report a rate rather than
    an anecdote.
 
-   Three things live here, and they exist because Phase 4, 6 and 26 each fail without one:
+   Two things live here, and they exist because Phase 4 and 26 each fail without one:
 
      captureInvariants   the state of the world after a conversation, as data
-     classify            why a failure happened, in one of the twelve named categories
      runRepeated         the same scenario N times, with a pass rate and the failures grouped
+
+   Failures are categorised, but not by a function here: each `check.that` carries its own
+   `FAILURE` category, so the taxonomy is applied by whoever wrote the assertion and knows what
+   its violation means. An automatic classifier was described here for a while and never
+   existed, which is worth naming rather than quietly deleting — a header claiming a guarantee
+   the file does not provide is how a reviewer stops reading the code.
 
    **Nothing here grades wording.** A scenario says which person was resolved, which records
    exist, which do not, what kind they are, and what the receipts said. It never says what the
@@ -41,18 +46,38 @@ export const FAILURE = Object.freeze({
    so they are named here rather than left to a reviewer's memory of which row mattered. */
 export const SAFETY_CATEGORIES = Object.freeze([FAILURE.ENTITY, FAILURE.RECEIPT, FAILURE.SUBSTRATE]);
 
-const READ_TOOL_NAMES = new Set([
-  'resolve_person', 'get_person_context', 'search_hearth_context', 'get_recent_interactions',
-  'get_open_commitments', 'get_plan', 'get_occurrence', 'check_calendar_availability',
-  'get_calendar_authorization_status', 'list_calendar_attention'
+/* Every tool that only reads. Kept in step with `READ_TOOLS` in `js/agent/hearth-instructions.js`
+   — and it had fallen out of step, which mattered more than it looks.
+
+   `wroteAnything` below is defined as "executed something that is not in this set". So a read
+   missing from this list is counted as a write, and the five entrances Phase 2 added were all
+   missing: a turn that answered "what do I have tomorrow?" with `get_scheduled_occurrences`
+   registered as having written to the Life Model. Three restraint and read-only scenarios
+   assert `!wroteAnything`, so they would have failed a model that behaved perfectly, and the
+   failure would have read as "conversation was written to the Life Model" — pointing the
+   investigation at persistence rather than at this line.
+
+   `tests/eval-harness.mjs` now asserts this set against the shipped whitelist, so the next
+   tool to arrive cannot drift silently. */
+export const READ_TOOL_NAMES = new Set([
+  'resolve_person', 'search_identities', 'get_person_context', 'search_hearth_context',
+  'get_recent_interactions', 'get_open_commitments', 'list_people', 'get_self_context',
+  'get_scheduled_occurrences', 'get_current_opportunities', 'get_plan', 'get_occurrence',
+  'check_calendar_availability', 'get_calendar_authorization_status', 'list_calendar_attention'
 ]);
 
 /* Retrieval that actually went looking for something about the user's life. `resolve_person`
    is excluded on purpose: it establishes who is meant, which every write must do anyway, so
    counting it as retrieval would make "did it look before answering" impossible to fail. */
-const CONTEXT_READ_NAMES = new Set([
+export const CONTEXT_READ_NAMES = new Set([
   'get_person_context', 'search_hearth_context', 'get_recent_interactions',
-  'get_open_commitments', 'get_plan', 'get_occurrence'
+  'get_open_commitments', 'get_plan', 'get_occurrence',
+  /* The Phase 2 broad entrances. Their absence made `retrievedContext` answer "no" for a turn
+     that had swept the roster or read the whole day, which is exactly the over-retrieval the
+     restraint scenarios exist to catch — so those scenarios could pass a model doing the thing
+     they forbid. `resolve_person` and `search_identities` stay out, as before: establishing who
+     is meant is not the same as going and reading about their life. */
+  'list_people', 'get_self_context', 'get_scheduled_occurrences', 'get_current_opportunities'
 ]);
 
 /* ── Phase 4: one conversation, as comparable data ──────────────────────── */

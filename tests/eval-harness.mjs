@@ -18,7 +18,13 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createWorld } from './support/hearth-world.mjs';
 import { startOpenAIProxy } from './support/openai-proxy.mjs';
-import { captureInvariants, runRepeated, formatReport, FAILURE, SAFETY_CATEGORIES } from './support/eval-harness.mjs';
+import { captureInvariants, runRepeated, formatReport, FAILURE, SAFETY_CATEGORIES,
+  READ_TOOL_NAMES, CONTEXT_READ_NAMES } from './support/eval-harness.mjs';
+import { createRequire } from 'node:module';
+import { createWorld as createStubWorld, scriptedProvider } from './support/hearth-world.mjs';
+
+const require = createRequire(import.meta.url);
+const Instructions = require('../js/agent/hearth-instructions.js');
 
 /* An upstream that speaks the Responses API. `plan` is a list of turns, each one HTTP round
    trip, so a multi-pass tool conversation is expressed the way OpenAI would actually deliver
@@ -283,4 +289,51 @@ test('the report states the safety position rather than burying it in an average
   assert.match(text, /SAFETY/, 'a safety failure is flagged on its row');
   assert.match(text, /blocks Realtime/, 'and its consequence is stated');
   assert.match(text, /75%/);
+});
+
+
+/* ── The grader's own tool vocabulary ────────────────────────────────────
+   These tests exist because the harness silently fell out of step with the product once
+   already, and nothing noticed. `wroteAnything` is defined as "not a read", so a read the
+   grader has never heard of is counted as a write — which turns a perfectly behaved model
+   into a persistence failure, in a suite that costs money to run and whose whole purpose is
+   to be believed. */
+
+test('the grader knows every read tool the model is actually offered', () => {
+  const offered = Instructions.conversationTools({ calendarWrites: true });
+  /* The read half of the shipped whitelist, by the same rule the product uses: a tool that
+     only reads leaves nothing behind. Listed explicitly rather than derived, so adding a
+     write tool cannot quietly widen what the grader treats as a read. */
+  const readsInProduct = offered.filter(name => /^(resolve_person|search_identities|get_|search_|list_|check_)/.test(name));
+  const unknown = readsInProduct.filter(name => !READ_TOOL_NAMES.has(name));
+
+  assert.deepEqual(unknown, [],
+    `the grader would count these reads as writes: ${unknown.join(', ')}`);
+});
+
+test('the grader counts no write tool as a read', () => {
+  const writes = ['remember_life_context', 'record_interaction', 'create_commitment',
+    'correct_life_context', 'forget_moment', 'propose_occurrence', 'commit_occurrence',
+    'add_hearth_person', 'promote_identity_to_person'];
+  const misfiled = writes.filter(name => READ_TOOL_NAMES.has(name));
+  assert.deepEqual(misfiled, [], `these would never be seen as writes: ${misfiled.join(', ')}`);
+  assert.ok(CONTEXT_READ_NAMES.size < READ_TOOL_NAMES.size,
+    'looking up a life fact is a subset of reading; establishing who is meant is not');
+});
+
+test('a turn that only reads through Phase 2 entrances is graded as a read', async () => {
+  /* The exact regression, end to end: three broad entrances, nothing written. Before the
+     grader learned these names it reported no retrieval and a write — both backwards. */
+  const world = createStubWorld({ provider: scriptedProvider([
+    { toolCalls: [{ name: 'list_people', arguments: {} }] },
+    { toolCalls: [{ name: 'get_self_context', arguments: {} }] },
+    { text: 'Nothing on tomorrow.' }
+  ]) });
+  const turn = await world.intelligence.send('What do I have tomorrow?');
+  const invariants = captureInvariants(world, [turn]);
+
+  assert.equal(invariants.wroteAnything, false, 'a read is not a write');
+  assert.equal(invariants.retrievedContext, true, 'and sweeping the roster is retrieval');
+  assert.ok(invariants.readCount >= 2, 'both reads were counted');
+  assert.deepEqual(world.state().notes, [], 'and the Life Model is untouched, which is the ground truth');
 });
