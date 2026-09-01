@@ -431,4 +431,24 @@ Read these before enabling unattended runs.
   worst of them, but a criterion that is checkable and *wrong* will still pass lint and can
   still be satisfied literally while the intended behaviour stays broken. This remains the
   weakest link, and it is a human's to strengthen, one phase at a time.
+- **Planner throughput against Hearth is unproven, and is the current blocker.** On
+  2026-09-01 the read-only planner was run four times against `phase-06` and produced a
+  specification none of those times: Claude hit an account session limit, then dropped the
+  connection at 50 turns after nine minutes; Codex and Claude then each ran the full
+  `agent.timeout_seconds` (3600s) without emitting a final message. Qualification proved the
+  lifecycle on small disposable repositories in minutes; Hearth is a different size —
+  `js/app.js` alone is over twelve thousand lines — and nothing has yet demonstrated a role
+  completing against it. Raise the timeout, narrow what the planner prompt asks to be read,
+  or point a phase at named symbols rather than whole files, and re-run
+  `plan --phase <id>` until a specification lands. **Do not launch an implementer against
+  Hearth until a planner has completed once.**
+- **The claude provider passes its prompt as a trailing positional, which that CLI's variadic
+  `--allowed-tools` swallows.** Working around it needs `extra_args: ["--"]` in
+  `.hearth/config.local.json`. The real fix belongs in `providers/claude.mjs`, and it lapses
+  the codex qualification when made, so it should be done together with a re-`qualify`.
+- **`plan --phase` refuses a dirty working tree**, although `preflight` is written to allow one
+  for that command. The orchestrator's own guard is the stricter of the two. Commit first, or
+  fix the inconsistency and re-qualify — `orchestrator.mjs` is inside the runner fingerprint.
+- **A provider error is surfaced as its whole JSON envelope**, which makes a stop report hard
+  to read. Cosmetic, and in fingerprinted code, so it is left for a maintenance pass.
 - Run `--once` and read the artifacts before running the unattended form.
