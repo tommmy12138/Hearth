@@ -2,53 +2,154 @@
 #
 # The list of established requirements Autopilot is allowed to act on, in order. This file
 # is the only thing that tells Autopilot what to build, so a phase that is not written down
-# here does not get built — which is the point. An empty roadmap is a valid state and
-# Autopilot reports it rather than inventing work.
+# here does not get built — which is the point.
 #
-# Deliberately empty of product phases as of 2026-08-31. No forward-looking phase plan
-# exists anywhere in this repository: `docs/UI-LOOP-ALIGNMENT-PLAN.md` is a completed 2026-07
-# plan, and `docs/STATUS.md` records what is built rather than what comes next. Populating
-# this from those documents would mean inventing phases, and a fabricated roadmap executed
-# autonomously is the worst thing this system could do. Add phases by hand, from a decision
-# the owner has actually made.
+# Written 2026-08-31 from the repository as it actually stands plus the owner's current
+# product direction. `docs/ROADMAP-FOUNDATION.md` records why this file contains what it
+# contains: what was excluded because it is already verified, what was excluded because it
+# is an unresolved product decision, and what was excluded because an external platform has
+# not been confirmed to allow it.
+#
+# Numbering continues the repository's own sequence. Phases 1–5 were carried out manually
+# and are visible in Git history (write boundaries, observability, live-model evaluation);
+# this file starts at phase-06.
+#
+# It is short on purpose. A first draft carried two further phases — an attention composition
+# and a unification of the voice and typed reasoning paths — and an adversarial review
+# established that both rested on premises the code contradicts. Tending already composes
+# plans, ripe commitments and opportunities into one ordered list (js/app.js ›
+# renderLifecyclePlans), and docs/architecture/life-model.md §9c states that broad questions
+# compose the existing reads and that "no focus engine exists and none is needed". Voice and
+# typed conversation already share tool execution and confirmation custody through one
+# kernel. Both were removed rather than rewritten; docs/ROADMAP-FOUNDATION.md records why.
+#
+# Order is deliberate rather than numeric. The person page runs first because it adds no store,
+# no key, no migration and no tool — it renders records that already exist — which makes it the
+# safest representative first autonomous run. The Journal follows because it introduces a
+# canonical store, and a store is the more expensive thing to get wrong.
 #
 # Field reference
 #
-#   id                   required. Letters, digits, dot, dash, underscore. Becomes a
-#                        directory name under .hearth/runs/, and must be unique.
-#   name                 required. Short human name; used in the commit message.
-#   objective            required. What the phase accomplishes. Write it as an established
-#                        requirement, not as a question — Autopilot stops on questions.
+#   id                   required, first key. Becomes a directory name under .hearth/runs/.
+#   name                 required. Used in the commit message.
+#   objective            required. An established requirement, never a question.
 #   status               required. pending · in_progress · completed · blocked
-#   depends_on           optional. Phase ids that must be completed first.
-#   acceptance_criteria  optional but strongly advised. What the auditor checks against.
-#                        Vague criteria produce generous audits.
-#   notes                optional. Context for the planner.
+#   depends_on           phase ids that must be completed first.
+#   acceptance_criteria  what the auditor checks. Vague criteria produce generous audits.
+#   non_goals            what the implementer must not touch.
+#   verification         the commands that prove the phase.
+#   notes                context for the planner.
 #   completed_at         written by Autopilot on success. Do not set by hand.
-#   blocked_reason       optional. Why a human marked this blocked.
-#
-# `id` must be the first key of each phase — Autopilot locates a phase by that line when it
-# writes the completed status back.
-#
-# What belongs here: established requirements. "Implement the agreed X."
-# What does not: product questions. "Decide whether Hearth should do X." Autopilot stops on
-# those by design, and a phase written as a question will simply block.
 
 version: 1
 
-phases: []
+phases:
+  - id: phase-06
+    name: The person page shows what Hearth knows
+    objective: >
+      Render on the person page the three canonical domains it still omits — the intentions
+      owed to that person, the interaction history, and the opportunities already scoped to
+      them — alongside the identity, aliases, life context, memories and plan history it
+      already shows, so that My Folks stops showing less about someone than the agent can
+      already see.
+    status: pending
+    depends_on: []
+    acceptance_criteria:
+      - The page renders intentions owed to the person, interaction history, and person-scoped opportunities, using the same sources get_person_context uses for them
+      - The existing plan history rendered by renderProfileHistory is left exactly as it is and is not duplicated, re-sourced, or re-rendered by this phase
+      - A test asserts that a person with one plan produces exactly one plan row on the sheet after this phase
+      - Intentions come from the commitment store using the existing kind semantics, so a promise owed to that person is distinguishable from the user's own note to self
+      - Interaction history reads occurrences and never reads person.lastTended, which is an outreach clock rather than evidence that two people met
+      - An unknown channel on a past interaction stays unknown and is never rendered as a meeting
+      - Opportunities come from opportunity.surfaced with a personId, the same source get_person_context reads, so the page and the tool cannot disagree
+      - For a person holding one record in each of the three newly rendered domains, a test asserts the sheet contains an identifying value from each of those records rather than only a heading
+      - A domain with no records is omitted rather than given its own empty block, and the sheet carries at most one empty invitation overall, preserving the decision recorded at the latestBlock suppression in js/app.js
+      - A test asserts no domain is omitted while a record for it exists
+      - The existing cover state phrase produced by bookStateFor is left exactly as it is, on the grounds recorded in docs/FEATURE-MAP.md that elapsed time converted to a phrase is not a metric
+      - The page introduces no second projection, no cached copy of any domain, and no new store
+      - The existing correction paths remain reachable and correcting from the person page still supersedes rather than deletes
+      - No relationship score, health number, streak, ranking, or count of elapsed days is introduced by this phase
+      - A wiring test in the style of tests/person-context-surface.mjs asserts every new render path is reachable from the person sheet and reaches a container that is not display none
+      - A person with a long name, many notes and many intentions renders without clipping or horizontal overflow at 390px, verified in tests/browser-smoke.mjs
+      - Every newly added control has an accessible label, visible keyboard focus, and respects reduced motion
+      - docs/FEATURE-MAP.md gains rows for the domains this phase adds and for the plan history capability it currently omits, and docs/architecture/surface-contract.md is updated for every store whose visible surface changed
+    non_goals:
+      - Rendering plans, which renderProfileHistory has shown on this sheet since the lifecycle work
+      - Adding a person-scoped read to js/domain/occurrence.js or changing scheduled()
+      - Changing what get_person_context returns, or adding a domain to it
+      - Changing the bottom navigation, the My Folks list layout, or any screen other than the person sheet
+      - Redesigning the person sheet's visual language or adding new design tokens
+      - Removing or rewording the existing cover state phrase, or adding new empty-state blocks
+      - Adding photos, addresses or birthdays from Apple Contacts to the projection
+      - Adding any inference about the relationship, its health, or its cadence
+      - Modifying js/domain/person-lifecycle.js, the identity registry, or the Gathering
+    verification:
+      - node --test tests/person-context-retrieval.mjs tests/person-context-surface.mjs
+      - node --test tests/commitment-surface.mjs tests/occurrence-domain.mjs tests/hearth-agent-bridge.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-smoke.mjs, reported as tested or not verified rather than assumed
+    notes: >
+      get_person_context composes person, aliases, context, interactions, plans, intentions,
+      memories and opportunities. The sheet already renders the person record, life-context
+      notes (hearthPersonContextNotes), a memory preview (renderMemoryBook), an upcoming date,
+      and — through renderProfileHistory, wired into openPerson at js/app.js and recorded in
+      docs/architecture/surface-contract.md and docs/DECISIONS.md but missing from
+      docs/FEATURE-MAP.md — the plan history. What is genuinely absent is intentions,
+      interactions and opportunities. The FEATURE-MAP omission is why an earlier draft of this
+      phase asked for plans as well; adding that row is part of the work.
 
-# Example of the shape, kept as documentation rather than as work:
-#
-# phases:
-#   - id: phase-01
-#     name: Example Phase
-#     objective: >
-#       One or two sentences stating what this phase is supposed to accomplish, in terms of
-#       behaviour that either exists afterwards or does not.
-#     status: pending
-#     depends_on: []
-#     acceptance_criteria:
-#       - Something a fresh auditor can check by reading the code
-#       - Something a fresh auditor can check by running a test
-#     notes: ""
+  - id: phase-07
+    name: The Journal
+    objective: >
+      Build the record docs/architecture/retrieval-contract.md §6 already calls the Journal —
+      what the user wrote or said about a day, distinct from a Memory and from a life-context
+      note — with provenance and time, a day-scoped read that composes what Hearth holds for a
+      single day across kinds, agent tools that are whitelisted rather than merely registered,
+      and a home in Tales, so that the two reads that document defers as "Journal prerequisite"
+      have an owner.
+    status: pending
+    depends_on: []
+    acceptance_criteria:
+      - A store lives under js/domain/ with its own versioned localStorage key and is declared in HEARTH_STORAGE_INVENTORY with a stated backup disposition
+      - The record type and every symbol it introduces avoid the word reflection, which a grep of /reflect/i over js/ shows is already taken by at least six unrelated things
+      - The phase report enumerates every match that grep returns and states which name was chosen instead
+      - The new module references no memory API at all, asserted by a test that finds no HearthMemories, createMemory, addMemory or enrich reference in it
+      - A grep over js/app.js and js/integrations/hearth-agent-bridge.js shows no path that writes memory.reflectionText from the new store or reads it into one
+      - Tales' existing Add memory button continues to create a Memory and is not repurposed, so one act does not gain two homes
+      - Every record carries provenance recording whether the user wrote it, spoke it, or Hearth composed it, and provenance is never inferred from context
+      - A day-scoped read composes what Hearth holds for one day across occurrences, interactions, memories and journal entries, answering the gap retrieval-contract.md §6 defers to the Journal
+      - The day-scoped read is bounded, states its bounds, and refuses an unbounded range the way get_scheduled_occurrences does
+      - Correcting a record supersedes rather than erases, matching the semantics in js/domain/life-context.js
+      - A record written during one conversational moment carries that mutationId and is reversed by forget_moment, and the phase report states what revertMoment and the bridge rollback journal had to change to make that true
+      - Both new tools appear in the conversational whitelist in js/agent/hearth-instructions.js, not only in the registry, asserted by a test that calls one through the runtime
+      - Neither new tool can reach a calendar or any external channel, and the write tool is local_reversible
+      - Tales renders journal entries in a panel following the existing tales-library-panel pattern exactly, including its display handling, without removing or reordering the People, Recent, Groups and Shared panels
+      - A day with no entry creates nothing until the user writes something
+      - Entries are included in backup, cleared by Reset Hearth, and cleared before a restore applies an incoming file, each asserted by a test
+      - A wiring test in the style of tests/person-context-surface.mjs reads js/app.js and index.html as text and asserts the Tales render path is connected to the store read and reaches a container the panel pattern actually reveals
+      - A row for the new store is added to docs/architecture/surface-contract.md naming its writers, readers, visible surface and correction path
+      - docs/FEATURE-MAP.md gains a row for every capability this phase adds
+      - tests/storage-inventory.mjs passes, proving the new key was declared rather than forgotten
+    non_goals:
+      - Composing, summarising, generating or prompting for journal text on the user's behalf
+      - Building a year-in-review or any retrospective presentation experience
+      - Changing the Memory record, the memory library, Memory Books, or memory.reflectionText
+      - Changing the post-plan reflection prompt, the fsReflect capture sheet, the Gathering look-back, or the optional written-reflections endpoint
+      - Implementing the unfiltered memory browse that retrieval-contract.md §6 also assigns to the Journal
+      - Adding sentiment analysis, mood tracking, or any inference about how the user felt
+      - Adding any reminder or notification, and adding no value to the ATTENTION constant in js/domain/opportunity.js
+      - Changing the bottom navigation, adding a screen, or moving Tales
+    verification:
+      - node --test tests/life-context.mjs tests/canonical-provenance.mjs tests/correction-integrity.mjs
+      - node --test tests/hearth-agent-bridge.mjs tests/retrieval-graph.mjs tests/storage-inventory.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-smoke.mjs, reported as tested or not verified rather than assumed
+    notes: >
+      docs/architecture/retrieval-contract.md §6 already names this record the Journal and
+      defers two reads to it: a day-scoped read across kinds, and an unfiltered memory browse.
+      This phase takes the first and explicitly leaves the second. The word "reflection" is
+      unavailable — memory.reflectionText, enrich_completed_memory, the post-plan prompt and
+      its plan states, the written-reflections endpoint, the fsReflect capture sheet, and the
+      Gathering's lastWeekReflectionItems all already use it. Registration is not availability:
+      js/agent/hearth-instructions.js decides what a model may actually call, and nine
+      registered tools are withheld there today.

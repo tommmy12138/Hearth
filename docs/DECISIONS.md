@@ -3168,3 +3168,40 @@ Five orthogonal entrances now: person, time, **which person**, attention, obliga
 `docs/PRODUCT.md` still governs the surface — the product shows one person at a time and displays nobody ranked against anybody. This is retrieval answering a question the user asked, not a leaderboard, and nothing in Tending or My Folks changed.
 
 Still blocked, and recorded in `docs/architecture/retrieval-contract.md` §6: commitments require a person, so a personless commitment ("return the library book") cannot be stored or retrieved — the single largest remaining obstacle to whole-life assistance. Genuinely semantic memory search remains future work.
+
+## 2026-08-31 — Tales owns memory and reflection; My Folks owns what Hearth understands about a person
+
+### Context
+
+`docs/HEARTH_ROADMAP.yaml` was written on this date as the authoritative remaining-work list
+for autonomous execution. Two of its phases rest on which surface owns which part of the Life
+Model, and an adversarial review of the draft pointed out — correctly — that the direction they
+cited existed only in an instruction, not in this file. `AGENTS.md` requires durable product
+decisions to be recorded here rather than left in chat, and an autonomous implementer acting on
+an unrecorded direction is the failure that rule exists to prevent.
+
+### Decision
+
+The owner's stated direction for the primary surfaces, recorded so that work may depend on it:
+
+- **Tending** is the home of what needs attention now.
+- **My Folks** is the home of Hearth's understanding of the people in the user's life — their
+  context, interactions, the commitments involving them, and what Hearth has noticed about them.
+- **Tales** is the home of memory and reflection specifically: journaling, accumulated life
+  memories, looking back. It is not a miscellaneous feature area.
+- **Plan** is intended as a dedicated planning surface, and **You** is intended to stop
+  occupying a primary bottom-navigation destination in favour of a settings or profile
+  affordance.
+
+### What this decision does and does not settle
+
+**Settled, and available to depend on:** which surface owns which domain. `phase-06` may give
+the Journal a home in Tales; `phase-07` may put a person's intentions, interactions and
+opportunities on the person page.
+
+**Not settled, and still requiring design authority:** the navigation restructure itself. Adding
+a Plan destination, retiring You as a tab, and the information architecture and aesthetics of
+either remain open. No roadmap phase may change the bottom navigation. `docs/ROADMAP-FOUNDATION.md`
+carries this as open decision 3.
+
+The relationship loop and every non-goal in `docs/PRODUCT.md` are unchanged by this.

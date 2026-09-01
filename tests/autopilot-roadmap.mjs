@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { lintFile } from '../.hearth/lib/lint.mjs';
 import { parseYaml, YamlError } from '../.hearth/lib/yaml.mjs';
 import {
   parseRoadmap, selectNextPhase, dependenciesMet, counts, updatePhaseFields, RoadmapError
@@ -166,7 +167,16 @@ test('writing back a phase that is not there fails loudly', () => {
   assert.throws(() => updatePhaseFields(ROADMAP, 'phase-99', { status: 'completed' }), /could not locate phase/);
 });
 
-test('the roadmap shipped with the repository parses, and declares no phases yet', () => {
+test('the roadmap shipped with the repository parses, and every phase in it is executable', () => {
+  /* This asserted an empty roadmap until the authoritative phases were written by hand on
+     2026-08-31. The durable property was never "no phases" — it was that whatever a person
+     put here parses, and is good enough to hand an autonomous engineer. */
   const roadmap = parseRoadmap(readFileSync('docs/HEARTH_ROADMAP.yaml', 'utf8'));
-  assert.deepEqual(roadmap.phases, [], 'phases are added by a person, never invented by Autopilot');
+  for (const phase of roadmap.phases) {
+    assert.ok(phase.acceptance_criteria.length > 0, `${phase.id} has no acceptance criteria`);
+    assert.ok(phase.non_goals.length > 0, `${phase.id} states no non-goals`);
+    assert.ok(phase.verification.length > 0, `${phase.id} names no verification`);
+  }
+  const lint = lintFile('docs/HEARTH_ROADMAP.yaml');
+  assert.equal(lint.ok, true, `the shipped roadmap does not pass lint: ${JSON.stringify(lint.phases)}`);
 });
