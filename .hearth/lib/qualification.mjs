@@ -13,7 +13,13 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from '
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
-/* Changing any of these changes how a role is launched, constrained, or believed. */
+/* Changing any of these changes how a role is launched, constrained, or believed.
+
+   `lib/usage.mjs` is on the list because the spend ceiling can refuse to launch a role at
+   all, which makes it a constraint on launching rather than bookkeeping beside it.
+   `lib/planning-context.mjs` is deliberately *not*: it assembles what the planner is told,
+   and prompt content — `prompts/*.md` — has always been outside the fingerprint. A
+   qualification says the machinery was observed working, not that the wording was. */
 export const RUNNER_SOURCES = Object.freeze([
   'lib/runner.mjs',
   'lib/capabilities.mjs',
@@ -21,7 +27,8 @@ export const RUNNER_SOURCES = Object.freeze([
   'lib/providers/codex.mjs',
   'lib/providers/claude.mjs',
   'lib/orchestrator.mjs',
-  'lib/schema.mjs'
+  'lib/schema.mjs',
+  'lib/usage.mjs'
 ]);
 
 export function runnerFingerprint(repoRoot, hearthDir = '.hearth') {

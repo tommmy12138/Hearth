@@ -160,7 +160,10 @@ test('codex is run without persisting a session, so no role can resume another',
 test('each provider extracts its own output shape, and the orchestrator sees only text', () => {
   assert.equal(claude.extractOutput({ stdout: '{"type":"result","result":"the answer"}' }).text, 'the answer');
   assert.equal(claude.extractOutput({ stdout: 'plain text' }).text, 'plain text');
-  assert.equal(claude.failureFrom({ stdout: '{"is_error":true,"subtype":"max_turns"}' }), 'the session reported an error: max_turns');
+  /* The runner already prefixes "the <role> session failed:", so the provider contributes
+     only the detail. It prefers the readable `result` sentence and falls back to `subtype`. */
+  assert.equal(claude.failureFrom({ stdout: '{"is_error":true,"subtype":"max_turns"}' }), 'max_turns');
+  assert.equal(claude.failureFrom({ stdout: '{"is_error":true,"subtype":"success","result":"rate limited"}' }), 'rate limited');
   assert.equal(claude.failureFrom({ stdout: '{"is_error":false,"result":"fine"}' }), null);
 
   const events = ['{"item":{"text":"first"}}', 'not json', '{"item":{"text":"final"}}'].join('\n');

@@ -4,7 +4,7 @@
 **Written:** 2026-08-31, at commit `936670f`, branch `codex/hearth-core-loop-reliability`
 
 This document exists to stop a future agent confusing historical work with pending work. The
-YAML roadmap says *what* Autopilot may build. This says *why* it contains four phases and
+YAML roadmap says *what* Autopilot may build. This says *why* it contains two phases and
 not forty, and — more usefully — why particular things that sound like obvious work are
 deliberately absent from it.
 
@@ -56,16 +56,20 @@ records that the four retrieval entrances stay orthogonal on purpose and compose
 
 ## Remaining roadmap
 
-Two phases. Each is one architectural outcome that can fail on its own.
+Two phases. Each is one architectural outcome that can fail on its own. They run in id
+order — `phase-06` first, because it adds no store, no key, no migration and no tool, which
+makes it the safest representative first autonomous run. They are described below in the
+order they were first drafted rather than the order they run; `docs/HEARTH_ROADMAP.yaml` is
+authoritative for both the id and the order.
 
-**`phase-06` The Journal.** `docs/architecture/retrieval-contract.md` §6 already names this
+**`phase-07` The Journal.** `docs/architecture/retrieval-contract.md` §6 already names this
 record — the Journal — and defers two reads to it: a day-scoped read across kinds ("what
 happened on the 12th") and an unfiltered memory browse. Nothing owns either today, and there is
 no journal store among the thirty-odd `hearth_*_v1` keys. The phase builds the record and the
 day-scoped read and explicitly leaves the browse. Naming is part of the work: `/reflect/i` over
 `js/` already matches at least six unrelated things.
 
-**`phase-07` The person page shows what Hearth knows.** `get_person_context` composes eight
+**`phase-06` The person page shows what Hearth knows.** `get_person_context` composes eight
 domains for the agent. The sheet renders the person record, aliases, life-context notes, a
 memory preview, an upcoming date and — through `renderProfileHistory`, which
 `docs/FEATURE-MAP.md` omits — the plan history. Intentions owed, interaction history and
@@ -118,8 +122,8 @@ answer a founder-level question.
    is the enforcement. `docs/VISION.md` describes the standard ("surface something when the
    expected value of the interruption exceeds its cost") without weights, and states that
    none of it is built and it remains blocked pending an owner decision. What is undecided:
-   when Hearth may reach the user unasked, how often, and through which channel. `phase-06`
-   composes attention **in-app only** and is scoped away from this.
+   when Hearth may reach the user unasked, how often, and through which channel. Neither
+   roadmap phase reaches the user unasked; both are in-app only and are scoped away from this.
 2. **The Learn direction.** Per-person frequency control, recommendation-reason feedback,
    adaptive timing, and contextual retrieval of the one relevant detail. `docs/product/core-loop.md`
    §2 requires an explicit owner decision recorded in `docs/DECISIONS.md` first, because
@@ -194,7 +198,7 @@ integrated Hearth, and therefore not something an autonomous system should start
 - Android, web, or any second platform
 - Photo-derived memory enrichment
 - Multi-device sync or any server-side component
-- Model-authored narration of the daily brief, which becomes possible once `phase-06` exists
+- Model-authored narration of the daily brief, which becomes possible once `phase-07` exists
   but is a copy and tone decision rather than an engineering one
 
 ---

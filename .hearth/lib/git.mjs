@@ -136,3 +136,12 @@ export async function recentLog(git, count = 15) {
   const result = await git(['log', `-${count}`, '--oneline', '--no-decorate']);
   return result.code === 0 ? result.stdout.trim() : '';
 }
+
+/* Tracked paths, NUL-separated so a filename containing a newline cannot forge an entry.
+   Tracked only, deliberately: a dependency tree or a build output is not something a planner
+   should be told to weigh. */
+export async function trackedFiles(git) {
+  const result = await git(['ls-files', '-z']);
+  if (result.code !== 0) return [];
+  return result.stdout.split('\0').filter((entry) => entry !== '');
+}

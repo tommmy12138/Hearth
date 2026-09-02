@@ -79,13 +79,52 @@ export function metadataFrom({ stdout }) {
   return {};
 }
 
-/* The provider reports its own failure signal; the runner decides what to do about it. */
+/* The provider reports its own failure signal; the runner decides what to do about it.
+
+   `subtype` is not the field to read: a session killed by a 429 still reports
+   `subtype: "success"` beside `is_error: true`, so reading it produced the stop message "the
+   session reported an error: success". `result` carries the sentence a person needs — "You've
+   hit your session limit" — and `terminal_reason` says which kind of ending it was. */
 export function failureFrom({ stdout }) {
   try {
     const parsed = JSON.parse(stdout.trim());
     if (parsed && parsed.is_error === true) {
-      return `the session reported an error: ${String(parsed.subtype ?? parsed.result ?? 'unknown')}`;
+      const detail = typeof parsed.result === 'string' && parsed.result.trim() !== ''
+        ? parsed.result.trim()
+        : String(parsed.subtype ?? 'no detail reported');
+      const status = parsed.api_error_status ? ` (HTTP ${parsed.api_error_status})` : '';
+      const reason = parsed.terminal_reason ? `${parsed.terminal_reason}: ` : '';
+      return `${reason}${detail}${status}`;
     }
+  } catch { /* ignore */ }
+  return null;
+}
+
+/* What this session cost, as the provider reports it.
+
+   `total_cost_usd` is computed by the CLI from the token counts in the same envelope. On an
+   API-billed account it is money. On a subscription account it is the list-price valuation of
+   tokens spent against a session allowance. The basis travels with the number so no caller
+   can mistake one for the other. */
+export function usageFrom({ stdout }) {
+  try {
+    const parsed = JSON.parse(stdout.trim());
+    if (!parsed || typeof parsed !== 'object') return null;
+    const cost = typeof parsed.total_cost_usd === 'number' ? parsed.total_cost_usd : null;
+    const usage = parsed.usage ?? {};
+    return {
+      costUsd: cost,
+      costBasis: cost === null ? null
+        : 'total_cost_usd reported by the Claude CLI, priced from this session\'s token counts; '
+          + 'on a subscription account it is a list-price valuation rather than an amount billed',
+      tokens: {
+        input: usage.input_tokens ?? null,
+        output: usage.output_tokens ?? null,
+        cache_read: usage.cache_read_input_tokens ?? null,
+        cache_creation: usage.cache_creation_input_tokens ?? null,
+        turns: parsed.num_turns ?? null
+      }
+    };
   } catch { /* ignore */ }
   return null;
 }

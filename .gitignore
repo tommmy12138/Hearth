@@ -41,6 +41,8 @@ CLAUDE.local.md
 .hearth/state.json.tmp
 .hearth/qualification.json
 .hearth/qualification.json.tmp
+.hearth/usage.json
+.hearth/usage.json.tmp
 .hearth/runs/
 .hearth/reports/
 

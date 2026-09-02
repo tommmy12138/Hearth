@@ -11,7 +11,7 @@
 
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, cpSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { select } from './providers/index.mjs';
 import { makeAgentRunner } from './runner.mjs';
@@ -74,6 +74,11 @@ function makeFixture(hearthConfig, { roadmap, files = {} }) {
     git: { branch: FIXTURE_BRANCH, push: false, remote: 'origin' },
     verify: { command: ['node', '--test'], timeout_seconds: 300, environmental_failures: [] },
     agent: hearthConfig.agent,
+    /* Absolute, so a disposable fixture records its real-model spend against the operator's
+       one ledger rather than into a directory that is about to be deleted. Qualification is
+       the most expensive thing Autopilot does; it must be the thing a budget can see. */
+    usage_file: resolve(hearthConfig.repo_root, hearthConfig.usage_file),
+    budget: hearthConfig.budget,
     max_attempts: 3,
     min_pass_confidence: 0.7
   });

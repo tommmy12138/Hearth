@@ -91,7 +91,7 @@ test('an explicitly configured provider that is present is selected as configure
 /* ---------- capability enforcement ---------- */
 
 test('a provider that cannot enforce a role’s capability stops the run rather than widening it', async () => {
-  const config = configWith({ claude: { executable: PRESENT } });
+  const config = configWith({ claude: { executable: PRESENT } }, { usage_file: null });
   const stub = {
     supports: (capability) => capability === READ_ONLY,   /* cannot do WORKSPACE_WRITE */
     buildArgv: () => [PRESENT, '--version'],
@@ -128,8 +128,11 @@ function fakeProviderDir() {
 }
 
 async function runFake(executable, { timeoutSeconds = 60, runDir = null } = {}) {
-  const config = configWith({ provider: 'claude', claude: { executable } }, {});
+  /* usage_file: null keeps the suite out of the operator's real spend ledger. The ledger
+     itself is covered in tests/autopilot-planner-context.mjs against a temporary path. */
+  const config = configWith({ provider: 'claude', claude: { executable } }, { usage_file: null });
   config.agent.timeout_seconds = timeoutSeconds;
+  config.agent.role_timeout_seconds = { planner: null, auditor: null, implementer: null, repairer: null };
   const claudeModule = await import('../.hearth/lib/providers/claude.mjs');
   const runAgent = makeAgentRunner(config, { module: claudeModule, settings: { executable, model: null, extra_args: [] }, name: 'claude' });
   return runAgent('planner', 'prompt', runDir ? { runDir, label: 'planner' } : {});

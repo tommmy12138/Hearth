@@ -20,6 +20,7 @@ import { openRun, writeReport, tail } from './runlog.mjs';
 import { loadRoadmap, selectNextPhase, writePhaseFields, counts } from './roadmap.mjs';
 import { loadState, saveState, note, MID_PHASE_STATUSES } from './state.mjs';
 import { preflight } from './preflight.mjs';
+import { buildPlanningContext } from './planning-context.mjs';
 
 export const OUTCOMES = Object.freeze(['completed', 'blocked', 'nothing_to_do', 'dry_run']);
 
@@ -104,12 +105,28 @@ async function verify(ctx, label) {
 async function plan(ctx, phase, previousReport) {
   const { config, gitCmd, runDir } = ctx;
   ctx.log('  planner: building the execution specification');
+
+  /* The roadmap already states this phase's boundaries and its verification commands. Not
+     passing them made the planner derive by exploration what a person had already written
+     down twenty lines away in the same file, which is the largest single reason four runs
+     against Hearth reached fifty turns without producing a specification. */
+  const context = buildPlanningContext({
+    repoRoot: config.repo_root,
+    phase,
+    trackedPaths: await git.trackedFiles(gitCmd),
+    settings: config.planner
+  });
+
   const prompt = render(readPrompt(config, 'planner'), {
     PHASE_ID: phase.id,
     PHASE_NAME: phase.name,
     PHASE_OBJECTIVE: phase.objective,
     PHASE_ACCEPTANCE: bulleted(phase.acceptance_criteria, '_the roadmap listed none; derive them from the objective and say so_'),
+    PHASE_NON_GOALS: bulleted(phase.non_goals, '_the roadmap listed none; derive them and be generous_'),
+    PHASE_VERIFICATION: bulleted(phase.verification, '_the roadmap listed none; name the commands that prove this phase_'),
     PHASE_NOTES: phase.notes.trim() || '_none_',
+    PHASE_EVIDENCE: context.evidence,
+    FOUNDATION: context.foundation,
     REPO_ROOT: config.repo_root,
     BRANCH: ctx.branch,
     HEAD: ctx.baseCommit ?? 'unknown',
@@ -117,6 +134,12 @@ async function plan(ctx, phase, previousReport) {
     PREVIOUS_REPORT: previousReport
       ? `# The previous phase's completion report\n\n\`\`\`json\n${JSON.stringify(previousReport, null, 2)}\n\`\`\``
       : '_No previous phase report is on record._'
+  });
+  runDir.write('planner.context.json', {
+    referenced: context.referenced,
+    large: context.large,
+    foundation: context.documents.map(({ path, bytes, truncated }) => ({ path, bytes, truncated })),
+    promptBytes: prompt.length
   });
   runDir.write('planner.prompt.md', prompt);
   const result = await askRole(ctx, 'planner', prompt, schema.validatePlan, 'planner');

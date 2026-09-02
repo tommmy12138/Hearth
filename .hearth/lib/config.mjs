@@ -14,6 +14,7 @@ export const DEFAULTS = Object.freeze({
   reports_dir: '.hearth/reports',
   state_file: '.hearth/state.json',
   qualification_file: '.hearth/qualification.json',
+  usage_file: '.hearth/usage.json',
   prompts_dir: '.hearth/prompts',
 
   git: {
@@ -33,12 +34,37 @@ export const DEFAULTS = Object.freeze({
     environmental_failures: ['tests/browser-smoke.mjs']
   },
 
+  /* What the planner is given before it starts looking, so that it starts from the phase's
+     own evidence rather than from the whole repository. */
+  planner: {
+    /* Inlined into the planner prompt as already-established context. Citing a document
+       costs the planner a turn and the document's bytes; inlining it costs only the bytes. */
+    foundation_documents: ['docs/ROADMAP-FOUNDATION.md'],
+    foundation_max_bytes: 24000,
+    /* Above this, a file is named as too large to read whole and the planner is told to grep
+       it instead. js/app.js is 745,000 bytes; one naive read is most of a context window. */
+    large_file_bytes: 60000,
+    large_file_limit: 12,
+    /* A working budget of file-inspection calls, stated to the planner. Not enforceable by
+       either CLI — neither exposes a turn cap — so it is guidance backed by the role timeout. */
+    evidence_budget: 40
+  },
+
   agent: {
     /* auto · codex · claude. An explicitly named provider is never substituted. */
     provider: 'auto',
     /* Runaway protection. Neither installed CLI exposes a turn cap, so the wall clock is
        the bound; the process layer kills the session when it expires. */
     timeout_seconds: 3600,
+    /* Per-role override of that bound. A read-only role that is still exploring after twenty
+       minutes is not converging, and stopping it early costs an hour and a bill less than
+       letting it run. null means "use agent.timeout_seconds". */
+    role_timeout_seconds: {
+      planner: 1500,
+      auditor: 1800,
+      implementer: null,
+      repairer: null
+    },
     codex: {
       executable: 'codex',
       model: null,
@@ -55,7 +81,16 @@ export const DEFAULTS = Object.freeze({
 
   max_attempts: 3,
   /* A PASS the auditor is not confident in is a human's decision, not Autopilot's. */
-  min_pass_confidence: 0.7
+  min_pass_confidence: 0.7,
+
+  /* A spend ceiling on real-model testing, in US dollars, counted only from what a provider
+     actually reports. A separate control from max_attempts: that one bounds repair attempts,
+     this one bounds money. It refuses the next role rather than interrupting the running
+     one, so it is a ceiling and not a hard limit. */
+  budget: {
+    testing_usd: 10,
+    enforce: true
+  }
 });
 
 /* Flags that hand an agent more than the capability layer granted it. Rejected at load, in
@@ -110,6 +145,27 @@ function validate(config) {
   }
   if (!Number.isInteger(config.agent.timeout_seconds) || config.agent.timeout_seconds < 1) {
     fail('agent.timeout_seconds must be a whole number of seconds');
+  }
+  for (const [role, seconds] of Object.entries(config.agent.role_timeout_seconds)) {
+    if (seconds === null) continue;
+    if (!Number.isInteger(seconds) || seconds < 1) {
+      fail(`agent.role_timeout_seconds.${role} must be a whole number of seconds, or null to use agent.timeout_seconds`);
+    }
+  }
+  if (!Array.isArray(config.planner.foundation_documents)
+    || config.planner.foundation_documents.some((entry) => typeof entry !== 'string')) {
+    fail('planner.foundation_documents must be a list of repository-relative paths');
+  }
+  for (const key of ['foundation_max_bytes', 'large_file_bytes', 'large_file_limit', 'evidence_budget']) {
+    if (!Number.isInteger(config.planner[key]) || config.planner[key] < 1) {
+      fail(`planner.${key} must be a whole number of at least 1`);
+    }
+  }
+  if (typeof config.budget.testing_usd !== 'number' || !Number.isFinite(config.budget.testing_usd) || config.budget.testing_usd < 0) {
+    fail('budget.testing_usd must be a non-negative number of US dollars');
+  }
+  if (typeof config.budget.enforce !== 'boolean') {
+    fail('budget.enforce must be true or false');
   }
   for (const provider of ['codex', 'claude']) {
     const settings = config.agent[provider];

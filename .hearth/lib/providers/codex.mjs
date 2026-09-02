@@ -87,6 +87,18 @@ export function metadataFrom({ stdout }) {
   return { events, usage };
 }
 
+/* Codex reports token counts on its event stream and no price at all — driven through a
+   subscription there is no per-call dollar figure to report. Returning a null cost is the
+   truthful answer, and the usage ledger records the call as unmeasured rather than free. */
+export function usageFrom({ stdout }) {
+  const { events, usage } = metadataFrom({ stdout });
+  return {
+    costUsd: null,
+    costBasis: null,
+    tokens: usage ? { ...usage, events } : { events }
+  };
+}
+
 export function artifactName(role, attemptLabel) {
   return `${attemptLabel}.codex-events.jsonl`;
 }

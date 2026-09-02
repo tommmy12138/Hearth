@@ -13,12 +13,29 @@
   "agent": {
     "provider": "auto",
     "timeout_seconds": 3600,
+    "role_timeout_seconds": {
+      "planner": 1500,
+      "auditor": 1800,
+      "implementer": null,
+      "repairer": null
+    },
     "codex": {
       "executable": "codex"
     },
     "claude": {
       "executable": "claude"
     }
+  },
+  "planner": {
+    "foundation_documents": ["docs/ROADMAP-FOUNDATION.md"],
+    "foundation_max_bytes": 24000,
+    "large_file_bytes": 60000,
+    "large_file_limit": 12,
+    "evidence_budget": 40
+  },
+  "budget": {
+    "testing_usd": 10,
+    "enforce": true
   },
   "max_attempts": 3,
   "min_pass_confidence": 0.7

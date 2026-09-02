@@ -26,6 +26,7 @@ import { makeAgentRunner } from './lib/runner.mjs';
 import { detect, select, ProviderError } from './lib/providers/index.mjs';
 import { checkQualification, runnerFingerprint } from './lib/qualification.mjs';
 import { preflight } from './lib/preflight.mjs';
+import { loadLedger, describeSpend, totals } from './lib/usage.mjs';
 import { autopilot } from './lib/orchestrator.mjs';
 import { run as runProcess } from './lib/process.mjs';
 
@@ -116,7 +117,8 @@ async function status(config) {
     `Next action:   ${['blocked', 'interrupted'].includes(state.status) ? 'a person' : state.next_action}`,
     '',
     `Branch:        ${branch}${branch === config.git.branch ? '' : ` (configured: ${config.git.branch})`}`,
-    `Working tree:  ${dirty.length === 0 ? 'clean' : `${dirty.length} change(s) — Autopilot will not start`}`
+    `Working tree:  ${dirty.length === 0 ? 'clean' : `${dirty.length} change(s) — Autopilot will not start`}`,
+    `Model spend:   ${describeSpend(loadLedger(join(config.repo_root, config.usage_file)), { ceilingUsd: config.budget.testing_usd, enforce: config.budget.enforce })}`
   ];
   if (tally.total === 0) lines.push('', `The roadmap at ${config.roadmap} has no phases yet.`);
   if (state.status === 'blocked') {
@@ -204,6 +206,13 @@ async function doctor(config) {
   try { state = loadState(join(config.repo_root, config.state_file)); } catch { stateOk = false; }
   lines.push(`  ${pad('state')} ${stateOk ? `PASS (${state.status})` : 'FAIL (unreadable)'}`);
 
+  lines.push('', 'Model spend');
+  const ledger = loadLedger(join(config.repo_root, config.usage_file));
+  const spend = totals(ledger);
+  lines.push(`  ${pad('measured')} $${spend.measuredUsd.toFixed(2)} across ${spend.measuredCalls} call(s)`);
+  lines.push(`  ${pad('unpriced calls')} ${spend.unmeasuredCalls} (the provider reports no cost for these)`);
+  lines.push(`  ${pad('testing ceiling')} ${config.budget.enforce ? `$${config.budget.testing_usd.toFixed(2)} — enforced before each role` : 'not enforced'}`);
+
   const gate = await preflight(config);
   const ready = gate.ok && executable > 0;
   lines.push('', `${pad('Ready for Hearth run')} ${ready ? 'YES' : 'NO'}`);
@@ -240,7 +249,7 @@ async function checkDependencies(config) {
     const path = join(config.repo_root, config.prompts_dir, `${nm}.md`);
     findings.push({ ok: existsSync(path), what: `prompt ${nm}.md`, detail: existsSync(path) ? 'present' : `missing at ${path}` });
   }
-  for (const path of [config.state_file, config.qualification_file, `${config.runs_dir}/`, `${config.reports_dir}/`]) {
+  for (const path of [config.state_file, config.qualification_file, config.usage_file, `${config.runs_dir}/`, `${config.reports_dir}/`]) {
     const ignored = await runProcess(['git', 'check-ignore', '-q', path], { cwd: config.repo_root, timeoutSeconds: 30 });
     findings.push(ignored.code === 0
       ? { ok: true, what: `${path} is git-ignored`, detail: 'yes' }

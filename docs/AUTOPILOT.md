@@ -156,13 +156,46 @@ roadmap phase and run it again.
 Qualification is *not* required for the preview, since a preview is one of the ways an
 operator establishes qualification. Every other guard still applies.
 
+#### What the planner starts from
+
+The planner is given a phase, not a repository to audit. Four runs against `phase-06` on
+2026-09-01 proved why that matters: the prompt was 8,848 bytes every time, and the sessions
+still reached 34 and 50 turns and read 1.5M and 3.3M tokens of context without producing a
+specification — two of them burning the full hour. The prompt was never the cost. Sending the
+planner to rediscover Hearth from first principles was.
+
+So `lib/planning-context.mjs` does the deterministic half before the session starts, and the
+prompt hands over the result:
+
+- **The roadmap's own answers.** `non_goals` and `verification` are parsed by `roadmap.mjs`
+  and were never passed to the planner, which was then required by its output contract to
+  produce both. It derived by exploration what a person had already written twenty lines from
+  the objective. They are now given, marked authoritative, and may be added to but not
+  dropped.
+- **The paths the phase names**, resolved, existence-checked and sized. A phase written well
+  enough to audit names the files it touches; the planner should start there rather than
+  search. Only paths that exist are offered — a fiction costs more than a silence.
+- **What cannot be read whole.** `js/app.js` is 745,000 bytes; one naive read is roughly
+  186,000 tokens. The largest readable tracked files are named with their sizes, and the
+  planner is told to grep and read ranges. Binaries are sniffed out, so a web font never takes
+  a slot from a source file.
+- **The established foundation**, inlined rather than cited, with the precedence rule that the
+  phase definition outranks it.
+- **An investigation budget**, and an instruction to write the specification with what it has
+  when that budget is spent, recording what it could not verify.
+- **No delegation.** A Codex planner stalled a whole run trying to spawn a collaborator that
+  `--ephemeral` had left no thread for; the prompt now rules that out for both providers.
+
+None of this narrows what the planner *may* investigate, and it keeps an explicit licence to
+find the roadmap wrong and say so. It changes where the planner starts, which is the
+difference between bounded exploration and blind execution.
+
 ### `doctor`
 
 Reports repository, roadmap, provider availability, selection, capability enforcement,
 qualification, prompts, and state — and finishes with `Ready for Hearth run: YES/NO` plus
 the reason. It reports READY only when every precondition actually holds.
 
-## The roadmap
 ## The roadmap
 
 `docs/HEARTH_ROADMAP.yaml` is the only thing that tells Autopilot what to build.
@@ -322,6 +355,29 @@ repairers. Each repair is followed by a **new** auditor session. When the budget
 the phase is blocked, everything is saved, and no later phase starts. There is no unbounded
 repair loop.
 
+### Spend
+
+A second and unrelated budget. `max_attempts` bounds how many times a phase may be repaired;
+`budget.testing_usd` bounds what an operator is willing to spend proving it. Before each role
+is launched, `lib/usage.mjs` reads `.hearth/usage.json` and refuses if measured spend has
+reached the ceiling. Qualification fixtures — disposable repositories that would otherwise
+each keep a ledger and delete it — write to the real one, so the most expensive thing
+Autopilot does is the thing the ceiling can see.
+
+Measured and unmeasured are kept strictly apart, and the distinction is the whole point:
+
+- The Claude CLI returns `total_cost_usd`, priced from the token counts in the same envelope.
+  On an API-billed account that is money; on a subscription account it is the list-price
+  valuation of tokens spent against a session allowance. The basis travels with every number
+  recorded, so the two can never be confused.
+- Codex, driven through a subscription, reports no price. Those calls are recorded as
+  **unpriced** — never as zero — are counted and shown separately, and can never trip the
+  ceiling. Refusing on a number nobody measured would be a fabricated limit.
+
+A failed session is recorded too. The run that hit an account limit after 34 turns still cost
+everything those turns cost; a ledger counting only successes would understate spend exactly
+when it matters. `status` and `doctor` both print the totals.
+
 ### Permissions
 
 Each role gets its own `--allowed-tools` and `--permission-mode`; the planner and auditor
@@ -339,6 +395,7 @@ lives inside an application bundle rather than on PATH. Both layer over the defa
 |---|---|---|
 | `agent.provider` | `auto` | `auto` · `codex` · `claude`. An explicit choice is never substituted |
 | `agent.timeout_seconds` | `3600` | Per agent session. This is the runaway bound — neither installed CLI exposes a turn cap |
+| `agent.role_timeout_seconds.<role>` | planner `1500`, auditor `1800`, others `null` | Per-role override of that bound; `null` uses `agent.timeout_seconds`. A read-only role still exploring after twenty minutes is not converging, and stopping it early is cheaper than an hour of it |
 | `agent.codex.executable` | `codex` | Path or name |
 | `agent.codex.model` | `null` | `null` uses the provider's own default |
 | `agent.codex.ephemeral` | `true` | No session files, so no session survives for another role |
@@ -352,6 +409,13 @@ lives inside an application bundle rather than on PATH. Both layer over the defa
 | `verify.command` | `["npm","test"]` | argv, run without a shell |
 | `verify.timeout_seconds` | `1800` | |
 | `verify.environmental_failures` | `["tests/browser-smoke.mjs"]` | Named to the agents as context; never used by Autopilot to decide a pass |
+| `planner.foundation_documents` | `["docs/ROADMAP-FOUNDATION.md"]` | Inlined into the planner prompt as already-established context. Citing a document costs a turn *and* its bytes; inlining costs only the bytes |
+| `planner.foundation_max_bytes` | `24000` | Per document. Truncation is announced in the prompt, never silent |
+| `planner.large_file_bytes` | `60000` | Above this, a file is named to the planner as too large to read whole |
+| `planner.large_file_limit` | `12` | How many of the repository's largest readable files to name |
+| `planner.evidence_budget` | `40` | The working number of file-inspection calls stated to the planner. Guidance, not a cap — neither CLI exposes one |
+| `budget.testing_usd` | `10` | Ceiling on *measured* real-model spend, checked before each role is launched |
+| `budget.enforce` | `true` | `false` records spend without ever refusing a role |
 | `max_attempts` | `3` | Retry budget per phase |
 | `min_pass_confidence` | `0.7` | A less confident PASS becomes a stop |
 
@@ -360,16 +424,18 @@ lives inside an application bundle rather than on PATH. Both layer over the defa
 `--dangerously-bypass-hook-trust`, `--permission-prompt-tool`, `danger-full-access`, or
 `bypassPermissions` is rejected at config load, for either provider.
 
-`.hearth/state.json`, `.hearth/qualification.json`, `.hearth/config.local.json`,
-`.hearth/runs/` and `.hearth/reports/` are git-ignored. That is load-bearing: Autopilot
+`.hearth/state.json`, `.hearth/qualification.json`, `.hearth/usage.json`,
+`.hearth/config.local.json`, `.hearth/runs/` and `.hearth/reports/` are git-ignored. That is load-bearing: Autopilot
 demands a clean tree before every phase, so its own output must be invisible to Git.
 `dry-run` checks this.
 
-## Artifacts## Artifacts
+## Artifacts
 
 ```text
 .hearth/runs/<timestamp>-<phase-id>/
   planner.prompt.md      planner.json       planner.raw-1.txt
+  planner.context.json   what the planner was handed: referenced paths, sizes, prompt bytes
+  planner.usage.json     what that role cost, as the provider reported it
   execution-spec.md
   implementer-01.prompt.md   implementer-01.json
   tests-01.log
@@ -377,6 +443,7 @@ demands a clean tree before every phase, so its own output must be invisible to 
   repair-02.prompt.md    repair-02.json     tests-02.log    audit-02.json
 .hearth/reports/<phase-id>.json    the phase outcome, specification, report, verdict, commit
 .hearth/state.json                 current phase, attempt, status, last verified commit
+.hearth/usage.json                 every model call, measured cost where the provider reports one
 ```
 
 Every prompt and every answer is written before it is acted on, so an interrupted run can be
@@ -385,11 +452,10 @@ understood by reading a directory.
 ## Tests
 
 ```bash
-node --test tests/autopilot-roadmap.mjs tests/autopilot-orchestrator.mjs \
-            tests/autopilot-git-safety.mjs tests/autopilot-cli.mjs tests/autopilot-runtime.mjs
+node --test tests/autopilot-*.mjs
 ```
 
-108 tests, also run as part of `npm test`. They drive the whole lifecycle against a
+142 tests, also run as part of `npm test`. They drive the whole lifecycle against a
 disposable Git repository and a scripted agent runner (`tests/support/autopilot-sandbox.mjs`).
 Provider availability is probed by running a real binary that is certainly present (`node`)
 and a name that certainly is not, and provider failure is driven by tiny local shell scripts
@@ -431,24 +497,15 @@ Read these before enabling unattended runs.
   worst of them, but a criterion that is checkable and *wrong* will still pass lint and can
   still be satisfied literally while the intended behaviour stays broken. This remains the
   weakest link, and it is a human's to strengthen, one phase at a time.
-- **Planner throughput against Hearth is unproven, and is the current blocker.** On
-  2026-09-01 the read-only planner was run four times against `phase-06` and produced a
-  specification none of those times: Claude hit an account session limit, then dropped the
-  connection at 50 turns after nine minutes; Codex and Claude then each ran the full
-  `agent.timeout_seconds` (3600s) without emitting a final message. Qualification proved the
-  lifecycle on small disposable repositories in minutes; Hearth is a different size —
-  `js/app.js` alone is over twelve thousand lines — and nothing has yet demonstrated a role
-  completing against it. Raise the timeout, narrow what the planner prompt asks to be read,
-  or point a phase at named symbols rather than whole files, and re-run
-  `plan --phase <id>` until a specification lands. **Do not launch an implementer against
-  Hearth until a planner has completed once.**
 - **The claude provider passes its prompt as a trailing positional, which that CLI's variadic
   `--allowed-tools` swallows.** Working around it needs `extra_args: ["--"]` in
-  `.hearth/config.local.json`. The real fix belongs in `providers/claude.mjs`, and it lapses
-  the codex qualification when made, so it should be done together with a re-`qualify`.
+  `.hearth/config.local.json`. The real fix belongs in `providers/claude.mjs`.
 - **`plan --phase` refuses a dirty working tree**, although `preflight` is written to allow one
   for that command. The orchestrator's own guard is the stricter of the two. Commit first, or
   fix the inconsistency and re-qualify — `orchestrator.mjs` is inside the runner fingerprint.
-- **A provider error is surfaced as its whole JSON envelope**, which makes a stop report hard
-  to read. Cosmetic, and in fingerprinted code, so it is left for a maintenance pass.
+- **The spend ceiling is a ceiling, not a limit.** It is checked before a role is launched and
+  cannot interrupt one that is running, so a single session can overrun it. And it can only
+  count what a provider prices: Codex driven through a subscription reports no dollar figure
+  at all, so a Codex-only run can never reach the ceiling however much it costs. Those calls
+  are recorded as unpriced, never as free.
 - Run `--once` and read the artifacts before running the unattended form.
