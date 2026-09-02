@@ -470,6 +470,24 @@ test('the planner keeps its licence to find the roadmap wrong', async () => {
   });
 });
 
+test('naming a provider for one invocation cannot escape the qualification gate', async () => {
+  /* --provider exists so a preview can try the other CLI without editing config. It must not
+     become a way to run an unqualified provider: qualification is recorded per provider, so
+     preflight refuses the moment the selected one is not the one on record. */
+  const { preflight } = await import('../.hearth/lib/preflight.mjs');
+  await withSandbox({ roadmap: roadmapOf(phase('phase-01')) }, async (sandbox) => {
+    const config = loadConfig('/nonexistent.json', {
+      repo_root: sandbox.root,
+      git: { branch: 'autopilot-test', push: false },
+      agent: { provider: 'claude', claude: { executable: 'node' }, codex: { executable: 'node' } },
+      usage_file: null
+    });
+    const gate = await preflight(config, { requireQualification: true });
+    const qualification = gate.checks.find((entry) => entry.name === 'qualification');
+    assert.equal(qualification.ok, false, 'an unqualified provider is refused however it was named');
+  });
+});
+
 test('the module that can refuse to launch a role is inside the qualification fingerprint', () => {
   assert.ok(RUNNER_SOURCES.includes('lib/usage.mjs'),
     'a spend ceiling decides whether an agent starts, which is exactly what a qualification certifies');

@@ -36,7 +36,7 @@ const REPO_ROOT = resolve(HERE, '..');
 function parseArgs(argv) {
   const options = {
     command: 'run', sub: null, phase: null, once: false, dryRun: false,
-    planOnly: false, noPush: false, maxAttempts: null, recoverMode: null
+    planOnly: false, noPush: false, maxAttempts: null, recoverMode: null, provider: null
   };
   const rest = [...argv];
   if (rest[0] && !rest[0].startsWith('-')) options.command = rest.shift();
@@ -51,6 +51,8 @@ function parseArgs(argv) {
     else if (arg === '--no-push') options.noPush = true;
     else if (arg === '--audit') options.recoverMode = 'audit';
     else if (arg === '--abandon') options.recoverMode = 'abandon';
+    else if (arg === '--provider') options.provider = rest.shift() ?? null;
+    else if (arg.startsWith('--provider=')) options.provider = arg.slice('--provider='.length);
     else if (arg === '--max-attempts') options.maxAttempts = Number.parseInt(rest.shift() ?? '', 10);
     else if (arg.startsWith('--max-attempts=')) options.maxAttempts = Number.parseInt(arg.slice('--max-attempts='.length), 10);
     else if (arg === '--help' || arg === '-h') options.command = 'help';
@@ -77,7 +79,8 @@ const HELP = `Hearth Autopilot
   unblock                    clear a recorded block after resolving it
 
 Options
-  --dry-run  --once  --phase <id>  --max-attempts <n>  --no-push
+  --dry-run  --once  --phase <id>  --provider <auto|codex|claude>
+  --max-attempts <n>  --no-push
 
 Configuration is .hearth/config.json (machine paths: .hearth/config.local.json).
 Documentation is docs/AUTOPILOT.md.
@@ -87,6 +90,11 @@ function overridesFrom(options) {
   const overrides = {};
   if (Number.isInteger(options.maxAttempts) && options.maxAttempts > 0) overrides.max_attempts = options.maxAttempts;
   if (options.noPush) overrides.git = { push: false };
+  /* Naming a provider for one invocation, without editing config to do it. This cannot widen
+     anything: an explicitly named provider that is missing is still a stop rather than a
+     substitution, and qualification is recorded per provider, so `run --provider <other>`
+     fails its preflight until that provider has been qualified in its own right. */
+  if (options.provider) overrides.agent = { provider: options.provider };
   return overrides;
 }
 
