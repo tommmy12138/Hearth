@@ -449,62 +449,65 @@ test('a Claude failure is reported as the sentence a person can read, not as its
 
 /* ---------- the finalization contract ---------- */
 
-test('every role that returns structured output has a schema file backing it', async () => {
+test('the planner is the only role given a machine-enforced output shape', async () => {
   /* The exploration fix was only half the problem. Codex explored Hearth correctly — ten
      targeted greps, no whole-file reads — and then never emitted a final message at all,
      twice, once burning a full hour. Reproduced in isolation, the same work with
-     `--output-schema` returned a 15KB object first time. So the shape of the answer is what
-     makes the role terminate, and a missing schema file is a silent regression. */
+     `--output-schema` returned a 15KB object first time.
+
+     The scope is the evidence and not a preference. Constraining the other three as well
+     was tried, and qualification refused it: the implementer returned output the validator
+     would not accept, twice in one lifecycle, having finalized perfectly well without a
+     schema. Widening this map again needs new evidence, not tidiness. */
   const { ROLE_OUTPUT_SCHEMA, outputSchemaFor } = await import('../.hearth/lib/capabilities.mjs');
   const { schemaPathForRole } = await import('../.hearth/lib/runner.mjs');
   const config = loadConfig('/nonexistent.json', { repo_root: process.cwd() });
 
-  assert.deepEqual(Object.keys(ROLE_OUTPUT_SCHEMA).sort(), ['auditor', 'implementer', 'planner', 'repairer']);
-  assert.equal(outputSchemaFor('repairer'), 'implementation',
-    'a repairer returns the same completion report an implementer does');
-
-  for (const role of ['planner', 'implementer', 'auditor', 'repairer']) {
-    const path = schemaPathForRole(config, role);
-    assert.ok(path, `no schema file resolves for the ${role} role`);
-    const schema = JSON.parse(readFileSync(path, 'utf8'));
-    assert.equal(schema.type, 'object');
-    assert.ok(Array.isArray(schema.required) && schema.required.length > 0, `${role}'s schema requires nothing`);
+  assert.deepEqual(Object.keys(ROLE_OUTPUT_SCHEMA), ['planner']);
+  for (const role of ['implementer', 'auditor', 'repairer']) {
+    assert.equal(outputSchemaFor(role), null, `${role} must not be constrained; it was never the role that stalled`);
+    assert.equal(schemaPathForRole(config, role), null);
   }
+
+  const path = schemaPathForRole(config, 'planner');
+  assert.ok(path, 'no schema file resolves for the planner');
+  const schema = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(schema.type, 'object');
+  assert.ok(Array.isArray(schema.required) && schema.required.length > 0, "the planner's schema requires nothing");
   assert.equal(schemaPathForRole(config, 'not-a-role'), null);
 });
 
-test('each schema requires exactly what its validator requires, so a conforming answer validates', async () => {
+test('a role given no schema still runs, and is not treated as misconfigured', async () => {
+  const codexModule = await import('../.hearth/lib/providers/codex.mjs');
+  const argv = codexModule.buildArgv({
+    settings: codexModule.defaultSettings(), capability: 'WORKSPACE_WRITE',
+    cwd: '/r', prompt: 'p', lastMessagePath: '/tmp/l', schemaPath: null
+  });
+  assert.equal(argv.includes('--output-schema'), false);
+  assert.ok(argv.includes('workspace-write'));
+  assert.equal(argv.at(-1), 'p');
+});
+
+test("the planner's schema requires exactly what its validator requires", async () => {
   const schemaModule = await import('../.hearth/lib/schema.mjs');
   const config = loadConfig('/nonexistent.json', { repo_root: process.cwd() });
-  const read = (role) => JSON.parse(readFileSync(schemaPathForRoleSync(config, role), 'utf8'));
 
-  /* A minimal object built strictly from each schema's own required fields must satisfy the
-     validator that will judge it. If these ever diverge, a provider obeys the schema and
-     Autopilot rejects the result — a stop that would look like a model failure. */
-  const plan = read('planner');
-  assert.deepEqual(schemaModule.validatePlan({
+  /* A minimal object built strictly from the schema's own required fields must satisfy the
+     validator that will judge it. If these diverge, the provider obeys the schema and
+     Autopilot rejects the result — a stop that would look like a model failure and be
+     neither. That is exactly how the implementer schema failed, so this is pinned. */
+  const plan = JSON.parse(readFileSync(schemaPathForRoleSync(config, 'planner'), 'utf8'));
+  assert.equal(schemaModule.validatePlan({
     blocked: false, blocked_reason: null, specification_markdown: 'x',
     non_goals: [], required_tests: [], affected_areas: []
   }).blocked, false);
-  for (const field of ['blocked', 'specification_markdown', 'non_goals', 'required_tests', 'affected_areas']) {
+  for (const field of ['blocked', 'blocked_reason', 'specification_markdown', 'non_goals', 'required_tests', 'affected_areas']) {
     assert.ok(plan.required.includes(field), `the planner schema does not require ${field}`);
   }
-
-  const implementation = read('implementer');
-  assert.equal(schemaModule.validateImplementation({
-    status: 'implemented', blocked_reason: null, summary: 's', files_changed: [], tests_run: [],
-    new_failures: [], pre_existing_failures: [], acceptance_criteria: [], notes: ''
-  }).status, 'implemented');
-  assert.deepEqual(implementation.properties.status.enum, ['implemented', 'blocked']);
-  assert.deepEqual(implementation.properties.tests_run.items.properties.result.enum, ['pass', 'fail', 'skipped']);
-
-  const audit = read('auditor');
-  assert.equal(schemaModule.validateAudit({ verdict: 'PASS', confidence: 0.9, summary: 's', issues: [] }).verdict, 'PASS');
-  assert.deepEqual(audit.properties.verdict.enum, schemaModule.VERDICTS,
-    'the schema and the validator must agree on the only three verdicts that exist');
-  assert.deepEqual(audit.properties.issues.items.properties.severity.enum, ['blocking', 'important', 'polish']);
-  assert.equal(audit.properties.confidence.minimum, 0);
-  assert.equal(audit.properties.confidence.maximum, 1);
+  assert.equal(plan.properties.specification_markdown.type, 'string');
+  assert.equal(plan.properties.blocked.type, 'boolean');
+  assert.deepEqual(plan.properties.blocked_reason.type, ['string', 'null'],
+    'a planner that stops must be able to say why, which means null is a legal answer');
 });
 
 test('codex is given its role schema; a provider that cannot take one is given none', async () => {

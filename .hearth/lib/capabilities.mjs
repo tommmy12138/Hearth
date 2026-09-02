@@ -19,16 +19,23 @@ export const ROLE_CAPABILITY = Object.freeze({
   repairer: WORKSPACE_WRITE
 });
 
-/* Which output shape each role must return. Fixed alongside the capability, and for the
-   same reason: what a role is allowed to do and what it must hand back are both contracts
-   Autopilot owns, not settings a config edit could loosen. The names are the schema files in
-   `.hearth/schemas/`, and repairer shares the implementer's because it returns the same
-   completion report. */
+/* Which roles must be handed a machine-enforced output shape, by name in `.hearth/schemas/`.
+
+   Only the planner, and the scope is the evidence rather than a preference. The planner is
+   the one role whose answer is an entire document — thirty-nine thousand bytes for phase-06
+   — and asked for that as prose wrapping a fenced JSON block, `codex exec` performed its
+   investigation correctly and then never emitted a final message: twice against Hearth, and
+   again in isolation. Given a schema it returned a conforming object first time.
+
+   The other three were tried under schemas too, and qualification refused them: the
+   implementer returned output the validator would not accept, twice in one lifecycle,
+   having finalized perfectly well without one. Their reports are small, none has ever been
+   observed failing to terminate, and constraining them fixed nothing and broke something.
+   So they are left alone, and this map stays as narrow as the evidence for it.
+
+   A role absent from this map is given no schema, which is a working state and not a gap. */
 export const ROLE_OUTPUT_SCHEMA = Object.freeze({
-  planner: 'planner',
-  auditor: 'audit',
-  implementer: 'implementation',
-  repairer: 'implementation'
+  planner: 'planner'
 });
 
 export function outputSchemaFor(role) {
