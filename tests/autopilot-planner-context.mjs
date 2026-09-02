@@ -571,6 +571,35 @@ test('a schema never widens what a role may do', async () => {
   assert.ok(argv.includes('--ephemeral'), 'role isolation is unchanged');
 });
 
+test('a bare schema-conforming object is accepted however large, and whatever it contains', async () => {
+  /* The first real Hearth phase run refused a complete, valid, schema-conforming planner
+     answer. `--output-schema` makes a provider return the object itself with no fence, and
+     the fenced-block path therefore found nothing; the fallback scans backwards for an
+     opening brace and gives up after a few candidates, so a thirty-kilobyte specification
+     whose own string values contain braces exhausted the budget before reaching position
+     zero. Parsing the whole text first is the fix, and this is the shape that broke it. */
+  const { extractJson, validatePlan } = await import('../.hearth/lib/schema.mjs');
+
+  const specification = ['# Spec', '', 'Example payload:', '', '```json', '{"a": {"b": 1}}', '```', '']
+    .join('\n') + 'x'.repeat(30000) + '\nA trailing brace { and another {.\n';
+  const bare = JSON.stringify({
+    blocked: false, blocked_reason: null, specification_markdown: specification,
+    non_goals: ['{not json}'], required_tests: ['npm test'], affected_areas: ['js/app.js']
+  });
+  assert.ok(bare.length > 30000);
+
+  const parsed = extractJson(bare);
+  assert.equal(validatePlan(parsed).specification_markdown.length, specification.length,
+    'a bare object must survive extraction whole, at any size');
+
+  /* The prose-wrapped forms the heuristics exist for must still work. */
+  assert.deepEqual(extractJson('Sure!\n\n```json\n{"a":1}\n```\n\nHope that helps.'), { a: 1 });
+  assert.deepEqual(extractJson('prose {"a":2} more prose'), { a: 2 });
+  assert.throws(() => extractJson('no json here at all'), /no valid JSON object was found/);
+  assert.throws(() => extractJson('   '), /returned no output/);
+  assert.deepEqual(extractJson('[1,2,3]\n{"a":3}'), { a: 3 }, 'a top-level array is not an object');
+});
+
 /* ---------- safety properties the fix must not have weakened ---------- */
 
 test('the planner is still read-only, still able to stop, and still bound to its output contract', async () => {

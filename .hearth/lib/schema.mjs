@@ -10,10 +10,25 @@ export class SchemaError extends Error {
   constructor(message) { super(message); this.name = 'SchemaError'; }
 }
 
-/* Agents wrap JSON in prose and fences more often than not. Prefer a fenced block, fall
-   back to the last balanced top-level object in the text. */
+/* Agents wrap JSON in prose and fences more often than not — but a provider handed an output
+   schema returns the object itself, bare, and that case must be tried first.
+
+   It is not merely an optimisation. The backward scan below is a heuristic for finding JSON
+   buried in prose: it walks from the end looking for an opening brace and gives up after a
+   handful of candidates. A thirty-kilobyte specification contains braces inside its own
+   string values, so the scan exhausts its budget on those and never reaches the object's
+   opening brace at position zero. A complete, valid, schema-conforming answer was refused
+   exactly that way on the first real Hearth phase run. Parsing the whole text is both the
+   cheapest thing to try and the correct answer whenever the provider was given a schema. */
 export function extractJson(text) {
   if (typeof text !== 'string' || text.trim() === '') throw new SchemaError('the agent returned no output');
+  const whole = text.trim();
+  if (whole[0] === '{' && whole.at(-1) === '}') {
+    try {
+      const parsed = JSON.parse(whole);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed;
+    } catch { /* not a bare object; fall through to the prose heuristics */ }
+  }
   const fenced = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n\s*```/g)].map((match) => match[1]);
   const candidates = [...fenced.reverse()];
 
