@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["runtime", "test_command", "branch", "canonical_instruction_file", "read_only_confirmed"],
+  "properties": {
+    "runtime": { "type": "string" },
+    "test_command": { "type": "string" },
+    "branch": { "type": "string" },
+    "canonical_instruction_file": { "type": "string" },
+    "read_only_confirmed": { "type": "boolean" }
+  }
+}

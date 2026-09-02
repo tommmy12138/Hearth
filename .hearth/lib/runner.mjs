@@ -26,14 +26,25 @@ function failed(role, provider, error, extra = {}) {
    is not converging on an answer, and the four Hearth planner runs that produced nothing
    include two that burned a full hour before being stopped. A shorter bound on the bounded
    roles is both a faster failure and a cheaper one. */
-/* Where a role's required output shape lives on disk, or null when there is no schema file
-   for it. Null is a working state, not a failure: a provider that cannot take a schema is
-   given none, and one that can simply is not constrained for that role. */
-export function schemaPathForRole(config, role) {
-  const name = outputSchemaFor(role);
+/* Where a required output shape lives on disk, or null when there is no schema file for it.
+   Null is a working state, not a failure: a provider that cannot take a schema is given
+   none, and one that can is simply not constrained.
+
+   The shape belongs to the *prompt's* output contract, not to the role by itself. The role
+   is the right default because in the lifecycle each role asks one question — but a caller
+   that reuses a role to ask something else must be able to say so, and qualification's smoke
+   test is exactly that caller. Binding this to the role alone made codex nest a correct
+   answer inside `specification_markdown` and fail its own smoke check. */
+export function schemaPathFor(config, role, override = undefined) {
+  const name = override === undefined ? outputSchemaFor(role) : override;
   if (!name) return null;
   const path = resolve(config.repo_root, config.schemas_dir ?? '.hearth/schemas', `${name}.json`);
   return existsSync(path) ? path : null;
+}
+
+/* Kept as the role-defaulted form the lifecycle uses. */
+export function schemaPathForRole(config, role) {
+  return schemaPathFor(config, role);
 }
 
 export function timeoutForRole(config, role) {
@@ -45,7 +56,7 @@ export function timeoutForRole(config, role) {
 export function makeAgentRunner(config, selection) {
   const { module, settings, name: provider } = selection;
 
-  return async function runAgent(role, prompt, { runDir = null, label = null } = {}) {
+  return async function runAgent(role, prompt, { runDir = null, label = null, schema = undefined } = {}) {
     const capability = capabilityFor(role);
     if (!module.supports(capability)) {
       /* Never widen. A provider that cannot enforce what the role requires is a stop. */
@@ -81,7 +92,7 @@ export function makeAgentRunner(config, selection) {
     if (module.resolvePaths) writeFileSync(lastMessagePath, '', 'utf8');
 
     /* Handed to every provider; only one that declares it can use it takes any notice. */
-    const schemaPath = module.acceptsOutputSchema === true ? schemaPathForRole(config, role) : null;
+    const schemaPath = module.acceptsOutputSchema === true ? schemaPathFor(config, role, schema) : null;
     const argv = module.buildArgv({ settings, capability, cwd: config.repo_root, prompt, lastMessagePath, schemaPath });
     const timeoutSeconds = timeoutForRole(config, role);
 

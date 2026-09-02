@@ -140,7 +140,9 @@ async function smokeTest(config, runAgent, runDir, log) {
   const dirtyBefore = (await dirtyPaths(gitCmd)).map((entry) => `${entry.code} ${entry.path}`).sort();
 
   log('  smoke: a fresh READ_ONLY planner against Hearth');
-  const response = await runAgent('planner', SMOKE_PROMPT, { runDir: runDir.dir, label: 'smoke' });
+  /* This reuses the planner role for its READ_ONLY capability, but asks a different question,
+     so it names its own output contract rather than inheriting the planner's. */
+  const response = await runAgent('planner', SMOKE_PROMPT, { runDir: runDir.dir, label: 'smoke', schema: 'smoke' });
   if (!response.ok) return { ok: false, reason: response.error };
 
   let facts;

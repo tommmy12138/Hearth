@@ -530,6 +530,24 @@ test('codex is given its role schema; a provider that cannot take one is given n
   assert.equal(without.includes('--output-schema'), false, 'no schema means no flag, not an empty one');
 });
 
+test('a caller reusing a role for a different question names its own output contract', async () => {
+  /* Qualification's smoke test borrows the planner role for its READ_ONLY capability and then
+     asks something else entirely. Binding the schema to the role alone made codex wrap a
+     perfectly correct smoke answer inside `specification_markdown`, and the smoke check
+     failed on the shape rather than on the facts. The shape belongs to the prompt. */
+  const { schemaPathFor } = await import('../.hearth/lib/runner.mjs');
+  const config = loadConfig('/nonexistent.json', { repo_root: process.cwd() });
+
+  assert.match(schemaPathFor(config, 'planner'), /planner\.json$/, 'the role is still the default');
+  assert.match(schemaPathFor(config, 'planner', 'smoke'), /smoke\.json$/, 'an override wins');
+  assert.equal(schemaPathFor(config, 'planner', null), null, 'null asks for no schema at all');
+
+  const smoke = JSON.parse(readFileSync(schemaPathFor(config, 'planner', 'smoke'), 'utf8'));
+  assert.deepEqual(smoke.required.sort(),
+    ['branch', 'canonical_instruction_file', 'read_only_confirmed', 'runtime', 'test_command'],
+    'the smoke schema must match the facts the smoke check reads');
+});
+
 test('a schema never widens what a role may do', async () => {
   const codexModule = await import('../.hearth/lib/providers/codex.mjs');
   const argv = codexModule.buildArgv({
