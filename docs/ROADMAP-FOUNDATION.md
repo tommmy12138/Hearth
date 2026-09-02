@@ -70,9 +70,13 @@ day-scoped read and explicitly leaves the browse. Naming is part of the work: `/
 `js/` already matches at least six unrelated things.
 
 **`phase-06` The person page shows what Hearth knows.** `get_person_context` composes eight
-domains for the agent. The sheet renders the person record, aliases, life-context notes, a
-memory preview, an upcoming date and — through `renderProfileHistory`, which
-`docs/FEATURE-MAP.md` omits — the plan history. Intentions owed, interaction history and
+domains for the agent. The sheet renders the person record, life-context notes, a memory
+preview, an upcoming date and — through `renderProfileHistory`, which `docs/FEATURE-MAP.md`
+omits — the plan history. It does **not** render aliases: a planner checked on 2026-09-02 and
+`js/app.js` contains no occurrence of the word at all. The roadmap phase's objective still
+lists aliases among what the sheet "already shows", which is wrong; whether they should be
+shown is a separate question nobody has answered, and phase-06 is scoped to the three named
+domains rather than quietly growing a fourth. Intentions owed, interaction history and
 person-scoped opportunities are absent, so the agent still sees more about a person than that
 person's page shows.
 

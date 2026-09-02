@@ -503,6 +503,20 @@ Read these before enabling unattended runs.
 - **`plan --phase` refuses a dirty working tree**, although `preflight` is written to allow one
   for that command. The orchestrator's own guard is the stricter of the two. Commit first, or
   fix the inconsistency and re-qualify — `orchestrator.mjs` is inside the runner fingerprint.
+- **A codex stop report shows its stderr, not its error event.** `providers/codex.mjs` exports
+  no `failureFrom`, so a non-zero exit falls back to the stream, and that stream's first line
+  is the harmless `Reading additional input from stdin...`. The real reason is on stdout as an
+  `error` / `turn.failed` event — on 2026-09-02 that was *"You've hit your usage limit … try
+  again at 6:40 PM"*, reported to the operator as the stdin notice. Reading those two events
+  is the fix; it is inside the runner fingerprint, so make it together with a re-`qualify`.
+- **`--output-schema` shapes every agent message, not only the last one.** A codex planner's
+  interim narration comes back as a schema-conforming object whose `specification_markdown`
+  holds a sentence about what it is about to do. Harmless — only the final message is read —
+  but surprising in the artifacts, and worth knowing before reading a run directory.
+- **A subscription usage limit is not a monetary limit and `budget` cannot see it.** Codex
+  reports no price, so its calls are unpriced and can never reach `budget.testing_usd`; when
+  the subscription is exhausted the role simply fails, with the reset time in its error event.
+  The two controls are independent and neither substitutes for the other.
 - **The spend ceiling is a ceiling, not a limit.** It is checked before a role is launched and
   cannot interrupt one that is running, so a single session can overrun it. And it can only
   count what a provider prices: Codex driven through a subscription reports no dollar figure
