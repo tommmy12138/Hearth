@@ -17,6 +17,9 @@ import { READ_ONLY, WORKSPACE_WRITE } from '../capabilities.mjs';
 
 export const name = 'codex';
 
+/* This CLI takes a JSON Schema for its final response, and needs one for large answers. */
+export const acceptsOutputSchema = true;
+
 const SANDBOX = Object.freeze({
   [READ_ONLY]: 'read-only',
   [WORKSPACE_WRITE]: 'workspace-write'
@@ -34,7 +37,7 @@ export function parseVersion(stdout) {
   return stdout.trim().split('\n')[0] || null;
 }
 
-export function buildArgv({ settings, capability, cwd, prompt, lastMessagePath }) {
+export function buildArgv({ settings, capability, cwd, prompt, lastMessagePath, schemaPath = null }) {
   const sandbox = SANDBOX[capability];
   if (!sandbox) throw new Error(`codex cannot enforce ${capability}`);
   const argv = [settings.executable, 'exec', '--json'];
@@ -43,6 +46,13 @@ export function buildArgv({ settings, capability, cwd, prompt, lastMessagePath }
   if (settings.model) argv.push('-m', settings.model);
   if (settings.ephemeral !== false) argv.push('--ephemeral');
   argv.push('-o', lastMessagePath);
+  /* The finalization contract. Asked for a large answer as prose containing a fenced JSON
+     block, this CLI performed its investigation correctly and then never emitted a final
+     message at all — twice against Hearth, once burning a full hour and once twenty-five
+     minutes, and reproduced in isolation. Given the same work with `--output-schema`, it
+     returned a 15KB object on the first attempt. So the shape is not a formatting
+     preference here; it is what makes the role terminate. */
+  if (schemaPath) argv.push('--output-schema', schemaPath);
   argv.push(...settings.extra_args);
   /* The prompt is the final positional argument and is never interpolated into a shell. */
   argv.push(prompt);

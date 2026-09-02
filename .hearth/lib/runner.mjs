@@ -10,9 +10,9 @@
    role knows about another was written to a file first. */
 
 import { join, resolve } from 'node:path';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, existsSync } from 'node:fs';
 import { run } from './process.mjs';
-import { capabilityFor, CapabilityError } from './capabilities.mjs';
+import { capabilityFor, outputSchemaFor, CapabilityError } from './capabilities.mjs';
 import { select } from './providers/index.mjs';
 import { loadLedger, checkBudget, usageEntry, record } from './usage.mjs';
 
@@ -26,6 +26,16 @@ function failed(role, provider, error, extra = {}) {
    is not converging on an answer, and the four Hearth planner runs that produced nothing
    include two that burned a full hour before being stopped. A shorter bound on the bounded
    roles is both a faster failure and a cheaper one. */
+/* Where a role's required output shape lives on disk, or null when there is no schema file
+   for it. Null is a working state, not a failure: a provider that cannot take a schema is
+   given none, and one that can simply is not constrained for that role. */
+export function schemaPathForRole(config, role) {
+  const name = outputSchemaFor(role);
+  if (!name) return null;
+  const path = resolve(config.repo_root, config.schemas_dir ?? '.hearth/schemas', `${name}.json`);
+  return existsSync(path) ? path : null;
+}
+
 export function timeoutForRole(config, role) {
   const perRole = config.agent.role_timeout_seconds ?? {};
   const configured = perRole[role];
@@ -70,7 +80,9 @@ export function makeAgentRunner(config, selection) {
     const lastMessagePath = paths.lastMessagePath ?? join(runDir ?? config.repo_root, `${artifactLabel}.last-message.txt`);
     if (module.resolvePaths) writeFileSync(lastMessagePath, '', 'utf8');
 
-    const argv = module.buildArgv({ settings, capability, cwd: config.repo_root, prompt, lastMessagePath });
+    /* Handed to every provider; only one that declares it can use it takes any notice. */
+    const schemaPath = module.acceptsOutputSchema === true ? schemaPathForRole(config, role) : null;
+    const argv = module.buildArgv({ settings, capability, cwd: config.repo_root, prompt, lastMessagePath, schemaPath });
     const timeoutSeconds = timeoutForRole(config, role);
 
     const result = await run(argv, { cwd: config.repo_root, timeoutSeconds });
@@ -81,7 +93,7 @@ export function makeAgentRunner(config, selection) {
       artifactPath = join(runDir, `${artifactLabel}.${provider}-stdout.log`);
       writeFileSync(artifactPath, result.stdout ?? '', 'utf8');
       writeFileSync(join(runDir, `${artifactLabel}.${provider}-stderr.log`), result.stderr ?? '', 'utf8');
-      writeFileSync(join(runDir, `${artifactLabel}.${provider}-argv.json`), `${JSON.stringify({ argv: argv.slice(0, -1), promptBytes: prompt.length, capability, timeoutSeconds }, null, 2)}\n`, 'utf8');
+      writeFileSync(join(runDir, `${artifactLabel}.${provider}-argv.json`), `${JSON.stringify({ argv: argv.slice(0, -1), promptBytes: prompt.length, capability, timeoutSeconds, schemaPath }, null, 2)}\n`, 'utf8');
     }
 
     /* Recorded before any outcome is decided, and for failures as much as successes. A

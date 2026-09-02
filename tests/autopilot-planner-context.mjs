@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../.hearth/lib/config.mjs';
 import { autopilot } from '../.hearth/lib/orchestrator.mjs';
-import { timeoutForRole, makeAgentRunner } from '../.hearth/lib/runner.mjs';
+import { timeoutForRole, makeAgentRunner, schemaPathForRole as schemaPathForRoleSync } from '../.hearth/lib/runner.mjs';
 import {
   referencedPaths, describePath, largeTrackedFiles, foundationDocuments,
   renderFoundation, buildPlanningContext, looksBinary, approxTokens
@@ -445,6 +445,100 @@ test('a Claude failure is reported as the sentence a person can read, not as its
   assert.match(failure, /You've hit your session limit/);
   assert.match(failure, /HTTP 429/);
   assert.doesNotMatch(failure, /error: success/);
+});
+
+/* ---------- the finalization contract ---------- */
+
+test('every role that returns structured output has a schema file backing it', async () => {
+  /* The exploration fix was only half the problem. Codex explored Hearth correctly — ten
+     targeted greps, no whole-file reads — and then never emitted a final message at all,
+     twice, once burning a full hour. Reproduced in isolation, the same work with
+     `--output-schema` returned a 15KB object first time. So the shape of the answer is what
+     makes the role terminate, and a missing schema file is a silent regression. */
+  const { ROLE_OUTPUT_SCHEMA, outputSchemaFor } = await import('../.hearth/lib/capabilities.mjs');
+  const { schemaPathForRole } = await import('../.hearth/lib/runner.mjs');
+  const config = loadConfig('/nonexistent.json', { repo_root: process.cwd() });
+
+  assert.deepEqual(Object.keys(ROLE_OUTPUT_SCHEMA).sort(), ['auditor', 'implementer', 'planner', 'repairer']);
+  assert.equal(outputSchemaFor('repairer'), 'implementation',
+    'a repairer returns the same completion report an implementer does');
+
+  for (const role of ['planner', 'implementer', 'auditor', 'repairer']) {
+    const path = schemaPathForRole(config, role);
+    assert.ok(path, `no schema file resolves for the ${role} role`);
+    const schema = JSON.parse(readFileSync(path, 'utf8'));
+    assert.equal(schema.type, 'object');
+    assert.ok(Array.isArray(schema.required) && schema.required.length > 0, `${role}'s schema requires nothing`);
+  }
+  assert.equal(schemaPathForRole(config, 'not-a-role'), null);
+});
+
+test('each schema requires exactly what its validator requires, so a conforming answer validates', async () => {
+  const schemaModule = await import('../.hearth/lib/schema.mjs');
+  const config = loadConfig('/nonexistent.json', { repo_root: process.cwd() });
+  const read = (role) => JSON.parse(readFileSync(schemaPathForRoleSync(config, role), 'utf8'));
+
+  /* A minimal object built strictly from each schema's own required fields must satisfy the
+     validator that will judge it. If these ever diverge, a provider obeys the schema and
+     Autopilot rejects the result — a stop that would look like a model failure. */
+  const plan = read('planner');
+  assert.deepEqual(schemaModule.validatePlan({
+    blocked: false, blocked_reason: null, specification_markdown: 'x',
+    non_goals: [], required_tests: [], affected_areas: []
+  }).blocked, false);
+  for (const field of ['blocked', 'specification_markdown', 'non_goals', 'required_tests', 'affected_areas']) {
+    assert.ok(plan.required.includes(field), `the planner schema does not require ${field}`);
+  }
+
+  const implementation = read('implementer');
+  assert.equal(schemaModule.validateImplementation({
+    status: 'implemented', blocked_reason: null, summary: 's', files_changed: [], tests_run: [],
+    new_failures: [], pre_existing_failures: [], acceptance_criteria: [], notes: ''
+  }).status, 'implemented');
+  assert.deepEqual(implementation.properties.status.enum, ['implemented', 'blocked']);
+  assert.deepEqual(implementation.properties.tests_run.items.properties.result.enum, ['pass', 'fail', 'skipped']);
+
+  const audit = read('auditor');
+  assert.equal(schemaModule.validateAudit({ verdict: 'PASS', confidence: 0.9, summary: 's', issues: [] }).verdict, 'PASS');
+  assert.deepEqual(audit.properties.verdict.enum, schemaModule.VERDICTS,
+    'the schema and the validator must agree on the only three verdicts that exist');
+  assert.deepEqual(audit.properties.issues.items.properties.severity.enum, ['blocking', 'important', 'polish']);
+  assert.equal(audit.properties.confidence.minimum, 0);
+  assert.equal(audit.properties.confidence.maximum, 1);
+});
+
+test('codex is given its role schema; a provider that cannot take one is given none', async () => {
+  const codexModule = await import('../.hearth/lib/providers/codex.mjs');
+  const claudeModule = await import('../.hearth/lib/providers/claude.mjs');
+  assert.equal(codexModule.acceptsOutputSchema, true);
+  assert.notEqual(claudeModule.acceptsOutputSchema, true,
+    'this Claude CLI exposes no response-schema flag, and it finalizes without one');
+
+  const argv = codexModule.buildArgv({
+    settings: codexModule.defaultSettings(), capability: 'READ_ONLY',
+    cwd: '/r', prompt: 'p', lastMessagePath: '/tmp/l', schemaPath: '/schemas/planner.json'
+  });
+  const at = argv.indexOf('--output-schema');
+  assert.ok(at > -1, 'codex must be given the schema it needs to finalize');
+  assert.equal(argv[at + 1], '/schemas/planner.json');
+  assert.equal(argv.at(-1), 'p', 'the prompt stays the final positional argument');
+
+  const without = codexModule.buildArgv({
+    settings: codexModule.defaultSettings(), capability: 'READ_ONLY',
+    cwd: '/r', prompt: 'p', lastMessagePath: '/tmp/l', schemaPath: null
+  });
+  assert.equal(without.includes('--output-schema'), false, 'no schema means no flag, not an empty one');
+});
+
+test('a schema never widens what a role may do', async () => {
+  const codexModule = await import('../.hearth/lib/providers/codex.mjs');
+  const argv = codexModule.buildArgv({
+    settings: codexModule.defaultSettings(), capability: 'READ_ONLY',
+    cwd: '/r', prompt: 'p', lastMessagePath: '/tmp/l', schemaPath: '/schemas/planner.json'
+  });
+  assert.ok(argv.includes('read-only'), 'the sandbox is still the OS-enforced one');
+  assert.equal(argv.includes('danger-full-access'), false);
+  assert.ok(argv.includes('--ephemeral'), 'role isolation is unchanged');
 });
 
 /* ---------- safety properties the fix must not have weakened ---------- */

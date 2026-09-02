@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["blocked", "blocked_reason", "specification_markdown", "non_goals", "required_tests", "affected_areas"],
+  "properties": {
+    "blocked": { "type": "boolean" },
+    "blocked_reason": { "type": ["string", "null"] },
+    "specification_markdown": { "type": "string" },
+    "non_goals": { "type": "array", "items": { "type": "string" } },
+    "required_tests": { "type": "array", "items": { "type": "string" } },
+    "affected_areas": { "type": "array", "items": { "type": "string" } }
+  }
+}

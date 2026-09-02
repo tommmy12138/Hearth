@@ -16,6 +16,7 @@ export const DEFAULTS = Object.freeze({
   qualification_file: '.hearth/qualification.json',
   usage_file: '.hearth/usage.json',
   prompts_dir: '.hearth/prompts',
+  schemas_dir: '.hearth/schemas',
 
   git: {
     branch: 'codex/hearth-core-loop-reliability',

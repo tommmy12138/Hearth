@@ -19,6 +19,22 @@ export const ROLE_CAPABILITY = Object.freeze({
   repairer: WORKSPACE_WRITE
 });
 
+/* Which output shape each role must return. Fixed alongside the capability, and for the
+   same reason: what a role is allowed to do and what it must hand back are both contracts
+   Autopilot owns, not settings a config edit could loosen. The names are the schema files in
+   `.hearth/schemas/`, and repairer shares the implementer's because it returns the same
+   completion report. */
+export const ROLE_OUTPUT_SCHEMA = Object.freeze({
+  planner: 'planner',
+  auditor: 'audit',
+  implementer: 'implementation',
+  repairer: 'implementation'
+});
+
+export function outputSchemaFor(role) {
+  return ROLE_OUTPUT_SCHEMA[role] ?? null;
+}
+
 export class CapabilityError extends Error {
   constructor(message) { super(message); this.name = 'CapabilityError'; }
 }
