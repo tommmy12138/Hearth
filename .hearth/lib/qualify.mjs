@@ -48,6 +48,11 @@ function makeFixture(hearthConfig, { roadmap, files = {} }) {
   mkdirSync(join(root, 'docs'), { recursive: true });
   mkdirSync(join(root, '.hearth'), { recursive: true });
   cpSync(join(hearthConfig.repo_root, '.hearth', 'prompts'), join(root, '.hearth', 'prompts'), { recursive: true });
+  /* The schemas travel with the prompts. A fixture without them would qualify a lifecycle
+     that ran unconstrained while the real run hands every role its output contract — which
+     is precisely the "certifying code that was never run" the fingerprint exists to stop. */
+  const schemas = join(hearthConfig.repo_root, hearthConfig.schemas_dir ?? '.hearth/schemas');
+  if (existsSync(schemas)) cpSync(schemas, join(root, '.hearth', 'schemas'), { recursive: true });
   writeFileSync(join(root, 'docs', 'HEARTH_ROADMAP.yaml'), roadmap, 'utf8');
   writeFileSync(join(root, '.gitignore'), '.hearth/state.json\n.hearth/state.json.tmp\n.hearth/qualification.json\n.hearth/runs/\n.hearth/reports/\nnode_modules/\n', 'utf8');
   writeFileSync(join(root, 'AGENTS.md'), [

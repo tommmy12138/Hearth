@@ -548,6 +548,15 @@ test('a caller reusing a role for a different question names its own output cont
     'the smoke schema must match the facts the smoke check reads');
 });
 
+test('a qualification fixture carries the schemas, so it qualifies the lifecycle that will run', async () => {
+  /* The fixture used to receive only the prompts. Every fixture role therefore ran with no
+     output contract while the real repository hands one to each — so the record would have
+     certified a lifecycle nobody had run. */
+  const source = readFileSync('.hearth/lib/qualify.mjs', 'utf8');
+  assert.match(source, /schemas_dir/, 'the fixture must copy the schemas directory');
+  assert.match(source, /cpSync\(schemas/, 'and must actually copy it, not merely resolve it');
+});
+
 test('a schema never widens what a role may do', async () => {
   const codexModule = await import('../.hearth/lib/providers/codex.mjs');
   const argv = codexModule.buildArgv({
