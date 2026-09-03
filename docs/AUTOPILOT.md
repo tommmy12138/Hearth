@@ -493,6 +493,23 @@ Read these before enabling unattended runs.
 - **Verification is one command.** It does not attribute individual test failures; it hands
   the log to the auditor, which judges. `tests/browser-smoke.mjs` needs a Chrome listening on
   CDP and fails without one — it is named in `verify.environmental_failures`.
+- **A named environmental failure can absorb a real one, and on 2026-09-03 it did.** phase-06
+  passed its second audit and was committed and pushed while `npm test` was still failing.
+  The failure was genuine: Chrome *was* listening, browser smoke *did* run, and a check the
+  phase's own new coverage had broken returned false. The auditor saw `tests/browser-smoke.mjs`
+  failing, matched it against `verify.environmental_failures`, and called it the accepted
+  environmental reason. Naming a test as environmentally fragile tells every agent to discount
+  it, and nothing re-checks whether *this* failure was that failure. A verifier that recorded
+  whether CDP was actually reachable would separate the two; until then the exemption is a
+  standing invitation to a false PASS on the one test that covers the real DOM.
+- **The verification log reaches the auditor truncated from the front.** `npm test` output is
+  cut to a tail with `…(N earlier characters omitted)…`, and `tests/browser-smoke.mjs` prints
+  its per-check JSON report — the only place that says *which* assertion failed and with what
+  evidence — near the beginning. What survives is the `node --test` summary, which says a file
+  failed and nothing about why. On 2026-09-03 both auditors were structurally unable to see
+  `strangerNotes: 0`; the first found the correction-refresh defect anyway by reading the code,
+  and the second had nothing to read and passed. Keeping the head as well as the tail, or
+  handing over the failing test's own output, is the fix.
 - **The audit is only as good as the acceptance criteria.** `roadmap lint` now refuses the
   worst of them, but a criterion that is checkable and *wrong* will still pass lint and can
   still be satisfied literally while the intended behaviour stays broken. This remains the
