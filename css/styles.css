@@ -7477,6 +7477,20 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .plan-history-status{flex:0 0 auto;padding:5px 8px;border:1px solid var(--line);border-radius:999px;font-family:"Figtree",sans-serif;font-size:.65625rem;font-weight:750;color:var(--muted)}
 .plan-history-empty{padding:8px 0 2px;font-family:"Figtree",sans-serif;font-size:.78125rem;line-height:1.5;color:var(--muted)}
 
+/* Three distinct, read-only projections of what Hearth knows about this person. The host
+   has no box or spacing while empty; only populated domains become visible groups. */
+.person-knowledge:not(:empty){display:grid;gap:12px;margin:0 18px 12px}
+.person-knowledge-group{min-width:0;padding:16px;border:1px solid var(--line);border-radius:26px;background:var(--tint-3)}
+.person-knowledge-heading{margin:0;font-family:"EB Garamond","Georgia",serif;font-size:1.3125rem;line-height:1.1;font-weight:650;color:var(--cream);overflow-wrap:anywhere}
+.person-knowledge-list{display:grid;min-width:0;margin-top:9px}
+.person-knowledge-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;min-width:0;padding:11px 0;border-top:1px solid var(--line)}
+.person-knowledge-row:first-child{border-top:0}
+.person-knowledge-main{flex:1;min-width:0}
+.person-knowledge-kind{font-family:"Figtree",sans-serif;font-size:.6875rem;font-weight:700;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.person-knowledge-text{margin-top:3px;font-family:"Figtree",sans-serif;font-size:.84375rem;font-weight:700;line-height:1.45;color:var(--cream);overflow-wrap:anywhere}
+.person-knowledge-main>.person-knowledge-text:first-child{margin-top:0}
+.person-knowledge-date{flex:0 0 auto;font-family:"Figtree",sans-serif;font-size:.71875rem;line-height:1.4;color:var(--muted);white-space:nowrap}
+
 .lifecycle-overlay{position:fixed;inset:0;z-index:970;background:rgba(15,9,6,.58);opacity:0;visibility:hidden;transition:opacity .22s ease,visibility .22s ease}
 .lifecycle-overlay.show{opacity:1;visibility:visible}
 .lifecycle-sheet{position:fixed;z-index:971;left:50%;bottom:0;width:min(100%,540px);max-height:min(88dvh,760px);overflow:auto;box-sizing:border-box;padding:9px 22px calc(24px + env(safe-area-inset-bottom));border:1px solid var(--line);border-bottom:0;border-radius:28px 28px 0 0;background:var(--night-2);color:var(--cream);box-shadow:0 -24px 70px rgba(0,0,0,.3);transform:translate(-50%,105%);visibility:hidden;transition:transform .28s ease,visibility .28s ease}

@@ -38,6 +38,21 @@ const store = () => LifeContext.createLifeContextStore({ storage: memoryStorage(
 const JAMIE = '11';
 const SARAH = '12';
 
+function functionSource(name) {
+  const start = APP.indexOf(`function ${name}(`);
+  assert.ok(start > -1, `${name} is missing from js/app.js`);
+  let depth = 0;
+  let cursor = APP.indexOf('{', start);
+  for (; cursor < APP.length; cursor++) {
+    if (APP[cursor] === '{') depth++;
+    else if (APP[cursor] === '}') {
+      depth--;
+      if (depth === 0) return APP.slice(start, cursor + 1);
+    }
+  }
+  assert.fail(`${name} has no closing brace`);
+}
+
 // ── What the surface reads ───────────────────────────────────────────────────
 
 test('a note kept for a person is what the person surface reads back', () => {
@@ -174,13 +189,21 @@ test('the correction path records first and supersedes against it', () => {
   const body = fn[0];
   const recordAt = body.indexOf('store.record(');
   const supersedeAt = body.indexOf('store.supersede(');
+  const preservePersonAt = body.indexOf('const correctedPersonId=correcting.personId;');
+  const closeAt = body.indexOf('window.closeContextCorrect();', supersedeAt);
   assert.ok(recordAt > -1 && supersedeAt > -1, 'a correction is a record plus a supersession');
   assert.ok(recordAt < supersedeAt,
     'the replacement must exist before the original is retired, or a failed write leaves nothing current');
+  assert.ok(preservePersonAt > -1 && preservePersonAt < closeAt,
+    'the corrected person must be preserved before closing clears the correction state');
   assert.match(body, /supersedes:original\.id/, 'the new claim must point back at what it replaced');
   assert.match(body, /replacementId:written\.note\.id/, 'and the old one forward at what replaced it');
   assert.match(body, /store\.forget\?\.\(written\.note\.id\)/,
     'if the supersession fails, the orphaned replacement must be withdrawn rather than leaving two current answers');
+  assert.match(body, /renderMemoryBook\(person\)[\s\S]*hearthRenderPersonKnowledge\?\.\(correctedPersonId\)/,
+    'both person-sheet projections must refresh from the preserved correction identity');
+  assert.doesNotMatch(body, /window\.openPersonId/,
+    'the file-local open person id is not bridged onto window and cannot identify the refresh target');
 });
 
 test('letting a claim go supersedes rather than deleting', () => {
@@ -197,6 +220,78 @@ test('the detail sheet exists and is reachable', () => {
   assert.match(APP, /window\.openPersonContext=function/);
   assert.match(APP, /closeSheetIncludingPersonContext/,
     'both sheets must join the one dismissal path, or the overlay tap leaves them up');
+});
+
+test('the person knowledge host sits inside the person sheet before memory history', () => {
+  const sheetStart = HTML.indexOf('id="sheet"');
+  const sheetEnd = HTML.indexOf('id="personContextSheet"');
+  const cover = HTML.indexOf('id="personBookCover"', sheetStart);
+  const knowledge = HTML.indexOf('id="personKnowledge"', sheetStart);
+  const memory = HTML.indexOf('class="history-nest ui"', sheetStart);
+  assert.ok(sheetStart > -1 && knowledge > cover && knowledge < memory && knowledge < sheetEnd,
+    '#personKnowledge must be a static part of #sheet, after the cover and before memory history');
+  assert.doesNotMatch(CSS, /\.person-knowledge[^\{]*\{[^}]*display\s*:\s*none/i,
+    'a populated canonical projection must not be wired into a hidden host');
+  assert.match(CSS, /\.person-knowledge:not\(:empty\)/,
+    'the host should gain layout only when at least one domain has records');
+});
+
+test('the person renderer reads every new domain and is the final person-sheet wrapper', () => {
+  const renderer = functionSource('renderPersonKnowledge');
+  assert.match(renderer, /personIntentions\(personId\)/);
+  assert.match(renderer, /personInteractions\(personId\)/);
+  assert.match(renderer, /personOpportunities\(personId\)/);
+  assert.match(renderer, /getElementById\('personKnowledge'\)/);
+  assert.match(renderer, /intentions\.map\(personIntentionRowMarkup\)/);
+  assert.match(renderer, /interactions\.map\(personInteractionRowMarkup\)/);
+  assert.match(renderer, /opportunities\.map\(personOpportunityRowMarkup\)/);
+
+  const wrapper = functionSource('openPersonWithKnowledge');
+  assert.match(wrapper, /personKnowledgePriorOpenPerson\.apply\(this,arguments\)/,
+    'the established cover and plan-history chain must run exactly once');
+  assert.match(wrapper, /renderPersonKnowledge\(id\)/);
+  assert.doesNotMatch(wrapper, /renderProfileHistory/,
+    'the new wrapper must not render plan history a second time');
+  assert.ok(APP.indexOf('function openPersonWithKnowledge') > APP.indexOf('renderProfileHistory(id)'),
+    'knowledge must wrap the already-wired plan-history path');
+});
+
+test('intentions are a bounded live adapter over the canonical commitment implementation', () => {
+  const reader = functionSource('personIntentions');
+  assert.match(reader, /HearthCommitments\?\.createCommitmentStore/);
+  assert.match(reader, /list:\(\)=>Array\.isArray\(COMMITMENTS\)\?COMMITMENTS:\[\]/,
+    'the adapter must read the current COMMITMENTS array, not retain a copied list');
+  assert.match(reader, /\.unresolved\(\{personId:String\(personId\),limit:4\}\)/);
+  assert.doesNotMatch(reader, /localStorage|fireside_commitments/,
+    'the person projection must not create a storage path of its own');
+});
+
+test('interaction history uses canonical occurrences and never the outreach clock', () => {
+  const reader = functionSource('personInteractions');
+  assert.match(reader, /HearthCalendarStack\?\.occurrences/);
+  assert.match(reader, /\.interactions\(String\(personId\),\{limit:3\}\)/);
+  assert.doesNotMatch(reader, /lastTended/,
+    'lastTended can mean an attempted outreach and is not interaction evidence');
+});
+
+test('person opportunities reuse the one application projection and narrow before the cap', () => {
+  const reader = functionSource('personOpportunities');
+  const renderer = functionSource('renderPersonKnowledge');
+  assert.match(reader, /currentOpportunityProjection\(\)/);
+  assert.match(reader, /\.surfaced\(\{personId:String\(personId\),limit:3\}\)/);
+  assert.equal((APP.match(/createOpportunityProjection\(/g) || []).length, 1,
+    'there must still be exactly one application opportunity projection');
+  assert.doesNotMatch(renderer, /createOpportunityProjection|localStorage|fireside_/,
+    'rendering a person must not create a projection, cache, or store');
+});
+
+test('the three domains remain separate and add no per-domain empty invitation', () => {
+  const renderer = functionSource('renderPersonKnowledge');
+  assert.match(renderer, /personKnowledgeGroup\('intentions','Intentions'/);
+  assert.match(renderer, /personKnowledgeGroup\('interactions','Interactions'/);
+  assert.match(renderer, /personKnowledgeGroup\('opportunities','What Hearth noticed'/);
+  assert.doesNotMatch(renderer, /empty|nothing|invite/i,
+    'an absent domain contributes no row, message, or invitation');
 });
 
 test('the evaluator view reads the whole store, including what is no longer current', () => {

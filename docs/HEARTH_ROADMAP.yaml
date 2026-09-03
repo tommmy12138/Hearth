@@ -52,7 +52,7 @@ phases:
       them — alongside the identity, aliases, life context, memories and plan history it
       already shows, so that My Folks stops showing less about someone than the agent can
       already see.
-    status: pending
+    status: "completed"
     depends_on: []
     acceptance_criteria:
       - The page renders intentions owed to the person, interaction history, and person-scoped opportunities, using the same sources get_person_context uses for them
@@ -98,6 +98,7 @@ phases:
       interactions and opportunities. The FEATURE-MAP omission is why an earlier draft of this
       phase asked for plans as well; adding that row is part of the work.
 
+    completed_at: "2026-09-03"
   - id: phase-07
     name: The Journal
     objective: >

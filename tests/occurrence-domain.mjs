@@ -155,6 +155,24 @@ test('a group plan carries every participant across', () => {
   assert.equal(occurrence.gatheringId, 'friends');
 });
 
+test('an unknown interaction channel stays present generally and absent from in-person results', () => {
+  const { store } = makeStore();
+  const created = store.recordInteraction({
+    participantIds: ['7'],
+    title: 'A conversation Hearth was told happened',
+    channel: null,
+    occurredAt: 900
+  });
+  assert.equal(created.ok, true);
+
+  const allInteractions = store.interactions('7');
+  assert.equal(allInteractions.length, 1);
+  assert.equal(allInteractions[0].channel, null,
+    'unknown is a real channel value and must survive an unfiltered read');
+  assert.deepEqual(store.interactions('7', { channels: ['in_person'] }), [],
+    'unknown contact cannot answer a question about when people met in person');
+});
+
 /* ── CalendarLink ───────────────────────────────────────────────────────── */
 
 const makeLinks = (storage = memoryStorage()) => ({

@@ -11705,6 +11705,7 @@ saveMemory = function(){
   };
   window.hearthSaveContextCorrection=function(){
     if(!correcting) return;
+    const correctedPersonId=correcting.personId;
     const field=q('contextCorrectText'), error=q('contextCorrectError');
     const text=String(field?.value||'').trim();
     if(!text){ if(error) error.textContent='Write what Hearth should have kept instead.'; field?.focus(); return; }
@@ -11733,8 +11734,9 @@ saveMemory = function(){
     }
     window.closeContextCorrect();
     renderContext();
-    const person=(window.PEOPLE||[]).find(x=>String(x.id)===String(correcting?.personId??window.openPersonId));
+    const person=(window.PEOPLE||[]).find(x=>String(x.id)===String(correctedPersonId));
     if(person && typeof renderMemoryBook==='function') renderMemoryBook(person);
+    window.hearthRenderPersonKnowledge?.(correctedPersonId);
     if(typeof showToast==='function') showToast('Put right. Hearth will go by the new version.');
   };
 
@@ -11751,6 +11753,7 @@ saveMemory = function(){
     renderContext();
     const person=(window.PEOPLE||[]).find(x=>String(x.id)===String(contextPersonId));
     if(person && typeof renderMemoryBook==='function') renderMemoryBook(person);
+    window.hearthRenderPersonKnowledge?.(contextPersonId);
     if(typeof showToast==='function') showToast('Let go. Hearth won’t bring that up again.');
   };
 
@@ -12192,8 +12195,8 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
      user decided; this is only Hearth noticing, and it should never outrank either. */
   const TENDING_OPPORTUNITY_LIMIT = 2;
   let opportunityProjection = null;
-  function tendingOpportunities(){
-    if(!window.HearthOpportunity || !window.HearthLifeContext) return [];
+  function currentOpportunityProjection(){
+    if(!window.HearthOpportunity || !window.HearthLifeContext) return null;
     if(!opportunityProjection){
       try{
         opportunityProjection = window.HearthOpportunity.createOpportunityProjection({
@@ -12202,9 +12205,14 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
           getOccurrences: () => window.HearthCalendarStack?.occurrences || null,
           getCommitments: () => (typeof COMMITMENTS!=='undefined' && Array.isArray(COMMITMENTS)) ? COMMITMENTS : []
         });
-      }catch(e){ return []; }
+      }catch(e){ return null; }
     }
-    try{ return opportunityProjection.surfaced({limit:TENDING_OPPORTUNITY_LIMIT}); }catch(e){ return []; }
+    return opportunityProjection;
+  }
+  function tendingOpportunities(){
+    const projection=currentOpportunityProjection();
+    if(!projection) return [];
+    try{ return projection.surfaced({limit:TENDING_OPPORTUNITY_LIMIT}); }catch(e){ return []; }
   }
 
   /* Hearth hands the fact back with its date and stops there. It does not say what the user
@@ -12650,6 +12658,128 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
   window.hearthRenderPlanHistory=renderProfileHistory;
   const priorOpenPerson=window.openPerson;
   if(typeof priorOpenPerson==='function')window.openPerson=function(id){const result=priorOpenPerson.apply(this,arguments);renderProfileHistory(id);return result;};
+
+  /* The person sheet is a read-through view of canonical records, never another owner of
+     them. Each helper asks the same domain implementation the agent uses and returns an
+     empty list when that dependency is unavailable, so one missing domain cannot close the
+     whole sheet. Bounds match get_person_context. */
+  function personIntentions(personId){
+    if(personId===null||personId===undefined) return [];
+    try{
+      const createStore=window.HearthCommitments?.createCommitmentStore;
+      if(typeof createStore!=='function') return [];
+      const store=createStore({
+        list:()=>Array.isArray(COMMITMENTS)?COMMITMENTS:[],
+        persist:()=>false
+      });
+      return store.unresolved({personId:String(personId),limit:4});
+    }catch(e){ return []; }
+  }
+  function personInteractions(personId){
+    if(personId===null||personId===undefined) return [];
+    try{
+      const occurrences=window.HearthCalendarStack?.occurrences;
+      if(!occurrences||typeof occurrences.interactions!=='function') return [];
+      return occurrences.interactions(String(personId),{limit:3});
+    }catch(e){ return []; }
+  }
+  function personOpportunities(personId){
+    if(personId===null||personId===undefined) return [];
+    const projection=currentOpportunityProjection();
+    if(!projection) return [];
+    try{return projection.surfaced({personId:String(personId),limit:3});}catch(e){return [];}
+  }
+
+  function personKnowledgeDate(value){
+    let date=null;
+    const dateOnly=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value??''));
+    if(dateOnly){
+      date=new Date(Number(dateOnly[1]),Number(dateOnly[2])-1,Number(dateOnly[3]));
+    }else{
+      const timestamp=Number(value);
+      if(Number.isFinite(timestamp)&&timestamp>0) date=new Date(timestamp);
+    }
+    if(!date||!Number.isFinite(date.getTime())) return '';
+    return date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+  }
+
+  function personIntentionRowMarkup(commitment){
+    const kind=typeof commitmentKind==='function'?commitmentKind(commitment):'follow_up';
+    const owedParty=personById(commitment?.owedToPersonId);
+    const owedFirst=String(owedParty?.name||'').trim().split(/\s+/)[0];
+    const label=kind==='promise'?(owedFirst?`You told ${owedFirst}`:'Promise')
+      :kind==='intention'?'You meant to'
+      :kind==='reminder'?'You asked Hearth to remind you'
+      :'Follow up';
+    const due=personKnowledgeDate(commitment?.dueAt);
+    return `<div class="person-knowledge-row" data-person-intention-id="${escapeHtml(String(commitment?.id??''))}">
+      <div class="person-knowledge-main">
+        <div class="person-knowledge-kind">${escapeHtml(label)}</div>
+        <div class="person-knowledge-text">${escapeHtml(String(commitment?.text||''))}</div>
+      </div>
+      ${due?`<div class="person-knowledge-date">${escapeHtml(due)}</div>`:''}
+    </div>`;
+  }
+
+  const PERSON_INTERACTION_CHANNELS=Object.freeze({
+    in_person:'In person',
+    phone:'Phone call',
+    video:'Video call',
+    text:'Text',
+    other:'Other'
+  });
+  function personInteractionRowMarkup(occurrence){
+    const title=String(occurrence?.title||'').trim();
+    const when=personKnowledgeDate(occurrence?.occurredAt);
+    const channel=PERSON_INTERACTION_CHANNELS[occurrence?.channel]||'How you connected wasn’t recorded.';
+    return `<div class="person-knowledge-row" data-person-interaction-id="${escapeHtml(String(occurrence?.id??''))}">
+      <div class="person-knowledge-main">
+        ${title?`<div class="person-knowledge-text">${escapeHtml(title)}</div>`:''}
+        <div class="person-knowledge-kind">${escapeHtml(channel)}</div>
+      </div>
+      ${when?`<div class="person-knowledge-date">${escapeHtml(when)}</div>`:''}
+    </div>`;
+  }
+
+  function personOpportunityRowMarkup(opportunity){
+    const when=personKnowledgeDate(opportunity?.date);
+    return `<div class="person-knowledge-row" data-person-opportunity-id="${escapeHtml(String(opportunity?.id??''))}">
+      <div class="person-knowledge-main">
+        <div class="person-knowledge-text">${escapeHtml(String(opportunity?.text||''))}</div>
+      </div>
+      ${when?`<div class="person-knowledge-date">${escapeHtml(when)}</div>`:''}
+    </div>`;
+  }
+
+  function personKnowledgeGroup(domain,heading,rows){
+    if(!rows.length) return '';
+    const headingId=`personKnowledge${domain[0].toUpperCase()}${domain.slice(1)}Heading`;
+    return `<section class="person-knowledge-group" data-person-knowledge-domain="${domain}" aria-labelledby="${headingId}">
+      <h2 class="person-knowledge-heading" id="${headingId}">${heading}</h2>
+      <div class="person-knowledge-list">${rows.join('')}</div>
+    </section>`;
+  }
+  function renderPersonKnowledge(personId){
+    const host=document.getElementById('personKnowledge');
+    if(!host) return;
+    host.replaceChildren();
+    if(personId===null||personId===undefined) return;
+    const intentions=personIntentions(personId);
+    const interactions=personInteractions(personId);
+    const opportunities=personOpportunities(personId);
+    host.innerHTML=[
+      personKnowledgeGroup('intentions','Intentions',intentions.map(personIntentionRowMarkup)),
+      personKnowledgeGroup('interactions','Interactions',interactions.map(personInteractionRowMarkup)),
+      personKnowledgeGroup('opportunities','What Hearth noticed',opportunities.map(personOpportunityRowMarkup))
+    ].filter(Boolean).join('');
+  }
+  window.hearthRenderPersonKnowledge=renderPersonKnowledge;
+  const personKnowledgePriorOpenPerson=window.openPerson;
+  if(typeof personKnowledgePriorOpenPerson==='function')window.openPerson=function openPersonWithKnowledge(id){
+    const result=personKnowledgePriorOpenPerson.apply(this,arguments);
+    renderPersonKnowledge(id);
+    return result;
+  };
 
   function install(){
     ensureModal();

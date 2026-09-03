@@ -52,11 +52,13 @@ Read by
   · agent retrieval — get_person_context, search_hearth_context
   · the person cover — hearthPersonContextNotes() → renderBookCover()
   · the person context sheet — renderContext()
+  · the opportunity projection — current() supplies the dated evidence it derives from
   · the development evaluator — renderKept() in js/integrations/conversation-surface.js
 
 Visible at
   · Person → What Hearth remembers          up to 3 current notes, marked "you told Hearth"
   · Person → What Hearth remembers → See all  the complete current record
+  · Person → What Hearth noticed            only where a current evidence note derives a surfaced opportunity
   · Writing to Hearth → What Hearth kept     every note incl. superseded, with metadata
 
 Backup
@@ -72,6 +74,39 @@ Correction
 evaluator view is the whole store in its own vocabulary. A person's page that opens with
 fourteen stored facts is a database report. An evaluation that can only see three of them
 cannot grade a model.
+
+---
+
+## Opportunities — derived, no store
+
+Current life-context evidence whose explicit date has become timely. Opportunities are a
+read-only projection and have no storage key, schema, migration, backup entry, or independent
+correction path. `js/domain/opportunity.js`.
+
+```text
+Derived by
+  · createOpportunityProjection() over current life context, people, occurrences, and commitments
+  · surfaced() applies the shared attention decision; background, resolved, expired, and discarded
+    candidates never reach a user-facing surface
+
+Read by
+  · Tending — tendingOpportunities(), capped at 2
+  · agent retrieval — get_current_opportunities, get_person_context
+  · the person sheet — personOpportunities(personId), narrowed before its cap of 3
+
+Visible at
+  · Tending → What Hearth noticed
+  · Person → What Hearth noticed
+
+Backup
+  · none. The projection is recomputed from canonical evidence on every read.
+
+Correction
+  · Through the evidence note's Person → What Hearth remembers → See all controls.
+  · Put it right records a replacement and supersedes the original; Not true supersedes it.
+  · The person-scoped projection refreshes after either succeeds, so corrected evidence cannot
+    leave a stale visible opportunity behind.
+```
 
 ---
 
@@ -95,11 +130,13 @@ Read by
   · agent tools — get_occurrence, get_recent_interactions, list_calendar_attention
   · the calendar surface and sync coordinator
   · Tending, through the PLANS projection the bridge keeps in step
+  · the person sheet — personInteractions(personId) → interactions(personId, { limit: 3 })
 
 Visible at
   · Tending           the plan cards
   · Calendar sheet    the event, where one is linked
   · Person → Plans    shared history, after a plan leaves Tending
+  · Person → Interactions  up to 3 completed Occurrences, newest first
 
 Backup
   · canonical, person-scoped.
@@ -129,10 +166,12 @@ Read by
   · maybeFollowUp() / hearthAskCommitment() — the Tending question
   · tendingCommitments() — the Tending list
   · buildGentleNotificationQueue() — reminders
+  · the person sheet — personIntentions(personId) → unresolved({ personId, limit: 4 })
 
 Visible at
   · Tending    up to 3 ripe commitments, as rows beside the plans
   · Tending    one at a time as a question, phrased by kind
+  · Person → Intentions    up to 4 unresolved commitments involving that person, phrased by kind
 
 Backup
   · canonical, person-scoped.
@@ -285,7 +324,6 @@ Named so a reader can tell a decision from an oversight.
 | `hearth_self_v1` | What the user said about themselves has no review surface. They can tell Hearth things about their own life and cannot see the list back. | Real gap. Smaller than the life-context one — it is their own words rather than Hearth's paraphrase, so there is less to be wrong about — but the same argument applies. Not built. |
 | `hearth_persona_v1` | Renaming Hearth is only reachable during the first meeting. | Real gap. The name is shown in You; changing it is not offered there yet. |
 | `fireside_events` | A legacy array read by look-back, memories and backup. No dedicated surface. | Legacy. Superseded in practice by occurrences; not yet migrated. |
-| Life context → attention | Nothing Hearth is told influences what it surfaces. `recordedDetail()` reads memories and typed details only. | Deliberate sequencing. Attention scoring from stored context is unbuilt; see `life-model.md` §14. |
 
 ---
 

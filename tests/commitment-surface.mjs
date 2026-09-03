@@ -52,6 +52,16 @@ const sandbox = new Function(`
   return { commitmentKind, commitmentDueAt, commitmentIsRipe, commitmentPrompt };
 `)();
 
+const personRowSandbox = new Function(`
+  const PEOPLE = [{ id: 3, name: 'Dad Rivera' }];
+  const personById = id => PEOPLE.find(person => String(person.id) === String(id)) || null;
+  ${extract('commitmentKind')}
+  ${extract('personKnowledgeDate')}
+  ${extract('personIntentionRowMarkup')}
+  const escapeHtml = s => String(s).replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
+  return { personIntentionRowMarkup };
+`)();
+
 const { commitmentKind, commitmentDueAt, commitmentIsRipe, commitmentPrompt } = sandbox;
 
 const HOUR = 3600000;
@@ -95,6 +105,27 @@ test('an intention is never described as a promise made to anyone', () => {
     'saying "you told Grandma you would" invents an obligation to another person that the user never made');
   assert.equal(/how did it go/i.test(prompt.question), false);
   assert.match(prompt.sub, /Nothing is owed/);
+});
+
+test('person-sheet rows preserve promise and private-intention semantics', () => {
+  const promise = {
+    id: 'profile-promise', kind: 'promise', personId: 3, owedToPersonId: 3,
+    personName: 'Dad Rivera', text: 'bring the family recipe', dueAt: now + DAY
+  };
+  const intention = {
+    id: 'profile-intention', kind: 'intention', personId: 3, owedToPersonId: null,
+    personName: 'Dad Rivera', text: 'write down the story about the cabin', dueAt: now + 2 * DAY
+  };
+  const promisedRow = personRowSandbox.personIntentionRowMarkup(promise);
+  const intentionRow = personRowSandbox.personIntentionRowMarkup(intention);
+
+  assert.match(promisedRow, /bring the family recipe/);
+  assert.match(promisedRow, /You told Dad/,
+    'only a promise carrying an owed party may be presented as something told to them');
+  assert.match(intentionRow, /write down the story about the cabin/);
+  assert.match(intentionRow, /You meant to/);
+  assert.doesNotMatch(intentionRow, /promis|owed|you told/i,
+    'a private resolve must not acquire a social debt on the person page');
 });
 
 // ── "Remind me to ask Jamie about her move Friday." ──────────────────────────

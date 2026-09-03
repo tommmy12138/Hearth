@@ -2196,15 +2196,27 @@ const contextVisible = await evaluate(`(async () => {
     {id:2,name:'Sarah Nguyen',cat:'friends',meta:'Friend',intent:'maintain',details:[],dates:[]}
   ];
   nextId = 3; save();
-  window.HearthLifeContext.record({kind:'life_event',personIds:['1'],text:'Jenny is moving in September'});
+  const DAY=86400000;
+  const soon=new Date(Date.now()+7*DAY);
+  const soonDate=[soon.getFullYear(),String(soon.getMonth()+1).padStart(2,'0'),String(soon.getDate()).padStart(2,'0')].join('-');
+  window.HearthLifeContext.record({kind:'life_event',personIds:['1'],text:'Jenny is moving in September',occurredOn:soonDate});
   window.HearthLifeContext.record({kind:'fact',personIds:['1'],text:'Starting a new job afterward'});
   window.HearthLifeContext.record({kind:'preference',personIds:['2'],text:'Sarah loves Korean food'});
+  PLANS=[{id:'knowledge-plan',personId:1,activity:'Museum afternoon',what:'Museum afternoon with Jenny',when:'Next week',state:'reach_out_later',done:false,planned:Date.now()}];
+  savePlans();
+  COMMITMENTS=[{id:'knowledge-promise',personId:1,owedToPersonId:1,personName:'Jenny Alvarez',text:'bring her borrowed field guide',kind:'promise',dueAt:Date.now()+40*DAY,made:Date.now(),status:'open'}];
+  saveExtras();
+  window.HearthCalendarStack.occurrences.recordInteraction({id:'knowledge-interaction',participantIds:['1'],title:'Garden path conversation',channel:null,occurredAt:Date.now()-DAY});
 
   openPerson(1);
   await new Promise(r=>setTimeout(r,120));
   const cover = document.getElementById('personBookCover');
   const coverText = cover ? cover.innerText : '';
   const coverShown = cover && cover.offsetParent !== null;
+  const knowledge=document.getElementById('personKnowledge');
+  const groups=[...knowledge.querySelectorAll('.person-knowledge-group')];
+  const interactionRow=knowledge.querySelector('[data-person-interaction-id="knowledge-interaction"]');
+  const unknownText=(interactionRow?.innerText||'').toLowerCase();
 
   return {
     coverShown: !!coverShown,
@@ -2213,6 +2225,15 @@ const contextVisible = await evaluate(`(async () => {
     leaksSarah: coverText.includes('Korean'),
     marksSource: coverText.toLowerCase().includes('you told hearth'),
     hasSeeAll: !!cover.querySelector('.cover-seeall'),
+    planRows:document.querySelectorAll('#personPlanHistory .plan-history-row').length,
+    groupDomains:groups.map(group=>group.dataset.personKnowledgeDomain),
+    groupsVisible:groups.every(group=>getComputedStyle(group).display!=='none'),
+    hostVisible:getComputedStyle(knowledge).display!=='none',
+    intentionShown:knowledge.innerText.includes('bring her borrowed field guide'),
+    interactionShown:knowledge.innerText.includes('Garden path conversation'),
+    opportunityShown:knowledge.innerText.includes('Jenny is moving in September'),
+    unknownExplicit:unknownText.includes('how you connected wasn’t recorded'),
+    unknownNotMeeting:!/(meeting|\\bmet\\b|\\bsaw\\b|in person)/.test(unknownText),
     // The containers that used to swallow this must be gone entirely.
     hiddenDetails: !!document.getElementById('details'),
     hiddenGoal: !!document.getElementById('sheetGoal')
@@ -2225,8 +2246,21 @@ check(
     && !contextVisible.hiddenDetails && !contextVisible.hiddenGoal,
   contextVisible
 );
+check(
+  'The person sheet shows one plan and one identifying record from each new canonical domain',
+  contextVisible.planRows===1 && contextVisible.hostVisible && contextVisible.groupsVisible
+    && contextVisible.groupDomains.join('|')==='intentions|interactions|opportunities'
+    && contextVisible.intentionShown && contextVisible.interactionShown && contextVisible.opportunityShown,
+  contextVisible
+);
+check(
+  'An interaction with an unknown channel stays explicitly unknown on the person sheet',
+  contextVisible.unknownExplicit && contextVisible.unknownNotMeeting,
+  contextVisible
+);
 
 const contextCorrection = await evaluate(`(async () => {
+  const knowledgeBefore=document.getElementById('personKnowledge').innerText;
   openPersonContext(1);
   await new Promise(r=>setTimeout(r,120));
   const sheet = document.getElementById('personContextSheet');
@@ -2249,6 +2283,8 @@ const contextCorrection = await evaluate(`(async () => {
 
   const current = window.HearthLifeContext.forPerson(1).map(n=>n.text);
   const everything = window.HearthLifeContext.all().length;
+  const original=window.HearthLifeContext.all().find(n=>n.text==='Jenny is moving in September');
+  const knowledgeAfter=document.getElementById('personKnowledge').innerText;
 
   // And let one go — again by name, for the same reason.
   const jobRow = [...document.getElementById('personContextSheet').querySelectorAll('.pc-item')]
@@ -2266,6 +2302,9 @@ const contextCorrection = await evaluate(`(async () => {
     correctSheetUp,
     correctedCurrent: current.includes('Jenny is moving in October'),
     oldGone: !current.includes('Jenny is moving in September'),
+    originalSuperseded:original?.status==='superseded'&&Boolean(original?.supersededBy),
+    knowledgeWasPresent:knowledgeBefore.includes('bring her borrowed field guide')&&knowledgeBefore.includes('Garden path conversation'),
+    opportunityRefreshed:knowledgeAfter.includes('Jenny is moving in October')&&!knowledgeAfter.includes('Jenny is moving in September'),
     nothingDeleted: everything >= 4,
     letGoRemoved: after === before - 1
   };
@@ -2274,9 +2313,117 @@ check(
   'Life context can be inspected, corrected, and let go — and a correction supersedes rather than erases',
   contextCorrection.rows >= 2 && contextCorrection.listedMove && contextCorrection.correctSheetUp
     && contextCorrection.correctedCurrent && contextCorrection.oldGone
-    && contextCorrection.nothingDeleted && contextCorrection.letGoRemoved,
+    && contextCorrection.originalSuperseded && contextCorrection.knowledgeWasPresent
+    && contextCorrection.opportunityRefreshed && contextCorrection.nothingDeleted && contextCorrection.letGoRemoved,
   contextCorrection
 );
+
+const knowledgeOmission = await evaluate(`(() => {
+  const host=document.getElementById('personKnowledge');
+  const has=domain=>Boolean(host.querySelector('[data-person-knowledge-domain="'+domain+'"]'));
+  const savedCommitments=COMMITMENTS.slice();
+  const occurrences=window.HearthCalendarStack.occurrences;
+
+  COMMITMENTS=[];
+  hearthRenderPersonKnowledge(1);
+  const withoutIntentions={intentions:has('intentions'),interactions:has('interactions'),opportunities:has('opportunities')};
+
+  COMMITMENTS=savedCommitments;
+  occurrences.remove('knowledge-interaction');
+  hearthRenderPersonKnowledge(1);
+  const withoutInteractions={intentions:has('intentions'),interactions:has('interactions'),opportunities:has('opportunities')};
+
+  occurrences.recordInteraction({id:'knowledge-interaction-restored',participantIds:['1'],title:'Garden path conversation',channel:null,occurredAt:Date.now()-86400000});
+  const opportunityNote=HearthLifeContext.forPerson(1).find(note=>note.text==='Jenny is moving in October');
+  HearthLifeContext.supersede(opportunityNote.id);
+  hearthRenderPersonKnowledge(1);
+  const withoutOpportunities={intentions:has('intentions'),interactions:has('interactions'),opportunities:has('opportunities')};
+
+  COMMITMENTS=[];
+  occurrences.remove('knowledge-interaction-restored');
+  hearthRenderPersonKnowledge(1);
+  const allAbsent={
+    children:host.childElementCount,
+    text:host.textContent.trim(),
+    controls:host.querySelectorAll('button,input,select,textarea,a').length,
+    sheetEmptyBlocks:document.querySelectorAll('#sheet .mb-empty, #sheet .plan-history-empty, #sheet .person-knowledge-empty').length
+  };
+  return {withoutIntentions,withoutInteractions,withoutOpportunities,allAbsent};
+})()`);
+check(
+  'Each empty knowledge domain disappears independently without hiding populated siblings',
+  !knowledgeOmission.withoutIntentions.intentions && knowledgeOmission.withoutIntentions.interactions && knowledgeOmission.withoutIntentions.opportunities
+    && knowledgeOmission.withoutInteractions.intentions && !knowledgeOmission.withoutInteractions.interactions && knowledgeOmission.withoutInteractions.opportunities
+    && knowledgeOmission.withoutOpportunities.intentions && knowledgeOmission.withoutOpportunities.interactions && !knowledgeOmission.withoutOpportunities.opportunities,
+  knowledgeOmission
+);
+check(
+  'With every new domain absent, the host adds no empty block, invitation, or control',
+  knowledgeOmission.allAbsent.children===0 && knowledgeOmission.allAbsent.text==='' && knowledgeOmission.allAbsent.controls===0
+    && knowledgeOmission.allAbsent.sheetEmptyBlocks===1,
+  knowledgeOmission.allAbsent
+);
+
+await send('Emulation.setDeviceMetricsOverride', {
+  width:390,height:844,deviceScaleFactor:1,mobile:true,screenWidth:390,screenHeight:844
+});
+const personKnowledgeContainment = await evaluate(`(() => {
+  const personId=3;
+  PEOPLE.push({id:personId,name:'AlexandertheUnreasonablyLongSurname Rivera With Many Names',cat:'friends',meta:'Friend with a long profile description',intent:'maintain',details:[],dates:[]});
+  for(let index=0;index<9;index++){
+    HearthLifeContext.record({kind:'fact',personIds:[String(personId)],text:'A long piece of life context number '+index+' with several words Hearth is holding carefully'});
+  }
+  COMMITMENTS=Array.from({length:4},(_,index)=>({
+    id:'long-intention-'+index,personId,owedToPersonId:null,personName:'AlexandertheUnreasonablyLongSurname Rivera',kind:'intention',status:'open',made:Date.now()-index,
+    dueAt:Date.now()+(index+30)*86400000,
+    text:'Remember the extraordinarilylongunbrokenwordthatmustwrapwithoutclipping while making room for a thoughtful multi word intention number '+index
+  }));
+  openPerson(personId);
+  const sheet=document.getElementById('sheet');
+  const host=document.getElementById('personKnowledge');
+  const rows=[...host.querySelectorAll('.person-knowledge-row')];
+  const texts=[...host.querySelectorAll('.person-knowledge-text')];
+  const coverName=sheet.querySelector('.cover-name');
+  const fits=element=>element.scrollWidth<=element.clientWidth+1;
+  const wraps=element=>element.scrollHeight>parseFloat(getComputedStyle(element).lineHeight)*1.5;
+  const before=sheet.scrollTop;sheet.scrollTop=sheet.scrollHeight;
+  return {
+    viewport:document.documentElement.clientWidth,
+    documentFits:document.documentElement.scrollWidth<=document.documentElement.clientWidth,
+    sheetFits:fits(sheet),hostFits:fits(host),rowsFit:rows.every(fits),coverNameFits:fits(coverName),
+    nameWraps:wraps(coverName),intentionsWrap:texts.length===4&&texts.every(wraps),
+    sheetOverflow:getComputedStyle(sheet).overflowY,
+    tallerThanViewport:sheet.scrollHeight>sheet.clientHeight,
+    scrollsVertically:sheet.scrollTop>before,
+    controls:host.querySelectorAll('button,input,select,textarea,a').length
+  };
+})()`);
+check(
+  'At 390px, long person knowledge wraps without horizontal overflow and the sheet remains vertically scrollable',
+  personKnowledgeContainment.viewport===390 && personKnowledgeContainment.documentFits && personKnowledgeContainment.sheetFits
+    && personKnowledgeContainment.hostFits && personKnowledgeContainment.rowsFit && personKnowledgeContainment.coverNameFits
+    && personKnowledgeContainment.nameWraps && personKnowledgeContainment.intentionsWrap
+    && personKnowledgeContainment.sheetOverflow==='auto' && personKnowledgeContainment.tallerThanViewport
+    && personKnowledgeContainment.scrollsVertically,
+  personKnowledgeContainment
+);
+check('The informational person knowledge groups add no controls', personKnowledgeContainment.controls===0, personKnowledgeContainment);
+
+await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+const personKnowledgeReducedMotion = await evaluate(`(() => {
+  const elements=[document.getElementById('personKnowledge'),...document.querySelectorAll('#personKnowledge *')];
+  return elements.map(element=>({
+    className:element.className,
+    animation:getComputedStyle(element).animationName,
+    transition:getComputedStyle(element).transitionDuration
+  }));
+})()`);
+check(
+  'Person knowledge has no active animation or transition under reduced motion',
+  personKnowledgeReducedMotion.every(item=>item.animation==='none'&&item.transition.split(',').every(value=>parseFloat(value)===0)),
+  personKnowledgeReducedMotion
+);
+await send('Emulation.setEmulatedMedia', {features:[]});
 
 /* ── A promise is not asked about before it is due ────────────────────────── */
 const commitmentTiming = await evaluate(`(async () => {

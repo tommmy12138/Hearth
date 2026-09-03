@@ -58,6 +58,10 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Add someone | built — one shared form with onboarding | `js/app.js` › `openAddPerson()`, `renderPersonCaptureForm()` | 2 | keep |
 | Add a category | built | `js/app.js` › `openGroupCreator()` → `#groupSheet` | 2 | keep |
 | Person profile sheet (the book cover) | built | `js/app.js` › `openPerson(id)` → `#sheet` | 2 | keep |
+| Person-sheet unresolved intentions | built 2026-09-03 — up to four current commitments involving that person, phrased by kind so only a promise can read as something told or owed | `js/app.js` › `personIntentions`, `personIntentionRowMarkup` → `#personKnowledge` | 2 | keep |
+| Person-sheet interaction history | built 2026-09-03 — up to three completed Occurrences, with unknown connection channels kept explicitly unknown | `js/app.js` › `personInteractions`, `personInteractionRowMarkup` → `#personKnowledge` | 2 | keep |
+| Person-scoped surfaced opportunities | built 2026-09-03 — up to three `tending` candidates from the same derived/no-store projection Tending uses, narrowed to the person before the cap | `js/app.js` › `personOpportunities`, `renderPersonKnowledge` → `#personKnowledge` | 2 | keep |
+| Profile plan history | built before 2026-09-03 — the existing `PLANS` projection remains separate from Memories and from completed interaction history | `js/app.js` › `renderProfileHistory` → `#personPlanHistory` | 2 | keep |
 | Edit a person | built | `js/app.js` › `openEditPerson(id)` → `#editPersonSheet` | 3 | keep |
 | Person photo, with crop | built | `js/app.js` › `startPhotoCrop()` → `#cropSheet` | 3 | keep |
 | Archive a person ("keep at a distance") | built | `index.html` › `#personRemoveLink` on the person sheet → `openRemovePersonSheet()` → `confirmArchivePerson()` | 3 | keep |
