@@ -8,7 +8,9 @@
   "verify": {
     "command": ["npm", "test"],
     "timeout_seconds": 1800,
-    "environmental_failures": ["tests/browser-smoke.mjs"]
+    "environment_probes": [
+      { "gate": "tests/browser-smoke.mjs", "url": "http://127.0.0.1:9223/json/version" }
+    ]
   },
   "agent": {
     "provider": "auto",

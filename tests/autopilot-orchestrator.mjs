@@ -248,22 +248,33 @@ test('an agent session that fails to run stops the phase and says so', async () 
   });
 });
 
-test('a failing verification does not stop the run by itself — the auditor judges it', async () => {
+/* This test used to assert the opposite: "a failing verification does not stop the run by
+   itself — the auditor judges it". That was the design, and on 2026-09-03 it is what let a
+   red suite reach a commit and a push — the auditor judged, judged wrong, and Autopilot
+   committed on the verdict. A failing required gate is now repaired or blocked without an
+   auditor ever being asked, because there is nothing for an opinion to add to an exit code.
+   See tests/autopilot-commit-gate.mjs for the full invariant. */
+test('a failing verification stops the run without consulting an auditor at all', async () => {
   await withSandbox({ roadmap: roadmapOf(phase('phase-01')), verifyExit: 1 }, async (sandbox) => {
+    const before = sandbox.head();
     const runAgent = scriptedRunner({
-      planner: [PLAN_OK], implementer: [IMPLEMENTED], auditor: [AUDIT_BLOCKED]
+      planner: [PLAN_OK],
+      implementer: [IMPLEMENTED],
+      repairer: [IMPLEMENTED, IMPLEMENTED],
+      auditor: [AUDIT_BLOCKED]
     }, sandbox);
     const result = await autopilot(sandbox.config, { runAgent });
     assert.equal(result.outcome, 'blocked');
-    const prompt = runAgent.calls.find((call) => call.role === 'auditor').prompt;
-    assert.match(prompt, /exit code 1/, 'the auditor is told the suite failed');
+    assert.match(result.reason, /verification did not pass/);
+    assert.equal(runAgent.rolesCalled().includes('auditor'), false, 'a red gate is not an auditor question');
+    assert.equal(sandbox.head(), before, 'and nothing is committed');
   });
 });
 
 test('a verification command that cannot be run at all stops the phase', async () => {
   await withSandbox({
     roadmap: roadmapOf(phase('phase-01')),
-    configOverrides: { verify: { command: ['definitely-not-a-real-command-xyz'], timeout_seconds: 30, environmental_failures: [] } }
+    configOverrides: { verify: { command: ['definitely-not-a-real-command-xyz'], timeout_seconds: 30, environment_probes: [] } }
   }, async (sandbox) => {
     const result = await autopilot(sandbox.config, {
       runAgent: scriptedRunner({ planner: [PLAN_OK], implementer: [IMPLEMENTED] }, sandbox)

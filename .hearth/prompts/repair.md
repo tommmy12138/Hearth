@@ -23,8 +23,12 @@ phase, and not to improve it.
 3. **Preserve the correct existing work.** Most of what is in the tree is right. Do not
    revert or rewrite it wholesale to start again.
 4. **Stay inside this phase.** No scope expansion, no adjacent improvements, no refactors.
-5. **Re-run the tests:** `{{VERIFY_COMMAND}}`. These fail for environmental reasons and are
-   not yours: {{ENVIRONMENTAL_FAILURES}}
+5. **Re-run the tests:** `{{VERIFY_COMMAND}}`. The suite must end green. This suite's
+   declared external prerequisites are:
+   {{ENVIRONMENT_PREREQUISITES}}
+   A failing test is not excused by its filename. If a prerequisite above is truly missing,
+   name it and what you saw; otherwise the failure is real and must be fixed, because a red
+   gate can never be committed.
 6. **Report honestly**, in `AGENTS.md`'s verification language. You do not decide whether
    the phase now passes; a fresh auditor does.
 

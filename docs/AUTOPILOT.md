@@ -42,12 +42,17 @@ roadmap phase
 IMPLEMENTER ──────────► working tree + report    writes code; may not commit
       │
       ▼
-   verify              ─► tests-NN.log           run by Autopilot, not by an agent
+   verify              ─► tests-NN.verification.json   run by Autopilot, not by an agent
+      │                    + tests-NN.log
       │
+      ├── any gate FAIL ─► REPAIRER (budget permitting) ─► verify … else STOP
+      │                    an auditor is never asked about a red suite
       ▼
   AUDITOR ────────────► PASS · RETRY · BLOCKED   reads only; adversarial
       │
-      ├── PASS ───────► commit, push, mark the phase complete
+      ├── PASS ───────► COMMIT GATE ─► commit, push, mark the phase complete
+      │                 re-checks a fresh, green, non-stale verification of this exact
+      │                 tree. A PASS that fails the gate commits nothing.
       ├── RETRY ──────► REPAIRER ─► verify ─► a *new* AUDITOR   (up to the retry budget)
       └── BLOCKED ────► stop, and say what decision is needed
 ```
@@ -58,7 +63,9 @@ under `.hearth/reports/`, and `.hearth/state.json`. Autopilot can be killed at a
 told what happened by reading those.
 
 The auditor is separate from the implementer on purpose. An agent that grades its own work
-is not an audit, and Autopilot commits on the verdict.
+is not an audit. It is **not** the commit gate, though: an auditor's PASS is necessary and
+never sufficient, and a deterministic gate re-checks the verification immediately before the
+commit. See §Verification, and the one thing an auditor may never do.
 
 ### The provider boundary
 
@@ -280,6 +287,52 @@ explicitly forbidding further file changes — and then stops.
 inferred from damaged output, from a session that crashed, or from a report's own claim to
 have succeeded.
 
+### Verification, and the one thing an auditor may never do
+
+**Red can never commit.** On 2026-09-03 it did: Autopilot committed and pushed phase-06 while
+`npm test` was failing. Nothing crashed. The auditor was handed the verification log trimmed
+from the front, which removed `tests/browser-smoke.mjs`'s per-check JSON report — the only
+record of *which* assertion failed — leaving a summary that said a file had failed. That
+filename was configured in `verify.environmental_failures`, so the auditor called it
+environmental and returned PASS, and PASS was the commit gate. Chrome had been up the whole
+time. The contract below is what replaced that.
+
+**1. The structured result is authoritative.** `lib/verification.mjs` computes a
+`required_gates` table from the runner's exit code and its own output, writes it beside the
+raw log as `<label>.verification.json`, and carries it to every later decision. No decision
+reads the log.
+
+**2. Truncation cannot change a gate.** Logs are still trimmed to fit a prompt — now from the
+middle, keeping both head and tail, because the detail that mattered was in the head. The gate
+table is passed whole and separately, and is computed before any trimming happens.
+
+**3. Environmental describes a cause, never a file.** `verify.environmental_failures` is gone.
+`verify.environment_probes` declares a gate's external prerequisite and a URL, probed
+immediately before the suite runs. A gate may be called environmental only if its probe was
+attempted and came back unavailable. Probe reachable and the test still failed? That is a real
+failure. **And environmental still blocks** — a machine that was not ready is a reason to go
+and fix the machine, not to commit.
+
+**4. A failing gate never reaches an auditor.** There is nothing an opinion adds to an exit
+code. Red is repaired while attempts remain and blocked when they run out. An auditor is only
+ever asked about work whose verification is already green, so a PASS is a statement about the
+code and can never be a way to forgive a gate.
+
+**5. Any change after a verification invalidates it.** Each result records a fingerprint of the
+working tree it verified — HEAD, porcelain status, and the working diff. A repair after a green
+run changes that fingerprint, and the stale result is refused.
+
+**6. Commit and push re-check everything, deterministically.** `lib/commit-gate.mjs` runs
+immediately before the commit is created and requires all of: a verification exists; it names
+at least one required gate; every gate is PASS; it fingerprints the tree being committed right
+now; an audit verdict of PASS at or above `min_pass_confidence`; and no unresolved blocking
+issue. Push additionally requires that gate to have allowed the commit. An auditor can still
+stop a commit. It can no longer cause one.
+
+Both `lib/verification.mjs` and `lib/commit-gate.mjs` are inside the runner fingerprint, so
+changing either lapses qualification. `tests/autopilot-commit-gate.mjs` holds all six clauses
+against the exact 2026-09-03 failure.
+
 ### Preflight — the gate in front of a real run
 
 `run` launches nothing until **all** of these hold:
@@ -408,7 +461,7 @@ lives inside an application bundle rather than on PATH. Both layer over the defa
 | `git.commit_message_template` | `feat: complete {{name}}` | `{{name}}` and `{{id}}` substituted |
 | `verify.command` | `["npm","test"]` | argv, run without a shell |
 | `verify.timeout_seconds` | `1800` | |
-| `verify.environmental_failures` | `["tests/browser-smoke.mjs"]` | Named to the agents as context; never used by Autopilot to decide a pass |
+| `verify.environment_probes` | browser-smoke → `http://127.0.0.1:9223/json/version` | A gate's external prerequisite and how to probe it. Probed before the suite runs; a gate is environmental only if its probe came back unavailable, and environmental still blocks. Replaces `environmental_failures`, whose by-filename exemption caused the 2026-09-03 false PASS |
 | `planner.foundation_documents` | `["docs/ROADMAP-FOUNDATION.md"]` | Inlined into the planner prompt as already-established context. Citing a document costs a turn *and* its bytes; inlining costs only the bytes |
 | `planner.foundation_max_bytes` | `24000` | Per document. Truncation is announced in the prompt, never silent |
 | `planner.large_file_bytes` | `60000` | Above this, a file is named to the planner as too large to read whole |
@@ -490,26 +543,22 @@ Read these before enabling unattended runs.
   uncommitted edit that trips its own clean-tree guard on the next run. A block lives in
   `.hearth/state.json` and in the printed stop; set `status: blocked` by hand if a phase
   should be skipped for good.
-- **Verification is one command.** It does not attribute individual test failures; it hands
-  the log to the auditor, which judges. `tests/browser-smoke.mjs` needs a Chrome listening on
-  CDP and fails without one — it is named in `verify.environmental_failures`.
-- **A named environmental failure can absorb a real one, and on 2026-09-03 it did.** phase-06
-  passed its second audit and was committed and pushed while `npm test` was still failing.
-  The failure was genuine: Chrome *was* listening, browser smoke *did* run, and a check the
-  phase's own new coverage had broken returned false. The auditor saw `tests/browser-smoke.mjs`
-  failing, matched it against `verify.environmental_failures`, and called it the accepted
-  environmental reason. Naming a test as environmentally fragile tells every agent to discount
-  it, and nothing re-checks whether *this* failure was that failure. A verifier that recorded
-  whether CDP was actually reachable would separate the two; until then the exemption is a
-  standing invitation to a false PASS on the one test that covers the real DOM.
-- **The verification log reaches the auditor truncated from the front.** `npm test` output is
-  cut to a tail with `…(N earlier characters omitted)…`, and `tests/browser-smoke.mjs` prints
-  its per-check JSON report — the only place that says *which* assertion failed and with what
-  evidence — near the beginning. What survives is the `node --test` summary, which says a file
-  failed and nothing about why. On 2026-09-03 both auditors were structurally unable to see
-  `strangerNotes: 0`; the first found the correction-refresh defect anyway by reading the code,
-  and the second had nothing to read and passed. Keeping the head as well as the tail, or
-  handing over the failing test's own output, is the fix.
+- **Verification is one command, but its result is now per-gate.** It runs one argv and
+  attributes failures to the test files the runner itself names, probing each declared
+  prerequisite first. `tests/browser-smoke.mjs` still needs a Chrome listening on CDP; that is
+  now `verify.environment_probes`, and an unreachable probe is recorded as evidence rather than
+  standing as a blanket excuse. It still blocks. Note that a *reachable* Chrome is not
+  automatically a usable one: browser smoke drives onboarding from a fresh install, so a
+  long-lived `--user-data-dir` that has accumulated `localStorage` will fail it for real. Give
+  the probe browser a clean profile per run. The probe cannot see this, and by design will
+  report the resulting failure as an assertion failure — which is the safe direction.
+- **The 2026-09-03 false PASS is fixed, and held by tests.** The two defects that produced it —
+  a front-truncated verification log, and a by-filename environmental exemption — are described
+  with their repair in §Verification, and the one thing an auditor may never do.
+  `tests/autopilot-commit-gate.mjs` covers all six clauses of that contract, including the exact
+  shape of the original failure. What remains true is that **an environmental failure still
+  stops the run**: Autopilot will not commit around a machine that was not ready, so a missing
+  Chrome is something an operator fixes rather than something a run routes around.
 - **The audit is only as good as the acceptance criteria.** `roadmap lint` now refuses the
   worst of them, but a criterion that is checkable and *wrong* will still pass lint and can
   still be satisfied literally while the intended behaviour stays broken. This remains the

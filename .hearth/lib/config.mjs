@@ -30,9 +30,20 @@ export const DEFAULTS = Object.freeze({
   verify: {
     command: ['npm', 'test'],
     timeout_seconds: 1800,
-    /* Test files known to fail for environmental reasons. Reported to the auditor as
-       context; never used by Autopilot itself to decide that a phase passed. */
-    environmental_failures: ['tests/browser-smoke.mjs']
+    /* External prerequisites a test needs, and how to find out whether one is actually there.
+
+       This replaces `environmental_failures`, which was a list of test filenames handed to
+       agents as "these fail for environmental reasons". A filename cannot say why a run
+       failed, and on 2026-09-03 an auditor used that list to excuse a real assertion failure
+       in `tests/browser-smoke.mjs` while Chrome was running perfectly well.
+
+       Each entry names a gate and a URL probed immediately before the suite runs. A gate may
+       be called environmental only when its probe was declared, attempted, and came back
+       unavailable. Probe reachable and the test still failed? That is Hearth being wrong, and
+       it blocks. Nothing here can excuse a failure; it can only explain one. */
+    environment_probes: [
+      { gate: 'tests/browser-smoke.mjs', url: 'http://127.0.0.1:9223/json/version' }
+    ]
   },
 
   /* What the planner is given before it starts looking, so that it starts from the phase's
@@ -140,6 +151,17 @@ function validate(config) {
   }
   if (!Array.isArray(config.verify.command) || config.verify.command.length === 0) {
     fail('verify.command must be a non-empty argv array');
+  }
+  if (!Array.isArray(config.verify.environment_probes)) {
+    fail('verify.environment_probes must be an array');
+  }
+  for (const probe of config.verify.environment_probes) {
+    if (!probe || typeof probe.gate !== 'string' || !probe.gate) {
+      fail('every verify.environment_probes entry needs a gate naming the test it is a prerequisite for');
+    }
+    if (typeof probe.url !== 'string' || !/^https?:\/\//.test(probe.url)) {
+      fail(`verify.environment_probes entry "${probe.gate}" needs an http(s) url to probe`);
+    }
   }
   if (!['auto', 'codex', 'claude'].includes(config.agent.provider)) {
     fail(`agent.provider must be auto, codex or claude, not "${config.agent.provider}"`);

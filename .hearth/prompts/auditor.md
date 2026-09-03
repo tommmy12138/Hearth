@@ -27,14 +27,23 @@ Treat the implementation report as a claim under examination. Verify it:
 
 Be adversarial. A generous audit is worse than none, because Autopilot will commit on it.
 
-These fail in this checkout for environmental reasons and are not evidence against the
-phase: {{ENVIRONMENTAL_FAILURES}}
+This suite's declared external prerequisites:
+
+{{ENVIRONMENT_PREREQUISITES}}
+
+Autopilot probes each one immediately before running the suite and records the answer per
+gate below. **A test file is never environmental by name.** If its prerequisite was reachable
+and the test still failed, that is a real failure and evidence against the phase. Do not
+excuse a failing gate because of which file it came from.
 
 # Verdicts
 
-- **PASS** — the phase satisfies its specification and acceptance criteria, tests pass
-  apart from the environmental failures above, and nothing unrelated regressed. Autopilot
-  will commit and push on this verdict, so only give it when you have checked.
+- **PASS** — the phase satisfies its specification and acceptance criteria, every required
+  gate below is already PASS, and nothing unrelated regressed. You will never be asked to
+  judge a run whose verification failed: Autopilot repairs or blocks those without consulting
+  you. So PASS is only ever a statement about the code, never a way to forgive a red gate —
+  and it does not by itself cause a commit. Autopilot re-checks a fresh, green verification of
+  this exact tree before committing, and refuses if anything has changed since.
 - **RETRY** — something is wrong and a repairer working inside this same phase can fix it.
   Every issue you list must be specific enough to act on: what is wrong, where, and what
   would make it right.
@@ -76,13 +85,13 @@ rounding up to keep the run moving.
 {{DIFF}}
 ```
 
-# Test run Autopilot performed
+# Verification Autopilot performed
 
-Command: `{{VERIFY_COMMAND}}` — exit code {{VERIFY_EXIT_CODE}}
+This is the authoritative result, computed from the runner's exit code and its own output.
+The log excerpt at the end is evidence only — it is trimmed to fit, and the gate table above
+it is what actually decides anything.
 
-```
-{{VERIFY_TAIL}}
-```
+{{VERIFICATION_SUMMARY}}
 
 # Output
 

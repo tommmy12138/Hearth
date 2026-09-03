@@ -56,7 +56,7 @@ export function makeSandbox({ roadmap, configOverrides = {}, verifyExit = 0 } = 
   const config = loadConfig(join(root, '.hearth', 'config.json'), {
     repo_root: root,
     git: { branch: BRANCH, push: false, remote: 'origin' },
-    verify: { command: ['node', 'verify.mjs'], timeout_seconds: 60, environmental_failures: [] },
+    verify: { command: ['node', 'verify.mjs'], timeout_seconds: 60, environment_probes: [] },
     ...configOverrides
   });
 

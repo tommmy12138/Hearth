@@ -2,14 +2,21 @@
 
    Planner → Implementer → verify → Auditor → (Repairer → verify → Auditor)* → commit.
 
-   Four rules govern everything below:
+   Five rules govern everything below:
 
    1. No role shares context with another. Each is a fresh session, and what one knows
       about another is only what was written to disk.
    2. Autopilot never decides that a phase passed. Only an auditor's validated PASS does.
-   3. Every path out of this file is either a commit or a stop that explains itself. There
+   3. **An auditor's PASS is necessary and never sufficient.** Red can never commit. A
+      failing required gate is not put to an auditor at all, and the deterministic commit
+      gate re-checks a fresh, green, non-stale verification of the exact tree immediately
+      before the commit is created. Rule 2 says who may approve; this one says what no
+      approval can override. It is here because on 2026-09-03 an auditor read a truncated
+      log, matched a filename against a configured exemption, and passed a red suite that
+      Autopilot then committed and pushed.
+   4. Every path out of this file is either a commit or a stop that explains itself. There
       is no third outcome where work is silently abandoned.
-   4. Stopping is a success. The system exists to remove routing, not oversight. */
+   5. Stopping is a success. The system exists to remove routing, not oversight. */
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,6 +28,8 @@ import { loadRoadmap, selectNextPhase, writePhaseFields, counts } from './roadma
 import { loadState, saveState, note, MID_PHASE_STATUSES } from './state.mjs';
 import { preflight } from './preflight.mjs';
 import { buildPlanningContext } from './planning-context.mjs';
+import { runVerification, summarizeVerification, isGreen, failingGates, isEnvironmentalOnly } from './verification.mjs';
+import { evaluateCommitGate, evaluatePushGate, workingStateFingerprint } from './commit-gate.mjs';
 
 export const OUTCOMES = Object.freeze(['completed', 'blocked', 'nothing_to_do', 'dry_run']);
 
@@ -38,9 +47,18 @@ function bulleted(items, empty = '_none_') {
   return items.length === 0 ? empty : items.map((item) => `- ${item}`).join('\n');
 }
 
-function environmentalFailureText(config) {
-  const list = config.verify.environmental_failures;
-  return list.length === 0 ? '_none recorded_' : list.join(', ');
+/* Deliberately not a list of test files an agent may discount.
+
+   The previous version of this function handed every role the contents of
+   `verify.environmental_failures` — filenames — under the heading "these fail for
+   environmental reasons and are not evidence against the phase". That sentence is what an
+   auditor used to excuse a real assertion failure in `tests/browser-smoke.mjs` while Chrome
+   was running fine. Whether a prerequisite was actually missing is now probed per run and
+   reported per gate, so the only thing agents are told is what was measured. */
+function environmentText(config) {
+  const probes = config.verify.environment_probes ?? [];
+  if (probes.length === 0) return '_no external prerequisites are declared for this suite_';
+  return probes.map((probe) => `- \`${probe.gate}\` requires ${probe.url}`).join('\n');
 }
 
 function blocked(phaseId, reason, details = {}) {
@@ -85,21 +103,23 @@ async function askRole(ctx, role, prompt, validate, artifactName) {
   return { ok: false, reason: `the ${role} returned unusable output` };
 }
 
+/* Runs the suite and returns what it proved, as data.
+
+   The raw log is still written, because a person reading a run directory needs it. It is no
+   longer what any decision reads: `result.required_gates` is the answer, it is written beside
+   the log as `<label>.verification.json`, and it carries the fingerprint of the tree it
+   verified so a later edit cannot ride it to a commit. */
 async function verify(ctx, label) {
-  const { config, runDir } = ctx;
+  const { config, runDir, gitCmd } = ctx;
   ctx.log(`  running ${config.verify.command.join(' ')}`);
-  const result = await runProcess(config.verify.command, {
-    cwd: config.repo_root,
-    timeoutSeconds: config.verify.timeout_seconds
-  });
-  const log = `$ ${config.verify.command.join(' ')}\n\n${result.stdout}\n${result.stderr}`;
-  runDir.write(`${label}.log`, log);
-  return {
-    exitCode: result.timedOut ? 'timed out' : result.code,
-    log,
-    timedOut: result.timedOut,
-    spawnError: result.spawnError ?? null
-  };
+  const fingerprint = await workingStateFingerprint(gitCmd).catch(() => null);
+  const result = await runVerification(config, { runner: ctx.runProcess ?? runProcess, fingerprint });
+  runDir.write(`${label}.log`, result.log);
+  const { log, ...canonical } = result;
+  runDir.write(`${label}.verification.json`, canonical);
+  const failing = failingGates(result);
+  ctx.log(`  verification: ${result.overall}${failing.length ? ` — ${failing.length} failing gate(s): ${failing.map((gate) => gate.name).join(', ')}` : ''}`);
+  return result;
 }
 
 async function plan(ctx, phase, previousReport) {
@@ -159,7 +179,7 @@ async function implement(ctx, phase, attempt, specification, previous, audit) {
     REPO_ROOT: config.repo_root,
     BRANCH: ctx.branch,
     VERIFY_COMMAND: config.verify.command.join(' '),
-    ENVIRONMENTAL_FAILURES: environmentalFailureText(config),
+    ENVIRONMENT_PREREQUISITES: environmentText(config),
     SPECIFICATION: specification
   };
   const prompt = role === 'implementer'
@@ -193,9 +213,11 @@ async function audit(ctx, phase, attempt, specification, report, verification) {
     DIFF: tail(diff, 60000) || '_the working tree is unchanged_',
     BASE_COMMIT: ctx.baseCommit ?? 'HEAD',
     VERIFY_COMMAND: config.verify.command.join(' '),
-    VERIFY_EXIT_CODE: verification.exitCode,
-    VERIFY_TAIL: tail(verification.log, 12000),
-    ENVIRONMENTAL_FAILURES: environmentalFailureText(config),
+    VERIFY_EXIT_CODE: verification.exit_code,
+    /* The structured result, in full and first. It is not derived from the excerpt below and
+       cannot be changed by trimming it. */
+    VERIFICATION_SUMMARY: summarizeVerification(verification, { maxExcerpt: 12000 }),
+    ENVIRONMENT_PREREQUISITES: environmentText(config),
     MIN_CONFIDENCE: config.min_pass_confidence
   });
   const label = `audit-${String(attempt).padStart(2, '0')}`;
@@ -203,8 +225,27 @@ async function audit(ctx, phase, attempt, specification, report, verification) {
   return askRole(ctx, 'auditor', prompt, schema.validateAudit, label);
 }
 
-async function commitAndPush(ctx, phase, report) {
+async function commitAndPush(ctx, phase, report, { verification = null, audit = null } = {}) {
   const { config, gitCmd, paths } = ctx;
+
+  /* The independent precondition, checked here rather than trusted from upstream.
+
+     Everything that reaches this function has already been through the lifecycle, and on
+     2026-09-03 that was exactly the problem: each step believed the previous one. So this
+     re-derives the tree's fingerprint now, compares it against the tree the verification
+     actually covered, and refuses on anything short of a fresh green result — whatever the
+     auditor said, and whatever state the run thinks it is in. */
+  const currentFingerprint = await workingStateFingerprint(gitCmd).catch(() => null);
+  const gate = evaluateCommitGate({
+    verification,
+    currentFingerprint,
+    audit,
+    minPassConfidence: config.min_pass_confidence
+  });
+  if (!gate.allowed) {
+    return { ok: false, gateDenied: true, reason: `the commit gate refused this commit: ${gate.reasons.join('; ')}` };
+  }
+
   /* The roadmap status change rides in the same commit as the work it describes, so the
      record of "this phase is done" and the phase itself can never disagree in history. */
   writePhaseFields(paths.roadmap, phase.id, {
@@ -221,6 +262,10 @@ async function commitAndPush(ctx, phase, report) {
     return { ok: false, reason: `nothing was committed: ${committed.reason}` };
   }
   let pushed = { pushed: false, detail: 'push is disabled in configuration' };
+  const pushGate = evaluatePushGate({ commitAllowed: gate.allowed, committed: committed.committed });
+  if (config.git.push && !pushGate.allowed) {
+    return { ok: false, reason: `the push gate refused: ${pushGate.reasons.join('; ')}`, sha: committed.sha };
+  }
   if (config.git.push) {
     ctx.log(`  pushing to ${config.git.remote}/${config.git.branch}`);
     pushed = await git.push(gitCmd, { remote: config.git.remote, branch: config.git.branch });
@@ -273,8 +318,41 @@ export async function executePhase(ctx, phase, { previousReport = null, planOnly
 
     ctx.setState((state) => ({ ...state, status: 'verifying', next_action: 'verify' }));
     const verification = await verify(ctx, `tests-${String(attempt).padStart(2, '0')}`);
-    if (verification.spawnError) {
-      return blocked(phase.id, `the verification command could not be run: ${verification.spawnError}`, { stage: 'verify', attempt, run: ctx.runDir.dir });
+    if (verification.spawn_error) {
+      return blocked(phase.id, `the verification command could not be run: ${verification.spawn_error}`, { stage: 'verify', attempt, run: ctx.runDir.dir });
+    }
+
+    /* A failing required gate is not an opinion, so it is not put to one.
+
+       This is the branch the 2026-09-03 false PASS went through. It used to fall straight
+       into the auditor, which meant the only thing standing between a red suite and a commit
+       was whether a model found the failure in a truncated log and declined to excuse it. Now
+       red never reaches an auditor at all: it is repaired while attempts remain, and blocks
+       when they run out. An environmental failure is reported as such and still blocks — the
+       machine being wrong is a reason to go and fix the machine, not to commit. */
+    if (!isGreen(verification)) {
+      const failing = failingGates(verification);
+      const detail = failing.map((gate) => `${gate.name} — ${gate.reason}`).join('; ');
+      const environmental = isEnvironmentalOnly(verification);
+      verdict = {
+        verdict: 'RETRY',
+        confidence: 1,
+        summary: `Verification failed before any audit. ${failing.length} required gate(s) failed: ${detail}`,
+        issues: failing.map((gate) => ({
+          severity: 'blocking',
+          description: `Required gate \`${gate.name}\` failed (${gate.failure_type}). ${gate.reason}`,
+          evidence: `environment_ready=${gate.environment_ready}, executed=${gate.executed}, environmental=${gate.environmental}`
+        }))
+      };
+      if (attempt >= config.max_attempts) {
+        return blocked(
+          phase.id,
+          `verification did not pass and the retry budget is exhausted. Failing gate(s): ${detail}`,
+          { stage: 'verify', attempt, verification: verification.required_gates, environmental, run: ctx.runDir.dir }
+        );
+      }
+      ctx.log(`  verification failed — repairing rather than auditing (attempt ${attempt} of ${config.max_attempts})`);
+      continue;
     }
 
     ctx.setState((state) => ({ ...state, status: 'auditing', next_action: 'auditor' }));
@@ -298,7 +376,7 @@ export async function executePhase(ctx, phase, { previousReport = null, planOnly
         );
       }
       ctx.setState((state) => ({ ...state, status: 'committing', next_action: 'commit' }));
-      const finished = await commitAndPush(ctx, phase, report);
+      const finished = await commitAndPush(ctx, phase, report, { verification, audit: verdict });
       if (!finished.ok) {
         return blocked(phase.id, finished.reason, { stage: 'commit', attempt, sha: finished.sha ?? null, run: ctx.runDir.dir });
       }
@@ -367,8 +445,20 @@ export async function recoverPhase(ctx, phase, { specification }) {
 
   ctx.setState((state) => ({ ...state, status: 'verifying', next_action: 'verify', current_attempt: attempt }));
   const verification = await verify(ctx, `tests-recover-${String(attempt).padStart(2, '0')}`);
-  if (verification.spawnError) {
-    return blocked(phase.id, `the verification command could not be run: ${verification.spawnError}`, { stage: 'verify', attempt, run: ctx.runDir.dir });
+  if (verification.spawn_error) {
+    return blocked(phase.id, `the verification command could not be run: ${verification.spawn_error}`, { stage: 'verify', attempt, run: ctx.runDir.dir });
+  }
+
+  /* Recovered work gets no gentler a gate than work Autopilot watched being written. There is
+     no repair budget here — recovery is a single judgement on what was found — so a red suite
+     simply stops, and the operator is told which gate. */
+  if (!isGreen(verification)) {
+    const detail = failingGates(verification).map((gate) => `${gate.name} — ${gate.reason}`).join('; ');
+    return blocked(
+      phase.id,
+      `the recovered work does not pass verification, so it was not put to an auditor. Failing gate(s): ${detail}`,
+      { stage: 'verify', attempt, verification: verification.required_gates, run: ctx.runDir.dir }
+    );
   }
 
   ctx.setState((state) => ({ ...state, status: 'auditing', next_action: 'auditor' }));
@@ -397,7 +487,7 @@ export async function recoverPhase(ctx, phase, { specification }) {
   }
 
   ctx.setState((state) => ({ ...state, status: 'committing', next_action: 'commit' }));
-  const finished = await commitAndPush(ctx, phase, report);
+  const finished = await commitAndPush(ctx, phase, report, { verification, audit: verdict });
   if (!finished.ok) return blocked(phase.id, finished.reason, { stage: 'commit', attempt, sha: finished.sha ?? null, run: ctx.runDir.dir });
   const reportPath = writeReport(config, phase.id, {
     phase: { id: phase.id, name: phase.name, objective: phase.objective },

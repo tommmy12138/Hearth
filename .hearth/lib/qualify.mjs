@@ -77,7 +77,7 @@ function makeFixture(hearthConfig, { roadmap, files = {} }) {
   const config = loadConfig(join(root, '.hearth', 'config.json'), {
     repo_root: root,
     git: { branch: FIXTURE_BRANCH, push: false, remote: 'origin' },
-    verify: { command: ['node', '--test'], timeout_seconds: 300, environmental_failures: [] },
+    verify: { command: ['node', '--test'], timeout_seconds: 300, environment_probes: [] },
     agent: hearthConfig.agent,
     /* Absolute, so a disposable fixture records its real-model spend against the operator's
        one ledger rather than into a directory that is about to be deleted. Qualification is

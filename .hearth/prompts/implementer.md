@@ -30,9 +30,12 @@ its routing to load only the docs this phase needs.
    it broke.
 7. **Run targeted verification** on what you changed.
 8. **Run the broader suite:** `{{VERIFY_COMMAND}}`.
-9. **Separate pre-existing failures from regressions you caused.** These are known to fail
-   for environmental reasons in this checkout and are not yours:
-   {{ENVIRONMENTAL_FAILURES}}
+9. **Separate pre-existing failures from regressions you caused.** This suite's declared
+   external prerequisites are:
+   {{ENVIRONMENT_PREREQUISITES}}
+   A test is not environmental because of its filename. If a prerequisite above is genuinely
+   unavailable, say which one and what you saw. If it is available and the test still fails,
+   that is a real failure and it is yours to fix — Autopilot will not commit over it.
    If you cannot confidently attribute a failure, say so plainly rather than assuming it
    was already broken.
 10. **Report honestly.** Use `AGENTS.md`'s verification language exactly: *tested* means you

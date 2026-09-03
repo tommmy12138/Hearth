@@ -28,7 +28,12 @@ export const RUNNER_SOURCES = Object.freeze([
   'lib/providers/claude.mjs',
   'lib/orchestrator.mjs',
   'lib/schema.mjs',
-  'lib/usage.mjs'
+  'lib/usage.mjs',
+  /* The gate. `verification.mjs` decides what the suite proved and whether a failure was
+     environmental; `commit-gate.mjs` decides whether that proof may become a commit. Code
+     that can turn red into a commit belongs inside the fingerprint by definition. */
+  'lib/verification.mjs',
+  'lib/commit-gate.mjs'
 ]);
 
 export function runnerFingerprint(repoRoot, hearthDir = '.hearth') {
