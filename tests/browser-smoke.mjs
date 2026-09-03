@@ -2348,6 +2348,13 @@ const knowledgeOmission = await evaluate(`(() => {
     controls:host.querySelectorAll('button,input,select,textarea,a').length,
     sheetEmptyBlocks:document.querySelectorAll('#sheet .mb-empty, #sheet .plan-history-empty, #sheet .person-knowledge-empty').length
   };
+
+  /* This probe emptied each domain by retiring the records the earlier checks seeded, and the
+     later restore-isolation check needs person #1 to still have context of their own to prove
+     a stranger's backup does not inherit it. Put a current note back, undated so it cannot
+     surface as an opportunity and change what the checks above just measured. */
+  HearthLifeContext.record({kind:'fact',personIds:['1'],text:'Jenny is moving in October'});
+
   return {withoutIntentions,withoutInteractions,withoutOpportunities,allAbsent};
 })()`);
 check(
