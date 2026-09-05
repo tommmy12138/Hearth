@@ -314,7 +314,7 @@ test('the grader knows every read tool the model is actually offered', () => {
 test('the grader counts no write tool as a read', () => {
   const writes = ['remember_life_context', 'record_interaction', 'create_commitment',
     'correct_life_context', 'forget_moment', 'propose_occurrence', 'commit_occurrence',
-    'add_hearth_person', 'promote_identity_to_person'];
+    'add_hearth_person', 'promote_identity_to_person', 'write_journal_entry'];
   const misfiled = writes.filter(name => READ_TOOL_NAMES.has(name));
   assert.deepEqual(misfiled, [], `these would never be seen as writes: ${misfiled.join(', ')}`);
   assert.ok(CONTEXT_READ_NAMES.size < READ_TOOL_NAMES.size,

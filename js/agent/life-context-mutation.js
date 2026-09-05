@@ -93,6 +93,9 @@
     commitments = null,
     occurrences = null,
     identity = null,
+    /* The Journal store. Named for the entries because `journal` immediately below is the
+       cross-key rollback snapshot and means something else entirely. */
+    journalEntries = null,
     resolver,
     workingSet = null,
     journal = null,
@@ -686,7 +689,7 @@
       const key = clean(mutationId, 128);
       const receipt = {
         ok: false, mutationId: key,
-        removed: { notes: [], memories: [], intentions: [], interactions: [] },
+        removed: { notes: [], memories: [], intentions: [], interactions: [], entries: [] },
         reinstated: [], unreachable: [], people: []
       };
       if (!key) { receipt.unreachable.push({ what: 'mutation', reason: 'missing_id' }); return receipt; }
@@ -716,6 +719,34 @@
         }
         note.personIds.forEach(personId => touched.add(personId));
         receipt.removed.notes.push(note.id);
+      }
+
+      /* What the user said about a day in that moment. Removed rather than superseded, for
+         the same reason a withdrawn note is: they are saying they never wrote it. Anything
+         it replaced becomes what they wrote again, because the correction is being taken
+         back along with everything else the moment did. */
+      if (journalEntries && typeof journalEntries.byMutationId === 'function' && typeof journalEntries.forget === 'function') {
+        for (const entry of journalEntries.byMutationId(key)) {
+          for (const earlier of journalEntries.all()) {
+            if (earlier.supersededBy !== entry.id) continue;
+            const back = journalEntries.reinstate(earlier.id);
+            if (!back.ok) {
+              transaction.rollback();
+              receipt.unreachable.push({ what: 'entry', id: earlier.id, reason: back.reason });
+              return receipt;
+            }
+            receipt.reinstated.push(earlier.id);
+          }
+          const dropped = journalEntries.forget(entry.id);
+          if (!dropped.ok) {
+            transaction.rollback();
+            receipt.unreachable.push({ what: 'entry', id: entry.id, reason: dropped.reason });
+            return receipt;
+          }
+          receipt.removed.entries.push(entry.id);
+        }
+      } else if (journalEntries) {
+        receipt.unreachable.push({ what: 'entry', reason: 'store_cannot_withdraw' });
       }
 
       if (memories && typeof memories.byMutationId === 'function' && typeof memories.forgetFromMutation === 'function') {

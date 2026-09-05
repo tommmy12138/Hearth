@@ -29,7 +29,10 @@
        about a life; where the user is standing when they ask has nothing to do with the
        answer, and gating them on a screen would mean Hearth could only be asked while the
        user happened to be in the right place. */
-    'list_people', 'get_self_context'
+    'list_people', 'get_self_context',
+    /* One day, across kinds. "What happened on the 12th" is a question about the user's
+       life on a date, not about the screen they asked it from, and it writes nothing. */
+    'get_day'
   ]);
   /* True wherever the user is standing, because what they are standing on has nothing to do
      with it. See the life-context tools below for why these are not screen-scoped: each
@@ -45,7 +48,11 @@
        screen they happen to be on, and scoping it would mean Hearth could only help when
        they were standing somewhere particular. Both write locally, contact nobody, leave
        the address book alone, and are undone by archiving. */
-    'promote_identity_to_person', 'add_hearth_person'
+    'promote_identity_to_person', 'add_hearth_person',
+    /* The user's own words about a day, for the same reason as the rest of this list: they
+       may be telling Hearth about their day from anywhere, and scoping it to a screen would
+       mean Hearth kept a journal only while Tales happened to be open. */
+    'write_journal_entry'
   ]);
   const ROOT_SCREENS = Object.freeze({
     home: 'hearth_home',
@@ -1118,6 +1125,10 @@
   const LIFE_CONTEXT_KEY = 'hearth_life_context_v1';
   const COMMITMENTS_KEY = 'fireside_commitments';
   const MEMORIES_KEY = 'fireside_memories_v1';
+  /* The Journal's own key. Named for the entries rather than for the store so it cannot be
+     mistaken for JOURNAL_KEYS below, which is the rollback journal and an unrelated thing
+     that happens to share the word. */
+  const JOURNAL_ENTRIES_KEY = 'hearth_journal_v1';
   const OCCURRENCES_KEY = 'hearth_occurrences_v1';
   const PEOPLE_KEY = 'fireside_people';
 
@@ -1134,7 +1145,7 @@
      could reach, and put all of them back the moment any single write fails. Restoring the
      strings is not enough on its own — the live arrays and the memory store hold parsed
      copies, so each is told to re-read. */
-  const JOURNAL_KEYS = [LIFE_CONTEXT_KEY, MEMORIES_KEY, COMMITMENTS_KEY, OCCURRENCES_KEY, PEOPLE_KEY];
+  const JOURNAL_KEYS = [LIFE_CONTEXT_KEY, MEMORIES_KEY, COMMITMENTS_KEY, OCCURRENCES_KEY, PEOPLE_KEY, JOURNAL_ENTRIES_KEY];
   const journal = {
     snapshot() {
       return JOURNAL_KEYS.map(key => [key, storage.read(key)]);
@@ -1151,6 +1162,7 @@
          `COMMITMENTS` are spliced rather than reassigned because a dozen render paths
          already hold a reference to those exact arrays. */
       try { lifeContextStore?.reload(); } catch (e) { restored = false; }
+      try { journalStore?.reload(); } catch (e) { restored = false; }
       try { globalObject.HearthMemories?.reload?.(); } catch (e) { restored = false; }
       try { occurrenceStore()?.reload(); } catch (e) { restored = false; }
       for (const [key, live] of [[COMMITMENTS_KEY, commitments], [PEOPLE_KEY, people]]) {
@@ -1316,6 +1328,19 @@
   const resolver = globalObject.HearthEntityResolver?.createEntityResolver?.({ getPeople: people, workingSet }) || null;
   /* The one store the domain module already installed. Creating a second over the same key
      would give each its own stale copy. */
+  /* The Journal, adopted if the domain module already built it and built here if it did
+     not — the same shape as life context below, and for the same reason: two stores over
+     one key would each hold a copy and quietly overwrite the other's writes. */
+  let journalStore = globalObject.HearthJournal || null;
+  if (!journalStore) {
+    try {
+      journalStore = globalObject.HearthJournalStore?.createJournalStore?.({ storage }) || null;
+      if (journalStore) globalObject.HearthJournal = journalStore;
+    } catch (error) {
+      console.warn('[Hearth journal]', error);
+    }
+  }
+
   let lifeContextStore = globalObject.HearthLifeContext || null;
   if (!lifeContextStore) {
     try {
@@ -1341,6 +1366,9 @@
         remove: id => occurrenceStore()?.remove(id) || { ok: false, reason: 'unavailable' }
       },
       identity: identityStore,
+      /* The Journal store, under a name that cannot be confused with `journal` on the next
+         line — that one is the cross-key rollback snapshot. */
+      journalEntries: journalStore,
       resolver,
       workingSet,
       journal,
@@ -1916,6 +1944,141 @@
           const restored = journal.restore(before);
           globalObject.HearthStateSync?.refresh?.('people', 'hearth');
           return { restored, mutationId: receipt.mutationId };
+        }
+      };
+    });
+
+  /* ── The Journal ────────────────────────────────────────────────────────────────
+
+     One day, and what the user said about it.
+
+     `get_day` is the read `docs/architecture/retrieval-contract.md` §6 deferred to this
+     record. "What happened on the 12th" is a different question from "what was scheduled
+     on the 12th", and this is the one that answers it: the plans that stood, the contact
+     that actually happened, the moments kept, and whatever the user wrote about the day.
+     The composition is `js/domain/journal.js` › composeDay, which the Tales surface calls
+     too, so the screen and the model cannot disagree about a Tuesday.
+
+     `write_journal_entry` keeps the user's own words about a day. It is deliberately not a
+     composer: the words come from the user, and a model that summarised their day back at
+     them in their own diary would be putting sentences in their mouth. Nothing here can
+     reach a calendar or any channel outside this device.
+
+     Neither tool takes a provenance argument. Hearth stamps the channel it knows it
+     used — the voice session says `spoken`, the typed one says `written` — for the same
+     reason no other tool lets a model name its own source. */
+
+  /* Which transport this call actually arrived on. Not inferred from the words, and not
+     offered to the model: `spoken` means Hearth heard it, and nothing else may claim it. */
+  const entrySourceNow = () => {
+    const sessionId = sessionIdNow();
+    return (sessionId && sessionId === voiceSessionId) ? 'spoken' : 'written';
+  };
+
+  const journalApi = () => globalObject.HearthJournalStore || null;
+
+  registerTool('get_day', 'What Hearth holds for one particular day — the answer to "what happened on the 12th", "what did I do on Saturday", "what was that Tuesday like". Composes the plans that stood that day, the contact that actually happened, the moments kept, and anything the user wrote in their journal about it. Give one day as YYYY-MM-DD; today\'s date is in your context. Returns nothing when the day is empty rather than reaching for a nearby one.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: {
+        date: { type: 'string', minLength: 10, maxLength: 10 },
+        limit: { type: 'integer', minimum: 1, maximum: 50 }
+      },
+      required: ['date'],
+      additionalProperties: false
+    },
+    ({ date, limit }) => {
+      const api = journalApi();
+      if (!api) throw new Error('Hearth cannot read the journal in this build');
+      /* A day Hearth cannot bound is refused rather than widened. Answering an unreadable
+         date with everything Hearth holds would not be an answer about a day at all. */
+      if (!api.isDay(date)) throw new Error('Give one day as YYYY-MM-DD');
+
+      const composed = api.composeDay({
+        day: date,
+        entries: journalStore?.active() || [],
+        occurrences: occurrenceStore()?.all() || [],
+        memories: globalObject.HearthMemories?.all?.() || [],
+        limit: limit || 20
+      });
+      if (!composed.ok) throw new Error('Give one day as YYYY-MM-DD');
+
+      const named = ids => (ids || []).map(byPersonId).filter(Boolean)
+        .map(person => ({ personId: id(person.id), name: String(person.name || 'Someone') }));
+
+      return {
+        day: composed.day,
+        window: { startAt: new Date(composed.window.from).toISOString(), endAt: new Date(composed.window.to).toISOString() },
+        /* The user's own words, with how Hearth came by them. A day they wrote and a day
+           Hearth assembled are different things and are never reported as the same. */
+        entries: composed.entries.map(entry => ({
+          id: entry.id,
+          text: entry.text,
+          source: entry.provenance.source,
+          writtenAt: new Date(entry.createdAt).toISOString()
+        })),
+        /* The channel travels exactly as stored, null included, so a model can tell "you
+           saw them" from "Hearth knows contact happened and not how". */
+        interactions: composed.interactions.map(occurrence => ({
+          id: occurrence.id,
+          occurredAt: new Date(occurrence.occurredAt).toISOString(),
+          channel: occurrence.channel,
+          channelKnown: occurrence.channel !== null,
+          description: describeChannel(occurrence.channel),
+          title: occurrence.title,
+          people: named(occurrence.participantIds)
+        })),
+        plans: composed.plans.map(occurrence => ({
+          id: occurrence.id,
+          title: occurrence.title || null,
+          startsAt: new Date(occurrence.startDate).toISOString(),
+          allDay: occurrence.allDay === true,
+          state: occurrence.lifecycleStatus,
+          people: named(occurrence.participantIds)
+        })),
+        memories: composed.memories.map(compactMemory).filter(Boolean),
+        found: composed.found
+      };
+    });
+
+  registerTool('write_journal_entry', 'Keep what the user said about a day, in their own words, in their journal. Use it when they are telling you about their day and want it kept — never to summarise a conversation back at them, and never for something that belongs somewhere else: a fact about a person is remember_life_context, a moment worth keeping is a memory, something they will do is a commitment. Give the day as YYYY-MM-DD. Writes nothing outside this device and contacts no one.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        mutation_id: idField(),
+        date: { type: 'string', minLength: 10, maxLength: 10 },
+        text: { type: 'string', minLength: 1, maxLength: 2000 }
+      },
+      required: ['mutation_id', 'date', 'text'],
+      additionalProperties: false
+    },
+    ({ mutation_id, date, text }) => {
+      if (!journalStore) throw new Error('Hearth cannot keep journal entries in this build');
+      const api = journalApi();
+      if (!api || !api.isDay(date)) throw new Error('Give one day as YYYY-MM-DD');
+
+      const before = journal.snapshot();
+      const written = journalStore.record({
+        day: date,
+        text,
+        provenance: {
+          source: entrySourceNow(),
+          sessionId: sessionIdNow(),
+          turnId: mutation_id,
+          mutationId: mutation_id
+        },
+        /* A tool result delivered twice is one entry, not two. */
+        idempotencyKey: `journal:${mutation_id}:${date}`
+      });
+      if (!written.ok) return written;
+      requestContextRefresh('journal:written');
+      globalObject.HearthStateSync?.refresh?.('tales');
+      return {
+        value: { ok: true, mutationId: String(mutation_id), entryId: written.entry.id, day: written.entry.day, duplicate: written.duplicate === true, source: written.entry.provenance.source },
+        rollback() {
+          const restored = journal.restore(before);
+          globalObject.HearthStateSync?.refresh?.('tales');
+          return { restored, mutationId: String(mutation_id) };
         }
       };
     });

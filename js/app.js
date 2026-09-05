@@ -309,6 +309,9 @@ const HEARTH_STORAGE_INVENTORY = Object.freeze([
   {key:'hearth_life_context_v1',             disposition:'canonical', personScoped:true},
   // Plans and interactions — the canonical answer to "when did I last see Ryan".
   {key:'hearth_occurrences_v1',              disposition:'canonical', personScoped:true},
+  /* What the user wrote or said about a day. Their own words, so it is canonical and it
+     travels; not personScoped, because an entry belongs to a date rather than to anyone. */
+  {key:'hearth_journal_v1',                  disposition:'canonical'},
   {key:'hearth_calendar_links_v1',           disposition:'canonical'},
   // The user themselves, and the Hearth they named.
   {key:'hearth_self_v1',                     disposition:'canonical'},
@@ -2833,6 +2836,10 @@ function upcomingDate(p){
 function closeSheet(){
   const memoryReview=document.getElementById('hearthCapture');
   if(memoryReview?.classList.contains('show')&&typeof window.closeHearthReview==='function'){ window.closeHearthReview(); return; }
+  /* The journal sheet carries aria-hidden and inert of its own, so it is closed by its own
+     path rather than by having the class stripped off it here. */
+  const journalSheet=document.getElementById('journalEntrySheet');
+  if(journalSheet?.classList.contains('show')&&typeof window.closeJournalEntry==='function'){ window.closeJournalEntry(); return; }
   document.getElementById('overlay').classList.remove('show');
   document.getElementById('sheet').classList.remove('show');
   const aps=document.getElementById('addPersonSheet'); if(aps) aps.classList.remove('show');
@@ -4288,6 +4295,223 @@ function renderTalesLibrary(q){
     </div>`).join('');
   }
   syncTalesTabs();
+}
+
+/* ═══════════ The Journal ═══════════
+
+   Your days, in Tales, where memory lives.
+
+   Two things sit in one day, and the difference between them is the whole point. What
+   Hearth already holds — a plan that stood, contact it was told about, a moment kept — is
+   shown as what it is: records, in Hearth's words, never dressed up as the user's. What
+   the user wrote is theirs, shown whole, and correctable.
+
+   Nothing is written by looking. A day appears here because something already happened on
+   it or because the user wrote about it; a day with neither is simply not in the list, and
+   opening the app creates no entry anywhere.
+
+   The composition is `js/domain/journal.js` › composeDay, which the agent's `get_day` also
+   calls. One interpretation of a Tuesday, two readers. */
+
+/* How contact was made, in the same words the agent uses, including the honest one. An
+   unknown channel stays unknown: Hearth knows contact happened and does not know how, and
+   saying "you saw them" would be inventing the part it was never told. */
+function journalChannelLabel(channel){
+  if(channel===null||channel===undefined) return 'contact of an unrecorded kind';
+  return ({in_person:'in person', phone:'by phone', video:'by video', text:'by text', other:'some other way'})[channel] || 'contact of an unrecorded kind';
+}
+
+/* Where the words came from, in the user's terms rather than the field's. */
+function journalSourceLabel(source){
+  if(source==='spoken') return 'you told Hearth';
+  if(source==='composed') return 'Hearth put this together';
+  return 'you wrote this';
+}
+
+function journalDayLabel(day){
+  const parts=String(day||'').split('-').map(Number);
+  if(parts.length!==3||parts.some(n=>!Number.isFinite(n))) return String(day||'');
+  const date=new Date(parts[0], parts[1]-1, parts[2]);
+  const today=new Date(); today.setHours(0,0,0,0);
+  const delta=Math.round((date.getTime()-today.getTime())/86400000);
+  if(delta===0) return 'Today';
+  if(delta===-1) return 'Yesterday';
+  const sameYear=date.getFullYear()===today.getFullYear();
+  return date.toLocaleDateString(undefined, sameYear
+    ? {weekday:'long', month:'long', day:'numeric'}
+    : {weekday:'long', month:'long', day:'numeric', year:'numeric'});
+}
+
+// Today, as the same date-only string an entry is stored under.
+function journalToday(){
+  const d=new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
+function journalPeopleLabel(ids){
+  const names=(ids||[]).map(id=>(window.PEOPLE||[]).find(p=>String(p.id)===String(id))).filter(Boolean)
+    .map(p=>String(p.name||'').split(' ')[0]).filter(Boolean);
+  if(!names.length) return '';
+  if(names.length===1) return names[0];
+  if(names.length===2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0,-1).join(', ')} and ${names[names.length-1]}`;
+}
+
+function renderTalesJournal(q){
+  const list=document.getElementById('talesJournalList');
+  if(!list) return;
+  const api=window.HearthJournalStore, store=window.HearthJournal;
+  if(!api||!store){
+    list.innerHTML='<div class="tj-empty">Hearth can’t keep a journal on this device.</div>';
+    return;
+  }
+  const needle=String(q||'').toLowerCase().trim();
+  const entries=store.active();
+  const occurrences=window.HearthCalendarStack?.occurrences?.all?.()||[];
+  const memories=window.HearthMemories?.all?.()||[];
+  const days=api.daysWithContent({entries, occurrences, memories, limit:30});
+
+  const cards=[];
+  for(const day of days){
+    const composed=api.composeDay({day, entries, occurrences, memories});
+    if(!composed.ok||!composed.found) continue;
+
+    const held=[];
+    composed.interactions.forEach(o=>{
+      const who=journalPeopleLabel(o.participantIds);
+      held.push(`${who?who+' — ':''}${journalChannelLabel(o.channel)}${o.title?` · ${o.title}`:''}`);
+    });
+    composed.plans.forEach(o=>{
+      const who=journalPeopleLabel(o.participantIds);
+      held.push(`${o.title||'A plan'}${who?` with ${who}`:''}`);
+    });
+    composed.memories.forEach(m=>held.push(shortText(m.text||'A moment kept warm.',120)));
+
+    const haystack=[day, journalDayLabel(day), ...held, ...composed.entries.map(e=>e.text)].join(' ').toLowerCase();
+    if(needle && !haystack.includes(needle)) continue;
+
+    const written=composed.entries.map(entry=>`<div class="tj-entry" data-journal-entry="${escapeHtml(entry.id)}">
+        <div class="tj-entry-text">${escapeHtml(entry.text)}</div>
+        <div class="tj-entry-meta"><span>${escapeHtml(journalSourceLabel(entry.provenance&&entry.provenance.source))}</span></div>
+        <div class="tj-entry-actions"><button type="button" class="tj-action" data-journal-correct="${escapeHtml(entry.id)}">Put it right</button></div>
+      </div>`).join('');
+
+    /* Said plainly as what Hearth was told, never as the user's own account of the day.
+       The heading is the promise the rest of the block has to keep. */
+    const holding=held.length
+      ? `<div class="tj-held"><div class="tj-held-label">What Hearth already had for this day</div>${held.map(line=>`<div class="tj-held-line">${escapeHtml(line)}</div>`).join('')}</div>`
+      : '';
+
+    cards.push(`<div class="tj-day">
+      <div class="tj-day-head">
+        <div class="tj-day-name">${escapeHtml(journalDayLabel(day))}</div>
+        <button type="button" class="tj-write" data-journal-write="${escapeHtml(day)}">${written?'Add to this day':'Write about this day'}</button>
+      </div>
+      ${holding}
+      ${written}
+    </div>`);
+  }
+
+  if(!cards.length){
+    list.innerHTML=needle
+      ? '<div class="tj-empty">Nothing in your journal matches that yet.</div>'
+      : '<div class="tj-empty">Your days will gather here — what Hearth already knows about them, and anything you want to add. Nothing is kept until you write it.</div>';
+    return;
+  }
+  list.innerHTML=cards.join('');
+}
+
+/* ── Writing about a day, and putting one right ─────────────────────────────────
+   Correcting records the new version first and retires the old one with it, in that
+   order: if the write fails there is nothing to undo and what the user wrote is still
+   standing, rather than the correction having quietly replaced nothing. */
+let journalEditing=null;   // {entryId} while the sheet is correcting rather than writing
+
+function openJournalEntry(day, entryId){
+  const sheet=document.getElementById('journalEntrySheet'); if(!sheet) return;
+  const field=document.getElementById('journalEntryDay');
+  const text=document.getElementById('journalEntryText');
+  const error=document.getElementById('journalEntryError');
+  const title=document.getElementById('journalEntryTitle');
+  const sub=document.getElementById('journalEntrySub');
+  const save=document.getElementById('journalEntrySave');
+  const existing=entryId?window.HearthJournal?.find?.(entryId):null;
+  journalEditing=existing?{entryId:String(entryId)}:null;
+
+  if(field) field.value=existing?existing.day:(day||journalToday());
+  if(text) text.value=existing?existing.text:'';
+  if(error) error.textContent='';
+  if(title) title.textContent=existing?'Put this right':'Write about a day';
+  if(sub) sub.textContent=existing
+    ? 'Hearth keeps the corrected version and stops reading the old one back. Nothing you wrote is erased.'
+    : 'Whatever you want to keep about it. Hearth holds it with the day, and you can change it later.';
+  if(save) save.textContent=existing?'Save the correction':'Keep this';
+
+  document.getElementById('overlay')?.classList.add('show');
+  sheet.classList.add('show');
+  sheet.removeAttribute('aria-hidden');
+  try{ sheet.inert=false; }catch(e){}
+  window.syncHiddenStates&&window.syncHiddenStates();
+  requestAnimationFrame(()=>title?.focus({preventScroll:true}));
+}
+
+function closeJournalEntry(){
+  const sheet=document.getElementById('journalEntrySheet');
+  if(!sheet||!sheet.classList.contains('show')) return;
+  sheet.classList.remove('show');
+  sheet.setAttribute('aria-hidden','true');
+  try{ sheet.inert=true; }catch(e){}
+  journalEditing=null;
+  if(!document.querySelector('.sheet.show')) document.getElementById('overlay')?.classList.remove('show');
+  window.syncHiddenStates&&window.syncHiddenStates();
+}
+
+function hearthSaveJournalEntry(){
+  const store=window.HearthJournal;
+  const error=document.getElementById('journalEntryError');
+  const say=message=>{ if(error) error.textContent=message; };
+  if(!store){ say('Hearth can’t keep a journal on this device.'); return; }
+  const day=String(document.getElementById('journalEntryDay')?.value||'').trim();
+  const text=String(document.getElementById('journalEntryText')?.value||'').trim();
+  if(!window.HearthJournalStore?.isDay?.(day)){ say('Choose the day this is about.'); return; }
+  if(!text){ say('Write something first, and Hearth will keep it.'); return; }
+
+  const original=journalEditing?store.find(journalEditing.entryId):null;
+  const written=store.record({
+    day, text,
+    // The user typed this, here. Hearth stamps the channel it knows it used.
+    provenance:{source:'written'},
+    supersedes:original?original.id:null
+  }, original?{replacing:[original.id]}:{});
+  if(!written.ok){
+    say(written.reason==='persistence_failed'
+      ? 'Hearth couldn’t save that. Nothing was changed.'
+      : 'Hearth couldn’t keep that one.');
+    return;
+  }
+  if(original && written.entry.id!==original.id){
+    const retired=store.supersede(original.id,{replacementId:written.entry.id});
+    if(!retired.ok){ say('Hearth kept the new version but couldn’t retire the old one. Both are here.'); }
+  }
+  closeJournalEntry();
+  renderTalesJournal();
+  if(typeof showToast==='function') showToast(original?'Put right.':'Kept with the day.');
+}
+
+if(typeof document!=='undefined'){
+  document.addEventListener('click', event=>{
+    const write=event.target.closest?.('[data-journal-write]');
+    if(write){ event.preventDefault(); openJournalEntry(write.getAttribute('data-journal-write')); return; }
+    const correct=event.target.closest?.('[data-journal-correct]');
+    if(correct){ event.preventDefault(); openJournalEntry(null, correct.getAttribute('data-journal-correct')); }
+  });
+}
+
+if(typeof window!=='undefined'){
+  window.renderTalesJournal=renderTalesJournal;
+  window.openJournalEntry=openJournalEntry;
+  window.closeJournalEntry=closeJournalEntry;
+  window.hearthSaveJournalEntry=hearthSaveJournalEntry;
 }
 
 /* Renders the Recent memory list in Tales. An earlier insights layer — a
@@ -8486,6 +8710,7 @@ saveMemory = function(){
       const associated=(window.HearthMemories?.all()||[]).filter(memory=>(memory.personIds||[]).length>1);
       chapters.innerHTML=associated.length?associated.map(memory=>`<div class="chapter-card" onclick="openMemoryDetail({memoryId:${JSON.stringify(String(memory.id)).replace(/"/g,'&quot;')}})"><div class="chapter-title"><span>Group Memory</span><span>→</span></div><div class="chapter-sub">${h(short(memory.text,150))} · Private in your Hearth, not shared with attendees.</div></div>`).join(''):`<div class="tales-empty">When something you keep belongs to more than one person, it gathers here. It stays private in your Hearth — nothing is shared with anyone in it.</div>`;
     }
+    if(typeof renderTalesJournal==='function') renderTalesJournal(q);
     if(typeof syncTalesTabs==='function') syncTalesTabs();
   }
 

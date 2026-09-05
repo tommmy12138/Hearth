@@ -230,6 +230,51 @@ Correction
 
 ---
 
+## The Journal — `hearth_journal_v1`
+
+What the user wrote or said about a day. Stated provenance, supersession, no person scope.
+`js/domain/journal.js`.
+
+```text
+Written by
+  · the user, through Write about a day / Put it right in Tales → Journal
+  · agent tool — write_journal_entry (js/integrations/hearth-agent-bridge.js)
+  · nothing else. No screen writes here as a side effect, and nothing composes an entry.
+
+Read by
+  · the Tales Journal panel — renderTalesJournal() → composeDay()
+  · agent retrieval — get_day, which composes the same day the same way
+  · nothing else. No memory path reads or writes here.
+
+Visible at
+  · Tales → Journal    one card per day that holds anything, newest first:
+                       what Hearth already had for it, then what the user wrote
+  · Tales → Journal    a day with nothing is absent rather than empty, and looking creates nothing
+
+Backup
+  · canonical, not person-scoped — an entry belongs to a date rather than to anyone.
+    Carried by a backup, cleared by Reset Hearth, cleared before a restore applies a file.
+
+Correction
+  · Put it right — records the corrected version, then supersedes the original against it
+  · forget_moment — removes an entry written in a withdrawn conversational moment outright,
+    and reinstates whatever that moment's correction had retired
+  · Nothing deletes on the user's behalf. forDay() drops superseded versions.
+```
+
+**Three sources, and the record says which.** `written` is the user typing, `spoken` is Hearth
+having heard them, `composed` is Hearth having assembled the words. The store refuses an entry
+that does not say, and no tool takes provenance as an argument — Hearth stamps the channel it
+knows it used. Nothing in the current build writes `composed`: composing journal text on the
+user's behalf is a stated non-goal, and the day view assembles canonical records without
+generating a sentence.
+
+**A day is composed, never stored twice.** `composeDay()` is a pure function over occurrences,
+memories and entries. The panel and `get_day` both call it, so the screen and the model cannot
+disagree about a Tuesday, and no projection of a day is kept anywhere.
+
+---
+
 ## Calendar links — `hearth_calendar_links_v1`
 
 The external identity of a Hearth plan and its sync state. Ten states.

@@ -130,7 +130,7 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Capability | State | Lives at | Taps | Verdict |
 |---|---|---|---|---|
 | Tales — the memory library | built | `js/app.js` › `renderTalesLibraryOwned()` | 1 | keep |
-| Library tabs: People, Recent, Groups, Shared | built | `index.html` › `.tales-library-tabs` → `setTalesTab()` | 2 | keep |
+| Library tabs: People, Recent, Groups, Shared, Journal | built — Journal joined the end on 2026-09-04; the four existing sections keep their order | `index.html` › `.tales-library-tabs` → `setTalesTab()` | 2 | keep |
 | Search across people, memories, and groups | built | `index.html` › `#talesSearch` → `filterTales()` | 2 | keep |
 | Individual Memory Book | built | `js/app.js` › `openMemoryBook(id)` | 2 | keep |
 | Memory Book from the person sheet | built | `js/app.js` › `openMemoryBookFromProfile(id)` | 3 | keep |
@@ -144,6 +144,12 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | "Add memory" in Tales | built — one destination; the runtime rewire that raced the static handler is gone | `index.html` › `.tales-library-head button` → `openTalesAddMemory()` → the Hearth review | 2 | keep |
 | Warm completion glow | built — numberless, unranked | `js/app.js` › `glowMoment(p)` | 2 | keep |
 | Tales hero — most recent memory, or first-story invitation | built | `js/app.js` › `renderTalesLibraryOwned()` hero | 1 | keep |
+| The Journal — a day, and what the user wrote about it | built 2026-09-04 — a fifth Tales panel; one card per day that holds anything, newest first | `index.html` › `#talesPanelJournal` → `js/app.js` › `renderTalesJournal()` | 2 | keep |
+| The Journal record — stated provenance, superseded rather than erased | built 2026-09-04 — `written` · `spoken` · `composed`, refused when unstated; no memory API reached | `js/domain/journal.js` › `createJournalStore`, `hearth_journal_v1` | — | keep |
+| Writing about a day | built 2026-09-04 — its own control, so Add memory still keeps a Memory | `index.html` › `#journalEntrySheet` → `js/app.js` › `openJournalEntry`, `hearthSaveJournalEntry` | 3 | keep |
+| Putting a day right | built 2026-09-04 — records the corrected version first, then retires the original against it | `js/app.js` › `hearthSaveJournalEntry()` with `replacing`, `HearthJournal.supersede` | 3 | keep |
+| What Hearth already had for a day, shown as Hearth's record | built 2026-09-04 — plans, contact and moments kept apart from the user's own words; an unknown channel stays unknown | `js/domain/journal.js` › `composeDay`, `js/app.js` › `journalChannelLabel` | 2 | keep |
+| A day with nothing is absent rather than empty | built 2026-09-04 — looking at a day writes nothing at all | `js/domain/journal.js` › `daysWithContent` | — | keep |
 
 ## Across the loop
 
@@ -179,17 +185,19 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Apple Calendar change observation | built — native `EKEventStoreChanged` observer, debounced; unverified on a physical device | `ios/App/App/HearthCalendarObserver.swift` | — | keep |
 | Occurrence and calendar tools for the agent | built — reads free, proposals reversible, every external write `confirmation_required` | `js/integrations/hearth-agent-bridge.js` › `commit_occurrence`, `update_calendar_event`, `cancel_occurrence`, `resolve_calendar_conflict` | — | keep |
 | One intelligence runtime for every transport | built — one turn loop; text today, realtime speech later on the same loop; no domain logic in it | `js/agent/intelligence-runtime.js` › `createIntelligenceRuntime` | — | keep |
-| Instruction and tool whitelist as doctrine, in one file | built — 23 of 37 tools conversational; nine withheld with a stated reason each, five calendar writes gated on device verification | `js/agent/hearth-instructions.js` | — | keep |
+| Instruction and tool whitelist as doctrine, in one file | built — 29 of 43 tools conversational; nine withheld with a stated reason each, five calendar writes gated on device verification | `js/agent/hearth-instructions.js` | — | keep |
 | OpenAI Responses API adapter | built — the only file that knows a provider exists; `store: false`, Hearth carries its own thread | `js/integrations/openai-responses.js` › `createOpenAIResponsesAdapter` | — | keep |
 | The model never holds a confirmation token | built — stripped by the runtime and kept in its action record, so a held action cannot be self-approved | `js/agent/intelligence-runtime.js` › `forModel`, `resolvePending` | — | keep |
 | Application state comes from receipts, never from assistant prose | built — action records carry the kernel's status; a successful call whose operation failed records as failed | `js/agent/intelligence-runtime.js` › `runToolCall`, `operationFailed` | — | keep |
 | Writing to Hearth (development surface) | built — deliberately plain; consent-gated, shows held actions and Hearth's own action records | `index.html` › `#conversationSheet`, `js/integrations/conversation-surface.js` | 2 | keep until voice ships |
 | Conversational calendar writes | not built — gated on `hearth_calendar_device_verified_v1`, which needs real-device EventKit verification | `js/agent/hearth-instructions.js` › `CALENDAR_WRITE_TOOLS` | — | blocked — see `AI.md` "The EventKit gate" |
 | Life tools for the agent, reachable wherever the user stands | built — interaction, commitment lifecycle, alias, moment-undo; all `read` or `local_reversible`, none able to reach a calendar | `js/integrations/hearth-agent-bridge.js` › `record_interaction`, `get_recent_interactions`, `create_commitment`, `complete_commitment`, `cancel_commitment`, `get_open_commitments`, `update_person_alias`, `forget_moment` | — | keep |
+| A day, across kinds, for the agent | built 2026-09-04 — answers "what happened on the 12th" over occurrences, interactions, memories and journal entries; one day only, bounds stated, an unreadable date refused | `js/integrations/hearth-agent-bridge.js` › `get_day` → `js/domain/journal.js` › `composeDay` | — | keep |
+| Keeping the user's own words about a day, from a conversation | built 2026-09-04 — `local_reversible`, withdrawn by `forget_moment`, no calendar reach, and no provenance argument: Hearth stamps the channel it used | `js/integrations/hearth-agent-bridge.js` › `write_journal_entry` | — | keep |
 | The calendar export sheet reaches the command layer | built — replaced a direct `hearthCalendar.createEvent` call that created events with no link, no conflict baseline, and no deletion tracking | `js/app.js` › export submit handler → `HearthCommands`, `HearthCalendarStack.reviewed` | 1 | keep |
 | Drag a sheet down to close it | built — tracks the finger, resists upward, closes on carry or throw; yields to a sheet's own scroll and to nested scrollers. Scoped to `.sheet`: confirmations and the guided Gathering are decisions in progress and are deliberately not dismissible by gesture | `js/app.js` › `enableSwipeToClose()` | — | keep |
 | Feedback, kept locally and shared by a deliberate tap | built — carries the words and a timestamp only; no people, memories, plans, or diagnostics; no collection endpoint | `js/app.js` › `hearthOpenFeedback()`, `hearthSaveFeedback()`, `hearthShareFeedback()`, key `hearth_feedback_v1` | 2 | keep |
-| First-visit empty states that explain each surface | built — Tending, My Folks, and Tales' four panels each say what the surface is for | `js/app.js` › `renderPeople`, `renderCircle`, `renderTalesLibraryOwned` | — | keep |
+| First-visit empty states that explain each surface | built — Tending, My Folks, and Tales' five panels each say what the surface is for | `js/app.js` › `renderPeople`, `renderCircle`, `renderTalesLibraryOwned`, `renderTalesJournal` | — | keep |
 | What Hearth was told, shown on the person it is about | built 2026-08-19 — up to three current notes on the cover, marked; the whole record and both correction paths behind “See all”. Before this it was rendered into a `display:none` container and had never been visible. | `js/app.js` › `hearthPersonContextNotes`, `renderBookCover`, `openPersonContext` | 3 | keep |
 | Correcting something Hearth was told | built — “Put it right” records the correction and supersedes the original against it; “Not true” supersedes without a replacement. Neither deletes. | `js/app.js` › `hearthSaveContextCorrection`, `hearthForgetContextNote` | 4 | keep |
 | What Hearth kept — the evaluator's view | built — every note including superseded, with kind, confidence, dates, provenance. Development surface only. | `js/integrations/conversation-surface.js` › `renderKept` | 3 | keep until voice ships |

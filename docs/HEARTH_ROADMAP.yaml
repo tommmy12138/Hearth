@@ -108,7 +108,7 @@ phases:
       single day across kinds, agent tools that are whitelisted rather than merely registered,
       and a home in Tales, so that the two reads that document defers as "Journal prerequisite"
       have an owner.
-    status: pending
+    status: "completed"
     depends_on: []
     acceptance_criteria:
       - A store lives under js/domain/ with its own versioned localStorage key and is declared in HEARTH_STORAGE_INVENTORY with a stated backup disposition
@@ -154,3 +154,5 @@ phases:
       Gathering's lastWeekReflectionItems all already use it. Registration is not availability:
       js/agent/hearth-instructions.js decides what a model may actually call, and nine
       registered tools are withheld there today.
+
+    completed_at: "2026-09-04"

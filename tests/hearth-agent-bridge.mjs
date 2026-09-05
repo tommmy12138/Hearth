@@ -3,6 +3,12 @@ import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
+/* The shipped whitelist, read directly rather than loaded into the fixture: installing it
+   there would change which instructions the realtime transport sends, which other tests in
+   this file assert on. What is being checked is the list itself. */
+const { createRequire } = await import('node:module');
+const Instructions = createRequire(import.meta.url)('../js/agent/hearth-instructions.js');
+
 const classList = (initial = []) => {
   const values = new Set(initial);
   return {
@@ -146,6 +152,7 @@ function fixture() {
     '../js/domain/occurrence.js',
     '../js/domain/calendar-link.js',
     '../js/domain/life-context.js',
+    '../js/domain/journal.js',
     '../js/domain/commitment.js',
     '../js/domain/person-identity.js',
     '../js/agent/entity-resolver.js',
@@ -908,4 +915,137 @@ test('the new life tools are reachable wherever the user is standing, and none o
   }
   // Nothing here was quietly promoted into the calendar family.
   assert.equal(names.includes('commit_occurrence'), false, 'a person profile still cannot write to a calendar');
+});
+
+/* ── The Journal ────────────────────────────────────────────────────────────────
+   Registration is not availability: `js/agent/hearth-instructions.js` decides what a model
+   may actually call, and nine registered tools are withheld there. These assert the
+   whitelist and then call through the runtime, because a name on a list that the kernel
+   refuses is the same as no tool at all. */
+
+test('both Journal tools are offered to conversation and one of them answers through the runtime', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const offered = Instructions.conversationTools({});
+  assert.equal(offered.includes('get_day'), true, 'the day read is whitelisted, not merely registered');
+  assert.equal(offered.includes('write_journal_entry'), true);
+
+  const policies = new Map(setup.globalObject.HearthAgent.getTools().map(tool => [tool.name, tool.policy]));
+  assert.equal(policies.get('get_day'), 'read');
+  assert.equal(policies.get('write_journal_entry'), 'local_reversible', 'keeping a day is undoable and local');
+
+  const answered = await run(setup, 'get_day', { date: '2026-08-19' });
+  assert.equal(answered.ok, true, 'and the whitelisted name actually executes');
+  assert.equal(answered.value.day, '2026-08-19');
+  assert.equal(answered.value.found, 0, 'an empty day is an honest answer');
+});
+
+test('a day composes what Hearth already holds across kinds, and states the period it answered about', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  await run(setup, 'record_interaction', {
+    mutation_id: 'turn-day-1', person_refs: ['Maya'], channel: 'phone',
+    title: 'Maya called about her sister', occurred_at: '2026-08-19T17:00:00'
+  });
+  await run(setup, 'write_journal_entry', {
+    mutation_id: 'turn-day-2', date: '2026-08-19', text: 'Long call with Maya. She sounded better than last week.'
+  });
+
+  const day = await run(setup, 'get_day', { date: '2026-08-19' });
+  assert.equal(day.ok, true);
+  assert.equal(day.value.interactions.length, 1);
+  assert.equal(day.value.interactions[0].channel, 'phone');
+  assert.deepEqual(day.value.interactions[0].people, [{ personId: '1', name: 'Maya Chen' }]);
+  assert.equal(day.value.entries.length, 1);
+  assert.match(day.value.entries[0].text, /sounded better/);
+  assert.ok(day.value.window.startAt < day.value.window.endAt, 'the bounds it answered about are stated');
+
+  const quiet = await run(setup, 'get_day', { date: '2026-08-20' });
+  assert.equal(quiet.value.found, 0, 'and a neighbouring day is not reached for');
+});
+
+test('a day Hearth cannot bound is refused rather than widened', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  for (const date of ['yesterday ', '2026-02-31', '2026-8-19 ']) {
+    const refused = await run(setup, 'get_day', { date });
+    assert.equal(refused.ok, false, date);
+    assert.match(refused.message, /YYYY-MM-DD/);
+  }
+});
+
+test('what Hearth writes into a journal is stamped with the channel it actually used', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  await run(setup, 'write_journal_entry', { mutation_id: 'turn-typed', date: '2026-08-19', text: 'A long, ordinary Tuesday.' });
+  const entries = setup.globalObject.HearthJournal.forDay('2026-08-19');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].provenance.source, 'written', 'a typed conversation is writing, not speaking');
+  assert.equal(entries[0].provenance.mutationId, 'turn-typed');
+
+  // The model has no way to claim an origin of its own: there is no such argument.
+  const schema = setup.globalObject.HearthAgent.getTools().find(tool => tool.name === 'write_journal_entry').inputSchema;
+  assert.deepEqual(Object.keys(schema.properties).sort(), ['date', 'mutation_id', 'text']);
+});
+
+test('the same journal write delivered twice is one entry', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  await run(setup, 'write_journal_entry', { mutation_id: 'turn-twice', date: '2026-08-19', text: 'The pears finally ripened.' });
+  const again = await run(setup, 'write_journal_entry', { mutation_id: 'turn-twice', date: '2026-08-19', text: 'The pears finally ripened.' });
+
+  assert.equal(again.value.duplicate, true);
+  assert.equal(setup.globalObject.HearthJournal.forDay('2026-08-19').length, 1);
+});
+
+test('a journal entry written in one moment is withdrawn by forgetting that moment', async () => {
+  const setup = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+
+  await run(setup, 'write_journal_entry', {
+    mutation_id: 'turn-withdraw-day', date: '2026-08-19', text: 'Said more than I meant to about work.'
+  });
+  assert.equal(setup.globalObject.HearthJournal.forDay('2026-08-19').length, 1);
+
+  const forgotten = await run(setup, 'forget_moment', { mutation_id: 'turn-withdraw-day' });
+  assert.equal(forgotten.value.ok, true);
+  assert.equal(forgotten.value.removed.entries.length, 1, 'the day the moment wrote goes with it');
+  assert.equal(setup.globalObject.HearthJournal.forDay('2026-08-19').length, 0);
+  assert.equal((await run(setup, 'get_day', { date: '2026-08-19' })).value.entries.length, 0,
+    'and it is gone from the read as well as from the store');
+});
+
+test('a journal write can be rolled back, and neither Journal tool can reach a calendar', async () => {
+  const setup = fixture();
+  const transport = { async connect() { return { async send() {}, async close() {} }; } };
+  setup.globalObject.HearthAgent.configure({
+    transport,
+    consent: { granted: true, version: setup.globalObject.HearthAgent.consentVersion }
+  });
+  const session = await setup.globalObject.HearthAgent.start();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const written = await run(setup, 'write_journal_entry', { mutation_id: 'turn-roll', date: '2026-08-19', text: 'A day I might take back.' }, session.sessionId);
+  assert.equal(written.ok, true);
+  assert.ok(written.rollbackToken, 'keeping a day is undoable');
+  /* Spoken, because this one arrived on the voice session. Hearth stamps the channel it
+     knows it used rather than being told one. */
+  assert.equal(setup.globalObject.HearthJournal.forDay('2026-08-19')[0].provenance.source, 'spoken');
+
+  const rolled = await setup.globalObject.HearthAgent.rollback(written.rollbackToken);
+  assert.equal(rolled.ok, true);
+  assert.equal(setup.globalObject.HearthJournal.forDay('2026-08-19').length, 0, 'the entry is gone again');
+
+  const names = setup.globalObject.HearthAgent.getTools().map(tool => tool.name);
+  assert.equal(names.includes('get_day'), true);
+  assert.equal(names.includes('write_journal_entry'), true);
+  for (const tool of setup.globalObject.HearthAgent.getTools()) {
+    if (tool.name !== 'get_day' && tool.name !== 'write_journal_entry') continue;
+    assert.equal(/calendar|event/i.test(JSON.stringify(tool.inputSchema)), false, `${tool.name} takes nothing about a calendar`);
+  }
 });

@@ -44,6 +44,7 @@ filter. "When have I talked about starting a company?" is layer 4, because no fi
 |---|---|---|---|
 | One person, everything current | "What's going on with Josh?" | `get_person_context` | person + life context + occurrences + commitments + memories + opportunities |
 | A period | "What have I got this week?" | `get_scheduled_occurrences` | Occurrences, `scheduled()` |
+| **One day, whatever it held** | "What happened on the 12th?" | **`get_day`** | Occurrences + memories + Journal, composed by `composeDay()` |
 | Contact that happened | "When did I last see Josh?" | `get_recent_interactions` | Occurrences, `interactions()` |
 | Contact in a period | "What happened with Josh last month?" | `get_recent_interactions` + `since`/`until` | Occurrences, `interactions()` |
 | What is owed | "What do I still need to do?" | `get_open_commitments` | Commitments, `unresolved()` |
@@ -189,12 +190,14 @@ Listed so a later reader can tell a decision from an oversight.
   most recent memories", which is a dump rather than an answer and reads as Hearth changing the
   subject. Verified reachable both ways in `tests/retrieval-graph.mjs`; the unfiltered browse belongs
   to the Journal, alongside the day-scoped read below, and should be designed there rather than
-  arrived at by loosening a search.
+  arrived at by loosening a search. Still open: the Journal took the day-scoped read below and
+  explicitly left this one.
 
-- **A day-scoped read across kinds.** "What happened on the 12th" would compose occurrences,
-  interactions, memories and reflections for one day. Every part supports date bounds and nothing
-  composes them, which is intentional: *what was scheduled that day* and *what happened that day* are
-  different questions, and the second is the Journal's to define. Deferred — Journal prerequisite.
+- ~~**A day-scoped read across kinds.**~~ **Closed 2026-09-04.** `get_day` composes the plans that
+  stood, the contact that actually happened, the moments kept, and what the user wrote in their
+  journal, for one day. The composition is `js/domain/journal.js` › `composeDay`, a pure function
+  the Tales Journal panel calls too, so the screen and the model cannot disagree about a Tuesday.
+  One day only, bounds stated, and a date it cannot read is refused rather than widened.
 
 - **Genuinely semantic memory search.** Lexical retrieval finds "moving" in a sentence containing
   "moving". It does not find "thinking about leaving the city". "What themes kept coming up for me
@@ -225,4 +228,6 @@ Listed so a later reader can tell a decision from an oversight.
 | `tests/scheduled-retrieval.mjs` | The time window read |
 | `tests/opportunity.mjs` | The attention policy, and the guard that noticing holds no cadence |
 | `tests/retrieval-graph.mjs` | The joins: every id-taking read reached from an entrance, and retrieval staying current after a moment is withdrawn |
+| `tests/journal.mjs` | The Journal record, and the day composition: provenance, correction, bounds, and the day boundary |
+| `tests/journal-surface.mjs` | That the Journal reaches a screen the user can correct it from, and stays out of the memory library |
 | `tests/session-context.mjs` | Session-scoped caching: what one conversation may keep, what a write drops, and what neither transport may take from the other |

@@ -43,6 +43,10 @@
        itself. Everything it returns has already been judged worth raising by deterministic
        policy, so the model is choosing words, never choosing whether to interrupt. */
     'get_current_opportunities',
+    /* One day, across kinds. "What was scheduled on the 12th" and "what happened on the
+       12th" are different questions; get_scheduled_occurrences answers the first and this
+       answers the second, over what Hearth actually holds for that day. */
+    'get_day',
     'get_plan',
     'get_occurrence',
     'check_calendar_availability',
@@ -69,7 +73,10 @@
     'remember_life_context',
     'record_interaction',
     'create_commitment',
-    'update_person_alias'
+    'update_person_alias',
+    /* The user's own words about a day. Not a summariser — see the instruction under
+       "A day the user is telling you about" below. */
+    'write_journal_entry'
   ]);
 
   const CORRECTION_TOOLS = Object.freeze([
@@ -167,6 +174,11 @@
     'Choose the kind honestly. A fact is stable. A preference is a lasting liking. A life event happened on a date. An observation is what the user perceived at a moment and may pass — "seemed nervous today" is an observation, never a fact. Context is a situation true for now.',
     'Mark a claim uncertain when the user hedged it. "I think her birthday might be April 12" is uncertain; "her birthday is April 12" is stated.',
     'Send one call for one moment, carrying everything that moment implies, rather than a call per sentence.',
+    '',
+    '## A day the user is telling you about',
+    'What happened on a particular day comes from get_day: what stood that day, contact that actually happened, moments kept, and anything they have written about it. Ask for one day as YYYY-MM-DD.',
+    'Their journal is their own writing. write_journal_entry keeps what they said about a day, in their words — use it when they are telling you about their day and want it kept.',
+    'Never write a summary of the conversation into it, and never offer to keep a journal for them. Words in their diary that they did not say are words they will read back later as their own.',
     '',
     '## What Hearth noticed by itself',
     'Hearth watches for dates the user already told it that are now close. get_current_opportunities returns the ones worth raising across everyone — reach for it on an open question about their life. When the question is about one person, get_person_context already carries theirs, so do not ask twice.',

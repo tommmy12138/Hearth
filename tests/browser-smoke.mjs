@@ -2480,6 +2480,150 @@ check(
   commitmentAnswer
 );
 
+/* ── The Journal ──────────────────────────────────────────────────────────────
+   Tales gains a fifth section, and the day it shows has to be made of what Hearth
+   already holds rather than of anything invented for the screen. */
+const journalEmpty = await evaluate(`(async () => {
+  go('tales');
+  await new Promise(r=>setTimeout(r,200));
+  setTalesTab('journal');
+  renderTalesLibrary();
+  const panel = document.getElementById('talesPanelJournal');
+  const list = document.getElementById('talesJournalList');
+  const tabs = [...document.querySelectorAll('#screen-tales .tales-library-tab')].map(b => b.textContent.trim());
+  return {
+    tabs,
+    panelShown: panel.classList.contains('active') && !panel.hidden && getComputedStyle(panel).display !== 'none',
+    othersHidden: [...document.querySelectorAll('#screen-tales .tales-library-panel')]
+      .filter(p => p.id !== 'talesPanelJournal').every(p => getComputedStyle(p).display === 'none'),
+    listRendered: list.innerText.trim().length > 0,
+    text: list.innerText.trim(),
+    addMemoryUntouched: document.querySelector('#screen-tales .tales-library-head button')?.getAttribute('onclick') || '',
+    writeControl: document.querySelector('.tales-journal-write')?.textContent.trim() || '',
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+  };
+})()`);
+check(
+  'Tales has a Journal section that opens, hides the others, and does not take over Add memory',
+  journalEmpty.tabs.join(',') === 'People,Recent,Groups,Shared,Journal'
+    && journalEmpty.panelShown && journalEmpty.othersHidden && journalEmpty.listRendered
+    && /Nothing is kept until you write it/.test(journalEmpty.text)
+    && journalEmpty.addMemoryUntouched === 'openTalesAddMemory()'
+    && journalEmpty.writeControl === 'Write about a day'
+    && journalEmpty.overflow === 0,
+  journalEmpty
+);
+
+const journalWrite = await evaluate(`(async () => {
+  const before = window.HearthJournal.all().length;
+  openJournalEntry('2026-08-19');
+  const sheetUp = document.getElementById('journalEntrySheet').classList.contains('show');
+  const dayPrefilled = document.getElementById('journalEntryDay').value;
+  document.getElementById('journalEntryText').value = 'A long call with Maya, then the walk home in the rain.';
+  hearthSaveJournalEntry();
+  await new Promise(r=>setTimeout(r,120));
+  const list = document.getElementById('talesJournalList');
+  return {
+    sheetUp,
+    dayPrefilled,
+    sheetClosed: !document.getElementById('journalEntrySheet').classList.contains('show'),
+    kept: window.HearthJournal.all().length - before,
+    shows: list.innerText.includes('the walk home in the rain'),
+    saysWhoWrote: list.innerText.includes('you wrote this'),
+    /* Nothing became a Memory: one act, one home. */
+    memoriesUnchanged: (window.HearthMemories?.all?.() || []).every(m => !/walk home in the rain/.test(m.text || '')),
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+  };
+})()`);
+check(
+  'A day the user writes about is kept, shown, and attributed to them without becoming a memory',
+  journalWrite.sheetUp && journalWrite.dayPrefilled === '2026-08-19' && journalWrite.sheetClosed
+    && journalWrite.kept === 1 && journalWrite.shows && journalWrite.saysWhoWrote
+    && journalWrite.memoriesUnchanged && journalWrite.overflow === 0,
+  journalWrite
+);
+
+const journalHolds = await evaluate(`(() => {
+  /* Contact Hearth was already told about, on the same day. It has to appear as a record
+     Hearth holds, never folded into the user's own words. */
+  window.HearthCalendarStack.occurrences.recordInteraction({
+    participantIds:['1'], occurredAt:new Date(2026,7,19,17,0,0).getTime(), channel:'phone', title:'Maya called'
+  });
+  renderTalesLibrary();
+  const card = [...document.querySelectorAll('#talesJournalList .tj-day')]
+    .find(node => node.innerText.includes('the walk home in the rain'));
+  return {
+    heading: card?.querySelector('.tj-held-label')?.textContent || '',
+    line: card?.querySelector('.tj-held-line')?.textContent || '',
+    entryStillSeparate: Boolean(card?.querySelector('.tj-entry')),
+    correctable: Boolean(card?.querySelector('[data-journal-correct]'))
+  };
+})()`);
+check(
+  'A day shows what Hearth already had for it, said as Hearth’s record and kept apart from the user’s words',
+  /already had/i.test(journalHolds.heading) && /by phone/.test(journalHolds.line)
+    && journalHolds.entryStillSeparate && journalHolds.correctable,
+  journalHolds
+);
+
+const journalCorrect = await evaluate(`(async () => {
+  const target = document.querySelector('#talesJournalList [data-journal-correct]');
+  const entryId = target.getAttribute('data-journal-correct');
+  target.click();
+  await new Promise(r=>setTimeout(r,80));
+  const title = document.getElementById('journalEntryTitle').textContent;
+  const prefilled = document.getElementById('journalEntryText').value;
+  document.getElementById('journalEntryText').value = 'A long call with Maya, then the walk home in the sun.';
+  hearthSaveJournalEntry();
+  await new Promise(r=>setTimeout(r,120));
+  const list = document.getElementById('talesJournalList').innerText;
+  return {
+    title,
+    prefilled,
+    original: window.HearthJournal.find(entryId)?.status,
+    showsCorrected: list.includes('the walk home in the sun'),
+    hidesOld: !list.includes('the walk home in the rain'),
+    stillOneEntry: window.HearthJournal.active().filter(e => e.day === '2026-08-19').length
+  };
+})()`);
+check(
+  'Putting a day right replaces what is shown and retires the earlier version rather than erasing it',
+  journalCorrect.title === 'Put this right'
+    && /walk home in the rain/.test(journalCorrect.prefilled)
+    && journalCorrect.original === 'superseded'
+    && journalCorrect.showsCorrected && journalCorrect.hidesOld
+    && journalCorrect.stillOneEntry === 1,
+  journalCorrect
+);
+
+const journalLongDay = await evaluate(`(() => {
+  window.HearthJournal.record({
+    day:'2026-08-18',
+    text:'A very long day, written out at length. '.repeat(30) + 'Unbrokenwordthatgoesonandonandonandonandonandonandonandon.',
+    provenance:{source:'written'}
+  });
+  renderTalesLibrary();
+  const screen = document.getElementById('screen-tales');
+  const entry = document.querySelector('#talesJournalList .tj-entry-text');
+  return {
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    /* Measured on the screen rather than on the panel: everything inside the Tales default
+       shell reports a zero layout box in this environment, and has since long before the
+       Journal — the People, Recent, Groups and Shared lists all do the same. The screen box
+       is real, so this is the honest place to ask whether anything is pushing sideways. */
+    screenOverflow: screen.scrollWidth - screen.clientWidth,
+    /* An unbroken word is the case that actually overflows a narrow column. */
+    wraps: entry ? getComputedStyle(entry).overflowWrap : '',
+    preservesLineBreaks: entry ? getComputedStyle(entry).whiteSpace : ''
+  };
+})()`);
+check(
+  'A very long day with an unbroken word pushes nothing sideways at 390px',
+  journalLongDay.overflow === 0 && journalLongDay.screenOverflow === 0
+    && journalLongDay.wraps === 'anywhere' && journalLongDay.preservesLineBreaks === 'pre-wrap',
+  journalLongDay
+);
+
 /* ── A backup now carries what Hearth knows, and a restore does not graft ──── */
 const backupCoverage = await evaluate(`(() => {
   const backup = (function gather(){

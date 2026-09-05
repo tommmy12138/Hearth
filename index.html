@@ -126,6 +126,7 @@
             <button id="talesTabRecent" class="tales-library-tab" role="tab" aria-selected="false" aria-controls="talesPanelRecent" data-tales-tab="recent" onclick="setTalesTab('recent')">Recent</button>
             <button id="talesTabGroups" class="tales-library-tab" role="tab" aria-selected="false" aria-controls="talesPanelGroups" data-tales-tab="groups" onclick="setTalesTab('groups')">Groups</button>
             <button id="talesTabShared" class="tales-library-tab" role="tab" aria-selected="false" aria-controls="talesPanelShared" data-tales-tab="shared" onclick="setTalesTab('shared')">Shared</button>
+            <button id="talesTabJournal" class="tales-library-tab" role="tab" aria-selected="false" aria-controls="talesPanelJournal" data-tales-tab="journal" onclick="setTalesTab('journal')">Journal</button>
           </div>
           <div id="talesPanelPeople" class="tales-library-panel active" role="tabpanel" aria-labelledby="talesTabPeople" data-tales-panel="people">
             <div id="talesBookList" class="tales-book-list"></div>
@@ -138,6 +139,16 @@
           </div>
           <div id="talesPanelShared" class="tales-library-panel" role="tabpanel" aria-labelledby="talesTabShared" data-tales-panel="shared">
             <div id="talesChapters"></div>
+          </div>
+          <!-- The Journal: your days, and what you said about them. Its own Write button,
+               deliberately — Add memory above keeps a moment, and one act should not have
+               two homes. -->
+          <div id="talesPanelJournal" class="tales-library-panel" role="tabpanel" aria-labelledby="talesTabJournal" data-tales-panel="journal">
+            <div class="tales-journal-head ui">
+              <div class="tales-journal-note">Your days, and anything you wrote about them.</div>
+              <button type="button" class="tales-journal-write" onclick="openJournalEntry()">Write about a day</button>
+            </div>
+            <div id="talesJournalList" class="tales-journal-list"></div>
           </div>
         </section>
       </section>
@@ -398,6 +409,25 @@
   <div class="sheet-meta ui" id="contextCorrectError" role="alert"></div>
   <button class="save ui" id="contextCorrectSave" onclick="hearthSaveContextCorrection()">Save the correction</button>
   <button type="button" class="story-save ui" onclick="closeContextCorrect()">Never mind</button>
+</div>
+
+<!-- Writing about a day, and putting a day right. One sheet for both: correcting is the
+     same act with the earlier version already in the box, and the earlier version is kept
+     rather than overwritten. -->
+<div class="sheet" id="journalEntrySheet" role="dialog" aria-modal="true" aria-labelledby="journalEntryTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="sheet-name" id="journalEntryTitle" tabindex="-1" style="margin-bottom:4px">Write about a day</div>
+  <div class="sheet-meta ui" id="journalEntrySub">Whatever you want to keep about it. Hearth holds it with the day, and you can change it later.</div>
+  <div class="field ui">
+    <label for="journalEntryDay">Which day</label>
+    <input id="journalEntryDay" type="date">
+  </div>
+  <div class="field ui">
+    <textarea id="journalEntryText" rows="6" maxlength="2000" autocapitalize="sentences" aria-label="What you want to keep about this day"></textarea>
+  </div>
+  <div class="sheet-meta ui" id="journalEntryError" role="alert"></div>
+  <button class="save ui" id="journalEntrySave" onclick="hearthSaveJournalEntry()">Keep this</button>
+  <button type="button" class="story-save ui" onclick="closeJournalEntry()">Never mind</button>
 </div>
 
 <!-- Edit person sheet: stacks above the profile sheet, but below the detail sheet and the
@@ -738,6 +768,7 @@
 <script src="js/domain/calendar-link.js"></script>
 <script src="js/domain/plan-bridge.js"></script>
 <script src="js/domain/life-context.js"></script>
+<script src="js/domain/journal.js"></script>
 <script src="js/domain/opportunity.js"></script>
 <script src="js/domain/commitment.js"></script>
 <script src="js/domain/people-query.js"></script>

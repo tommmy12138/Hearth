@@ -101,7 +101,9 @@ export const READ_TOOL_NAMES = new Set([
   'resolve_person', 'search_identities', 'get_person_context', 'search_hearth_context',
   'get_recent_interactions', 'get_open_commitments', 'list_people', 'get_self_context',
   'get_scheduled_occurrences', 'get_current_opportunities', 'get_plan', 'get_occurrence',
-  'check_calendar_availability', 'get_calendar_authorization_status', 'list_calendar_attention'
+  'check_calendar_availability', 'get_calendar_authorization_status', 'list_calendar_attention',
+  // The Journal's day-scoped read. It composes four stores and writes to none of them.
+  'get_day'
 ]);
 
 /* Retrieval that actually went looking for something about the user's life. `resolve_person`
@@ -115,7 +117,10 @@ export const CONTEXT_READ_NAMES = new Set([
      restraint scenarios exist to catch — so those scenarios could pass a model doing the thing
      they forbid. `resolve_person` and `search_identities` stay out, as before: establishing who
      is meant is not the same as going and reading about their life. */
-  'list_people', 'get_self_context', 'get_scheduled_occurrences', 'get_current_opportunities'
+  'list_people', 'get_self_context', 'get_scheduled_occurrences', 'get_current_opportunities',
+  /* Reading a day is reading about the user's life — the same category as reading a week,
+     and for the same reason: it goes and looks rather than establishing who is meant. */
+  'get_day'
 ]);
 
 /* ── Phase 4: one conversation, as comparable data ──────────────────────── */
