@@ -105,13 +105,18 @@
     SUPERSEDED: 'superseded'
   });
 
-  // Where a note came from. `conversation` is the agent; `manual` is a person typing.
+  /* Where a note came from. `conversation` is the agent; `manual` is a person typing;
+     `external` is something Hearth read somewhere else and the user accepted — see
+     js/domain/external-context.js. An unrecognised value falls back to `manual`, which is why
+     every real origin has to be named here: a note silently filed as `manual` would be Hearth
+     claiming the user typed something they never did. */
   const SOURCE_TYPE = Object.freeze({
     CONVERSATION: 'conversation',
     MANUAL: 'manual',
     CALENDAR: 'calendar',
     SYSTEM: 'system',
-    IMPORTED: 'imported'
+    IMPORTED: 'imported',
+    EXTERNAL: 'external'
   });
   const SOURCE_VALUES = Object.freeze(Object.values(SOURCE_TYPE));
 
@@ -173,6 +178,12 @@
     const at = Number(source.createdAt);
     return {
       sourceType,
+      /* What this note is *about* the origin of, as against which write made it. The same
+         field js/domain/occurrence.js carries and for the same reason: `mutationId` answers
+         "was this exact write already made", and `sourceId` names the thing in the world the
+         record came from — the message, the item — so a record stays traceable to its source
+         across turns and devices. Null on everything written before it existed. */
+      sourceId: source.sourceId == null ? null : String(source.sourceId).slice(0, 200),
       sessionId: source.sessionId == null ? null : String(source.sessionId).slice(0, 128),
       turnId: source.turnId == null ? null : String(source.turnId).slice(0, 128),
       mutationId: source.mutationId == null ? null : String(source.mutationId).slice(0, 128),

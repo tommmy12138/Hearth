@@ -24,6 +24,7 @@ const MODULES = [
   '../../js/domain/calendar-link.js',
   '../../js/domain/plan-bridge.js',
   '../../js/domain/life-context.js',
+  '../../js/domain/journal.js',
   '../../js/domain/opportunity.js',
   '../../js/domain/commitment.js',
   '../../js/domain/people-query.js',

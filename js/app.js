@@ -312,6 +312,12 @@ const HEARTH_STORAGE_INVENTORY = Object.freeze([
   /* What the user wrote or said about a day. Their own words, so it is canonical and it
      travels; not personScoped, because an entry belongs to a date rather than to anyone. */
   {key:'hearth_journal_v1',                  disposition:'canonical'},
+  /* What Hearth read somewhere else and has not been allowed to believe yet: the proposals
+     from an external source, and the ledger of which items have been ingested. Canonical
+     because a dismissal is the user's own answer — losing it means the same rejected proposal
+     comes back and saying no stops working — and personScoped because a pending proposal names
+     a person by integer id. */
+  {key:'hearth_external_context_v1',         disposition:'canonical', personScoped:true},
   {key:'hearth_calendar_links_v1',           disposition:'canonical'},
   // The user themselves, and the Hearth they named.
   {key:'hearth_self_v1',                     disposition:'canonical'},
@@ -11829,11 +11835,19 @@ saveMemory = function(){
      Hearth's wording of what they said, not a transcript, and saying so is what makes it
      doubtable. `manual` means they typed it here, which needs no explanation. */
   function noteSource(note){
-    const how=note?.provenance?.source;
+    /* `sourceType` is the field js/domain/life-context.js actually writes; `source` is read
+       first only because older callers used that name. Reading the wrong one made every note
+       fall through to "you told Hearth" — harmless while the user was the only writer, and a
+       false claim the moment something Hearth read elsewhere could land here. */
+    const how=note?.provenance?.sourceType??note?.provenance?.source;
     if(how==='conversation') return 'you told Hearth';
     if(how==='manual') return 'you wrote this';
     if(how==='calendar') return 'from your calendar';
     if(how==='imported') return 'brought in with them';
+    if(how==='external'){
+      const from=String(note?.provenance?.sourceId||'');
+      return from.startsWith('email:')?'from an email you received':'from something you received';
+    }
     return 'you told Hearth';
   }
 

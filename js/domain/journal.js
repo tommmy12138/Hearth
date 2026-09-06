@@ -164,6 +164,10 @@
     const at = Number(stated.createdAt);
     return {
       source: stated.source,
+      /* Where the words came from, when they came from something with an identity — a message
+         Hearth composed this day out of. Null for everything the user wrote or said, which is
+         what keeps the two apart at a glance as well as by `source`. */
+      sourceId: stated.sourceId == null ? null : String(stated.sourceId).slice(0, 200),
       sessionId: stated.sessionId == null ? null : String(stated.sessionId).slice(0, 128),
       turnId: stated.turnId == null ? null : String(stated.turnId).slice(0, 128),
       mutationId: stated.mutationId == null ? null : String(stated.mutationId).slice(0, 128),

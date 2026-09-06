@@ -46,7 +46,10 @@ two-valued confidence, supersession. `js/domain/life-context.js`.
 Written by
   · agent tools — remember_life_context, correct_life_context (js/integrations/hearth-agent-bridge.js)
   · the user, through Put it right / Not true on the person context sheet
-  · nothing else. No screen writes here as a side effect.
+  · the user accepting an external-context proposal (js/integrations/external-context-ingestion.js),
+    stamped sourceType 'external' with the message id in sourceId
+  · nothing else. No screen writes here as a side effect, and nothing external writes here
+    without somebody accepting it.
 
 Read by
   · agent retrieval — get_person_context, search_hearth_context
@@ -125,6 +128,8 @@ Written by
     (js/domain/commitment.js, recordCompletionInteraction)
   · an interaction the agent records as the doing of a known commitment, which carries that
     commitment's causal id so closing it later reuses the record rather than adding one
+  · the user accepting an external-context plan proposal — always as a draft, so it is
+    invisible to linkable() and can reach no calendar without the review it always had
 
 Read by
   · agent tools — get_occurrence, get_recent_interactions, list_calendar_attention
@@ -160,6 +165,8 @@ person — decided when the commitment is created and read at completion.
 Written by
   · agent tools — create_commitment, complete_commitment, cancel_commitment
   · logCommitment() in js/app.js, after an outreach the user began (kind: follow_up)
+  · the user accepting an external-context obligation — kind follow_up for a request somebody
+    made, kind promise only where the message reports a promise the user themselves made
 
 Read by
   · agent tools — get_open_commitments
@@ -239,7 +246,10 @@ What the user wrote or said about a day. Stated provenance, supersession, no per
 Written by
   · the user, through Write about a day / Put it right in Tales → Journal
   · agent tool — write_journal_entry (js/integrations/hearth-agent-bridge.js)
-  · nothing else. No screen writes here as a side effect, and nothing composes an entry.
+  · the user accepting an external-context lived-event proposal, which is the only writer of
+    `composed` (js/integrations/external-context-ingestion.js)
+  · nothing else. No screen writes here as a side effect, and nothing composes an entry
+    without somebody accepting it first.
 
 Read by
   · the Tales Journal panel — renderTalesJournal() → composeDay()
@@ -265,13 +275,64 @@ Correction
 **Three sources, and the record says which.** `written` is the user typing, `spoken` is Hearth
 having heard them, `composed` is Hearth having assembled the words. The store refuses an entry
 that does not say, and no tool takes provenance as an argument — Hearth stamps the channel it
-knows it used. Nothing in the current build writes `composed`: composing journal text on the
-user's behalf is a stated non-goal, and the day view assembles canonical records without
-generating a sentence.
+knows it used. Nothing composes journal text on the user's behalf unprompted: the day view
+assembles canonical records without generating a sentence, and the one writer of `composed` is
+a lived event read out of an external message that a person then accepted (2026-09-06). Tales
+labels it "Hearth put this together", and the entry carries the message id in `sourceId`, so
+words Hearth assembled can never read back as words the user wrote.
 
 **A day is composed, never stored twice.** `composeDay()` is a pure function over occurrences,
 memories and entries. The panel and `get_day` both call it, so the screen and the model cannot
 disagree about a Tuesday, and no projection of a day is kept anywhere.
+
+---
+
+## External context proposals — `hearth_external_context_v1`
+
+What Hearth read somewhere else and has not been allowed to believe yet, plus the ledger of
+which source items have been ingested. `js/domain/external-context.js`.
+
+This store holds no truth about the user's life. It holds *candidate* truths and the answers a
+person gave about them. Everything accepted leaves here and lands in one of the canonical
+stores above, carrying `sourceType: 'external'` and the message it came from.
+
+```text
+Written by
+  · the ingestion runtime (js/integrations/external-context-ingestion.js) — receive(), on every
+    ingestion; markAccepted() and reject(), on a person's answer
+  · nothing else. No agent tool reaches this store, and no screen writes to it as a side effect.
+
+Read by
+  · the ingestion runtime — pending(), find(), forItem(), ledger()
+  · nothing else. There is deliberately no retrieval path over it: Hearth retrieves life
+    context, and never makes the model search an archive of somebody's mail.
+
+Visible at
+  · Nowhere yet, and this is a stated gap rather than an oversight. The domain seam is
+    complete — list pending, accept, reject — and a review surface is Phase 09's to place,
+    alongside how Hearth raises what it has noticed at all. Until then the seam is reachable
+    at `hearthExternalContext()` and nothing is accepted without a call that means yes.
+
+Backup
+  · canonical, person-scoped. Backed up, mirrored, cleared by Reset Hearth, and cleared before
+    a restore applies an incoming file. Canonical because a dismissal is the user's own answer
+    and losing it would make the same rejected proposal come back; person-scoped because a
+    proposal names somebody by integer id, and a restored person #1 must not inherit the
+    previous occupant's mail.
+
+Correction
+  · Reject — the proposal keeps its answer, and the same unchanged message never asks again
+  · A materially changed source supersedes the pending readings it no longer supports and
+    proposes the new one; an accepted proposal is never reached back through, because the
+    record it created is real and correcting it belongs to the store that holds it
+  · After acceptance, correction is the receiving store's own — a note supersedes, a plan is
+    changed in Tending, a day is put right in the Journal
+```
+
+**Ambiguity is a state, not a lower score.** `acceptability()` refuses to let an ambiguous
+reading become canonical at all, and refuses a proposal about somebody Hearth could not name.
+"Dinner Thursday at 6" is held and shown and cannot be accepted, because six could be the
+morning. That refusal is the reason an outside source is allowed to write here at all.
 
 ---
 

@@ -150,6 +150,15 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Putting a day right | built 2026-09-04 — records the corrected version first, then retires the original against it | `js/app.js` › `hearthSaveJournalEntry()` with `replacing`, `HearthJournal.supersede` | 3 | keep |
 | What Hearth already had for a day, shown as Hearth's record | built 2026-09-04 — plans, contact and moments kept apart from the user's own words; an unknown channel stays unknown | `js/domain/journal.js` › `composeDay`, `js/app.js` › `journalChannelLabel` | 2 | keep |
 | A day with nothing is absent rather than empty | built 2026-09-04 — looking at a day writes nothing at all | `js/domain/journal.js` › `daysWithContent` | — | keep |
+| External context — the adapter every source normalizes into | built 2026-09-06 — provider-neutral item: source id, participants, time, subject, body, thread; email is the proof source | `js/domain/external-context.js` › `normalizeExternalItem` | — | keep |
+| Email as the first external source | built 2026-09-06 — a deterministic fixture provider, testable with no network or account; a live provider is the same four methods | `js/integrations/email-source.js` › `createFixtureEmailProvider`, `normalizeEmailMessage` | — | keep |
+| Reading a message into structured proposals | built 2026-09-06 — deterministic rules only; plans, obligations, stated life events and preferences, lived events | `js/integrations/external-context-interpreter.js` › `interpret` | — | keep |
+| The certainty line — explicit against ambiguous | built 2026-09-06 — a bare hour is not a time, a hedge blocks certainty, a deadline is only the one the message gave | `js/domain/external-context.js` › `acceptability` | — | keep |
+| Proposals held, accepted, or dismissed for good | built 2026-09-06 — dedupe by what the proposal would write, so re-ingesting finds the answer already given | `js/domain/external-context.js` › `createExternalContextStore`, `hearth_external_context_v1` | — | keep |
+| Accepting writes into the stores Hearth already had | built 2026-09-06 — a plan is an Occurrence draft, an obligation a Commitment, a fact a note, a lived event a Journal entry | `js/integrations/external-context-ingestion.js` › `accept` | — | keep |
+| External provenance, distinguishable from what the user said | built 2026-09-06 — `sourceType: 'external'` plus the message id; the person sheet says "from an email you received" | `js/integrations/external-context-ingestion.js` › `provenanceFor`, `js/app.js` › `noteSource` | 3 | keep |
+| A sender is matched or left unknown, never guessed | built 2026-09-06 — address, or a unique full name; a first name is not enough, and no person is ever created | `js/integrations/external-context-ingestion.js` › `createSenderResolver` | — | keep |
+| A review surface for pending proposals | not built — the domain seam is complete (`pending`, `accept`, `reject`); where Hearth raises what it noticed is Phase 09's question | `hearthExternalContext()` | — | build |
 
 ## Across the loop
 

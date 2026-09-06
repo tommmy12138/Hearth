@@ -156,3 +156,75 @@ phases:
       registered tools are withheld there today.
 
     completed_at: "2026-09-04"
+
+  - id: phase-08
+    name: External context ingestion
+    objective: >
+      Give Hearth an architecture for consuming external life context — information the user
+      never told it — so that a message from outside can be normalized, read deterministically,
+      proposed as structured life context, and accepted into the canonical stores Hearth already
+      has, without creating a parallel external-memory silo and without anything becoming true
+      because Hearth received it. Email is the proof source; the adapter is provider-neutral.
+    status: "completed"
+    depends_on: []
+    acceptance_criteria:
+      - A provider-neutral normalized external item exists carrying a stable source id, provider, timestamp, sender and participants, subject, bounded body, thread id, opaque provider metadata, and an ingestion time, and every provider produces that and nothing else
+      - An item with no stable source id, or no timestamp, is refused rather than given one, because deduplication and every relative date in the text depend on both
+      - A deterministic email provider ships that needs no credentials and no network, so the whole pipeline is testable and demonstrable from fixtures, and the live-provider seam is documented rather than stubbed
+      - No provider is registered by default, so a shipped build is connected to nobody's mail until somebody connects it, asserted by a test
+      - Interpretation is deterministic rules with no model, and produces proposals rather than records
+      - A proposal names the canonical concept it maps to, the source item and provider, its certainty, the person it is about, the mutation it would make, and a short machine-readable rationale — a rule name and the quoted sentence, never a generated narrative
+      - Person association reuses Hearth's own identity rules and is stricter than the conversational resolver — an address, or a unique full name, and nothing weaker; an unknown sender stays unknown, no person is created, and no duplicate person is made
+      - A proposal about somebody Hearth cannot name is kept and cannot be accepted, asserted by a test
+      - Certainty is two values rather than a score, and one implementation of acceptability governs both the store's guard and any surface — explicit may become canonical, ambiguous never may
+      - A bare hour is not a clock time, so "Dinner Thursday at 6" is recognised as a plan and stays ambiguous; a hedge blocks certainty; a deadline is only ever the one the message stated
+      - Explicit date and time produce a structured plan proposal compatible with the existing occurrence model, and accepting one creates a draft occurrence that is invisible to linkable() and reaches no calendar
+      - Explicit obligations produce commitment proposals using the existing kinds; a request from somebody else is a follow_up owed to nobody, and only a promise reported back at the user may be a promise
+      - Explicit stated life events and preferences produce life-context proposals; ordinary email — a newsletter, a receipt, an acknowledgment — produces nothing at all, asserted by a test over several such messages
+      - A clearly recorded past event produces a Journal proposal using the Phase 07 contract and its `composed` provenance, and generic email never creates a Journal entry
+      - Deduplication is by what the proposal would write, so the same unchanged item ingested twice yields one proposal and one canonical record of each kind
+      - A rejection persists against reprocessing the same unchanged source, survives a reload, and is never asked again
+      - A materially changed source supersedes the pending readings it no longer supports and proposes the new one, while an accepted proposal is never reached back through
+      - Every accepted mutation carries external provenance naming the exact source item, and a user-created record and an externally derived one remain distinguishable in the store and on the surface
+      - The person context sheet names an externally derived note as coming from an email rather than from the user, correcting a pre-existing read of the wrong provenance field
+      - Accepted records surface through the reads that already existed — get_scheduled_occurrences, get_open_commitments, get_person_context and get_day — asserted by calling the real agent tools over a real Hearth
+      - No tool is added for searching email or any external archive, and Phase 08 registers no agent tool at all, because accepting outside information into somebody's canonical record is a person's decision
+      - The domain and runtime support listing pending proposals, accepting one, and rejecting one, and nothing is accepted without a call that means yes
+      - Exactly one new persistent key is introduced, declared in HEARTH_STORAGE_INVENTORY with a stated disposition, and its backup, reset and restore behaviour follows from that declaration
+      - tests/storage-inventory.mjs passes, proving the new key was declared rather than forgotten
+      - A row for the new store is added to docs/architecture/surface-contract.md naming its writers, readers, visible surface and correction path, and the Journal row is corrected where it said nothing writes `composed`
+      - docs/FEATURE-MAP.md gains a row for every capability this phase adds, including the review surface it deliberately does not build
+      - A narrow browser-smoke scenario proves the user-visible consequence on existing surfaces — a fixture email accepted, the day appearing in Tales as Hearth's own composition, and the person page showing what the email brought without claiming the user said it
+      - Phase 06 and Phase 07 tests remain green and the full existing suite remains green
+    non_goals:
+      - Live Gmail or IMAP authentication, token refresh, incremental sync cursors, or any network read
+      - Any social source — Facebook, Instagram, LinkedIn, WhatsApp — public-profile monitoring, or scraping
+      - SMS, iMessage, or any messaging source beyond the email proof case
+      - Sending, replying to, or drafting any outgoing message, which belongs to the later agentic-communications phase
+      - The morning brief, push notification policy, or any proactive delivery of what Hearth has noticed
+      - A polished approval inbox, a review screen, or any navigation change
+      - A retrieval path over external items, a search_email_memory tool, or any tool added to the conversational whitelist
+      - Using a language model anywhere in interpretation
+      - Changing the Journal record, the memory library, the Gathering, or the bottom navigation
+      - Anything belonging to Phase 09 or later
+    verification:
+      - node --test tests/external-context.mjs tests/external-context-interpreter.mjs tests/external-context-ingestion.mjs
+      - node --test tests/journal.mjs tests/journal-surface.mjs tests/person-context-retrieval.mjs tests/person-context-surface.mjs
+      - node --test tests/life-context.mjs tests/canonical-provenance.mjs tests/commitment-surface.mjs tests/occurrence-domain.mjs tests/hearth-agent-bridge.mjs tests/storage-inventory.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-smoke.mjs, reported as tested or not verified rather than assumed
+    notes: >
+      The pipeline is raw item → normalization → interpretation → proposal → acceptability gate
+      → existing canonical mutation, and the last step is the point: there is no external store
+      of truth. `js/domain/external-context.js` holds the item shape, the proposal, and the one
+      store the phase adds; `js/integrations/email-source.js` is the adapter and the fixture
+      provider; `js/integrations/external-context-interpreter.js` is the rules;
+      `js/integrations/external-context-ingestion.js` is the orchestration and the four writes.
+      Three canonical provenance normalizers gained a nullable `sourceId` so an accepted record
+      can name the message it came from — additive, null on everything written before. Phase 07
+      left `composed` in the Journal's vocabulary with no writer; this phase is that writer, and
+      only behind an explicit acceptance. Where a person reviews pending proposals is left open
+      on purpose: it is the same question as how Hearth raises anything it has noticed, and that
+      is Phase 09's to answer.
+
+    completed_at: "2026-09-06"

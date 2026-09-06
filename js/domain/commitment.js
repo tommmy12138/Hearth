@@ -110,6 +110,10 @@
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     return {
       sourceType: text(raw.sourceType, 40) || 'manual',
+      /* The thing in the world this commitment came from, when there was one — the message
+         Hearth read it in. Distinct from `mutationId`, which only answers whether this exact
+         write already happened. Null on everything written before it existed. */
+      sourceId: raw.sourceId == null ? null : text(raw.sourceId, 200),
       sessionId: raw.sessionId == null ? null : text(raw.sessionId, 128),
       turnId: raw.turnId == null ? null : text(raw.turnId, 128),
       mutationId: raw.mutationId == null ? null : text(raw.mutationId, 128),

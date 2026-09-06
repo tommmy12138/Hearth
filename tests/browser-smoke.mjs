@@ -2624,6 +2624,137 @@ check(
   journalLongDay
 );
 
+/* ── External context ─────────────────────────────────────────────────────────
+   One fixture email, read into proposals, accepted by hand, and then visible on the
+   surfaces Hearth already had. Nothing new is built here: the proof is that an outside
+   message ends up in the Journal panel and on the person page, said as Hearth's own
+   reading rather than as something the user told it. */
+const externalRead = await evaluate(`(() => {
+  const person = PEOPLE.find(p => String(p.id) === '1');
+  person.email = 'jenny@example.com';
+  save();
+
+  const external = hearthExternalContext();
+  external.register(HearthEmailSource.createFixtureEmailProvider({
+    id: 'email',
+    userAddresses: ['me@example.com'],
+    messages: [
+      {
+        messageId: 'smoke-1', threadId: 'smoke-thread',
+        from: 'Jenny Alvarez <jenny@example.com>', to: 'me@example.com',
+        date: new Date(2026, 8, 1, 9, 0, 0).getTime(),
+        subject: 'Dinner next week',
+        body: [
+          'We are meeting September 10 at 6 PM.',
+          'Can you send the photos by Friday?',
+          "I'm starting a new job at Fathom.",
+          'It was so good seeing you on Saturday.'
+        ].join('\\n')
+      },
+      {
+        messageId: 'smoke-2',
+        from: 'Jenny Alvarez <jenny@example.com>', to: 'me@example.com',
+        date: new Date(2026, 8, 1, 10, 0, 0).getTime(),
+        subject: 'thought', body: 'Maybe we should hang out sometime.'
+      }
+    ]
+  }));
+
+  const run = external.ingest();
+  const held = external.pending({ limit: 50 });
+  const loose = held.find(p => p.kind === 'plan' && p.certainty === 'ambiguous');
+  return {
+    status: run.status,
+    kinds: held.map(p => p.kind + ':' + p.certainty).sort(),
+    resolvedToJenny: held.every(p => p.personId === '1'),
+    looseRefused: loose ? external.accept(loose.id).reason : 'no loose proposal',
+    occurrencesBefore: window.HearthCalendarStack.occurrences.all().length
+  };
+})()`);
+check(
+  'A fixture email is read into proposals, and the vague one cannot be accepted',
+  externalRead.status === 'read'
+    && externalRead.kinds.join(',') === 'commitment:explicit,journal:explicit,person_context:explicit,plan:ambiguous,plan:explicit'
+    && externalRead.resolvedToJenny
+    && externalRead.looseRefused === 'ambiguous_interpretation',
+  externalRead
+);
+
+const externalAccepted = await evaluate(`(async () => {
+  const external = hearthExternalContext();
+  const accepted = external.pending({ limit: 50 })
+    .filter(p => p.acceptable)
+    .map(p => ({ kind: p.kind, result: external.accept(p.id) }));
+
+  setTalesTab('journal');
+  renderTalesLibrary();
+  await new Promise(r => setTimeout(r, 120));
+  const list = document.getElementById('talesJournalList');
+  const card = [...list.querySelectorAll('.tj-day')]
+    .find(node => node.innerText.includes('Jenny Alvarez wrote'));
+
+  const scheduled = window.HearthCalendarStack.occurrences.scheduled({
+    from: new Date(2026, 8, 1).getTime(), to: new Date(2026, 8, 30).getTime()
+  });
+  return {
+    accepted: accepted.map(a => a.kind + ':' + (a.result.ok ? a.result.store : a.result.reason)).sort(),
+    stillPending: external.pending({ limit: 50 }).length,
+    journalShown: !!card,
+    journalSaysComposed: card ? card.innerText.includes('Hearth put this together') : false,
+    scheduledTitles: scheduled.map(o => o.title),
+    scheduledProvenance: scheduled.map(o => o.provenance && o.provenance.sourceType),
+    reachesCalendar: window.HearthCalendarStack.occurrences.linkable()
+      .filter(o => o.provenance && o.provenance.sourceType === 'external').length,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+  };
+})()`);
+check(
+  'Accepting changes canonical Hearth state, and Tales shows the day as Hearth’s own composition',
+  externalAccepted.accepted.join(',') === 'commitment:commitments,journal:journal,person_context:life_context,plan:occurrences'
+    && externalAccepted.stillPending === 1
+    && externalAccepted.journalShown && externalAccepted.journalSaysComposed
+    && externalAccepted.scheduledTitles.includes('Dinner next week')
+    && externalAccepted.scheduledProvenance.includes('external')
+    && externalAccepted.reachesCalendar === 0
+    && externalAccepted.overflow === 0,
+  externalAccepted
+);
+
+const externalOnPerson = await evaluate(`(async () => {
+  openPerson(1);
+  await new Promise(r => setTimeout(r, 140));
+  const knowledge = document.getElementById('personKnowledge');
+  openPersonContext(1);
+  await new Promise(r => setTimeout(r, 140));
+  const sheet = document.getElementById('personContextSheet');
+  const emailed = [...sheet.querySelectorAll('.pc-item')]
+    .find(row => row.innerText.includes('starting a new job at Fathom'));
+  const written = [...sheet.querySelectorAll('.pc-item')]
+    .find(row => row.innerText.includes('Jenny is moving in October'));
+  const result = {
+    intentionShown: knowledge.innerText.includes('send the photos'),
+    planRows: document.querySelectorAll('#personPlanHistory .plan-history-row').length,
+    emailedSource: emailed ? emailed.querySelector('.pc-meta').innerText : '',
+    writtenSource: written ? written.querySelector('.pc-meta').innerText : '',
+    correctable: emailed ? !!emailed.querySelector('[data-pc-correct]') : false,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+  };
+  closePersonContext();
+  await new Promise(r => setTimeout(r, 120));
+  return result;
+})()`);
+check(
+  'The person page shows what the email brought, and never says the user told Hearth it',
+  externalOnPerson.intentionShown
+    && /from an email you received/i.test(externalOnPerson.emailedSource)
+    && !/you told hearth/i.test(externalOnPerson.emailedSource)
+    && /you (told hearth|wrote this)/i.test(externalOnPerson.writtenSource)
+    && !/from an email/i.test(externalOnPerson.writtenSource)
+    && externalOnPerson.correctable
+    && externalOnPerson.overflow === 0,
+  externalOnPerson
+);
+
 /* ── A backup now carries what Hearth knows, and a restore does not graft ──── */
 const backupCoverage = await evaluate(`(() => {
   const backup = (function gather(){
