@@ -59,6 +59,11 @@
     PHONE: 'phone',
     VIDEO: 'video',
     TEXT: 'text',
+    /* Added when Hearth first became able to answer an email. It is a distinct channel
+       rather than a shade of `text` for the same reason `phone` and `video` are distinct:
+       "when did I last write to Jenny" and "when did I last text her" are different
+       questions about different kinds of contact. */
+    EMAIL: 'email',
     OTHER: 'other'
   });
   const CHANNEL_VALUES = Object.freeze(Object.values(INTERACTION_CHANNEL));
@@ -191,6 +196,13 @@
       sessionId: raw.sessionId == null ? null : text(raw.sessionId, 128),
       turnId: raw.turnId == null ? null : text(raw.turnId, 128),
       mutationId: raw.mutationId == null ? null : text(raw.mutationId, 128),
+      /* Who wrote the words this record is of, when there were words at all. Added for the
+         email reply path, which is the first thing Hearth composes and a person sends: the
+         history has to be able to say that Hearth drafted it, whether the user rewrote it,
+         and that they approved it. Nullable and null on everything written before, which
+         reads correctly as "not a composed message". See `AUTHORSHIP` in
+         js/domain/email-reply.js for the values that path writes. */
+      authorship: raw.authorship == null ? null : text(raw.authorship, 60),
       createdAt: at
     };
   }

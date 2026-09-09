@@ -344,7 +344,15 @@ Surfaces render and collect. They do not own truth, and they are not where a cap
 |---|---|---|---|
 | Low | `read` | Retrieve context, resolve a person, check availability | Wherever the user is |
 | Local, reversible | `local_reversible` | Keep a fact, correct a belief, draft a plan, open a memory for review | Remembering: anywhere. Proposals: where planning is what the screen is for |
-| External consequence | `confirmation_required` | Commit, move, cancel, unlink, resolve a conflict on a real calendar event | Only where the object is in front of the user |
+| External consequence | `confirmation_required` | Commit, move, cancel, unlink, resolve a conflict on a real calendar event; send a reply the user has approved | Only where the object is in front of the user |
+
+Sending an email is the first external consequence that is not a calendar write, and it
+carries a second gate rather than a wider tier. The kernel parks it like any other
+`confirmation_required` action; `js/domain/email-reply.js` then refuses it unless a person
+has approved the exact words currently in the draft, bound to that version by a content
+fingerprint. Editing makes the earlier approval stale by construction. Answering a
+confirmation prompt is not reading a message, so the two gates are not interchangeable and
+neither substitutes for the other.
 
 Two rules that do not bend:
 

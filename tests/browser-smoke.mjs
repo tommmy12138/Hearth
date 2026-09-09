@@ -2996,6 +2996,319 @@ check(
   attentionRestraint
 );
 
+
+/* ── Answering an email ────────────────────────────────────────────────────────
+   Three messages from somebody Hearth knows, and the three ways a reply ends: sent,
+   thrown away, and refused by the mail provider. What is being proved is not that a
+   sheet opens — it is that the send is impossible until a person has read those exact
+   words, that exactly one email leaves for one approval, and that a failure changes
+   nothing at all.
+
+   The provider is the deterministic fixture, registered with both runtimes: Phase 08
+   reads the messages into proposals, Phase 10 replies through the same object. Every
+   message is dated an hour ago so the rows land whatever day this suite runs on, and
+   the rows already on Tending from earlier scenarios are dismissed first so the three
+   under test are the only ones inside Tending's five-row cap. */
+const replySetup = await evaluate(`(async () => {
+  hearthAttention().surfaced({ limit: 25 }).forEach(item => hearthAttention().dismiss(item.id));
+
+  const hour = 3600000;
+  const provider = HearthEmailSource.createFixtureEmailProvider({
+    id: 'email-phase10',
+    userAddresses: ['me@example.com'],
+    messages: [
+      { messageId: 'p10-send', threadId: 'p10-thread-send',
+        from: 'Jenny Alvarez <jenny@example.com>', to: 'me@example.com',
+        date: Date.now() - hour, subject: 'Thursday',
+        body: 'Hey! Are we still good for dinner Thursday at 6?' },
+      { messageId: 'p10-discard', threadId: 'p10-thread-discard',
+        from: 'Jenny Alvarez <jenny@example.com>', to: 'me@example.com',
+        date: Date.now() - hour, subject: 'Coffee',
+        body: 'Are we still good for coffee Tuesday at 5?' },
+      { messageId: 'p10-fail', threadId: 'p10-thread-fail',
+        from: 'Jenny Alvarez <jenny@example.com>', to: 'me@example.com',
+        date: Date.now() - hour, subject: 'Brunch',
+        body: 'Are we still good for brunch Sunday at 11?' }
+    ]
+  });
+  window.__p10 = provider;
+  hearthExternalContext().register(provider);
+  hearthEmailReplies().registerProvider(provider);
+  const run = hearthExternalContext().ingest({ provider: 'email-phase10' });
+
+  go('home');
+  renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+
+  const rows = [...document.querySelectorAll('[data-attention-reply]')];
+  return {
+    ingested: run.status,
+    rows: rows.length,
+    offersReply: rows.length === 3,
+    /* The Reply is offered on a reading Hearth could not accept — a bare hour is not a
+       settled time — which is the point: answering somebody is not agreeing with what
+       Hearth read. */
+    unacceptableStillReplyable: hearthAttention().surfaced({ limit: 25 })
+      .filter(item => item.source === 'proposal' && String(item.sourceId).length)
+      .filter(item => item.replyable && !item.acceptable).length,
+    sentBefore: provider.sent().length,
+    jargon: /provider|idempotency|fingerprint|draft version/i.test(document.getElementById('screen-home').innerText)
+  };
+})()`);
+check(
+  'An email Hearth read offers a reply, and offers it without agreeing with what it read',
+  replySetup.ingested === 'read' && replySetup.offersReply
+    && replySetup.unacceptableStillReplyable === 3
+    && replySetup.sentBefore === 0 && !replySetup.jargon,
+  replySetup
+);
+
+/* Scenario 1 — the whole arc. Draft, edit, refuse, approve, send, once. */
+const replySent = await evaluate(`(async () => {
+  const rowFor = text => [...document.querySelectorAll('[data-attention-reply]')]
+    .map(button => button.closest('[data-attention-id]'))
+    .find(row => row && row.innerText.includes(text));
+
+  const row = rowFor('dinner Thursday at 6');
+  row.querySelector('[data-attention-reply]').click();
+  await new Promise(r => setTimeout(r, 160));
+
+  const sheet = document.getElementById('emailReplySheet');
+  const box = document.getElementById('emailReplyBody');
+  const opened = {
+    visible: sheet.classList.contains('show'),
+    title: document.getElementById('emailReplyTitle').textContent,
+    to: document.getElementById('emailReplyTo').textContent,
+    quote: document.getElementById('emailReplyQuote').textContent,
+    body: box.value,
+    /* Hearth wrote the frame and left the answer alone, because nobody told it what the
+       answer was. */
+    leavesTheAnswer: /Hearth has not answered this for you/.test(box.value),
+    sendOffered: !document.getElementById('emailReplySend').hidden,
+    approveOffered: !document.getElementById('emailReplyApprove').hidden,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+  };
+
+  box.value = 'Hi Jenny,\\n\\nThursday still works on my end. See you at 6.\\n\\nTommy';
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 60));
+
+  const draftId = hearthEmailReplies().all()[0].id;
+  /* Straight past the screen, with no approval anywhere: the refusal is in the runtime,
+     not in the button. */
+  const bypass = hearthEmailReplies().send(draftId);
+  const afterEdit = {
+    blocked: bypass.ok === false && bypass.reason,
+    sentAfterBypass: window.__p10.sent().length,
+    sendStillHidden: document.getElementById('emailReplySend').hidden,
+    state: document.getElementById('emailReplyState').textContent
+  };
+
+  document.getElementById('emailReplyApprove').click();
+  await new Promise(r => setTimeout(r, 60));
+  const approved = {
+    sendOffered: !document.getElementById('emailReplySend').hidden,
+    approveGone: document.getElementById('emailReplyApprove').hidden,
+    state: document.getElementById('emailReplyState').textContent
+  };
+
+  document.getElementById('emailReplySend').click();
+  await new Promise(r => setTimeout(r, 120));
+  const log = window.__p10.sent();
+  const receipt = {
+    sentCount: log.length,
+    to: log[0] ? log[0].to : null,
+    inReplyTo: log[0] ? log[0].inReplyTo : null,
+    threadId: log[0] ? log[0].threadId : null,
+    carriesTheWords: log[0] ? /Thursday still works on my end/.test(log[0].body) : false,
+    state: document.getElementById('emailReplyState').textContent,
+    error: document.getElementById('emailReplyError').textContent
+  };
+
+  await new Promise(r => setTimeout(r, 700));
+  renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+
+  const interactions = window.HearthCalendarStack.occurrences
+    .interactions('1', { channels: ['email'] });
+
+  openPerson(1);
+  await new Promise(r => setTimeout(r, 160));
+  const knowledge = document.getElementById('personKnowledge').innerText;
+  closeSheet();
+  await new Promise(r => setTimeout(r, 140));
+
+  return {
+    opened, afterEdit, approved, receipt,
+    sheetClosed: !document.getElementById('emailReplySheet').classList.contains('show'),
+    rowGone: !rowFor('dinner Thursday at 6'),
+    othersRemain: document.querySelectorAll('[data-attention-reply]').length,
+    interactionCount: interactions.length,
+    interactionChannel: interactions[0] ? interactions[0].channel : null,
+    interactionProvenance: interactions[0] ? interactions[0].provenance.sourceType : null,
+    interactionAuthorship: interactions[0] ? interactions[0].provenance.authorship : null,
+    reachesCalendar: window.HearthCalendarStack.occurrences.linkable()
+      .filter(o => (o.provenance || {}).sourceType === 'email_reply').length,
+    onPersonPage: /Email/.test(knowledge) && /Replied about Thursday/.test(knowledge),
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+  };
+})()`);
+check(
+  'Reply opens a draft addressed to the right person, with nothing answered on their behalf',
+  replySent.opened.visible && /Reply to Jenny/.test(replySent.opened.title)
+    && /jenny@example\.com/.test(replySent.opened.to)
+    && /dinner Thursday at 6/.test(replySent.opened.quote)
+    && replySent.opened.leavesTheAnswer
+    && replySent.opened.approveOffered && !replySent.opened.sendOffered
+    && replySent.opened.overflow === 0,
+  replySent.opened
+);
+check(
+  'An edited draft cannot be sent, from the screen or around it, until it is approved',
+  replySent.afterEdit.blocked === 'approval_required'
+    && replySent.afterEdit.sentAfterBypass === 0
+    && replySent.afterEdit.sendStillHidden
+    && /approve/i.test(replySent.afterEdit.state),
+  replySent.afterEdit
+);
+check(
+  'Approving those exact words is what offers the send',
+  replySent.approved.sendOffered && replySent.approved.approveGone
+    && /approved these exact words/i.test(replySent.approved.state),
+  replySent.approved
+);
+check(
+  'One approval sends exactly one reply, onto the same conversation',
+  replySent.receipt.sentCount === 1
+    && replySent.receipt.to === 'jenny@example.com'
+    && replySent.receipt.inReplyTo === 'p10-send'
+    && replySent.receipt.threadId === 'p10-thread-send'
+    && replySent.receipt.carriesTheWords
+    && /Sent/.test(replySent.receipt.state)
+    && replySent.receipt.error === '',
+  replySent.receipt
+);
+check(
+  'The answered message stops asking, the others do not, and the contact is in the history',
+  replySent.sheetClosed && replySent.rowGone && replySent.othersRemain === 2
+    && replySent.interactionCount === 1
+    && replySent.interactionChannel === 'email'
+    && replySent.interactionProvenance === 'email_reply'
+    && /approved_by_user$/.test(replySent.interactionAuthorship || '')
+    && replySent.reachesCalendar === 0
+    && replySent.onPersonPage && replySent.overflow === 0,
+  replySent
+);
+
+/* Scenario 2 — thrown away. Nothing sent, nothing recorded, and the row is still there
+   to answer another day. */
+const replyDiscarded = await evaluate(`(async () => {
+  const rowFor = text => [...document.querySelectorAll('[data-attention-reply]')]
+    .map(button => button.closest('[data-attention-id]'))
+    .find(row => row && row.innerText.includes(text));
+
+  const before = window.HearthCalendarStack.occurrences.interactions('1', { channels: ['email'] }).length;
+  rowFor('coffee Tuesday at 5').querySelector('[data-attention-reply]').click();
+  await new Promise(r => setTimeout(r, 160));
+
+  const box = document.getElementById('emailReplyBody');
+  const drafted = box.value.length > 0;
+  box.value = 'Hi Jenny,\\n\\nSomething I will not send.\\n\\nTommy';
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  document.getElementById('emailReplyApprove').click();
+  await new Promise(r => setTimeout(r, 60));
+  const wasApproved = !document.getElementById('emailReplySend').hidden;
+
+  document.getElementById('emailReplyDiscard').click();
+  await new Promise(r => setTimeout(r, 160));
+
+  renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+  return {
+    drafted, wasApproved,
+    closed: !document.getElementById('emailReplySheet').classList.contains('show'),
+    sentCount: window.__p10.sent().length,
+    interactionsAfter: window.HearthCalendarStack.occurrences.interactions('1', { channels: ['email'] }).length,
+    before,
+    rowStillThere: !!rowFor('coffee Tuesday at 5')
+  };
+})()`);
+check(
+  'A discarded reply sends nothing, records nothing, and leaves the message still answerable',
+  replyDiscarded.drafted && replyDiscarded.wasApproved && replyDiscarded.closed
+    && replyDiscarded.sentCount === 1
+    && replyDiscarded.interactionsAfter === replyDiscarded.before
+    && replyDiscarded.rowStillThere,
+  replyDiscarded
+);
+
+/* Scenario 3 — the provider refuses. The one thing that must never happen here is Hearth
+   saying it went. */
+const replyFailed = await evaluate(`(async () => {
+  const rowFor = text => [...document.querySelectorAll('[data-attention-reply]')]
+    .map(button => button.closest('[data-attention-id]'))
+    .find(row => row && row.innerText.includes(text));
+
+  const before = window.HearthCalendarStack.occurrences.interactions('1', { channels: ['email'] }).length;
+  rowFor('brunch Sunday at 11').querySelector('[data-attention-reply]').click();
+  await new Promise(r => setTimeout(r, 160));
+
+  const box = document.getElementById('emailReplyBody');
+  box.value = 'Hi Jenny,\\n\\nSunday is good.\\n\\nTommy';
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  document.getElementById('emailReplyApprove').click();
+  await new Promise(r => setTimeout(r, 60));
+
+  window.__p10.failNextSend('mailbox_unreachable');
+  document.getElementById('emailReplySend').click();
+  await new Promise(r => setTimeout(r, 200));
+
+  /* Snapshotted here rather than read back at the end: the retry below succeeds and closes
+     the sheet, and a live element reference would report the state after the recovery
+     instead of the state under test. */
+  const stillOpen = document.getElementById('emailReplySheet').classList.contains('show');
+  const error = document.getElementById('emailReplyError').textContent;
+  const state = document.getElementById('emailReplyState').textContent;
+  const sentDuringFailure = window.__p10.sent().length;
+  const interactionsAfterFailure = window.HearthCalendarStack.occurrences
+    .interactions('1', { channels: ['email'] }).length;
+
+  document.getElementById('emailReplySend').click();
+  await new Promise(r => setTimeout(r, 200));
+  const recovered = {
+    sentCount: window.__p10.sent().length,
+    state: document.getElementById('emailReplyState').textContent
+  };
+  await new Promise(r => setTimeout(r, 700));
+  renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+
+  return {
+    stillOpen, error, state,
+    /* "Nothing was sent" is a denial, not a claim. What must never appear is a receipt:
+       the sent state, or an error saying it went anyway. */
+    claimsSuccess: /^Sent/.test(state) || /has gone|went through|delivered|on its way/i.test(error),
+    sentDuringFailure, interactionsAfterFailure, before,
+    /* The retry needed no second approval, because the words never changed. */
+    recovered,
+    rowGoneAfterSuccess: !rowFor('brunch Sunday at 11'),
+    interactionsAfterRetry: window.HearthCalendarStack.occurrences.interactions('1', { channels: ['email'] }).length,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+  };
+})()`);
+check(
+  'A provider failure records nothing, claims nothing, and leaves the reply retryable',
+  replyFailed.stillOpen && !replyFailed.claimsSuccess
+    && /didn’t go through|can’t reach the mail account/i.test(replyFailed.error)
+    && replyFailed.sentDuringFailure === 1
+    && replyFailed.interactionsAfterFailure === replyFailed.before
+    && replyFailed.recovered.sentCount === 2
+    && replyFailed.rowGoneAfterSuccess
+    && replyFailed.interactionsAfterRetry === 2
+    && replyFailed.overflow === 0,
+  replyFailed
+);
+
 /* ── A backup now carries what Hearth knows, and a restore does not graft ──── */
 const backupCoverage = await evaluate(`(() => {
   const backup = (function gather(){

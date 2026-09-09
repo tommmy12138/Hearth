@@ -4332,7 +4332,7 @@ function renderTalesLibrary(q){
    saying "you saw them" would be inventing the part it was never told. */
 function journalChannelLabel(channel){
   if(channel===null||channel===undefined) return 'contact of an unrecorded kind';
-  return ({in_person:'in person', phone:'by phone', video:'by video', text:'by text', other:'some other way'})[channel] || 'contact of an unrecorded kind';
+  return ({in_person:'in person', phone:'by phone', video:'by video', text:'by text', email:'by email', other:'some other way'})[channel] || 'contact of an unrecorded kind';
 }
 
 /* Where the words came from, in the user's terms rather than the field's. */
@@ -4526,6 +4526,196 @@ if(typeof window!=='undefined'){
   window.openJournalEntry=openJournalEntry;
   window.closeJournalEntry=closeJournalEntry;
   window.hearthSaveJournalEntry=hearthSaveJournalEntry;
+}
+
+/* ── Answering an email, from the row that raised it ──────────────────────────────────
+
+   The sheet is deliberately plain: who it is going to, the line being answered, the words,
+   and one action. Which action depends on the only question that matters here — has this
+   person approved these exact words — and that question is answered by
+   `js/domain/email-reply.js`, never by this file. The sheet asks the runtime what is
+   possible and draws that; it does not decide anything, and a button that appears here is
+   a button the domain has already said would work.
+
+   Two taps rather than one, on purpose. Approving is reading and agreeing; sending is the
+   thing that leaves the device. Collapsing them would make the approval a formality
+   attached to the send, which is the failure mode this whole phase exists to avoid. */
+let emailReplyDraftId=null;
+
+function hearthEmailReplyRuntime(){
+  return typeof window.hearthEmailReplies==='function'?window.hearthEmailReplies():null;
+}
+
+function emailReplySheetElement(){ return document.getElementById('emailReplySheet'); }
+
+/* Redrawn from the draft rather than from what the last render happened to leave behind, so
+   an edit made anywhere — the box, a tool, a discard — reaches the screen the same way. */
+function renderEmailReplySheet(){
+  const sheet=emailReplySheetElement();
+  if(!sheet||!sheet.classList.contains('show')) return;
+  const runtime=hearthEmailReplyRuntime();
+  const draft=runtime&&emailReplyDraftId?runtime.inspect(emailReplyDraftId):null;
+  const body=document.getElementById('emailReplyBody');
+  const state=document.getElementById('emailReplyState');
+  const approve=document.getElementById('emailReplyApprove');
+  const send=document.getElementById('emailReplySend');
+  const discard=document.getElementById('emailReplyDiscard');
+  if(!draft){
+    if(state) state.textContent='This reply is no longer open.';
+    if(approve) approve.hidden=true;
+    if(send) send.hidden=true;
+    if(discard) discard.hidden=true;
+    return;
+  }
+  if(body&&document.activeElement!==body) body.value=draft.body;
+  const sendable=runtime.drafts.sendable(draft.id);
+  const sent=draft.status==='sent';
+  const ready=sendable.ok;
+  if(approve) approve.hidden=sent||ready;
+  if(send) send.hidden=sent||!ready;
+  if(discard) discard.hidden=sent;
+  if(state){
+    state.textContent=sent
+      ? 'Sent. Hearth kept a note that you wrote to them.'
+      : ready
+        ? 'You approved these exact words. Nothing has gone yet.'
+        : draft.approval
+          ? 'You changed the wording, so this needs another look before it can go.'
+          : draft.requiresUserInput
+            ? 'Hearth left the middle to you — it does not know your answer.'
+            : 'Nothing goes until you approve it.';
+  }
+}
+
+/* Opening the sheet is the only place a draft is created, and creating one sends nothing.
+   A target Hearth cannot resolve exactly says so and opens nothing, because a reply sheet
+   addressed to nobody is a sheet that can only mislead. */
+function openEmailReply(options){
+  const runtime=hearthEmailReplyRuntime();
+  if(!runtime){ if(typeof showToast==='function') showToast('Hearth can’t send email on this device.'); return; }
+  const asked=options||{};
+  /* A draft that already exists is shown rather than remade — the agent's own drafting tool
+     creates one and then asks for it to be put in front of the user, and drafting it twice
+     would leave an orphan behind and lose whatever they had already typed. */
+  const existing=asked.draftId?runtime.inspect(asked.draftId):null;
+  const created=existing
+    ? {ok:true,draft:existing,context:null}
+    : runtime.createDraft(asked);
+  if(!created.ok){
+    if(typeof showToast==='function') showToast(emailReplyRefusal(created.reason));
+    return;
+  }
+  emailReplyDraftId=created.draft.id;
+  const sheet=emailReplySheetElement(); if(!sheet) return;
+  const title=document.getElementById('emailReplyTitle');
+  const to=document.getElementById('emailReplyTo');
+  const quote=document.getElementById('emailReplyQuote');
+  const error=document.getElementById('emailReplyError');
+  const first=String(created.draft.personName||'').trim().split(/\s+/)[0]||'them';
+  if(title) title.textContent=`Reply to ${first}`;
+  if(to) to.textContent=`${created.draft.recipient.name||created.draft.recipient.address} · ${created.draft.recipient.address}`;
+  if(quote) quote.textContent=created.context?.incoming?.body?`“${created.context.incoming.body.slice(0,240)}”`:'';
+  if(error) error.textContent='';
+  document.getElementById('overlay')?.classList.add('show');
+  sheet.classList.add('show');
+  sheet.removeAttribute('aria-hidden');
+  try{ sheet.inert=false; }catch(e){}
+  window.syncHiddenStates&&window.syncHiddenStates();
+  renderEmailReplySheet();
+  requestAnimationFrame(()=>title?.focus({preventScroll:true}));
+}
+
+/* Why Hearth would not open a reply, in the user's terms. Each of these is a real and
+   separate state, and saying "something went wrong" for all of them would leave somebody
+   tapping the same button. */
+function emailReplyRefusal(reason){
+  if(reason==='unresolved_person') return 'Hearth doesn’t know who that address belongs to, so it won’t write to them.';
+  if(reason==='unresolved_recipient') return 'That message has no address Hearth can reply to.';
+  if(reason==='ambiguous_target') return 'There’s more than one conversation that could be. Open the one you mean.';
+  if(reason==='no_matching_message') return 'Hearth can’t find that message.';
+  if(reason==='source_message_not_found'||reason==='proposal_not_found') return 'That message isn’t here any more.';
+  if(reason==='provider_unavailable'||reason==='provider_cannot_reply'||reason==='proposals_unavailable') return 'No email account is connected here.';
+  return 'Hearth couldn’t open a reply for that.';
+}
+
+function closeEmailReply(){
+  const sheet=emailReplySheetElement();
+  if(!sheet||!sheet.classList.contains('show')) return;
+  sheet.classList.remove('show');
+  sheet.setAttribute('aria-hidden','true');
+  try{ sheet.inert=true; }catch(e){}
+  emailReplyDraftId=null;
+  if(!document.querySelector('.sheet.show')) document.getElementById('overlay')?.classList.remove('show');
+  window.syncHiddenStates&&window.syncHiddenStates();
+}
+
+/* The box is the draft. Every keystroke goes through the domain's own edit, which is what
+   makes an approval lapse the moment the words change rather than when a screen remembers
+   to notice. */
+function hearthEditEmailReply(){
+  const runtime=hearthEmailReplyRuntime();
+  const body=document.getElementById('emailReplyBody');
+  if(!runtime||!emailReplyDraftId||!body) return;
+  runtime.edit(emailReplyDraftId, body.value);
+  renderEmailReplySheet();
+}
+
+function hearthApproveEmailReply(){
+  const runtime=hearthEmailReplyRuntime();
+  const error=document.getElementById('emailReplyError');
+  if(!runtime||!emailReplyDraftId) return;
+  const body=document.getElementById('emailReplyBody');
+  if(body) runtime.edit(emailReplyDraftId, body.value);
+  const approved=runtime.approve(emailReplyDraftId);
+  if(error) error.textContent=approved.ok?'':'Hearth couldn’t hold that approval. Nothing was sent.';
+  renderEmailReplySheet();
+}
+
+/* The one outward act, and the receipt is honest about which half of it worked. A failure
+   leaves the sheet open and the approval standing, because nothing about the words changed
+   and trying again is the reasonable next thing. */
+function hearthSendEmailReply(){
+  const runtime=hearthEmailReplyRuntime();
+  const error=document.getElementById('emailReplyError');
+  if(!runtime||!emailReplyDraftId) return;
+  const result=runtime.send(emailReplyDraftId);
+  if(!result.ok){
+    if(error) error.textContent=emailReplySendRefusal(result.reason);
+    renderEmailReplySheet();
+    return;
+  }
+  if(error) error.textContent=result.interactionRecorded?'':'It went, but Hearth couldn’t keep a note of it.';
+  renderEmailReplySheet();
+  if(typeof showToast==='function') showToast(result.duplicate?'That one had already gone.':'Sent.');
+  if(typeof renderLifecyclePlans==='function') renderLifecyclePlans();
+  setTimeout(closeEmailReply,600);
+}
+
+function emailReplySendRefusal(reason){
+  if(reason==='approval_required') return 'Approve the wording first — Hearth won’t send anything you haven’t read.';
+  if(reason==='approval_stale') return 'The wording changed after you approved it. Have another look.';
+  if(reason==='provider_unavailable') return 'Hearth can’t reach the mail account right now. Your reply is still here.';
+  if(reason==='provider_send_failed') return 'That didn’t go through. Nothing was sent, and you can try again.';
+  if(reason==='draft_discarded') return 'This reply was thrown away.';
+  if(reason==='empty_body') return 'There’s nothing in the reply yet.';
+  return 'Hearth couldn’t send that. Nothing went.';
+}
+
+function hearthDiscardEmailReply(){
+  const runtime=hearthEmailReplyRuntime();
+  if(runtime&&emailReplyDraftId) runtime.discard(emailReplyDraftId);
+  closeEmailReply();
+  if(typeof showToast==='function') showToast('Let go. Nothing was sent.');
+}
+
+if(typeof window!=='undefined'){
+  window.openEmailReply=openEmailReply;
+  window.closeEmailReply=closeEmailReply;
+  window.renderEmailReplySheet=renderEmailReplySheet;
+  window.hearthEditEmailReply=hearthEditEmailReply;
+  window.hearthApproveEmailReply=hearthApproveEmailReply;
+  window.hearthSendEmailReply=hearthSendEmailReply;
+  window.hearthDiscardEmailReply=hearthDiscardEmailReply;
 }
 
 /* Renders the Recent memory list in Tales. An earlier insights layer — a
@@ -12553,6 +12743,15 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
            surfaced rather than surfaced twice. */
         hasPlanCard: occurrence => (PLANS||[]).some(plan => !plan.done
           && String(linkedOccurrenceId(plan)||'')===String(occurrence.id)),
+        /* Whether the message behind a row can actually be answered. The reply runtime is
+           the only thing that knows — it holds the providers, and it applies the same
+           strict person resolution a send would — so the row asks it rather than guessing
+           from the fact that something arrived by email. With no runtime and no provider
+           this is false everywhere, and no row offers Reply. */
+        canReply: candidate => {
+          const replies=typeof window.hearthEmailReplies==='function'?window.hearthEmailReplies():null;
+          return !!replies&&replies.replyable(candidate);
+        },
         commitmentLeadMs: typeof COMMITMENT_LEAD_MS==='number' ? COMMITMENT_LEAD_MS : undefined
       });
     }catch(e){ return null; }
@@ -12589,6 +12788,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       </div>
       <div class="tc-actions">
         ${item.acceptable?`<button type="button" class="tc-open" data-proposal-accept="${id}" aria-label="${esc(`Add this to Hearth: ${item.headline}`)}">Add this</button>`:''}
+        ${item.replyable?`<button type="button" class="tc-open" data-attention-reply="${esc(item.id)}" aria-label="${esc(`Write back: ${item.headline}`)}">Reply</button>`:''}
         <button type="button" class="tc-open tc-quiet" data-proposal-reject="${id}" aria-label="${esc(`Leave this out: ${item.headline}`)}">Not this</button>
       </div>
     </div>`;
@@ -13072,6 +13272,14 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       renderLifecyclePlans();
       return;
     }
+    /* Answering the message itself. This opens a draft and nothing more: the reply is
+       inert until the user approves it in the sheet, and Hearth cannot send from here. */
+    const replyTo=event.target.closest('[data-attention-reply]');
+    if(replyTo){
+      event.preventDefault();event.stopPropagation();
+      if(typeof window.openEmailReply==='function')window.openEmailReply({attentionId:replyTo.dataset.attentionReply});
+      return;
+    }
     const rejectProposal=event.target.closest('[data-proposal-reject]');
     if(rejectProposal){
       event.preventDefault();event.stopPropagation();
@@ -13213,6 +13421,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     phone:'Phone call',
     video:'Video call',
     text:'Text',
+    email:'Email',
     other:'Other'
   });
   function personInteractionRowMarkup(occurrence){

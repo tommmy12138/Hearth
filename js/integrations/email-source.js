@@ -27,14 +27,33 @@
    network, an account, or anybody's real mail. That is not a placeholder for a real one — it
    is the development and test provider, and it stays.
 
-   **The seam for a live provider.** A Gmail or IMAP provider is the same four methods over a
+   **Replying is three more methods, and they are the second half of the same object.** Phase
+   10 needs a provider to be able to hand back one message it already holds, and to reply to
+   the thread that message belongs to. So the contract grew by exactly what that costs:
+
+       message(sourceId)   the normalized item for one id, or null
+       canSend()           may Hearth send through this provider at all
+       sendReply(reply)    reply to an existing thread, once
+
+   `sendReply` takes an `idempotencyKey` and returns a stable `messageId`, and those two
+   together are the whole of safe retry: the same key never produces a second message, and a
+   result with no id is not a success. It reports failure as `{ ok: false, reason }` and never
+   as a thrown string or a silent null, because "we think it probably went" is the one answer
+   a send may not give.
+
+   A provider that cannot send simply does not define `sendReply`, and `canSend()` answers
+   false. Reading and sending are separate permissions.
+
+   **The seam for a live provider.** A Gmail or IMAP provider is the same methods over a
    network: `canRead()` becomes "is there a valid token", `items()` becomes a fetch plus this
-   file's `normalizeEmailMessage`, and `describe()` reports the account state. Nothing above
-   this file changes, because nothing above this file has heard of a mailbox. What a live
-   provider additionally owns and this one does not need — OAuth, token refresh, incremental
-   sync cursors, rate limits, and the consent that must be asked before any of it — is
-   deliberately absent rather than stubbed. `docs/architecture/life-model.md` §15 names a fake
-   provider as the tempting move, and an empty OAuth shell would be exactly that. */
+   file's `normalizeEmailMessage`, `message()` becomes a get by id, `sendReply()` becomes a
+   send with `In-Reply-To` and `References` set from the message it was handed, and
+   `describe()` reports the account state. Nothing above this file changes, because nothing
+   above this file has heard of a mailbox. What a live provider additionally owns and this one
+   does not need — OAuth, token refresh, incremental sync cursors, rate limits, send quotas,
+   and the consent that must be asked before any of it — is deliberately absent rather than
+   stubbed. `docs/architecture/life-model.md` §15 names a fake provider as the tempting move,
+   and an empty OAuth shell would be exactly that. */
 (function installEmailSource(root, factory) {
   const api = factory(root);
   if (root) root.HearthEmailSource = api;
@@ -172,10 +191,25 @@
      `canRead` is a function rather than a flag so a test can turn a provider off mid-run and
      see the pipeline report unavailable rather than empty. */
   function createFixtureEmailProvider({
-    id = PROVIDER, messages = [], userAddresses = [], available = true, now = Date.now
+    id = PROVIDER, messages = [], userAddresses = [], available = true,
+    /* Sending is its own permission. A fixture wired for reading is not thereby wired for
+       writing, exactly as a read token is not a send scope. */
+    sendable = true,
+    /* How the next send behaves, so a test can stand a provider up and watch a failure
+       without inventing a broken network. A string is the reason it will give. */
+    sendFailure = null,
+    now = Date.now
   } = {}) {
     let held = [];
     let readable = available;
+    let writable = sendable;
+    let failure = sendFailure;
+    /* Every reply this provider accepted, and the keys it has already honoured. The keys are
+       the idempotency ledger: a live provider keeps this on its own side, and one that does
+       not is a provider Hearth must not retry against. */
+    const sent = [];
+    const honoured = new Map();
+    let counter = 0;
 
     function load(list) {
       held = (Array.isArray(list) ? list : [])
@@ -184,6 +218,8 @@
       return held.length;
     }
     load(messages);
+
+    const bySourceId = sourceId => held.find(item => item.sourceId === String(sourceId)) || null;
 
     return Object.freeze({
       id: String(id),
@@ -198,15 +234,73 @@
           .sort((a, b) => a.occurredAt - b.occurredAt)
           .slice(0, cap);
       },
+      /* One message by the id it was normalized under, which is how a reply target is
+         resolved back to an exact conversation rather than to a remembered copy of one. */
+      message(sourceId) {
+        if (readable !== true) return null;
+        return bySourceId(sourceId);
+      },
+      thread(threadId, { limit = 5 } = {}) {
+        if (readable !== true || threadId === null || threadId === undefined || threadId === '') return [];
+        return held
+          .filter(item => item.threadId === String(threadId))
+          .sort((a, b) => a.occurredAt - b.occurredAt)
+          .slice(-Math.max(1, Math.min(20, Number(limit) || 5)));
+      },
+      canSend: () => writable === true && readable === true,
+
+      /* The one outward act. Deliberately narrow: it replies to a message this provider
+         already holds, and there is no way to ask it to start a conversation. */
+      sendReply({ sourceId = null, threadId = null, to = null, subject = null, body = '', idempotencyKey = null } = {}) {
+        if (writable !== true || readable !== true) return { ok: false, reason: 'provider_unavailable' };
+        const key = String(idempotencyKey || '').trim();
+        if (!key) return { ok: false, reason: 'missing_idempotency_key' };
+        /* Answered before answering anything else, so a retry after a success that Hearth
+           never heard about costs the recipient nothing. */
+        if (honoured.has(key)) return { ...honoured.get(key), duplicate: true };
+        const source = bySourceId(sourceId);
+        if (!source) return { ok: false, reason: 'unresolved_source_message' };
+        const address = String(to || '').trim();
+        if (!address.includes('@')) return { ok: false, reason: 'unresolved_recipient' };
+        if (!String(body || '').trim()) return { ok: false, reason: 'empty_body' };
+        if (failure) {
+          const reason = String(failure);
+          /* One-shot by default, so a test can prove that a retry after a real failure does
+             go through rather than having to rebuild the provider. */
+          failure = null;
+          return { ok: false, reason };
+        }
+        counter += 1;
+        const result = {
+          ok: true,
+          messageId: `${String(id)}-reply-${counter}`,
+          threadId: source.threadId || (threadId == null ? null : String(threadId)),
+          inReplyTo: source.sourceId,
+          at: now()
+        };
+        honoured.set(key, result);
+        sent.push({
+          idempotencyKey: key, to: address, subject: subject == null ? null : String(subject),
+          body: String(body), inReplyTo: source.sourceId, threadId: result.threadId,
+          messageId: result.messageId, at: result.at
+        });
+        return result;
+      },
+
       describe: () => ({
         provider: PROVIDER,
         id: String(id),
         availability: readable === true ? AVAILABILITY.CONNECTED : AVAILABILITY.NOT_CONNECTED,
-        held: held.length
+        canSend: writable === true && readable === true,
+        held: held.length,
+        sent: sent.length
       }),
-      // Test affordances. A live provider has neither, and nothing in the pipeline calls them.
+      // Test affordances. A live provider has none of these, and nothing in the pipeline calls them.
       load,
-      setAvailable(value) { readable = value === true; return readable; }
+      setAvailable(value) { readable = value === true; return readable; },
+      setSendable(value) { writable = value === true; return writable; },
+      failNextSend(reason) { failure = reason === undefined ? 'provider_send_failed' : reason; return failure; },
+      sent: () => sent.slice()
     });
   }
 

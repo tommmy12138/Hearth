@@ -361,6 +361,13 @@
     proposals = null,              // the external-context runtime or store, for `pending()`
     journalEntries = null,         // the Journal store, for `forDay()`
     hasPlanCard = () => false,     // does Tending already show this occurrence as a plan card?
+    /* Whether the message behind an item can actually be answered from here.
+
+       Off by default, which is the important half: a build with no reply runtime offers
+       Reply on nothing, and a row cannot grow an action whose machinery is absent. Only
+       proposal-backed items are ever asked, because only they came from a conversation —
+       a promise and an unwritten day are not things anybody can be replied to. */
+    canReply = () => false,
     now = Date.now,
     commitmentLeadMs = COMMITMENT_LEAD_MS,
     horizonDays = HORIZON_DAYS
@@ -527,6 +534,15 @@
         const who = proposal.personName || person?.name || null;
         const quote = text(proposal.evidence?.quote, 180);
         const acceptable = proposal.acceptable === true;
+        /* Answering the message and accepting the reading are different acts, and an item
+           can offer either, both, or neither. A vague "are we still good for Thursday?" is
+           not an acceptable reading and is very much a replyable one. */
+        const replyable = safely(() => canReply({
+          provider: proposal.provider,
+          sourceId: proposal.sourceId,
+          threadId: proposal.threadId,
+          personId: proposal.personId
+        }), false) === true;
         return {
           source: SOURCE.PROPOSAL,
           sourceId: String(proposal.id),
@@ -539,9 +555,11 @@
           when: proposalWhen(proposal),
           proposalKind: proposal.kind,
           acceptable,
-          /* Only an acceptable reading offers a yes. Offering one that the store will refuse
-             is a button that lies. */
-          actions: acceptable ? ['accept', 'dismiss'] : ['dismiss'],
+          replyable,
+          /* Only an acceptable reading offers a yes, and only a resolvable conversation
+             offers a reply. Offering either where it would be refused is a button that
+             lies. */
+          actions: [...(acceptable ? ['accept'] : []), ...(replyable ? ['reply'] : []), 'dismiss'],
           evidence: { type: 'external_proposal', id: String(proposal.id) }
         };
       });
@@ -675,6 +693,7 @@
           seenAt: viewed ? viewed.at : null,
           notifiable: NOTIFIABLE.has(candidate.source),
           acceptable: candidate.acceptable === true,
+          replyable: candidate.replyable === true,
           proposalKind: candidate.proposalKind || null,
           kind: candidate.kind || null,
           actions: Object.freeze((candidate.actions || []).slice()),

@@ -130,6 +130,12 @@ Written by
     commitment's causal id so closing it later reuses the record rather than adding one
   · the user accepting an external-context plan proposal — always as a draft, so it is
     invisible to linkable() and can reach no calendar without the review it always had
+  · a reply the user approved and a mail provider confirmed sending — one interaction with
+    `channel: 'email'`, `provenance.sourceType: 'email_reply'`, the provider's own message id
+    as `sourceId`, and `provenance.authorship` saying whether the user rewrote Hearth's
+    draft before approving it (js/integrations/email-reply-runtime.js, recordInteraction).
+    It has no startDate, so like every interaction it is invisible to linkable(). Nothing
+    writes it except a confirmed send: a failed one records nothing at all
 
 Read by
   · agent tools — get_occurrence, get_recent_interactions, list_calendar_attention
@@ -141,7 +147,8 @@ Visible at
   · Tending           the plan cards
   · Calendar sheet    the event, where one is linked
   · Person → Plans    shared history, after a plan leaves Tending
-  · Person → Interactions  up to 3 completed Occurrences, newest first
+  · Person → Interactions  up to 3 completed Occurrences, newest first; an emailed reply
+                           reads as "Email", from the same channel vocabulary as the rest
 
 Backup
   · canonical, person-scoped.
@@ -480,6 +487,38 @@ Correction  · withdraw access; the index is emptied immediately.
 
 This is the one store whose "visible at: nowhere" is correct, and the reason is stated so it
 reads as a decision rather than the bug at the top of this file.
+
+---
+
+## Reply drafts — no store, deliberately
+
+Answering an email adds no canonical record and no persistent key. A draft lives in memory
+in `js/domain/email-reply.js` for exactly as long as the sheet the user is looking at, and
+that is the point rather than a shortcut: a half-written reply that survived a reload is a
+message that can be sent by somebody who has forgotten writing it, and the property this
+whole capability rests on is that every send is answered for in the moment.
+
+```text
+Written by
+  · nothing durable. The draft, its version, its approval and its send state are held by
+    the store js/domain/email-reply.js creates, which is a Map
+
+Read by
+  · the reply sheet (js/app.js, renderEmailReplySheet), which asks it what is possible
+    rather than deciding
+  · js/integrations/email-reply-runtime.js, which is the only caller that can send
+
+Visible at
+  · Tending → Reply → the reply sheet, for as long as it is open
+
+Backup
+  · none. There is no key, so there is nothing to back up, reset or restore
+
+Correction
+  · Editing the box, which invalidates any approval already given; or discarding it, which
+    ends it. What is durable is what actually happened — the interaction written above
+    after a confirmed send — and that is corrected where every other interaction is
+```
 
 ---
 

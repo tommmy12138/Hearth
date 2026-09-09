@@ -433,6 +433,28 @@
   <button type="button" class="story-save ui" onclick="closeJournalEntry()">Never mind</button>
 </div>
 
+<!-- Answering an email. Two actions, never both at once: while the wording is unapproved
+     the only thing offered is a read-and-agree, and the send appears once that has been
+     given for these exact words. Editing the box puts it back. Nothing here decides
+     whether a send is allowed — js/domain/email-reply.js does, and this sheet draws its
+     answer. -->
+<div class="sheet" id="emailReplySheet" role="dialog" aria-modal="true" aria-labelledby="emailReplyTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="sheet-name" id="emailReplyTitle" tabindex="-1" style="margin-bottom:4px">Reply</div>
+  <div class="sheet-meta ui" id="emailReplyTo"></div>
+  <div class="sheet-meta ui email-reply-quote" id="emailReplyQuote"></div>
+  <div class="field ui">
+    <label for="emailReplyBody">Your reply</label>
+    <textarea id="emailReplyBody" rows="7" maxlength="4000" autocapitalize="sentences" aria-label="Your reply" oninput="hearthEditEmailReply()"></textarea>
+  </div>
+  <div class="sheet-meta ui" id="emailReplyState" role="status"></div>
+  <div class="sheet-meta ui" id="emailReplyError" role="alert"></div>
+  <button class="save ui" id="emailReplyApprove" onclick="hearthApproveEmailReply()">I’ve read it — approve these words</button>
+  <button class="save ui" id="emailReplySend" onclick="hearthSendEmailReply()" hidden>Send it</button>
+  <button type="button" class="story-save ui" id="emailReplyDiscard" onclick="hearthDiscardEmailReply()">Throw it away</button>
+  <button type="button" class="story-save ui" onclick="closeEmailReply()">Not now</button>
+</div>
+
 <!-- Edit person sheet: stacks above the profile sheet, but below the detail sheet and the
      remove-person confirm sheet so both can still open on top of it. -->
 <div class="sheet" id="editPersonSheet">
@@ -773,6 +795,7 @@
 <script src="js/domain/life-context.js"></script>
 <script src="js/domain/journal.js"></script>
 <script src="js/domain/external-context.js"></script>
+<script src="js/domain/email-reply.js"></script>
 <script src="js/domain/opportunity.js"></script>
 <script src="js/domain/attention.js"></script>
 <script src="js/domain/commitment.js"></script>
@@ -807,6 +830,7 @@
 <script src="js/integrations/email-source.js"></script>
 <script src="js/integrations/external-context-interpreter.js"></script>
 <script src="js/integrations/external-context-ingestion.js"></script>
+<script src="js/integrations/email-reply-runtime.js"></script>
 <script src="js/onboarding/onboarding-script.js"></script>
 <script src="js/onboarding/onboarding-state.js"></script>
 <script src="js/onboarding/onboarding-surface.js"></script>

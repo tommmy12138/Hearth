@@ -8082,3 +8082,15 @@ body[data-theme="day"] .meeting-input{
     letter-spacing:.02em; color:var(--faint)}
 .tb-what{font-family:"Figtree",sans-serif; font-size:0.875rem; line-height:1.4;
     color:var(--cream)}
+
+/* ═══════════ The line being answered ═══════════
+
+   One quoted sentence above the reply box, so the user can see what they are answering
+   without leaving the sheet. Deliberately quiet and deliberately not a card: it is
+   somebody else's words being held for reference, not a thing to act on. Wrapping is
+   `anywhere` for the same reason the Journal's is — an unbroken address or URL in a
+   quoted line is the case that actually pushes a narrow column sideways. */
+.email-reply-quote{font-family:"EB Garamond","Georgia",serif; font-style:italic;
+    font-size:0.9375rem; line-height:1.4; color:var(--gold); margin:10px 0 2px;
+    overflow-wrap:anywhere; white-space:pre-wrap}
+.email-reply-quote:empty{display:none}

@@ -454,11 +454,28 @@ test('an accepted lived event surfaces through get_day', async () => {
 test('Hearth retrieves life context and offers no way to search an email archive', () => {
   const bridge = fs.readFileSync('js/integrations/hearth-agent-bridge.js', 'utf8');
   const registered = [...bridge.matchAll(/registerTool\('([a-z_]+)'/g)].map(match => match[1]);
-  const offending = registered.filter(name => /email|inbox|mailbox|external/.test(name));
-  assert.deepEqual(offending, [],
+  const mail = registered.filter(name => /email|inbox|mailbox|external|message|mail/.test(name));
+  /* Two, and both of them write. The boundary this test has always pinned is that external
+     context reaches the model as life context and never as an archive it can go through, so
+     what it forbids is a *read* over somebody's mail — `search_email_memory`,
+     `get_external_items`, an inbox listing. Answering one message the user was already shown
+     is a different act, and the two tools that do it are named here so a third cannot arrive
+     without this assertion being reconsidered. */
+  assert.deepEqual(mail.sort(), [
+    'draft_email_reply',
+    /* Older than any of this and outward in name only: it holds a message for the user to
+       read and has never had a way to send one. */
+    'draft_outreach_message',
+    'send_email_reply'
+  ]);
+  const policyOf = name => new RegExp(`registerTool\\('${name}',[\\s\\S]{0,800}?POLICIES\\.([A-Z_]+)`).exec(bridge)?.[1];
+  assert.equal(policyOf('draft_email_reply'), 'LOCAL_REVERSIBLE');
+  assert.equal(policyOf('send_email_reply'), 'CONFIRMATION_REQUIRED');
+  assert.ok(!registered.some(name => /^(get|list|search|find|read)_/.test(name) && /email|inbox|mailbox|external|mail/.test(name)),
     'external context must reach the model as life context, never as an archive it searches');
-  /* And Phase 08 adds no tool at all: accepting something from outside Hearth into somebody's
-     canonical record is a decision a person makes, not one the model makes on their behalf. */
+  /* And Phase 08 still adds no tool at all: accepting something from outside Hearth into
+     somebody's canonical record is a decision a person makes, not one the model makes on
+     their behalf. The reply tools reach the reply runtime and never the proposal store. */
   assert.equal(bridge.includes('HearthExternalContext'), false);
   assert.equal(bridge.includes('hearthExternalContext'), false);
 });

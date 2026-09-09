@@ -315,3 +315,90 @@ phases:
       said twice.
 
     completed_at: "2026-09-09"
+
+  - id: phase-10
+    name: Agentic email replies
+    objective: >
+      Let the user answer, through Hearth, a communication Hearth has already noticed —
+      resolving the exact conversation, assembling a bounded context, drafting a reply that
+      invents nothing, and sending it once through the Phase 08 provider seam after the user
+      has explicitly approved those exact words — so that noticing a message and being able
+      to answer it stop being different capabilities, without Hearth ever sending anything on
+      its own. Email is the proof channel; replying to an existing conversation is the whole
+      of the scope.
+    status: "completed"
+    depends_on:
+      - phase-08
+      - phase-09
+    acceptance_criteria:
+      - Draft creation and sending are separate operations, and a draft never authorises a send
+      - The send is refused unless an approval exists, belongs to the draft's current version, and matches a fingerprint of its current content, and the refusal is in the domain rather than in a screen
+      - Editing a draft invalidates the approval by construction — the version and fingerprint stop matching — and the refusal is reported as stale rather than as missing, because they ask the user for different things
+      - A send is refused when the recipient is unresolved, the target message is unresolved, the provider is unavailable, the draft was discarded, or the draft has already been sent, each named separately
+      - No model output, attention score, incoming message, or inferred intent can reach a send, asserted by driving the runtime directly with every surface bypassed
+      - Target resolution produces a provider, a source message id, a thread, a recipient address and a uniquely resolved Hearth person, and blocks otherwise; person resolution reuses Phase 08's strict rules and a tie resolves to nobody
+      - A proposal names the kind of source rather than the account, so the provider actually holding the message is found rather than looked up, and a message another account numbers the same is not this message
+      - Two matching conversations for a direct request are surfaced as ambiguity and never chosen between; two messages in one thread are one conversation and the newest is what is replied to
+      - Context assembly is separate from draft generation, is bounded, and is scoped to this conversation and this person — no other person's commitments, plans or interactions reach the composer, asserted over a world containing both
+      - A composed body asserting availability, a promise, or a time nothing supports is refused whatever composed it, and the restrained composition is used instead; the user's own instruction is the one thing that may license such a claim
+      - With no composer configured Hearth writes the frame, leaves the substance, and says the draft is waiting on the user
+      - Sending is classified as an external side effect — `confirmation_required` at the kernel — and the runtime refuses it anyway without the user's approval of the current words, so answering the confirmation is not approving the message, asserted on the real kernel
+      - The send tool is offered only while the draft is in front of the user; the drafting tool is local and reversible and its rollback discards the draft
+      - One approved draft produces at most one logical sent email — a stable idempotency key per version, honoured by the provider on success only — and a retry after a known success reports the first result without sending again
+      - A provider failure records no interaction, resolves no attention, claims no success, and leaves the draft open with its approval standing so the retry needs no second approval
+      - A confirmed send writes exactly one interaction through the existing occurrence store with the email channel, the provider's message id as provenance `sourceId`, and an `authorship` value saying Hearth drafted it and the user approved it — and whether they rewrote it first
+      - A confirmed send settles the attention row that raised the message and nothing else — no commitment, occurrence or opportunity is resolved, and the external proposal underneath keeps its own status, because replying is not accepting
+      - Nothing in the outgoing text becomes a commitment, a plan, or any other canonical record
+      - A communication-backed attention row exposes Reply only when the message is genuinely answerable, the check is off by default so a build with no account offers it nowhere, and no other attention source is ever asked
+      - A reading Hearth cannot accept is still replyable, because answering somebody is not agreeing with what Hearth read
+      - The Phase 08 provider contract gains only what replying costs — resolve one message, report whether it may send, and reply to a thread with an idempotency key returning a stable message id — and the fixture provider implements all of it with no network and no credentials
+      - No new persistent key is introduced; drafts are held in memory, tests/storage-inventory.mjs passes unchanged, and the reply modules contain no storage key and touch no storage
+      - A row is added to docs/architecture/surface-contract.md recording that this phase adds no store and what the confirmed send writes into the store that already existed, and docs/FEATURE-MAP.md gains a row for every capability and every deferral
+      - Browser-smoke proves the three arcs against real Chrome — a reply drafted, edited, refused without approval, approved and sent exactly once with the row disappearing and the contact appearing in the person's history; a reply discarded with nothing sent and nothing recorded; and a provider failure that records nothing, claims nothing, and is retried successfully without a second approval
+      - Phase 06, Phase 07, Phase 08 and Phase 09 tests remain green and the full existing suite remains green
+    non_goals:
+      - Autonomous sending, or any path to a send that a person has not answered for in the moment
+      - Composing a brand-new email conversation, which has no existing target to resolve
+      - Proactive or unsolicited replies, and scheduled or delayed sending
+      - Reading an outgoing reply back into commitments, plans or any other canonical record
+      - SMS, iMessage, WhatsApp, or any social messaging integration
+      - A generalised communications inbox, a sent-mail store, or any second history of what was sent
+      - Live Gmail OAuth, token refresh, or sync infrastructure
+      - A retrieval path over email; no tool searches a mailbox, and the two tools added both write
+      - Persisting a draft, which would let a message be sent by somebody who has forgotten writing it
+      - Redesigning Tending, the plan card, or the bottom navigation
+      - Anything belonging to Phase 11 or later
+    verification:
+      - node --test tests/email-reply.mjs tests/email-reply-runtime.mjs tests/email-reply-surface.mjs
+      - node --test tests/attention.mjs tests/attention-surface.mjs
+      - node --test tests/external-context.mjs tests/external-context-interpreter.mjs tests/external-context-ingestion.mjs
+      - node --test tests/journal.mjs tests/journal-surface.mjs
+      - node --test tests/person-context-retrieval.mjs tests/person-context-surface.mjs
+      - node --test tests/occurrence-domain.mjs tests/storage-inventory.mjs tests/hearth-agent-bridge.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-smoke.mjs, reported as tested or not verified rather than assumed
+    notes: >
+      Phase 09 closed by giving Hearth one model of what deserves attention and no way to act
+      on the one source that was somebody actually asking something. This phase is that act,
+      and it is deliberately the narrowest useful form of it: replying to a conversation that
+      already exists, through the provider that already read it.
+
+      Two files carry the phase. `js/domain/email-reply.js` holds the draft, the version, the
+      approval and the restraint, and talks to nothing — no provider, no store, no screen — so
+      the rule that a send needs a live approval of the current words cannot be routed around
+      by adding a surface. `js/integrations/email-reply-runtime.js` is the pipeline: resolve,
+      assemble, compose, send, record. `js/integrations/email-source.js` grew three methods
+      and no second framework.
+
+      The restraint is the part most likely to be misread as optional. `unsupportedClaims`
+      reads a composed body back against the context it came from and refuses availability, a
+      promise, or a time that nothing in the user's own words or records supports. It is not a
+      prompt instruction, because a prompt instruction is a request; it sits between whatever
+      composed the body and the draft the user sees, and it will apply unchanged to a language
+      model wired into the same seam later.
+
+      No store was added, and that is a decision rather than an omission. A draft that survives
+      a reload is a message that can be sent by somebody who has forgotten writing it. What is
+      durable is what happened: the interaction written after a confirmed send.
+
+    completed_at: "2026-09-09"

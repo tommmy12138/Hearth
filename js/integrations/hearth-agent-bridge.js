@@ -174,25 +174,32 @@
   const CALENDAR_READS = Object.freeze(['get_calendar_authorization_status', 'get_occurrence', 'get_scheduled_occurrences', 'list_calendar_attention', 'check_calendar_availability']);
   const CALENDAR_PROPOSE = Object.freeze(['propose_occurrence', 'propose_occurrence_change']);
   const CALENDAR_EDITS = Object.freeze(['commit_occurrence', 'update_calendar_event', 'cancel_occurrence', 'unlink_calendar_event', 'resolve_calendar_conflict']);
+  /* Drafting a reply is offered where a conversation can be raised or a person is in front
+     of the user; sending one is offered only with the draft itself on screen, for the same
+     reason a calendar edit is offered only with the plan on screen. The user has to be able
+     to see the words they are approving. */
+  const EMAIL_REPLY_DRAFT = Object.freeze(['draft_email_reply']);
+  const EMAIL_REPLY_SEND = Object.freeze(['send_email_reply']);
   function availableActions(screen, presentation, hasUnsavedChanges = false) {
     const common = [...READ_ACTIONS, ...CALENDAR_READS, ...AMBIENT_ACTIONS];
     if (hasUnsavedChanges) return common;
+    if (presentation === 'email_reply') return [...common, ...EMAIL_REPLY_DRAFT, ...EMAIL_REPLY_SEND];
     if (presentation === 'completed_plan_followup') return [...common, 'enrich_completed_memory', 'navigate_to_existing_screen'];
     if (presentation === 'calendar_event_review') return [...common];
     if (presentation === 'calendar') {
       return [...common, ...CALENDAR_PROPOSE, ...CALENDAR_EDITS, 'update_plan_draft', 'navigate_to_existing_screen'];
     }
     if (presentation === 'person_profile' || presentation === 'show_up') {
-      return [...common, ...CALENDAR_PROPOSE, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
+      return [...common, ...CALENDAR_PROPOSE, ...EMAIL_REPLY_DRAFT, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
     }
     if (presentation === 'gathering_flow') {
       return [...common, ...CALENDAR_PROPOSE, 'update_plan_draft', 'navigate_to_existing_screen'];
     }
     if (screen === 'hearth_home') {
-      return [...common, ...CALENDAR_PROPOSE, ...CALENDAR_EDITS, 'create_tending_intention', 'update_plan_draft', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
+      return [...common, ...CALENDAR_PROPOSE, ...CALENDAR_EDITS, ...EMAIL_REPLY_DRAFT, 'create_tending_intention', 'update_plan_draft', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
     }
     if (screen === 'my_folks' || screen === 'tales') {
-      return [...common, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
+      return [...common, ...EMAIL_REPLY_DRAFT, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
     }
     return [...common, 'navigate_to_existing_screen'];
   }
@@ -208,7 +215,12 @@
     };
 
     const completedMemoryContext = globalObject.__hearthCompletedMemoryContext;
-    if (documentObject.getElementById('hearthLifecycleSheet')?.classList.contains('show')
+    /* The reply sheet is checked first because it opens over everything else. An agent
+       asked about "this" while a draft reply fills the screen is being asked about the
+       reply, not about whatever screen is behind it. */
+    if (documentObject.getElementById('emailReplySheet')?.classList.contains('show')) {
+      presentation = 'email_reply';
+    } else if (documentObject.getElementById('hearthLifecycleSheet')?.classList.contains('show')
       && documentObject.getElementById('hearthLifecycleSheet')?.dataset.mode === 'followup'
       && completedMemoryContext?.memoryId) {
       presentation = 'completed_plan_followup';
@@ -1445,7 +1457,12 @@
   const noteKindSchema = () => ({ type: 'string', enum: ['fact', 'preference', 'life_event', 'observation', 'context'] });
   const dateOnlySchema = () => ({ type: 'string', minLength: 10, maxLength: 10, pattern: '^\\d{4}-\\d{2}-\\d{2}$' });
   const confidenceSchema = () => ({ type: 'string', enum: ['stated', 'uncertain'] });
-  const channelSchema = () => ({ type: 'string', enum: ['in_person', 'phone', 'video', 'text', 'other'] });
+  /* `email` is readable and not writable. An email interaction is written by the reply path
+     after a provider confirmed a send, and never by a model saying one happened — so it can
+     be filtered for in get_recent_interactions and cannot be claimed in record_interaction.
+     See `writableChannelSchema` below. */
+  const channelSchema = () => ({ type: 'string', enum: ['in_person', 'phone', 'video', 'text', 'email', 'other'] });
+  const writableChannelSchema = () => ({ type: 'string', enum: ['in_person', 'phone', 'video', 'text', 'other'] });
   const commitmentKindSchema = () => ({ type: 'string', enum: ['promise', 'intention', 'reminder', 'follow_up'] });
   /* Whether doing the thing would mean contacting that person. Asked at creation, while
      the sentence is still in view, so completion later is a lookup rather than a second
@@ -1720,7 +1737,7 @@
             properties: {
               person_refs: { type: 'array', items: personRefSchema(), maxItems: 8 },
               occurred_at: timeField(),
-              channel: channelSchema(),
+              channel: writableChannelSchema(),
               title: textField(),
               note: textField(),
               completes_commitment_id: idField()
@@ -1862,7 +1879,7 @@
 
   const describeChannel = channel => channel === null
     ? 'contact of an unrecorded kind'
-    : ({ in_person: 'in person', phone: 'by phone', video: 'by video', text: 'by text', other: 'some other way' })[channel];
+    : ({ in_person: 'in person', phone: 'by phone', video: 'by video', text: 'by text', email: 'by email', other: 'some other way' })[channel];
 
   registerTool('get_recent_interactions', 'When contact with one person actually happened, newest first. Answers "when did I last see them" and, with since and until, "what happened with them last month". Both bounds are local ISO times and both are inclusive; leave them out for the most recent contact of any date. Returns nothing when Hearth has no record rather than guessing from anything else — including when the period asked about is simply empty.', POLICIES.READ,
     {
@@ -1918,7 +1935,7 @@
         mutation_id: idField(),
         person_refs: { type: 'array', items: personRefSchema(), maxItems: 8 },
         occurred_at: timeField(),
-        channel: channelSchema(),
+        channel: writableChannelSchema(),
         title: textField(),
         note: textField(),
         completes_commitment_id: idField()
@@ -1945,6 +1962,115 @@
           globalObject.HearthStateSync?.refresh?.('people', 'hearth');
           return { restored, mutationId: receipt.mutationId };
         }
+      };
+    });
+
+  /* ── Answering an email ─────────────────────────────────────────────────────────
+
+     Two tools, and the gap between them is the whole point.
+
+     `draft_email_reply` writes words. It resolves the exact conversation, gathers only what
+     bears on it, and holds a draft in front of the user. Nothing leaves the device, nothing
+     is promised, and the draft is thrown away by closing the sheet. That is
+     LOCAL_REVERSIBLE, and its rollback discards the draft it made.
+
+     `send_email_reply` is the first thing in Hearth that speaks to somebody else, and it is
+     gated twice on purpose.
+
+       The kernel holds it as CONFIRMATION_REQUIRED, which is the tier §13 of
+       `docs/architecture/life-model.md` assigns to an external consequence: a model asking
+       for it is parked until a person answers, and the model cannot approve its own call.
+
+       The runtime refuses it anyway unless the user has already approved these exact words
+       in the reply sheet. Spoken assent is not approval, and a confirmation prompt about a
+       message the user has not read would be a confirmation about nothing. So this tool can
+       only ever complete a send a person has already agreed to — which is what makes it a
+       retry after a failure rather than a way to send by talking.
+
+     It is screen-scoped to the reply sheet for the reason the calendar edits are scoped to
+     the calendar: the user has to be able to see the thing they are approving. */
+  const emailReplies = () => (typeof globalObject.hearthEmailReplies === 'function'
+    ? globalObject.hearthEmailReplies() : null);
+
+  registerTool('draft_email_reply', 'Write a reply to an email someone already sent the user, and put it in front of them to read. Give the person id; add what the user actually said they wanted to say as instruction, in their own words. This only makes a draft — it sends nothing, promises nothing, and the user still has to read it and approve it before anything goes. If Hearth cannot work out exactly which conversation is meant, this refuses rather than guessing.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        person_id: idField(),
+        about: { type: 'string', minLength: 2, maxLength: 200 },
+        instruction: { type: 'string', minLength: 2, maxLength: 500 }
+      },
+      required: ['person_id'],
+      additionalProperties: false
+    },
+    ({ person_id, about, instruction }) => {
+      const runtime = emailReplies();
+      if (!runtime) throw new Error('Hearth cannot send email in this build');
+      if (!byPersonId(person_id)) throw new Error('Person not found');
+      const created = runtime.createDraft({ personId: id(person_id), query: about || null, instruction: instruction || null });
+      if (!created.ok) {
+        /* Ambiguity is reported as ambiguity, with the conversations that matched, so the
+           model can ask which one rather than picking the most recent. */
+        if (created.reason === 'ambiguous_target') {
+          throw new Error(`More than one conversation could be meant: ${(created.candidates || []).map(one => one.subject || one.sourceId).join('; ')}. Ask which.`);
+        }
+        if (created.reason === 'no_matching_message') throw new Error('There is no email from them here to reply to');
+        if (created.reason === 'unresolved_person') throw new Error('Hearth cannot tell who that address belongs to, so it will not write to them');
+        throw new Error('Hearth could not open a reply for that');
+      }
+      if (typeof globalObject.openEmailReply === 'function') {
+        try { globalObject.openEmailReply({ draftId: created.draft.id }); } catch (e) {}
+      }
+      requestContextRefresh('email_reply:drafted');
+      return {
+        value: {
+          draftId: created.draft.id,
+          to: created.draft.recipient.address,
+          personId: created.draft.personId,
+          subject: created.draft.subject,
+          body: created.draft.body,
+          /* Said plainly so a model reading its own result cannot report otherwise. */
+          needsTheUsersOwnWords: created.draft.requiresUserInput === true,
+          approved: false,
+          sent: false,
+          restrainedFrom: created.restrainedFrom
+        },
+        rollback() {
+          const dropped = runtime.discard(created.draft.id);
+          if (typeof globalObject.closeEmailReply === 'function') { try { globalObject.closeEmailReply(); } catch (e) {} }
+          return { discarded: dropped.ok };
+        }
+      };
+    });
+
+  registerTool('send_email_reply', 'Send a reply the user has already read and approved in Hearth. Only ever for a draft they approved themselves — this refuses outright if they have not, or if they changed the wording after approving it. Use it to try again after a send failed, never to send something they have not agreed to.', POLICIES.CONFIRMATION_REQUIRED,
+    {
+      type: 'object',
+      properties: { draft_id: { type: 'string', minLength: 1, maxLength: 128 } },
+      required: ['draft_id'],
+      additionalProperties: false
+    },
+    ({ draft_id }) => {
+      const runtime = emailReplies();
+      if (!runtime) throw new Error('Hearth cannot send email in this build');
+      const result = runtime.send(draft_id);
+      if (!result.ok) {
+        /* Named individually, because the model has different true things to say about
+           each and "it failed" would let it invent one. */
+        if (result.reason === 'approval_required') throw new Error('The user has not approved this reply yet, so nothing was sent');
+        if (result.reason === 'approval_stale') throw new Error('The wording changed after the user approved it, so nothing was sent');
+        if (result.reason === 'draft_discarded') throw new Error('That reply was thrown away');
+        if (result.reason === 'draft_not_found') throw new Error('There is no such reply draft');
+        if (result.reason === 'provider_unavailable') throw new Error('Hearth cannot reach the mail account, so nothing was sent');
+        throw new Error('The reply did not go through, and nothing was sent');
+      }
+      requestContextRefresh('email_reply:sent');
+      globalObject.HearthStateSync?.refresh?.('people', 'hearth');
+      return {
+        sent: result.sent === true,
+        alreadySent: result.duplicate === true,
+        messageId: result.messageId,
+        interactionRecorded: result.interactionRecorded === true
       };
     });
 
