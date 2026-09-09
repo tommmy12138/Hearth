@@ -308,10 +308,15 @@ Read by
     context, and never makes the model search an archive of somebody's mail.
 
 Visible at
-  · Nowhere yet, and this is a stated gap rather than an oversight. The domain seam is
-    complete — list pending, accept, reject — and a review surface is Phase 09's to place,
-    alongside how Hearth raises what it has noticed at all. Until then the seam is reachable
-    at `hearthExternalContext()` and nothing is accepted without a call that means yes.
+  · Tending, as an ordinary attention row — `js/app.js` › `proposalRowMarkup`, reached through
+    `js/domain/attention.js`. There is deliberately no review screen and no approval inbox: a
+    pending proposal is one of five things that can deserve attention, and it renders in the
+    same row shape a commitment does. The row quotes the message's own sentence, says which
+    person's email it came from, and offers "Add this" and "Not this".
+  · Those two answers call the ingestion runtime's `accept()` and `reject()`. Nothing on the
+    surface writes a canonical record or marks a proposal itself, so the acceptability gate
+    cannot be reached around. An ambiguous reading is shown with no "Add this" at all,
+    because a button the store would refuse is a button that lies.
 
 Backup
   · canonical, person-scoped. Backed up, mirrored, cleared by Reset Hearth, and cleared before
@@ -333,6 +338,63 @@ Correction
 reading become canonical at all, and refuses a proposal about somebody Hearth could not name.
 "Dinner Thursday at 6" is held and shown and cannot be accepted, because six could be the
 morning. That refusal is the reason an outside source is allowed to write here at all.
+
+---
+
+## What the user has answered about what Hearth raised — `hearth_attention_v1`
+
+The one persistent thing in the attention layer, and deliberately the smallest possible thing.
+`js/domain/attention.js`.
+
+Nothing about the user's life is in here. Every attention item — its wording, its score, the
+person it names, whether it still exists at all — is recomputed from the canonical stores above
+on every read. What cannot be recomputed is the conversation *about* those records: that the
+user said "not tonight", that this device has already said something out loud, and that they
+have already had it in front of them. Three ledgers, holding an id, a fingerprint and a time.
+
+```text
+Written by
+  · the Tending surface (js/app.js) — dismiss() when a person declines something Hearth raised;
+    markSeen() on a render of Tending the user is actually looking at
+  · the delivery loop (js/app.js › noteSpoken) — markNotified(), when a reminder was really said
+  · nothing else. No agent tool reaches this store, and Phase 09 registers no tool at all.
+
+Read by
+  · the attention projection — to suppress what has been answered, to avoid saying a thing
+    twice, and to let something already seen yield to something new of equal weight
+  · nothing else. There is no retrieval path over it, because "what did Hearth stop showing you"
+    is not a question about the user's life.
+
+Visible at
+  · Indirectly, and that is the point: its whole effect is the absence of a row. A dismissed
+    Journal invitation is simply not on Tending that evening.
+  · The one direct effect is `restore()`, which un-dismisses. It exists because Hearth will be
+    wrong often enough that correction has to be ordinary rather than a settings screen.
+
+Backup
+  · canonical, person-scoped. Backed up, mirrored, cleared by Reset Hearth, and cleared before a
+    restore applies an incoming file. Canonical because a dismissal is the user's own answer and
+    losing it means the same question comes back — "not now" quietly ceasing to work is the
+    exact failure this store exists to prevent. Person-scoped because an attention id can carry
+    a person's integer id inside it, and a restored person #3 must not inherit the previous
+    occupant's answers.
+  · Bounded on every write: dismissals are capped and kept longest, because an answer forgotten
+    is a question asked again; deliveries and viewings age out at 45 days, because a receipt
+    from six weeks ago is not a fact anybody needs.
+
+Correction
+  · restore(id) — un-dismisses, and the item returns on the next computation
+  · A material change to the underlying record does the same thing on its own: a dismissal is
+    keyed to a fingerprint of the version it answered, so a rescheduled promise is genuinely a
+    new question rather than one that has been silenced forever
+  · Nothing here is corrected by editing it. To change what Hearth raises, change the record it
+    was raised from — the commitment, the plan, the note, the proposal.
+```
+
+**Resolution is deliberately not stored.** A completed commitment, a cancelled occurrence and an
+answered proposal stop generating a candidate, so the item is gone on the next read without
+anything having marked it. There is no resolve transition anyone can forget to call, and no
+resolved-item list to fall out of step with the stores that hold the truth.
 
 ---
 

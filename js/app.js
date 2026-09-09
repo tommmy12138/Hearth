@@ -318,6 +318,14 @@ const HEARTH_STORAGE_INVENTORY = Object.freeze([
      comes back and saying no stops working — and personScoped because a pending proposal names
      a person by integer id. */
   {key:'hearth_external_context_v1',         disposition:'canonical', personScoped:true},
+  /* What the user has already answered about what Hearth raised: dismissals, what has
+     already been said out loud, and what they have already had in front of them. Nothing
+     about their life is in here — every attention item is recomputed from the stores above
+     on every read — but a dismissal is the user's own answer, so losing it means Hearth
+     asks again and "not now" quietly stops working. personScoped because an attention id
+     can carry a person's integer id inside it, and a restored person #3 must not inherit
+     the previous occupant's answers. */
+  {key:'hearth_attention_v1',                disposition:'canonical', personScoped:true},
   {key:'hearth_calendar_links_v1',           disposition:'canonical'},
   // The user themselves, and the Hearth they named.
   {key:'hearth_self_v1',                     disposition:'canonical'},
@@ -8322,7 +8330,10 @@ saveMemory = function(){
      idea of a late night, not the user's. Everything else is arranged around these. */
   const UNMOVABLE=new Set(['confirmed_plan','gathering']);
   // When two want the same moment, the one about something already agreed goes first.
-  const SPEAKING_ORDER=['gathering','confirmed_plan','followup','promise','on_your_mind'];
+  /* `attention` sits above the bookkeeping follow-up because it is only ever built from
+     something actually due, actually unanswered, or the day actually ending — see
+     js/domain/attention.js, which decides that and nothing here does. */
+  const SPEAKING_ORDER=['gathering','confirmed_plan','attention','followup','promise','on_your_mind'];
 
   function outOfQuietHours(ts){
     const at=new Date(ts);
@@ -8374,10 +8385,36 @@ saveMemory = function(){
     return {title:'Ready to tend the week?', body:'Choose who you want to show up for.'};
   }
 
+  /* What Hearth would be willing to say out loud, derived from canonical state rather than
+     assembled here as strings. `js/domain/attention.js` decides which items may leave the
+     app at all, which is a narrower set than the one Tending shows; this function only
+     carries them into the queue that already applies quiet hours, pacing and the weekly cap.
+     Two restraints in series, and the one upstream is the stricter. */
+  function attentionNotifications(){
+    const attention=typeof window.hearthAttention==='function'?window.hearthAttention():null;
+    if(!attention) return [];
+    try{
+      return attention.notifications().map(item=>({
+        id:'attention_'+item.id, type:'attention', attentionId:item.attentionId,
+        relatedId:item.attentionId, personId:item.personId??null,
+        scheduledFor:item.scheduledFor, title:item.title, body:item.body,
+        route:item.route, status:'scheduled'
+      }));
+    }catch(e){ return []; }
+  }
+
   window.buildGentleNotificationQueue=function(){
     const settings=loadSettings();
     if(!settings.enabled) return [];
     const q=[];
+    const spoken=attentionNotifications();
+    /* Which commitments the canonical layer is already speaking for. The generic follow-up
+       below has sent one reminder per open commitment since long before that layer existed;
+       leaving both in would be the same promise said twice on the same morning. */
+    const spokenCommitments=new Set(spoken
+      .map(item=>String(item.attentionId||''))
+      .filter(id=>id.startsWith('commitment:'))
+      .map(id=>id.slice('commitment:'.length)));
     if(settings.promise){
       (typeof activePlans==='function'?activePlans():plansList().filter(pl=>!pl.done)).forEach(pl=>{
         const p=personForId(pl.personId); if(!p || p.archived) return;
@@ -8395,6 +8432,7 @@ saveMemory = function(){
     if(settings.followup){
       commitmentsList().filter(c=>c.status==='open').forEach(c=>{
         const p=personForId(c.personId); if(!p || p.archived) return;
+        if(spokenCommitments.has(String(c.id))) return;
         const nb=notificationTitleBody({type:'followup',personName:c.personName});
         q.push({id:'followup_'+c.id,type:'followup',relatedId:c.id,personId:c.personId,scheduledFor:followupDueTime(c),title:nb.title,body:nb.body,status:'scheduled'});
       });
@@ -8427,7 +8465,7 @@ saveMemory = function(){
         });
       });
     }
-    return withinWeeklyLimit(paceQueue(q));
+    return withinWeeklyLimit(paceQueue(q.concat(spoken)));
   };
 
   window.scheduleGentleNotifications=function(){
@@ -8498,6 +8536,18 @@ saveMemory = function(){
     return !!window.__hearthNativeRemindersActive && item.scheduledFor<foregroundSince;
   }
 
+  /* Recorded where the decision to speak was made, not only in the delivery map beside it.
+
+     The map here is keyed by id and scheduled time, which is right for a queue that rebuilds
+     every minute but says nothing about whether the underlying thing changed. The canonical
+     layer keys its own ledger by what the item *is*, so a promise moved to next Thursday
+     becomes a question worth asking again while an untouched one stays answered. */
+  function noteSpoken(item){
+    if(!item || item.type!=='attention' || !item.attentionId) return;
+    const attention=typeof window.hearthAttention==='function'?window.hearthAttention():null;
+    try{ attention&&attention.markNotified(item.attentionId); }catch(e){}
+  }
+
   function deliverDueReminders(){
     const q=window.buildGentleNotificationQueue();
     const delivered=loadDelivered();
@@ -8508,8 +8558,8 @@ saveMemory = function(){
       const key=item.id+'@'+item.scheduledFor;
       if(delivered[key]) return;
       // Recorded, not shown: iOS said it, so Hearth does not say it again later either.
-      if(nativeAlreadyDelivered(item)){ delivered[key]=now; changed=true; return; }
-      if(deliverOne(item)){ delivered[key]=now; changed=true; }
+      if(nativeAlreadyDelivered(item)){ delivered[key]=now; changed=true; noteSpoken(item); return; }
+      if(deliverOne(item)){ delivered[key]=now; changed=true; noteSpoken(item); }
     });
     if(changed) saveDelivered(delivered);
   }
@@ -8541,6 +8591,19 @@ saveMemory = function(){
     if(payload.type==='on_your_mind' && payload.personId!=null){
       if(typeof go==='function') go('circle');
       setTimeout(()=>{ if(typeof window.openShowUpSheet==='function') window.openShowUpSheet(payload.personId); },120);
+      return;
+    }
+    /* Something Hearth raised on its own arrives where it can be answered: the Journal
+       invitation opens the sheet it is inviting the user into, and everything else lands on
+       Tending, where the row it came from is waiting with its actions. */
+    if(payload.type==='attention'){
+      if(payload.route==='journal'){
+        if(typeof go==='function') go('home');
+        setTimeout(()=>{ if(typeof window.openJournalEntry==='function') window.openJournalEntry(); },120);
+        return;
+      }
+      if(typeof go==='function') go('home');
+      setTimeout(()=>{ if(typeof window.renderPeople==='function') window.renderPeople(); },80);
       return;
     }
     /* Promise & follow-up reminders land on Tending, where the open intention is waiting
@@ -12432,7 +12495,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
 
      Two at most, and below both of them on the screen. A plan and a promise are things the
      user decided; this is only Hearth noticing, and it should never outrank either. */
-  const TENDING_OPPORTUNITY_LIMIT = 2;
+  const TENDING_OPPORTUNITY_LIMIT = 5;
   let opportunityProjection = null;
   function currentOpportunityProjection(){
     if(!window.HearthOpportunity || !window.HearthLifeContext) return null;
@@ -12452,6 +12515,148 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const projection=currentOpportunityProjection();
     if(!projection) return [];
     try{ return projection.surfaced({limit:TENDING_OPPORTUNITY_LIMIT}); }catch(e){ return []; }
+  }
+
+  /* ── What deserves attention, as one question rather than five ─────────────────────────
+
+     Tending used to ask each source separately — ripe commitments capped at three, noticed
+     opportunities capped at two, in that fixed order — which meant the order on screen was
+     decided by which `for` loop ran first rather than by what was actually pressing. A
+     promise overdue since Tuesday sat underneath a birthday three weeks out because
+     commitments happened to be composed before opportunities, and neither list could ever
+     see the other.
+
+     `js/domain/attention.js` is now the single answer. It reads the same canonical stores,
+     scores them against one frozen table, drops what the user has already dismissed, and
+     hands back one ordered list. The markup below is unchanged — a commitment still renders
+     through `commitmentRowMarkup`, an opportunity still through `opportunityRowMarkup` —
+     because what needed replacing was the ordering, not the rows. */
+  function hearthAttention(){
+    if(window.HearthAttention) return window.HearthAttention;
+    if(!window.HearthAttentionModel) return null;
+    try{
+      window.HearthAttention = window.HearthAttentionModel.createAttentionProjection({
+        store: window.HearthAttentionState || null,
+        getPeople: () => (typeof PEOPLE!=='undefined' && Array.isArray(PEOPLE)) ? PEOPLE : [],
+        /* The same eligibility Tending has always applied — open, unarchived, ripe, and
+           capped — rather than the raw array. Attention decides the order between sources;
+           what counts as a commitment worth showing at all was already decided here. */
+        getCommitments: () => tendingCommitments(),
+        getOccurrences: () => window.HearthCalendarStack?.occurrences || null,
+        opportunities: currentOpportunityProjection(),
+        /* The ingestion runtime rather than the bare store, so accepting from Tending goes
+           through Phase 08's own gate and its canonical writes. */
+        proposals: typeof window.hearthExternalContext==='function' ? window.hearthExternalContext() : null,
+        journalEntries: window.HearthJournal || null,
+        /* Tending already draws a plan as a card. The same evening must not also become a
+           row underneath it, so an occurrence a plan is projecting is marked as already
+           surfaced rather than surfaced twice. */
+        hasPlanCard: occurrence => (PLANS||[]).some(plan => !plan.done
+          && String(linkedOccurrenceId(plan)||'')===String(occurrence.id)),
+        commitmentLeadMs: typeof COMMITMENT_LEAD_MS==='number' ? COMMITMENT_LEAD_MS : undefined
+      });
+    }catch(e){ return null; }
+    return window.HearthAttention;
+  }
+  window.hearthAttention=hearthAttention;
+
+  /* How many rows Tending will carry at once. Five, which is what the two old caps added up
+     to — capacity is finite and a surface that shows everything shows nothing. What changed
+     is that the five are now chosen by what is pressing rather than reserved per source. */
+  const TENDING_ATTENTION_LIMIT = 5;
+  function tendingAttention(){
+    const attention=hearthAttention();
+    if(!attention) return [];
+    try{ return attention.surfaced({limit:TENDING_ATTENTION_LIMIT, presentation:'row'}); }
+    catch(e){ return []; }
+  }
+
+  /* Something read in an email that nobody has answered yet.
+
+     Phase 08 could read a message into a structured proposal and had nowhere to ask about
+     it. This is that place, and the answer still goes back through Phase 08 — "Add this"
+     calls its accept, "Not this" calls its reject, and neither writes anything here.
+
+     The email's own sentence is quoted rather than paraphrased, for the same reason an
+     opportunity quotes the user's fact back: Hearth did not hear the conversation, it read
+     one line, and showing the line is the honest form of what it knows. */
+  function proposalRowMarkup(item){
+    const id=esc(String(item.sourceId));
+    return `<div class="tending-commitment tending-attention" data-attention-id="${esc(item.id)}" data-proposal-id="${id}">
+      <div class="tc-main">
+        <div class="tc-label">${esc(item.reason)}</div>
+        <div class="tc-line">${esc(item.headline)}</div>
+      </div>
+      <div class="tc-actions">
+        ${item.acceptable?`<button type="button" class="tc-open" data-proposal-accept="${id}" aria-label="${esc(`Add this to Hearth: ${item.headline}`)}">Add this</button>`:''}
+        <button type="button" class="tc-open tc-quiet" data-proposal-reject="${id}" aria-label="${esc(`Leave this out: ${item.headline}`)}">Not this</button>
+      </div>
+    </div>`;
+  }
+
+  /* The end of a day, offered once. Dismissing it answers only today — the row's identity
+     carries the date, so tomorrow evening is a different question rather than a suppression
+     that has to be remembered and reset. Nothing is written by showing this. */
+  function journalInvitationRowMarkup(item){
+    return `<div class="tending-commitment tending-attention" data-attention-id="${esc(item.id)}" data-journal-day="${esc(item.sourceId)}">
+      <div class="tc-main">
+        <div class="tc-label">${esc(item.reason)}</div>
+        <div class="tc-line">${esc(item.headline)}</div>
+      </div>
+      <div class="tc-actions">
+        <button type="button" class="tc-open" data-journal-write="${esc(item.sourceId)}" aria-label="Write about today">Tell Hearth</button>
+        <button type="button" class="tc-open tc-quiet" data-attention-dismiss="${esc(item.id)}" aria-label="Not tonight">Not tonight</button>
+      </div>
+    </div>`;
+  }
+
+  /* Something already on the day that Tending is not already drawing as a card — in practice
+     a plan accepted from an email, which is a real occurrence with no plan projected over it.
+     Opens the person it is with, because that is where everything else about them lives. */
+  function occurrenceRowMarkup(item){
+    return `<div class="tending-commitment tending-attention" data-attention-id="${esc(item.id)}" data-occurrence-id="${esc(String(item.sourceId))}">
+      <div class="tc-main">
+        <div class="tc-label">${esc(item.reason)}</div>
+        <div class="tc-line">${esc(item.headline)}</div>
+      </div>
+      ${item.personId?`<button type="button" class="tc-open" data-opportunity-open="${esc(String(item.personId))}" aria-label="${esc(`Open ${item.personName||'them'}`)}">Open</button>`:''}
+    </div>`;
+  }
+
+  /* One attention item, drawn by whichever renderer already owned its shape. */
+  function attentionRowMarkup(item){
+    if(item.source==='commitment'){
+      const commitment=(COMMITMENTS||[]).find(c=>c&&String(c.id)===String(item.sourceId));
+      return commitment?commitmentRowMarkup(commitment):'';
+    }
+    if(item.source==='opportunity'){
+      const noticed=tendingOpportunities().find(o=>String(o.id)===String(item.sourceId));
+      return noticed?opportunityRowMarkup(noticed):'';
+    }
+    if(item.source==='proposal') return proposalRowMarkup(item);
+    if(item.source==='journal_invitation') return journalInvitationRowMarkup(item);
+    if(item.source==='occurrence') return occurrenceRowMarkup(item);
+    return '';
+  }
+
+  /* A bounded look at the morning, from the same list the rows below come from — never a
+     second reasoning engine, which is how a brief and a screen end up disagreeing about the
+     same promise. Shown only in the morning, and only when the morning has something in it:
+     a quiet day is allowed to stay quiet rather than being padded into a paragraph. */
+  function renderTendingBrief(){
+    const host=document.getElementById('tendingBrief');
+    if(!host) return;
+    const attention=hearthAttention();
+    let composed=null;
+    try{ composed=attention?attention.brief():null; }catch(e){ composed=null; }
+    if(!composed || composed.quiet || composed.daypart!=='morning'){
+      host.style.display='none'; host.innerHTML=''; return;
+    }
+    host.style.display='block';
+    host.innerHTML=`<div class="tb-kicker">This morning</div>
+      <ul class="tb-list">${composed.items.map(item=>
+        `<li class="tb-item"><span class="tb-why">${esc(item.reason)}</span><span class="tb-what">${esc(item.headline)}</span></li>`
+      ).join('')}</ul>`;
   }
 
   /* Hearth hands the fact back with its date and stops there. It does not say what the user
@@ -12488,32 +12693,34 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const peopleHost=document.getElementById('people'),restHost=document.getElementById('peopleRest');
     if(!peopleHost)return;
     const open=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).slice().sort((a,b)=>planSortValue(a)-planSortValue(b));
-    const commitments=tendingCommitments();
-    const opportunities=tendingOpportunities();
+    /* One ordered list, already scored and already stripped of anything dismissed. Rows
+       render in the order attention returned them rather than in per-source blocks, which
+       is the whole of what Phase 09 changed about this function. */
+    const attentionItems=tendingAttention();
+    const rows=attentionItems.map(attentionRowMarkup).filter(Boolean);
     peopleHost.innerHTML='';if(restHost)restHost.innerHTML='';
     const sectionRow=document.querySelector('#screen-home .section-row');
     /* "Also this week" heads the rest of the list, so it appears once there is a rest of
        the list — whether that is a second plan, a commitment, or something Hearth noticed
        sitting under the first. */
-    if(sectionRow)sectionRow.style.display=(open.length+commitments.length+opportunities.length)>1?'flex':'none';
-    if(!open.length && !commitments.length && !opportunities.length){
+    if(sectionRow)sectionRow.style.display=(open.length+rows.length)>1?'flex':'none';
+    if(!open.length && !rows.length){
       const hasPeople=(PEOPLE||[]).some(person=>!person.archived);
       peopleHost.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?'Nothing needs you right now.':'This is where what deserves your attention lives.'}</div><div class="today-empty-sub">${hasPeople?'That is a good week, not an empty one. Hearth is still holding everything you told it.':'Add someone who matters, or just tell Hearth what’s on your mind.'}</div>${hasPeople?'':'<button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>'}</div>`;
     }else if(!open.length){
-      /* No plans. Commitments lead, because they are the only thing asking; anything Hearth
-         merely noticed follows them, because it is not asking for anything. */
-      peopleHost.innerHTML=[
-        ...commitments.map(commitmentRowMarkup),
-        ...opportunities.map(opportunityRowMarkup)
-      ].join('');
+      peopleHost.innerHTML=rows.join('');
     }else{
       peopleHost.innerHTML=cardMarkup(open[0],0);
-      const rest=[
-        ...open.slice(1).map((plan,index)=>cardMarkup(plan,index+1)),
-        ...commitments.map(commitmentRowMarkup),
-        ...opportunities.map(opportunityRowMarkup)
-      ];
+      const rest=[...open.slice(1).map((plan,index)=>cardMarkup(plan,index+1)),...rows];
       if(restHost)restHost.innerHTML=rest.join('');
+    }
+    renderTendingBrief();
+    /* Recorded only when the user is actually looking at Tending. A background refresh
+       marking things seen would quietly retire the one nudge they never got. */
+    const home=document.getElementById('screen-home');
+    if(home && home.style.display!=='none' && attentionItems.length){
+      const attention=hearthAttention();
+      try{ attention&&attention.markSeen(attentionItems.map(item=>item.id)); }catch(e){}
     }
     if(typeof renderCircle==='function')renderCircle();
     if(typeof renderHearth==='function')renderHearth();
@@ -12846,6 +13053,47 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       if(typeof window.hearthAskCommitment==='function' && window.hearthAskCommitment(id)){
         document.getElementById('tendingFollowUp')?.scrollIntoView({block:'nearest',behavior:'smooth'});
       }
+      return;
+    }
+    /* Answering an email Hearth read.
+
+       Both answers are Phase 08's, called by their own names: `accept` runs the canonical
+       write and the acceptability gate behind it, `reject` records the no so the same
+       message never asks again. Nothing about the proposal is decided here — this is a
+       button, and the domain is still the only thing that can say yes. */
+    const accept=event.target.closest('[data-proposal-accept]');
+    if(accept){
+      event.preventDefault();event.stopPropagation();
+      const runtime=typeof window.hearthExternalContext==='function'?window.hearthExternalContext():null;
+      const result=runtime?runtime.accept(accept.dataset.proposalAccept):{ok:false,reason:'unavailable'};
+      if(typeof showToast==='function'){
+        showToast(result.ok?'Kept. Hearth has it now.':'Hearth couldn’t keep that one. Nothing changed.');
+      }
+      renderLifecyclePlans();
+      return;
+    }
+    const rejectProposal=event.target.closest('[data-proposal-reject]');
+    if(rejectProposal){
+      event.preventDefault();event.stopPropagation();
+      const runtime=typeof window.hearthExternalContext==='function'?window.hearthExternalContext():null;
+      if(runtime)runtime.reject(rejectProposal.dataset.proposalReject);
+      renderLifecyclePlans();
+      return;
+    }
+    /* The Journal invitation, answered either way. Writing opens Phase 07's own sheet with
+       today already filled in; declining dismisses tonight's invitation and nothing else. */
+    const journalWrite=event.target.closest('[data-journal-write]');
+    if(journalWrite){
+      event.preventDefault();event.stopPropagation();
+      if(typeof window.openJournalEntry==='function')window.openJournalEntry(journalWrite.dataset.journalWrite);
+      return;
+    }
+    const dismiss=event.target.closest('[data-attention-dismiss]');
+    if(dismiss){
+      event.preventDefault();event.stopPropagation();
+      const attention=hearthAttention();
+      if(attention)attention.dismiss(dismiss.dataset.attentionDismiss);
+      renderLifecyclePlans();
       return;
     }
     /* Something Hearth noticed opens the person it is about, and nothing else. There is no

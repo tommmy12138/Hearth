@@ -477,14 +477,36 @@ Three boundaries make this safe to expose:
 
 The model receives who, what it was told, the date, how far off it is, and the canonical note ids — so it can correct the fact if the user says the plan changed. It does not receive fingerprints, mutation ids, internal hashes, or the attention tier. Developer tracing knows more; the model does not need to.
 
+### 14d. What is built — one attention model over five sources
+
+**CURRENT**, as of 2026-09-09. Noticing (§14a) answered "has a dated fact become timely". It could not answer the question Tending actually asks, because four other things also deserved a place on that screen and each had its own idea of what mattered:
+
+> commitments · upcoming occurrences · opportunities · pending external proposals · an unwritten day
+> → `js/domain/attention.js` → one ordered list → Tending · morning brief · notification seam
+
+`opportunity.js` is unchanged and is now one of five candidate generators. Attention calls its `surfaced()` rather than re-deciding relevance, so the row on Tending and the projection behind it cannot disagree about the same fact — and the attention horizon deliberately does not apply to it, because that layer already applied its own.
+
+| Property | How it is held |
+|---|---|
+| **Derived, like noticing** | An attention item is a projection. Identity is `source:sourceId`, so recomputation is idempotent by construction and repeated launches produce no second prompt. |
+| **One persisted thing** | `hearth_attention_v1` holds a dismissal, a delivery and a viewing — the three facts about the conversation between the user and Hearth that cannot be recomputed from their life. Nothing derived is written beside them. |
+| **Arithmetic, not judgment** | A frozen base-per-source table plus a frozen band-per-nearness table, one bonus for the user's own word, one penalty for having been seen. No model is asked whether to interrupt somebody. |
+| **Resolution is an absence** | A completed commitment, a cancelled occurrence and an answered proposal simply stop generating a candidate. There is no resolve transition to forget to call. |
+| **Dismissal is versioned** | A dismissal is keyed to the item *and* to a fingerprint of what makes it that version, so an unchanged thing stays dismissed and a rescheduled one is genuinely a new question. |
+| **Delivery is the narrower permission** | `NOTIFIABLE` is a frozen set — commitment, proposal, Journal invitation — smaller than the set that may reach Tending. Opportunities are absent on principle; occurrences because the gentle-reminder queue has warned before a confirmed plan since long before this. |
+
+The morning brief is `surfaced()` with a floor and a cap, not a second engine, which is why it cannot disagree with the rows beneath it. A quiet day is allowed to be quiet.
+
+The delivery seam feeds the existing gentle-reminder queue in `js/app.js` rather than replacing it, so quiet hours, pacing and the weekly limit still apply on top. Two restraints in series, and the one in `attention.js` is the stricter.
+
 ### 14b. What is not built, and is not authorized by 14a
 
 **FUTURE.** Named so a later reader can tell a decision from an omission:
 
-- **Proactive notification.** The maximum proactive surface is Tending, now joined by conversation — but only when the user asks. A notification is a different promise, because it reaches them when they are not asking, and getting there requires an owner decision rather than a new branch.
+- **Proactive notification *of an opportunity*.** Still not built, and the enforcement is unchanged: `ATTENTION` is frozen with no notification value, so there is nothing to pass. Phase 09 built a delivery seam for other sources (§14d) and deliberately left this one out — something Hearth merely noticed is not asking for anything, and waking somebody for it would be Hearth deciding a fact it was told once outranks whatever they were doing.
 - **Background opportunities in conversation.** Deliberately unreachable, see §14c. A question about one particular person that happens to touch a fact Hearth is holding quietly should eventually be answered through broader cross-domain retrieval — the future Life Index — and never by letting the opportunity API step around attention.
 - **A background scheduler.** Noticing runs when something asks it to. Nothing runs it while the app is closed, which is sufficient while Tending and conversation are the only consumers and becomes the blocker the moment they are not.
-- **Dismiss and snooze.** The user cannot yet say "not this one". That needs the first genuinely persistent state in this layer and has not been designed.
+- **Snooze.** Dismissal exists as of Phase 09 (§14d) and carries the persistent state this bullet anticipated. Snooze does not: "remind me on Thursday" is a scheduled thing, and nothing runs while the app is closed, so it would be a promise Hearth could not keep.
 - **Learned relationship behaviour.** No cadence, no expected contact frequency, no per-person importance, no "overdue". A stated fact becoming timely is not an invented expectation, and that boundary is enforced in `tests/opportunity.mjs`, which fails if those concepts appear in the source at all.
 - **Behavioural or external opportunity generation.** Calendar contents, location, patterns of use, and social context generate nothing. The candidate shape carries `evidence` and `provenance` so other evidence classes can be added later without a new intelligence architecture — that is a shape, not a licence.
 - **Adaptive timing.** The relevance lead is one fixed window for every kind of event. Choosing a different lead per event kind would mean deciding what each kind of life event deserves, which is the inference this layer will not make.

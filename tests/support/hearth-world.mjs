@@ -26,6 +26,7 @@ const MODULES = [
   '../../js/domain/life-context.js',
   '../../js/domain/journal.js',
   '../../js/domain/opportunity.js',
+  '../../js/domain/attention.js',
   '../../js/domain/commitment.js',
   '../../js/domain/people-query.js',
   '../../js/domain/self-model.js',
@@ -392,6 +393,24 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
     /* Noticing, over this world's own canonical state. Built here rather than in the sandbox
        preamble so a test can move the clock forward — which is the entire point of a layer
        whose job is to notice that time has passed. */
+    /* What deserves attention, over this world's canonical state. Built here rather than in
+       the sandbox preamble so a test can move the clock and hand in its own ledger — a
+       dismissal made at one hour has to still be a dismissal at the next. */
+    attention: ({ now = Date.now, store = null, proposals = null, journalEntries = null, hasPlanCard = () => false } = {}) =>
+      globalObject.HearthAttentionModel.createAttentionProjection({
+        store,
+        getPeople: () => JSON.parse(evaluate('JSON.stringify(PEOPLE)')),
+        getCommitments: () => JSON.parse(evaluate('JSON.stringify(COMMITMENTS)')),
+        getOccurrences: () => globalObject.HearthCalendarStack.occurrences,
+        opportunities: globalObject.HearthOpportunity.createOpportunityProjection({
+          lifeContext: globalObject.HearthLifeContext,
+          getPeople: () => JSON.parse(evaluate('JSON.stringify(PEOPLE)')),
+          getOccurrences: () => globalObject.HearthCalendarStack.occurrences,
+          getCommitments: () => JSON.parse(evaluate('JSON.stringify(COMMITMENTS)')),
+          now
+        }),
+        proposals, journalEntries, hasPlanCard, now
+      }),
     noticing: ({ now = Date.now } = {}) => globalObject.HearthOpportunity.createOpportunityProjection({
       lifeContext: globalObject.HearthLifeContext,
       getPeople: () => JSON.parse(evaluate('JSON.stringify(PEOPLE)')),

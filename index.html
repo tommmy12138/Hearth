@@ -57,6 +57,9 @@
         <button type="button" class="tending-calendar-action" onclick="hearthOpenCalendarFromTending()" aria-label="Open your calendar"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Calendar</span></button>
       </div>
       <div id="hearthEveningLegend" class="hearth-evening-legend ui"></div>
+      <!-- A bounded look at the day, composed from the same attention model the rows below
+           are. Empty and hidden unless the morning actually has something in it. -->
+      <div id="tendingBrief" class="tending-brief ui" role="status" aria-live="polite" style="display:none"></div>
       <!-- One open intention, asked as a warm question. Empty unless something is waiting. -->
       <div id="tendingFollowUp" class="tending-followup" role="status" aria-live="polite"></div>
       <div id="people"></div>
@@ -771,6 +774,7 @@
 <script src="js/domain/journal.js"></script>
 <script src="js/domain/external-context.js"></script>
 <script src="js/domain/opportunity.js"></script>
+<script src="js/domain/attention.js"></script>
 <script src="js/domain/commitment.js"></script>
 <script src="js/domain/people-query.js"></script>
 <script src="js/domain/person-identity.js"></script>

@@ -2755,6 +2755,247 @@ check(
   externalOnPerson
 );
 
+/* ── Proactive Tending ─────────────────────────────────────────────────────────
+   Three things Hearth can now raise on its own, each proved to the point a user would
+   actually meet it: an email nobody has answered, a promise coming due, and the end of a
+   day. The claim under all three is the same — Hearth decided this deserved attention, it
+   said so on the surface the user already opens, and answering it made it go away. */
+
+/* Scenario 1 — an email Hearth read, surfaced, answered, and turned into a real plan.
+
+   The whole arc in one evaluation: Phase 08 reads a fixture message into a proposal, Phase
+   09 puts it on Tending as something a person can answer, the answer runs Phase 08's own
+   acceptance, and what comes back is a canonical occurrence rather than a second copy of
+   an email. The date is computed two days out so the plan lands inside the attention
+   horizon whatever day this suite is run on. */
+const proposalOnTending = await evaluate(`(async () => {
+  const soon = new Date(Date.now() + 2 * 86400000);
+  soon.setHours(18, 0, 0, 0);
+  const spoken = soon.toLocaleString('en-US', { month: 'long' }) + ' ' + soon.getDate() + ' at 6 PM';
+
+  const external = hearthExternalContext();
+  external.register(HearthEmailSource.createFixtureEmailProvider({
+    id: 'email-phase09',
+    userAddresses: ['me@example.com'],
+    messages: [{
+      messageId: 'smoke-09', threadId: 'smoke-09-thread',
+      from: 'Jenny Alvarez <jenny@example.com>', to: 'me@example.com',
+      date: Date.now() - 3600000,
+      subject: 'Supper',
+      body: 'Supper is on ' + spoken + '.'
+    }]
+  }));
+  external.ingest({ provider: 'email-phase09' });
+
+  go('home');
+  renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+
+  const rowFor = () => [...document.querySelectorAll('[data-proposal-id]')]
+    .find(node => /Supper is on/.test(node.innerText));
+  const row = rowFor();
+  const label = row ? row.querySelector('.tc-label').textContent : '';
+  const line = row ? row.querySelector('.tc-line').textContent : '';
+  const addBtn = row ? row.querySelector('[data-proposal-accept]') : null;
+  const usesJargon = /proposal|candidate|canonical|attention item|mutation/i.test(document.getElementById('screen-home').innerText);
+  const occurrencesBefore = window.HearthCalendarStack.occurrences.all().length;
+
+  addBtn.click();
+  await new Promise(r => setTimeout(r, 160));
+
+  const gone = !rowFor();
+  const created = window.HearthCalendarStack.occurrences.all()
+    .filter(o => (o.provenance || {}).sourceType === 'external' && /Supper/i.test(o.title || ''));
+  const scheduled = window.HearthCalendarStack.occurrences.scheduled({
+    from: Date.now(), to: Date.now() + 7 * 86400000, limit: 20
+  }).filter(o => /Supper/i.test(o.title || ''));
+
+  renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+  const nowShownAsPlan = [...document.querySelectorAll('[data-occurrence-id]')]
+    .some(node => /Supper/i.test(node.innerText));
+
+  return {
+    surfaced: !!row, label, line, offeredAdd: !!addBtn, usesJargon, gone,
+    createdCount: created.length, occurrencesBefore,
+    createdIsDraft: created[0] ? created[0].lifecycleStatus : null,
+    reachesCalendar: created[0] ? Number(!!(created[0].calendarWrite && created[0].calendarWrite.eventId)) : 0,
+    scheduledCount: scheduled.length, nowShownAsPlan,
+    stillPending: external.pending({ limit: 50 }).some(pr => pr.itemId.includes('smoke-09'))
+  };
+})()`);
+check(
+  'An email Hearth read reaches Tending as something a person can answer, in plain words',
+  proposalOnTending.surfaced
+    && /From an email Jenny sent you/.test(proposalOnTending.label)
+    && /Supper is on/.test(proposalOnTending.line)
+    && proposalOnTending.offeredAdd
+    && !proposalOnTending.usesJargon,
+  proposalOnTending
+);
+check(
+  'Accepting it retires the question and writes one canonical plan that reaches no calendar',
+  proposalOnTending.gone
+    && proposalOnTending.createdCount === 1
+    && proposalOnTending.createdIsDraft === 'draft'
+    && proposalOnTending.reachesCalendar === 0
+    && proposalOnTending.scheduledCount === 1
+    && proposalOnTending.nowShownAsPlan
+    && !proposalOnTending.stillPending,
+  proposalOnTending
+);
+
+/* Scenario 2 — a promise coming due, answered through the flow that already existed.
+
+   Nothing new resolves a commitment here. The row leads to the same question Tending has
+   always asked, and "I did" is the same mutation it has always been; what Phase 09 changed
+   is only that the row was chosen by one model rather than by whichever loop ran first. */
+const commitmentOnTending = await evaluate(`(async () => {
+  const person = PEOPLE.find(p => !p.archived);
+  COMMITMENTS.push({
+    id: 'phase09-due', personId: person.id, owedToPersonId: person.id, personName: person.name,
+    text: 'drop off the book', kind: 'promise', status: 'open',
+    made: Date.now() - 86400000, dueAt: Date.now() + 3600000
+  });
+  saveExtras();
+  go('home');
+  renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+
+  const rowFor = () => document.querySelector('[data-commitment-id="phase09-due"]');
+  const row = rowFor();
+  const line = row ? row.querySelector('.tc-line').textContent : '';
+  row.querySelector('[data-commitment-open]').click();
+  await new Promise(r => setTimeout(r, 140));
+  const question = document.getElementById('tendingFollowUp').innerText;
+
+  answerCommitment('phase09-due', 'did');
+  await new Promise(r => setTimeout(r, 160));
+  renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+
+  const record = COMMITMENTS.find(c => c.id === 'phase09-due');
+  return {
+    surfaced: !!row, line, question,
+    status: record ? record.status : null,
+    gone: !rowFor(),
+    briefMentions: /drop off the book/.test(document.getElementById('tendingBrief').innerText)
+  };
+})()`);
+check(
+  'A promise coming due reaches Tending, and answering it is the flow that already existed',
+  commitmentOnTending.surfaced
+    && /You told .* you’d drop off the book/.test(commitmentOnTending.line)
+    && /you’d drop off the book/.test(commitmentOnTending.question),
+  commitmentOnTending
+);
+check(
+  'Resolving the promise removes it from Tending and from the brief',
+  commitmentOnTending.status === 'closed' && commitmentOnTending.gone && !commitmentOnTending.briefMentions,
+  commitmentOnTending
+);
+
+/* Scenario 3 — the end of a day, at a simulated evening.
+
+   The clock is injected by rebuilding the projection Tending reads, which is the same seam
+   every store in Hearth already uses: the surface reads the installed singleton, so handing
+   it one built on a fixed evening is not a test hook in production code. Nothing about the
+   suite's real wall clock is relied on. */
+const journalInvitation = await evaluate(`(async () => {
+  const real = window.HearthAttention;
+  const evening = new Date(); evening.setHours(19, 30, 0, 0);
+  const day = evening.getFullYear() + '-' + String(evening.getMonth() + 1).padStart(2, '0')
+    + '-' + String(evening.getDate()).padStart(2, '0');
+
+  const atEvening = () => {
+    window.HearthAttention = window.HearthAttentionModel.createAttentionProjection({
+      store: window.HearthAttentionState,
+      getPeople: () => PEOPLE,
+      getCommitments: () => COMMITMENTS.filter(c => c.status === 'open'),
+      getOccurrences: () => window.HearthCalendarStack.occurrences,
+      opportunities: null,
+      proposals: hearthExternalContext(),
+      journalEntries: window.HearthJournal,
+      now: () => evening.getTime()
+    });
+  };
+
+  go('home');
+  atEvening(); renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+  const rowFor = () => document.querySelector('[data-journal-day="' + day + '"]');
+  const invited = rowFor();
+  const line = invited ? invited.querySelector('.tc-line').textContent : '';
+  const entriesBefore = window.HearthJournal.forDay(day).length;
+
+  /* Morning is not the time to ask somebody about their day. */
+  window.HearthAttention = window.HearthAttentionModel.createAttentionProjection({
+    store: window.HearthAttentionState, getPeople: () => PEOPLE, getCommitments: () => [],
+    getOccurrences: () => window.HearthCalendarStack.occurrences,
+    journalEntries: window.HearthJournal,
+    now: () => { const m = new Date(evening); m.setHours(9, 0, 0, 0); return m.getTime(); }
+  });
+  renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+  const inTheMorning = !!rowFor();
+
+  atEvening(); renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+  rowFor().querySelector('[data-attention-dismiss]').click();
+  await new Promise(r => setTimeout(r, 160));
+  const afterDismiss = !!rowFor();
+
+  /* A reload must not bring it back: the answer is on the device, not in this page. */
+  window.HearthAttentionState.reload();
+  atEvening(); renderPeople();
+  await new Promise(r => requestAnimationFrame(r));
+  const afterReload = !!rowFor();
+  const stored = JSON.parse(localStorage.getItem('hearth_attention_v1') || '{}');
+
+  window.HearthAttention = real;
+  renderPeople();
+  return {
+    invited: !!invited, line, inTheMorning, afterDismiss, afterReload,
+    entriesBefore, entriesAfter: window.HearthJournal.forDay(day).length,
+    dismissalStored: (stored.dismissed || []).some(d => d.id === 'journal_invitation:' + day)
+  };
+})()`);
+check(
+  'The end of a day is offered in the evening, and not in the morning',
+  journalInvitation.invited
+    && /Wanna tell me about your day\?/.test(journalInvitation.line)
+    && !journalInvitation.inTheMorning,
+  journalInvitation
+);
+check(
+  'Declining it settles that day, survives a reload, and writes nothing into the Journal',
+  !journalInvitation.afterDismiss && !journalInvitation.afterReload
+    && journalInvitation.dismissalStored
+    && journalInvitation.entriesBefore === 0 && journalInvitation.entriesAfter === 0,
+  journalInvitation
+);
+
+/* Nothing about this is allowed to be loud. The queue is built from the same live state
+   and must carry the promise once, from the canonical layer, and nothing Hearth noticed. */
+const attentionRestraint = await evaluate(`(() => {
+  const queue = buildGentleNotificationQueue();
+  const forPromise = queue.filter(item => String(item.id || '').includes('phase09-due'));
+  return {
+    total: queue.length,
+    duplicated: forPromise.length,
+    carriesNoticed: queue.some(item => String(item.id || '').startsWith('opp-') || item.type === 'opportunity'),
+    anchoredNotNow: queue.filter(item => item.type === 'attention')
+      .every(item => Number.isFinite(item.scheduledFor)),
+    routed: queue.filter(item => item.type === 'attention').every(item => !!item.route)
+  };
+})()`);
+check(
+  'A resolved promise is announced by nobody, and nothing noticed can reach the queue',
+  attentionRestraint.duplicated === 0 && !attentionRestraint.carriesNoticed
+    && attentionRestraint.anchoredNotNow && attentionRestraint.routed,
+  attentionRestraint
+);
+
 /* ── A backup now carries what Hearth knows, and a restore does not graft ──── */
 const backupCoverage = await evaluate(`(() => {
   const backup = (function gather(){

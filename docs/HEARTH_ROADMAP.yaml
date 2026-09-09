@@ -228,3 +228,90 @@ phases:
       is Phase 09's to answer.
 
     completed_at: "2026-09-06"
+
+  - id: phase-09
+    name: Proactive Tending
+    objective: >
+      Give Hearth one model of what deserves the user's attention now — over commitments,
+      upcoming occurrences, noticed opportunities, the external proposals Phase 08 left with
+      nowhere to be seen, and the end of an unwritten day — so that Tending answers "what
+      deserves my attention today" from a single ordered, suppressible, inspectable list, a
+      bounded morning brief is composed from that same list rather than from a second engine,
+      and a narrow delivery seam can carry the few items that may reach somebody who is not
+      asking.
+    status: "completed"
+    depends_on:
+      - phase-06
+      - phase-07
+      - phase-08
+    acceptance_criteria:
+      - One module owns the attention model, and every source is a candidate generator inside it rather than a notification rule of its own
+      - An attention item answers what needs attention, why now, which canonical record produced it, how important it is, whether it has been seen, dismissed, or resolved, and whether it may be surfaced again
+      - Identity is derived from the canonical record rather than assigned when noticed, so recomputation is idempotent by construction and repeated launches produce no duplicate prompt, asserted by a test
+      - Candidates are generated from at least commitments, upcoming occurrences, relationship opportunities, pending external proposals, and an end-of-day Journal invitation, each asserted by a test
+      - The opportunity source calls the existing projection's `surfaced()` rather than re-deciding relevance, and the attention horizon does not override the window that projection already applied
+      - Prioritisation is a frozen table of numbers with no model anywhere in it, and tests assert that overdue outranks routine upcoming, that today outranks later, that an urgent actionable item outranks passive context, and that ordering is identical across recomputation
+      - A dismissal is keyed to the item and to a fingerprint of what makes it that version, so an unchanged item stays dismissed and a materially changed one may be raised again, both asserted
+      - A resolved commitment, a cancelled occurrence, and an accepted or rejected proposal stop generating a candidate rather than being filtered late, and no source produces two items for one record
+      - Attention rows are integrated into the existing Tending list rather than given a second inbox, and the rows Tending already drew are still drawn by the functions that already drew them
+      - No implementation vocabulary reaches the screen — a browser check asserts the Tending text contains no "proposal", "candidate", "canonical", or "mutation"
+      - A pending external proposal can be accepted and rejected from Tending, and both answers call Phase 08's own runtime; nothing on the surface writes a canonical record or marks a proposal itself
+      - The Journal invitation appears only in the evening and only when the day is unwritten, is day-scoped so dismissal settles that day alone, and showing it composes nothing
+      - The morning brief is `surfaced()` with a floor and a cap rather than a second reasoning engine, prints no empty categories, and a quiet day produces nothing at all
+      - Notifications derive from attention state and reach the existing gentle-reminder queue, so its quiet hours, pacing and weekly limit still apply
+      - The set of sources that may become a notification is frozen and smaller than the set that may reach Tending; opportunities are absent from it, and `ATTENTION` in js/domain/opportunity.js still holds exactly discard, background and tending
+      - The notification queue body in js/app.js still contains no reference to opportunities, preserving the boundary tests/proactive-slice.mjs pins
+      - The same commitment is never announced by both the canonical layer and the pre-existing generic follow-up, asserted by reading the queue
+      - An item is notified at most once for a given material version, an ambiguous external reading is never announced, and a dismissed or resolved item never notifies
+      - Every notification carries a scheduled time anchored to the record or the day rather than to `now`, so a rebuilding queue cannot re-deliver the same item every minute
+      - Tapping a notification routes to the surface where the item can be answered
+      - The user-facing reason for each item comes from stored provenance and the clock, never from generated narrative, asserted per source
+      - Exactly one new persistent key is introduced, declared in HEARTH_STORAGE_INVENTORY with a stated disposition, and its backup, reset and restore behaviour is verified by exercising it rather than by asserting the declaration
+      - Only what cannot be recomputed is persisted — dismissal, delivery, viewing — asserted against the bytes actually written rather than against the source
+      - tests/storage-inventory.mjs passes, proving the new key was declared rather than forgotten
+      - A wiring test in the style of tests/person-context-surface.mjs asserts every render path is connected to the model and reaches a container the page actually reveals
+      - Browser-smoke proves the three user-visible arcs — an email accepted from Tending becoming a canonical draft plan that reaches no calendar, a due promise resolved through the flow that already existed, and an evening Journal invitation dismissed for that day and staying dismissed across a reload — with time injected rather than taken from the wall clock
+      - docs/FEATURE-MAP.md gains a row for every capability this phase adds, and docs/architecture/surface-contract.md gains a row for the store it adds
+      - Phase 06, Phase 07 and Phase 08 tests remain green and the full existing suite remains green
+    non_goals:
+      - Any language model in attention scoring, ranking, or the decision to interrupt somebody
+      - A notification scheduler, delivery windows, or any replacement for the existing gentle-reminder queue
+      - Adding a value to ATTENTION in js/domain/opportunity.js, or letting anything Hearth merely noticed reach a notification
+      - Snooze, which no existing architecture supports and which would expand the phase rather than complete it
+      - A second inbox, an approval screen, a review tab, or any navigation change
+      - Redesigning Tending, the plan card, the Plan tab, or the bottom navigation
+      - Outgoing email, reply drafting, SMS, iMessage, WhatsApp, or any social integration
+      - Autonomous action taken without a person answering for it
+      - Changing Phase 08's interpretation, acceptance gate, or proposal semantics
+      - Composing, generating, or prompting for journal text on the user's behalf
+      - Anything belonging to Phase 10 or later
+    verification:
+      - node --test tests/attention.mjs tests/attention-surface.mjs
+      - node --test tests/external-context.mjs tests/external-context-interpreter.mjs tests/external-context-ingestion.mjs
+      - node --test tests/journal.mjs tests/journal-surface.mjs
+      - node --test tests/person-context-retrieval.mjs tests/person-context-surface.mjs tests/commitment-surface.mjs tests/occurrence-domain.mjs
+      - node --test tests/proactive-slice.mjs tests/opportunity.mjs tests/storage-inventory.mjs tests/durable-responsibility.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-smoke.mjs, reported as tested or not verified rather than assumed
+    notes: >
+      Phase 08 closed by naming this phase's question: "Where a person reviews pending
+      proposals is left open on purpose: it is the same question as how Hearth raises
+      anything it has noticed." The answer is that there is no proposal review surface,
+      because a proposal is not a special kind of thing — it is one of five sources feeding
+      one model, and it renders as the same row a commitment does.
+
+      `js/domain/attention.js` holds the model and one small store. The projection derives
+      everything on every read, exactly as `opportunity.js` does; the store holds only the
+      three things that cannot be derived, because they are facts about the conversation
+      between the user and Hearth rather than facts about their life — a dismissal, a
+      delivery, a viewing. Resolution is deliberately not a lifecycle event: a completed
+      commitment simply stops generating a candidate.
+
+      Two boundaries were kept rather than widened. `ATTENTION` in `opportunity.js` still has
+      no NOTIFY value, and `NOTIFIABLE` here excludes opportunities for the same reason —
+      something Hearth merely noticed is not asking for anything. Occurrences are excluded
+      too, for the duller reason that the gentle-reminder queue has sent a reminder before a
+      confirmed plan since long before this phase, and a second one would be the same dinner
+      said twice.
+
+    completed_at: "2026-09-09"
