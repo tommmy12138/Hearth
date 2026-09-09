@@ -402,3 +402,77 @@ phases:
       durable is what happened: the interaction written after a confirmed send.
 
     completed_at: "2026-09-09"
+
+  - id: phase-11
+    name: Product navigation and information architecture
+    objective: >
+      Reorganize Hearth around the four primary places the owner has decided on — Tending,
+      My Folks, Tales and Plan — retiring You as a destination in favour of one secondary
+      Settings presentation reached from the global header, and giving Plan a persistent root
+      of its own drawn by the calendar surface that already exists, so that the complete
+      projection of the user's time is a place they can stand rather than a sheet hidden off
+      Tending. The central hearth stays exactly where it is, over all four, and is not one of
+      them.
+    status: "completed"
+    depends_on:
+      - phase-06
+      - phase-07
+      - phase-08
+      - phase-09
+      - phase-10
+    acceptance_criteria:
+      - The bottom shell exposes exactly four .navitem destination controls, labelled Tending, My Folks, Tales and Plan in that order, with no You or Settings destination and no fifth item
+      - The central hearth control remains on its own layer in its established central position, keeps its accessible name and pressed state, is excluded from the count of four, and activating it does not change the selected destination
+      - Every destination resolves to a root deterministically; Plan is recognised by the root-screen contract and by the agent bridge, and never falls through to hearth_home context
+      - go('profile') and go('you') survive as compatibility aliases that open the Settings presentation, and neither becomes a destination nor fails silently
+      - Settings is one secondary presentation over the active root, opened from a persistent header control present on all four destinations, and closing it restores focus to that trigger and leaves the originating root selected with its state intact
+      - Every settings control that existed before the phase is still reachable — calendar, contacts, gathering day and time, gentle reminders, backup, restore, intelligence, conditional voice, conditional conversation, feedback, appearance, reset and about — asserted by inventory rather than by eye
+      - Plan is a persistent root drawn by the existing calendar surface in a root mode, reusing its session, timeline, day selection and event editor; it creates no second occurrence, plan or calendar projection and writes nothing merely because it was opened
+      - Plan shows Hearth-owned occurrences read from the canonical occurrence store even when the external calendar is disconnected, denied, unavailable or fails to read, and each of those states is named truthfully rather than drawn as an empty calendar
+      - The Tending Calendar action navigates to Plan; the Gathering's pick-a-time calendar remains a modal workflow that returns a time to the Gathering and does not become a Plan subroute
+      - A Gathering notification opens the Gathering over Tending and returns to Tending; the Journal invitation reaches Tales with the Journal section selected; ordinary attention reaches Tending; no notification routes to removed You navigation
+      - Within one session each root keeps its scroll position, My Folks keeps its search text, Tales keeps its selected library subtab and search text, and Plan keeps its selected day and hour scale across ordinary destination changes
+      - A fresh post-onboarding launch selects Tending, restores no prior root, and requires no new persistent key; tests/storage-inventory.mjs passes unchanged
+      - Phase 06, 07, 08, 09 and 10 tests remain green and the full existing suite remains green, with no existing assertion weakened, skipped or deleted
+      - Browser verification against real Chrome over CDP, from a seeded returning-user fixture rather than cleared storage, covers the shell, the hearth, My Folks, Tales, Plan, Reply, Settings, notifications, the calendar-unavailable states, and a responsive/accessibility matrix across 320x568, 390x844 and 430x932 in both themes
+    non_goals:
+      - A broad visual redesign, a new typography or design system, or a generalised responsive rewrite
+      - A browser History API router, a URL router, or any future-native typed navigation coordinator
+      - New person intelligence, a new Journal or Memory architecture, a new calendar engine, or AI planning
+      - Project management, general errands, personless commitments, or a task system reached through Plan
+      - Rebuilding Phase 09 attention prioritisation, or letting Plan decide what deserves attention
+      - Any new canonical life-data store or persistent navigation key
+      - Moving the Hearth Gathering back into Tales, or turning the hearth control into a destination
+      - Anything belonging to Phase 12 or later
+    verification:
+      - node --test tests/navigation-shell.mjs
+      - node --test tests/hearth-agent-bridge.mjs tests/storage-inventory.mjs
+      - node --test tests/email-reply.mjs tests/email-reply-runtime.mjs tests/email-reply-surface.mjs
+      - node --test tests/attention.mjs tests/attention-surface.mjs
+      - node --test tests/external-context.mjs tests/external-context-interpreter.mjs tests/external-context-ingestion.mjs
+      - node --test tests/journal.mjs tests/journal-surface.mjs
+      - node --test tests/person-context-retrieval.mjs tests/person-context-surface.mjs
+      - node --test tests/occurrence-domain.mjs tests/calendar-sync.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-smoke.mjs and tests/browser-navigation.mjs, reported as tested or not verified rather than assumed
+    notes: >
+      Owner-directed rather than Autopilot-selected. The approved decision is recorded in
+      `docs/DECISIONS.md` › "Hearth's four primary places are Tending, My Folks, Tales and
+      Plan" (2026-09-09), which supersedes the "Not settled" paragraph of the 2026-08-31 entry
+      and closes open decisions 3 and 4 in `docs/ROADMAP-FOUNDATION.md`. Because this phase was
+      carried out by hand rather than through `autopilot run`, `completed_at` is deliberately
+      absent: that field belongs to the completion mechanism, and writing it by hand would
+      claim a run that never happened.
+
+      The load-bearing distinction is Tending against Plan. Tending is the bounded subset that
+      deserves attention now and keeps Phase 09 as the only thing that decides it. Plan is the
+      complete projection of time and ranks nobody. Neither is allowed to become the other.
+
+      Plan is not a new surface. `js/calendar/calendar-surface.js` gained `mount`/`unmount`
+      beside its existing `open`/`close`: the same session, the same timeline, the same editor,
+      painted into the Plan root instead of into a modal sheet. One session exists at a time, so
+      a modal calendar opened from the Gathering suspends the Plan root and hands it back on
+      close. The one genuinely new read is `hearthOwnedOn`, which draws occurrences from the
+      canonical store so that a disconnected calendar hides nothing Hearth itself is holding —
+      the previous surface read only EventKit, so with the calendar off it showed nothing at
+      all, which would have made Plan a screen that lies.

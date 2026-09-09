@@ -183,6 +183,8 @@ V1 must provide the following core product areas and capabilities:
 
 The exact bottom-navigation arrangement, hierarchy, and presentation remain subject to the approved navigation specification. A capability may live within another area rather than require its own permanent tab, but none of these product responsibilities may be silently removed from V1.
 
+> **Settled for the current product on 2026-09-09.** `docs/DECISIONS.md` › "Hearth's four primary places are Tending, My Folks, Tales and Plan" fixes the arrangement as Tending · My Folks · Tales · Plan, with the central hearth as a control rather than a destination and **You** retired as a tab in favour of a Settings presentation reached from the header. Every responsibility listed for You above is preserved there. This paragraph still governs anything V1 adds beyond that.
+
 ### Hearth
 
 Purpose:

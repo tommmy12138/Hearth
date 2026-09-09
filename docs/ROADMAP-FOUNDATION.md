@@ -21,9 +21,10 @@ next human action easier. Relationships are its first and best-developed domain,
 definition. The promise is *spend less time managing life and more time living it* — so a
 user who mostly talks to Hearth and rarely opens it is a success, not a retention problem.
 
-The intended surfaces are Tending (what deserves attention now), My Folks (what Hearth
-understands about people), Tales (memory and reflection), and Plan (planning), with personal
-settings behind a profile affordance rather than a primary destination.
+The surfaces are Tending (what deserves attention now), My Folks (what Hearth understands
+about people), Tales (memory and reflection), and Plan (the whole of the user's time), with
+settings behind a header control rather than a primary destination. Intended when this file
+was written on 2026-08-31; built on 2026-09-09 as `phase-11`.
 
 ---
 
@@ -133,12 +134,17 @@ answer a founder-level question.
    §2 requires an explicit owner decision recorded in `docs/DECISIONS.md` first, because
    adaptive per-person cadence means storing a per-person judgment and Hearth's principles
    forbid hidden relationship scores.
-3. **Navigation restructure.** Moving to Tending / My Folks / Tales / Plan with settings behind
-   a profile affordance, and retiring You as a primary destination. The destination is stated;
-   the information architecture and its aesthetics are design authority, and the current build
-   has four screens with a central spark.
-4. **A dedicated Plan surface.** Planning data is already canonical and already readable by
-   time. The gap is presentation, which lands inside decision 3 rather than beside it.
+3. ~~**Navigation restructure.**~~ **CLOSED 2026-09-09 by owner decision.** Recorded in
+   `docs/DECISIONS.md` › "Hearth's four primary places are Tending, My Folks, Tales and Plan"
+   and implemented as `phase-11`. The shell is Tending · My Folks · Tales · Plan plus the
+   central hearth, which is not a destination; Settings moved to a header control and is a
+   secondary presentation over whichever place the user is on. The paragraph in the 2026-08-31
+   decision reading "No roadmap phase may change the bottom navigation" is superseded and no
+   longer applies. A future-native navigation framework remains unchosen and out of scope.
+4. ~~**A dedicated Plan surface.**~~ **CLOSED 2026-09-09 by the same decision.** Plan is a
+   persistent root screen drawn by the existing calendar surface in a root mode, reading
+   canonical occurrences and — where authorised — the external calendar through the existing
+   integration. It adds no second occurrence, plan or calendar projection.
 5. **Whether Hearth composes the words a user says to someone they love.** `draft_outreach_message`
    is registered and deliberately withheld. Drafting a message is close to the line
    `docs/PRODUCT.md` draws at "never replaces a meaningful human action with automation", and

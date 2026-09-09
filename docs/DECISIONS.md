@@ -3205,3 +3205,94 @@ either remain open. No roadmap phase may change the bottom navigation. `docs/ROA
 carries this as open decision 3.
 
 The relationship loop and every non-goal in `docs/PRODUCT.md` are unchanged by this.
+
+### Status
+
+Accepted for domain ownership; **partially superseded on 2026-09-09** by "Hearth's four primary
+places are Tending, My Folks, Tales and Plan". The domain ownership above stands exactly as
+written. What is superseded is the paragraph headed "Not settled": the navigation restructure is
+now an owner-approved decision, Plan is a primary destination, You is retired as one, and the
+prohibition on a roadmap phase changing the bottom navigation no longer applies.
+
+## 2026-09-09 — Hearth's four primary places are Tending, My Folks, Tales and Plan
+
+### Context
+
+The 2026-08-31 entry above settled which surface owns which part of the Life Model and then
+deliberately stopped short: it recorded the navigation restructure as design authority the owner
+had not yet exercised, and wrote "No roadmap phase may change the bottom navigation."
+`docs/ROADMAP-FOUNDATION.md` carried the same thing as open decisions 3 and 4.
+
+That hold has now been released. The owner has decided the information architecture directly.
+
+### Decision
+
+Hearth's primary product destinations are exactly four, in this order:
+
+1. **Tending** — what deserves my attention today.
+2. **My Folks** — the people I have chosen to keep close, and what Hearth knows about them.
+3. **Tales** — what has happened in my life, and what I want to remember.
+4. **Plan** — what I am doing, and what is ahead.
+
+Settings and user configuration no longer occupy a primary destination. They are one secondary
+presentation, reached from a persistent control in the global header, over whichever destination
+the user is already on, and they return there unchanged.
+
+The central Hearth control is **not** a destination and is not counted among the four. It stays
+in its established position on its own layer, over all four places, behaviourally unchanged. The
+shell is four destination controls plus the hearth.
+
+### What this settles, and what it does not
+
+**Settled:** the four places, their order, their ownership, and the retirement of You as a tab.
+Plan is a persistent root screen — a tab that only opened the existing calendar sheet and left an
+empty root behind would not satisfy this.
+
+**Explicitly not settled, and not to be inferred from this:** any future-native navigation
+framework. `docs/architecture/` remains future-native. Phase 11 uses the shell Hearth already has
+— root-screen swapping plus layered presentations — and introduces no router, no History API, and
+no typed navigation coordinator.
+
+### Rationale
+
+The three places Hearth already had were about people, attention and memory, and the fourth was
+about the app itself. A settings screen sitting permanently beside the user's relationships and
+their memories is the one destination in Hearth that is not part of anybody's life; it earns a
+control, not a quarter of the bar. What genuinely was missing is the plain question "what am I
+actually doing, and what is ahead" — which Hearth could already answer from canonical occurrences
+and could only be asked through a sheet hidden off Tending.
+
+Tending and Plan are kept apart deliberately, and this is the distinction the whole phase rests
+on. **Tending is the bounded, prioritised subset of life that deserves attention now. Plan is the
+complete approved projection of time.** Moving the whole schedule into Tending would turn the
+calmest surface in the product into a dashboard; letting Plan decide what deserves attention
+would be a second attention engine, which `docs/architecture/life-model.md` §14c forbids. Phase 09
+remains the only thing that decides what needs the user, and Plan reads occurrences without
+ranking anybody.
+
+### Alternatives considered
+
+- **Settings as a fifth tab.** Rejected: five destinations is a toolbar, and the hearth would
+  have had to move to make room for it.
+- **Plan as an entry on Tending that opens the calendar sheet.** Rejected by the owner in the
+  approved decision, and rightly: a destination that leaves an empty root behind is not a place.
+- **A Plan surface with its own occurrence projection.** Rejected: it would be a second answer to
+  "what is on my calendar", and the first one is canonical.
+
+### Consequences
+
+- The bottom shell is Tending · My Folks · Tales · Plan, plus the hearth.
+- The Tending Calendar action navigates to Plan rather than opening a competing calendar.
+- The Gathering's pick-a-time calendar stays a modal workflow returning a time to the Gathering.
+  It does not become a Plan subroute.
+- `go('profile')` and `go('you')` survive as compatibility aliases that open Settings. They never
+  become a fifth destination and never fail silently.
+- Navigation state stays session-only. Phase 11 introduces no persistent key, and a fresh launch
+  after onboarding opens on Tending.
+- A Gathering notification now opens the Gathering over Tending. It used to anchor through Tales,
+  which stopped being where the Gathering lives some time ago.
+
+### Status
+
+Accepted. Supersedes the "Not settled" paragraph of 2026-08-31 and closes open decisions 3 and 4
+in `docs/ROADMAP-FOUNDATION.md`.

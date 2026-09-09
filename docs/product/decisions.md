@@ -246,7 +246,7 @@ These areas represent distinct user needs: reflection, action, people, memory, a
 
 **Conditions**
 
-The exact bottom-navigation arrangement may change, but none of these responsibilities may be silently removed.
+The exact bottom-navigation arrangement may change, but none of these responsibilities may be silently removed. It did change on 2026-09-09: see `docs/DECISIONS.md` › "Hearth's four primary places are Tending, My Folks, Tales and Plan". You is no longer a tab; everything it carried is preserved in a Settings presentation.
 
 **Date**
 

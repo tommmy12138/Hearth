@@ -178,9 +178,9 @@
     const notice = q('conversationNotice');
     if (notice) {
       notice.textContent = !status.configured
-        ? 'Hearth has no address to think at yet. You can set one in You.'
+        ? 'Hearth has no address to think at yet. You can set one in Settings.'
         : !status.consented
-          ? 'Switch on “Writing to Hearth” in You first.'
+          ? 'Switch on “Writing to Hearth” in Settings first.'
           : status.calendarWrites
             ? 'Hearth can answer, remember, and change your calendar with your approval.'
             : 'Hearth can answer and remember. It cannot change your calendar yet.';

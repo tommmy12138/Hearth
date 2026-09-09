@@ -6,9 +6,29 @@ const screenshotPath = process.env.HEARTH_SCREENSHOT || '/private/tmp/hearth-dem
 const viewportWidth = Number(process.env.HEARTH_WIDTH || 390);
 const viewportHeight = Number(process.env.HEARTH_HEIGHT || 844);
 
+import { acquireBrowserLock } from './support/browser-lock.mjs';
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const tabs = await fetch(`${chromeEndpoint}/json/list`).then(response => response.json());
-const tab = tabs.find(candidate => candidate.type === 'page');
+
+/* One browser suite at a time. Both files here drive the same Chrome and the same
+   `file://` origin, so they share one localStorage however many tabs they open. */
+const releaseBrowserLock = await acquireBrowserLock('browser-smoke');
+
+/* A tab of this file's own.
+
+   `tests/browser-navigation.mjs` drives the same browser and `npm test` runs the two in
+   parallel. This file clears storage and reloads to prove the first meeting; that one seeds
+   a returning Hearth and reloads into it. Sharing a page means each reload lands under the
+   other's feet, and whichever loses reports a failure that has nothing to do with the code.
+   Falling back to an existing page keeps this working against a browser that will not open
+   one, which is how it always behaved. */
+let ownTab = null;
+try {
+  const made = await fetch(`${chromeEndpoint}/json/new?about:blank`, { method: 'PUT' }).then(r => r.ok ? r.json() : null);
+  if (made && made.webSocketDebuggerUrl) ownTab = made;
+} catch (e) { /* fall through to whatever page is already open */ }
+const tab = ownTab || (await fetch(`${chromeEndpoint}/json/list`).then(response => response.json()))
+  .find(candidate => candidate.type === 'page');
 if (!tab) throw new Error('No Chrome debugging page is available.');
 
 const socket = new WebSocket(tab.webSocketDebuggerUrl);
@@ -71,13 +91,6 @@ await send('Page.navigate', { url: appURL });
 await sleep(900);
 runtimeEvents.length = 0;
 
-await evaluate(`localStorage.clear(); location.reload(); true`);
-await sleep(900);
-/* ── The first meeting ────────────────────────────────────────────────────
-   Onboarding no longer asks for a person, so the two people the rest of this file needs are
-   added afterwards through My Folks — which is the only place a person is added now, and
-   therefore the more honest thing for the downstream checks to be standing on. */
-
 // Hearth waits for a person rather than a timer, so the drive helpers wait for it too.
 const waitFor = async (expression, timeoutMs = 30000) => {
   const until = Date.now() + timeoutMs;
@@ -87,6 +100,24 @@ const waitFor = async (expression, timeoutMs = 30000) => {
   }
   return false;
 };
+/* A reload is finished when the app has finished booting, which is not a fixed number of
+   milliseconds. It was one — a bare `sleep` — and on a loaded machine that is sometimes not
+   enough: the checks that follow then read an empty screen and report a failure about the
+   stopwatch rather than about Hearth.
+
+   `go('home')` is the last line of the boot sequence and the only thing that puts
+   `aria-current` on a destination — the static markup has the class but not the attribute —
+   so its appearance means the boot ran to the end, `renderPeople()` included. */
+const appReady = () => waitFor(`Boolean(window.go) && Boolean(document.querySelector('.navitem[aria-current="page"]'))`, 15000);
+
+await evaluate(`localStorage.clear(); location.reload(); true`);
+await appReady();
+await sleep(900);
+/* ── The first meeting ────────────────────────────────────────────────────
+   Onboarding no longer asks for a person, so the two people the rest of this file needs are
+   added afterwards through My Folks — which is the only place a person is added now, and
+   therefore the more honest thing for the downstream checks to be standing on. */
+
 const meetingReady = () => waitFor(`Boolean(window.HearthOnboardingMeeting?.isAwaiting?.()) || !document.querySelector('#hearthMeeting.show')`);
 const answer = async text => {
   await evaluate(`(() => {
@@ -172,6 +203,7 @@ check('The name is kept in one place, and the style step opens on Natural', name
 /* Interrupted and relaunched. What the user has already answered is not asked again — the
    phase is derived from durable flags rather than from a remembered screen. */
 await evaluate(`location.reload(); true`);
+await appReady();
 await sleep(1200);
 const resumedIntro = await evaluate(`(() => ({
   visible: Boolean(document.querySelector('#hearthOnboarding.show')),
@@ -296,6 +328,7 @@ check('Naming leads straight into the first real question', namingByText.lines.i
 /* Relaunched after the hearth has come up. The configuring screens are behind the user and
    are not shown again. */
 await evaluate(`location.reload(); true`);
+await appReady();
 await sleep(1400);
 await meetingReady();
 const resumedMeeting = await evaluate(`(() => ({
@@ -406,6 +439,7 @@ check('Free first-meeting usage is granted internally and never shown', finished
   && finished.allowance.used === 0 && !finished.usageInUI, finished.allowance);
 
 await evaluate(`location.reload(); true`);
+await appReady();
 await sleep(1100);
 const returning = await evaluate(`(() => ({
   shell: Boolean(document.querySelector('#hearthOnboarding.show')),
@@ -427,6 +461,7 @@ await evaluate(`(() => {
   return true;
 })()`);
 await evaluate(`location.reload(); true`);
+await appReady();
 await sleep(1100);
 const legacy = await evaluate(`(() => ({
   shell: Boolean(document.querySelector('#hearthOnboarding.show')),
@@ -438,6 +473,7 @@ check('An existing user with no first-meeting record is not onboarded again', !l
 /* The Hearth this test needs from here: two people, added the way people are added now, and
    the adjacent state that must survive it. */
 await evaluate(`localStorage.setItem('fireside_commitments', JSON.stringify([{id:'c-smoke',personId:99,personName:'Prior',text:'kept',status:'open',made:Date.now()}])); localStorage.removeItem('fireside_people'); location.reload(); true`);
+await appReady();
 await sleep(1100);
 const addedPeople = await evaluate(`(async () => {
   const add = async name => {
@@ -546,6 +582,7 @@ check('A failed Group write changes nothing and preserves the editor draft', onb
 check('My Folks creates one durable Group without changing categories', onboardingGroupCreate.success.version===1 && onboardingGroupCreate.success.groups===1 && onboardingGroupCreate.success.members===2 && onboardingGroupCreate.success.categories===5 && /Book club/.test(onboardingGroupCreate.success.card), onboardingGroupCreate.success);
 
 await evaluate(`location.reload(); true`);
+await appReady();
 await sleep(900);
 const onboardingRealPeople = await evaluate(`(async () => {
   const stored = JSON.parse(localStorage.getItem('fireside_people') || '[]');
@@ -715,8 +752,16 @@ await evaluate(`(() => {
   location.reload();
   return true;
 })()`);
+await appReady();
 await sleep(800);
 const emptyTending = await evaluate(`(() => {
+  /* What this check is about is a Hearth with nobody in it, and Tending's answer to that.
+     Phase 09 raises the Journal invitation on its own at the end of a day, and when it does
+     it occupies the row — so whether this passed depended on the hour the suite happened to
+     run at. Dismissing what Hearth raised for reasons of its own leaves the state this check
+     is named for, and the assertion below is untouched. */
+  hearthAttention().surfaced({ limit: 25 }).forEach(item => hearthAttention().dismiss(item.id));
+  renderPeople();
   go('home');
   const legend = document.querySelector('#hearthEveningLegend');
   return {
@@ -766,9 +811,11 @@ await evaluate(`(() => {
   location.reload();
   return true;
 })()`);
+await appReady();
 await sleep(800);
 const migrationFirst = await evaluate(`(() => ({store:JSON.parse(localStorage.getItem('fireside_memories_v1')),legacy:JSON.parse(localStorage.getItem('fireside_people'))[0].memories}))()`);
 await evaluate(`location.reload(); true`);
+await appReady();
 await sleep(800);
 const migrationSecond = await evaluate(`(() => JSON.parse(localStorage.getItem('fireside_memories_v1')))()`);
 check('Legacy migration verifies readback, preserves IDs/content, removes the verified embedded copy, and is idempotent', migrationFirst.store?.legacyMigrationVerified === true && migrationFirst.store.memories.length === 2 && migrationFirst.store.memories.some(memory=>memory.id==='legacy-memory-1'&&memory.personIds[0]==='1') && migrationFirst.legacy.length === 0 && migrationSecond.memories.length === 2, {migrationFirst,migrationSecond});
@@ -785,6 +832,7 @@ await evaluate(`(() => {
   location.reload();
   return true;
 })()`);
+await appReady();
 await sleep(1100);
 const corruptRecovery = await evaluate(`(() => ({
   backup:localStorage.getItem('fireside_memories_v1_recovery_backup'),
@@ -802,6 +850,7 @@ await evaluate(`(() => {
   localStorage.setItem('fireside_people',JSON.stringify(saved));
   location.reload();return true;
 })()`);
+await appReady();
 await sleep(800);
 const hybridReconciliation = await evaluate(`(() => ({
   found:HearthMemories.all().some(memory=>memory.id==='late-hybrid-memory'),
@@ -820,6 +869,7 @@ await evaluate(`(() => {
   location.reload();
   return true;
 })()`);
+await appReady();
 await sleep(1000);
 
 const canonicalContract = await evaluate(`(() => {
@@ -1220,6 +1270,7 @@ const skippedPerson = await evaluate(`(async () => {
   };
 })()`);
 await evaluate(`location.reload(); true`);
+await appReady();
 await sleep(800);
 const skippedAfterReload = await evaluate(`(async () => {
   go('tales');
@@ -1534,6 +1585,7 @@ await evaluate(`(() => {
   location.reload();
   return true;
 })()`);
+await appReady();
 await sleep(1200);
 
 const launchScreen = await evaluate(`[...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)`);
@@ -1673,7 +1725,7 @@ const gatheringSettingInYou = await evaluate(`(() => {
   const stored = JSON.parse(localStorage.getItem('hearth_evening') || '{}');
   return { day: stored.day, time: stored.time, next: document.getElementById('youGatheringNext')?.textContent || '' };
 })()`);
-check('The weekly Gathering time can be set from You', gatheringSettingInYou.day === 3 && gatheringSettingInYou.time === '19:30' && /Wednesday/.test(gatheringSettingInYou.next), gatheringSettingInYou);
+check('The weekly Gathering time can be set from Settings', gatheringSettingInYou.day === 3 && gatheringSettingInYou.time === '19:30' && /Wednesday/.test(gatheringSettingInYou.next), gatheringSettingInYou);
 
 await evaluate(`(() => { go('home'); return true; })()`);
 await sleep(200);
@@ -2037,6 +2089,7 @@ check('Show Up starts a separate same-person intention and uses Lunch as the aut
 /How would you like to show up/.test(multipleIntentions.freshTitle) && JSON.stringify(multipleIntentions.activityLabels)===JSON.stringify(['Coffee','Lunch','Walk','Dinner','Call','Something else']) && multipleIntentions.selected==='Lunch' && multipleIntentions.count===2 && multipleIntentions.stored===2 && multipleIntentions.existing.activity==='Walk' && new Set(multipleIntentions.ids).size===2, multipleIntentions);
 
 await evaluate(`location.reload(); true`);
+await appReady();
 await sleep(900);
 const multipleIntentionsReload = await evaluate(`(() => ({same:PLANS.filter(plan=>String(plan.personId)==='901').length,ids:PLANS.filter(plan=>String(plan.personId)==='901').map(plan=>plan.id),cards:document.querySelectorAll('.lifecycle-plan-card').length}))()`);
 check('Multiple same-person intentions survive reload as separate Tending cards', multipleIntentionsReload.same===2 && new Set(multipleIntentionsReload.ids).size===2 && multipleIntentionsReload.cards===2, multipleIntentionsReload);
@@ -2187,6 +2240,7 @@ const contextSurface = await evaluate(`(() => {
   location.reload();
   return true;
 })()`);
+await appReady();
 await sleep(1600);
 
 const contextVisible = await evaluate(`(async () => {
@@ -3370,4 +3424,6 @@ const report = {
 };
 console.log(JSON.stringify(report, null, 2));
 socket.close();
+if (ownTab) { try { await fetch(`${chromeEndpoint}/json/close/${ownTab.id}`); } catch (e) {} }
+releaseBrowserLock();
 if (!report.passed) process.exitCode = 1;

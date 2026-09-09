@@ -279,7 +279,7 @@
       AUTHORIZATION, INDEX_KEY,
       // The provider interface the registry uses.
       canRead, identities, get, detail, describe,
-      // Apple-specific, used by the Contacts surface in You and by nothing below it.
+      // Apple-specific, used by the Contacts surface in Settings and by nothing below it.
       authorization, requestAccess, refresh, forget, seed,
       status: () => load().authorization,
       count: () => identities().length

@@ -876,7 +876,7 @@ function renderPeople(){
       c.innerHTML = `<div class="today-empty ui">
         <div class="today-empty-title">${hasPeople ? "Nothing is asking for your attention right now." : "Your Hearth begins with one person."}</div>
         <div class="today-empty-sub">${hasPeople ? "When you're ready, Hearth Gathering can help you choose one small way to show up this week." : "Add someone who matters, then Hearth can help you carry one thoughtful intention into the week."}</div>
-        <button class="btn primary" style="margin-top:18px" onclick="${hasPeople ? "go('tales');setTimeout(()=>openHearthEvening('arrive'),80)" : "openAddPerson()"}">${hasPeople ? "Start Hearth Gathering" : "Add someone"}</button>
+        <button class="btn primary" style="margin-top:18px" onclick="${hasPeople ? "openHearthEvening('arrive')" : "openAddPerson()"}">${hasPeople ? "Start Hearth Gathering" : "Add someone"}</button>
       </div>`;
       if(sr) sr.style.display='none';
     } else {
@@ -1157,13 +1157,74 @@ function glowMoment(p){
   }, 2200);
 }
 /* Navigation */
+
+/* The four places, in the order the bar shows them.
+
+   Settings is not among them. It stopped being a destination on 2026-09-09 and became a
+   presentation over whichever place the user is already standing on — the one screen in
+   Hearth that was about the app rather than about anybody's life, sitting permanently
+   beside their people and their memories.
+
+   The hearth is not among them either, and that is the reading of the bar this list exists
+   to rule out. It is a control over all four, on a layer of its own, and it is never a
+   place the user is sent to. */
+const HEARTH_ROOTS = Object.freeze(['home','circle','tales','plan']);
+
+/* Where each place was when the user left it, for this session and no further.
+
+   This reverses a deliberate earlier choice — arriving used to put every screen back at its
+   top — and the reversal is the owner's, recorded with the restructure. The reason the old
+   rule existed is real: coming back half-way down a list you scrolled ten minutes ago is
+   disorienting. The reason it stopped being right is that there are four places now rather
+   than three-and-a-settings-screen, and moving between them is something a user does inside
+   one train of thought. Losing your place in My Folks because you glanced at Plan is the
+   worse of the two, and it is the one that happens every time.
+
+   Nothing here is written down. A remembered destination that survived a relaunch would be
+   Hearth deciding where somebody starts their day, and Hearth opens on Tending. */
+const hearthRootScroll = new Map();
+function hearthRootScroller(root){
+  const screen=document.getElementById('screen-'+root);
+  return screen ? screen.querySelector('.scroll') : null;
+}
+function hearthCurrentRoot(){
+  const open=HEARTH_ROOTS.find(root=>{
+    const el=document.getElementById('screen-'+root);
+    return el && el.style.display!=='none';
+  });
+  return open || 'home';
+}
+
 function go(screen){
+  /* The names Settings used to answer to. Anything written before the restructure — a
+     stored notification payload, the agent's own route table, a caller in a file nobody
+     revisited — opens the presentation rather than failing silently or quietly becoming a
+     fifth destination. */
+  if(screen==='profile'||screen==='you'||screen==='settings'){ openHearthSettings(); return; }
+  if(!HEARTH_ROOTS.includes(screen)) screen='home';
+  /* Arriving somewhere else closes Settings, the way choosing a tab already leaves the
+     Gathering. A destination change is the user asking to be somewhere; a presentation left
+     hanging over a screen they did not open it from is a trap, and this one holds the shell
+     inert while it is up. Ordinarily nothing gets here while Settings is open — it covers
+     the bar — but a notification can arrive from outside the app at any moment. */
+  if(hearthSettingsIsOpen()) closeHearthSettings();
   /* A manual memory review is a modal decision, not a destination. Navigating away
      dismisses it through its own review boundary before the next tab is shown. */
   if(document.getElementById('hearthCapture')?.classList.contains('show') && typeof window.closeHearthReview==='function'){
     window.closeHearthReview();
   }
-  ['home','circle','tales','profile'].forEach(s=>{
+  const leaving=hearthCurrentRoot();
+  if(leaving!==screen){
+    const from=hearthRootScroller(leaving);
+    if(from) hearthRootScroll.set(leaving, from.scrollTop);
+    /* Plan gives the day back to the calendar surface on the way out, so nothing is left
+       painting into a screen nobody is looking at, and returning finds the day the user
+       left rather than this morning. */
+    if(leaving==='plan' && window.HearthCalendarSurface && typeof window.HearthCalendarSurface.unmount==='function'){
+      window.HearthCalendarSurface.unmount();
+    }
+  }
+  HEARTH_ROOTS.forEach(s=>{
     const el=document.getElementById('screen-'+s);
     if(!el) return;
     if(s===screen){
@@ -1175,12 +1236,8 @@ function go(screen){
       el.style.display='none';
     }
   });
-  // Arriving at a screen puts it at its top. Coming back to My Folks half-way down a
-  // list you scrolled ten minutes ago is disorienting, and the header that names where
-  // you are has scrolled away with it.
-  const arrived=document.getElementById('screen-'+screen);
-  const arrivedScroll=arrived && arrived.querySelector('.scroll');
-  if(arrivedScroll) arrivedScroll.scrollTop=0;
+  const arrivedScroll=hearthRootScroller(screen);
+  if(arrivedScroll) arrivedScroll.scrollTop=hearthRootScroll.get(screen)||0;
   document.querySelectorAll('.navitem').forEach(n=>{
     const on=n.dataset.screen===screen;
     n.classList.toggle('active', on);
@@ -1190,16 +1247,88 @@ function go(screen){
   // refresh dynamic screens on entry
   if(screen==='home') renderFollowUp();
   if(screen==='tales'){ renderHearth(); renderTalesLibrary(); renderHearthEvening(); renderHearthPlanner(); }
-  if(screen==='profile' && window.hearthCalendar){ window.hearthCalendar.refresh().then(()=>{ if(window.applyCalendarLine) window.applyCalendarLine(); }); }
-  /* Both of these can change outside Hearth — in iOS Settings, between one launch and the
-     next — so the rows that report them are re-read on arrival rather than trusted from
-     boot. Each refresh redraws its own row when the answer comes back. */
-  if(screen==='profile') window.hearthNotificationChannel&&window.hearthNotificationChannel.refresh();
-  if(screen==='profile') window.renderGentleToggles&&window.renderGentleToggles();
-  if(screen==='profile') window.renderContactAccessRow&&window.renderContactAccessRow();
-  if(screen==='profile') renderGatheringSetting();
-  if(screen==='profile') renderHearthIdentity();
+  /* Plan is the calendar surface, painted into a root instead of a sheet. Mounting reads
+     the month it is showing; it writes nothing, and opening Plan has never created a
+     record of any kind. */
+  if(screen==='plan' && window.HearthCalendarSurface && typeof window.HearthCalendarSurface.mount==='function'){
+    window.HearthCalendarSurface.mount();
+  }
 }
+
+/* ── Settings ──────────────────────────────────────────────────────────────────
+   One presentation, over whichever destination the user is on, returning them to it with
+   its scroll, its search and its selected section exactly as they left them. Every row
+   inside it is the row that was on the You screen; the move added, removed and reworded
+   nothing.
+
+   It covers the bottom bar deliberately. Changing destination behind an open presentation
+   is what every other modal in Hearth already refuses, and this one holds switches that
+   reach iOS — a half-open Settings behind a tab is not a state worth having. */
+let hearthSettingsReturnFocus=null;
+function hearthSettingsBehind(){
+  return [document.getElementById('appHeader'), ...document.querySelectorAll('.screen'), document.querySelector('nav.navbar')];
+}
+function hearthSettingsIsOpen(){
+  return !!document.getElementById('hearthSettingsLayer')?.classList.contains('show');
+}
+function openHearthSettings(){
+  const layer=document.getElementById('hearthSettingsLayer');
+  if(!layer) return false;
+  // Repeated or rapid activation opens one Settings, not a stack of them.
+  if(layer.classList.contains('show')) return true;
+  hearthSettingsReturnFocus=document.activeElement && document.activeElement!==document.body
+    ? document.activeElement
+    : document.getElementById('appSettingsButton');
+  layer.classList.add('show');
+  layer.removeAttribute('aria-hidden');
+  try{ layer.inert=false; }catch(e){}
+  hearthSettingsBehind().forEach(el=>{
+    if(!el) return;
+    el.setAttribute('aria-hidden','true');
+    try{ el.inert=true; }catch(e){}
+  });
+  const trigger=document.getElementById('appSettingsButton');
+  if(trigger) trigger.setAttribute('aria-expanded','true');
+  /* Every one of these can change outside Hearth — in iOS Settings, between one launch and
+     the next — so the rows that report them are re-read on open rather than trusted from
+     boot. Each refresh redraws its own row when the answer comes back. This is the same
+     list the You screen ran on arrival; it now runs when the presentation opens, which is
+     the same moment for the same reason. */
+  if(window.hearthCalendar) window.hearthCalendar.refresh().then(()=>{ if(window.applyCalendarLine) window.applyCalendarLine(); });
+  window.hearthNotificationChannel&&window.hearthNotificationChannel.refresh();
+  window.renderGentleToggles&&window.renderGentleToggles();
+  window.renderContactAccessRow&&window.renderContactAccessRow();
+  if(typeof renderGatheringSetting==='function') renderGatheringSetting();
+  if(typeof renderHearthIdentity==='function') renderHearthIdentity();
+  requestAnimationFrame(()=>{
+    try{ document.getElementById('hearthSettingsHeading')?.focus({preventScroll:true}); }catch(e){}
+  });
+  return true;
+}
+function closeHearthSettings(){
+  const layer=document.getElementById('hearthSettingsLayer');
+  if(!layer || !layer.classList.contains('show')) return false;
+  layer.classList.remove('show');
+  layer.setAttribute('aria-hidden','true');
+  try{ layer.inert=true; }catch(e){}
+  hearthSettingsBehind().forEach(el=>{
+    if(!el) return;
+    el.removeAttribute('aria-hidden');
+    try{ el.inert=false; }catch(e){}
+  });
+  const trigger=document.getElementById('appSettingsButton');
+  if(trigger) trigger.setAttribute('aria-expanded','false');
+  // Back to the control it was opened from, which is the header button on every destination.
+  const focus=hearthSettingsReturnFocus||trigger;
+  hearthSettingsReturnFocus=null;
+  if(focus && typeof focus.focus==='function'){ try{ focus.focus({preventScroll:true}); }catch(e){} }
+  return true;
+}
+window.openHearthSettings=openHearthSettings;
+window.closeHearthSettings=closeHearthSettings;
+window.hearthSettingsIsOpen=hearthSettingsIsOpen;
+window.hearthCurrentRoot=hearthCurrentRoot;
+window.HEARTH_ROOTS=HEARTH_ROOTS;
 
 /* The name on the You card. Hearth is called Hearth until someone calls it something else,
    and a Hearth that was named in the first meeting and then still says "Your Hearth" here
@@ -1622,7 +1751,7 @@ function updateHearthEveningSetting(key, value){
   renderHearthEvening();
 }
 // The weekly day and time were only findable by entering the Gathering. They live
-// in You as well now, on the same setting — one implementation, two doors.
+// in Settings as well now, on the same setting — one implementation, two doors.
 function renderGatheringSetting(){
   const daySel=document.getElementById('youGatheringDay');
   const timeInput=document.getElementById('youGatheringTime');
@@ -3030,7 +3159,7 @@ window.hearthCloseContactsImport=function(){
    `js/domain/identity-registry.js` for the shape every source normalizes into,
    `js/integrations/apple-contacts-provider.js` for this one, and
    `js/domain/person-lifecycle.js` for the single road from an identity to a Hearth Person.
-   Everything in this section below is the Apple Contacts *surface* — the row in You, the
+   Everything in this section below is the Apple Contacts *surface* — the row in Settings, the
    permission sheet — which is legitimately Apple-specific and stays named for it. */
 const HEARTH_CONTACT_DETAIL_TIMEOUT_MS=6000;
 
@@ -3947,7 +4076,7 @@ function saveAddPerson(){
 
 /* Time-of-day: greeting word + day/night theme.
    First launch defaults to night (Hearth's primary look); 'auto' remains
-   available as an explicit choice from You settings for anyone who wants it. */
+   available as an explicit choice from Settings for anyone who wants it. */
 let themePref = (function(){ try{ return localStorage.getItem('fireside_theme')||'night'; }catch(e){ return 'night'; } })();
 function applyTimeOfDay(){
   const h = new Date().getHours();
@@ -6138,7 +6267,9 @@ saveMemory = function(){
   // focus order while it is up; the navigation stays reachable.
   // The four screens the Gathering can be entered from and returned to. An `insights`
   // entry sat here naming a fifth that was deleted long ago.
-  const HE_SCREEN_NAMES={home:'Tending', circle:'My Folks', tales:'Tales', profile:'You'};
+  /* The four places the Gathering can be entered from and returned to. `profile: 'You'`
+     sat here until You stopped being a destination; Plan took its position in the bar. */
+  const HE_SCREEN_NAMES={home:'Tending', circle:'My Folks', tales:'Tales', plan:'Plan'};
   function heCurrentScreen(){
     const open=Array.from(document.querySelectorAll('.screen')).find(el=>el.style.display!=='none');
     return open ? String(open.id||'').replace(/^screen-/,'') : 'home';
@@ -6380,7 +6511,7 @@ saveMemory = function(){
   // on their own close path. If those flows ever nest or close out of order, the nav
   // and screens can be left inert/aria-hidden with nothing visible on top — dead taps.
   // Whenever no modal is actually open, force the shell back to interactive.
-  const MODAL_OPEN_SELECTOR='.sheet.show, .crop-sheet.show, #overlay.show, .reach-prompt.show, .he-calendar-export.show, .onboarding-shell.show, .hearth-gathering-layer.show';
+  const MODAL_OPEN_SELECTOR='.sheet.show, .crop-sheet.show, #overlay.show, .reach-prompt.show, .he-calendar-export.show, .onboarding-shell.show, .hearth-gathering-layer.show, .settings-layer.show';
   window.healShellInteractivity = function(){
     if(document.querySelector(MODAL_OPEN_SELECTOR)) return;
     qa('.phone, .screen, nav.navbar').forEach(el=>{
@@ -6684,7 +6815,7 @@ saveMemory = function(){
     if(typeof showToast!=='function') return;
     showToast(calendarOn()
       ? 'Held for the weekend. Choose an exact time from Tending and Hearth will open your calendar.'
-      : 'Held for the weekend. Connect your calendar in You and Hearth can find a time that fits.');
+      : 'Held for the weekend. Connect your calendar in Settings and Hearth can find a time that fits.');
   };
   window.heExportPlanV20=function(planId){
     if(typeof window.hearthOpenCalendarExport==='function') window.hearthOpenCalendarExport(planId);
@@ -7091,7 +7222,7 @@ saveMemory = function(){
       if(kind==='one') return 'Recommended: Sunday evening, from the open time on your calendar.';
       return 'Recommended: this weekend. Hearth can help find a gentle opening once calendar access is connected.';
     }
-    return 'Suggested: this weekend. Connect your calendar in You and Hearth can find a time that fits.';
+    return 'Suggested: this weekend. Connect your calendar in Settings and Hearth can find a time that fits.';
   }
   function setSelectToRecommended(selectId, kind, idea){
     const sel=q(`#${selectId}`);
@@ -7101,7 +7232,7 @@ saveMemory = function(){
     }
     const rec=q(`[data-time-rec-for="${selectId}"]`);
     if(rec) rec.innerHTML=`<b>Suggested time</b> · ${esc(recommendationFor(kind, idea))}`;
-    if(typeof showToast==='function') showToast(calendarOn()?'Suggested from the open time on your calendar.':'Suggested a gentle default. Connect your calendar in You for a time that fits your week.');
+    if(typeof showToast==='function') showToast(calendarOn()?'Suggested from the open time on your calendar.':'Suggested a gentle default. Connect your calendar in Settings for a time that fits your week.');
   }
 
   window.heSwipeShowIndexV21=function(index){
@@ -7583,7 +7714,7 @@ saveMemory = function(){
     qa('#talesEvening .he-calendar-context').forEach(card=>{
       if(on()) card.remove();
     });
-    const profileRows=qa('#screen-profile .prow');
+    const profileRows=qa('#hearthSettingsLayer .prow');
     profileRows.forEach(row=>{
       const label=(row.textContent||'').trim().toLowerCase();
       if(!label.startsWith('calendar')) return;
@@ -7593,14 +7724,15 @@ saveMemory = function(){
       tog.setAttribute('role','switch');
       tog.setAttribute('aria-checked', on()?'true':'false');
       /* State only. This used to replace the row's own `onclick` with the Gathering's
-         toggle, so the You switch silently ran a different function from the one it
-         declares — and `hearthToggleCalendar`, which is the newer path that explains the
+         toggle, so the Calendar switch silently ran a different function from the one
+         it declares — and `hearthToggleCalendar`, which is the newer path that explains the
          ask, records which scope was agreed to, and updates the status line beneath the
          row, could never run from the row it was written for. The Gathering keeps the
-         switch looking right; what the switch does belongs to You. */
+         switch looking right; what the switch does belongs to Settings. */
     });
   }
-  /* So the You switch can keep the Gathering in step without owning its internals. */
+  /* So the Calendar switch in Settings can keep the Gathering in step without owning its
+     internals. */
   window.hearthSyncCalendarSurfaces=function(){ syncCalendarState(); cleanForwardCopy(); };
   function cleanForwardCopy(){
     const panel=q('#talesEvening[data-stage="forward"] .wrapped-forward');
@@ -7625,7 +7757,7 @@ saveMemory = function(){
     syncCalendarState();
     cleanForwardCopy();
     const copy=q('#heCalendarContextCopy');
-    if(copy) copy.textContent = next ? 'Your calendar is connected. You can change this anytime in You.' : 'Optional. Connect your calendar and Hearth can suggest a time that fits your week.';
+    if(copy) copy.textContent = next ? 'Your calendar is connected. You can change this anytime in Settings.' : 'Optional. Connect your calendar and Hearth can suggest a time that fits your week.';
     const btn=q('#heCalendarContextBtn');
     if(btn) btn.textContent = next ? 'Calendar on' : 'Use calendar';
     if(next){
@@ -7636,7 +7768,7 @@ saveMemory = function(){
         setTimeout(()=>{ card.remove(); syncCalendarState(); },230);
       });
     }
-    if(typeof showToast==='function') showToast(next?'Your calendar is connected. You can change this anytime in You.':'Hearth is no longer using your calendar.');
+    if(typeof showToast==='function') showToast(next?'Your calendar is connected. You can change this anytime in Settings.':'Hearth is no longer using your calendar.');
   };
   window.heToggleCalendarContextV20=window.heToggleCalendarContextV22;
 
@@ -7897,10 +8029,10 @@ saveMemory = function(){
     }
     if(scheduleStep==='done'){
       const shown=safe(()=>displayHearthTime(eve.time), eve.time);
-      return `<div class="he-reward-schedule-done">Your Hearth Gathering: <b>${esc(DAYS[eve.day]||'Sunday')} at ${esc(shown)}</b>. You can change it in You.</div>`;
+      return `<div class="he-reward-schedule-done">Your Hearth Gathering: <b>${esc(DAYS[eve.day]||'Sunday')} at ${esc(shown)}</b>. You can change it in Settings.</div>`;
     }
     if(scheduleStep==='skipped'){
-      return `<div class="he-reward-schedule-done">No weekly time for now. You can choose one in You whenever you like.</div>`;
+      return `<div class="he-reward-schedule-done">No weekly time for now. You can choose one in Settings whenever you like.</div>`;
     }
     /* The first Gathering ends here, and until now nothing had ever said what a Hearth
        Gathering is — the panel went straight to asking the user to schedule a weekly one
@@ -8770,8 +8902,15 @@ saveMemory = function(){
 
   window.handleNotificationOpen=function(payload){
     if(!payload||!payload.type) return;
+    /* The Gathering opens over Tending and gives Tending back when it closes.
+
+       It used to be sent through Tales first, from the years when the Gathering was a
+       section of Tales. It has presented over whatever screen it was entered from for some
+       time now, so all that route still did was decide the user would be standing in the
+       memory library when they finished — a place they had not asked for and had no reason
+       to be. */
     if(payload.type==='gathering'){
-      if(typeof go==='function') go('tales');
+      if(typeof go==='function') go('home');
       setTimeout(()=>{ if(typeof openHearthEvening==='function') openHearthEvening('forward'); },80);
       return;
     }
@@ -8787,8 +8926,13 @@ saveMemory = function(){
        invitation opens the sheet it is inviting the user into, and everything else lands on
        Tending, where the row it came from is waiting with its actions. */
     if(payload.type==='attention'){
+      /* The Journal lives in Tales, so the invitation to write in it arrives there with the
+         Journal section already selected — and then opens the sheet it is inviting the user
+         into. Cancelling the sheet leaves them in the Journal rather than on Tending
+         wondering where the invitation went. */
       if(payload.route==='journal'){
-        if(typeof go==='function') go('home');
+        if(typeof go==='function') go('tales');
+        if(typeof window.setTalesTab==='function') window.setTalesTab('journal');
         setTimeout(()=>{ if(typeof window.openJournalEntry==='function') window.openJournalEntry(); },120);
         return;
       }
@@ -9307,7 +9451,11 @@ saveMemory = function(){
     if(event.key!=='Escape') return;
     if(document.getElementById('hearthCapture')?.classList.contains('show')){ event.preventDefault(); window.closeHearthReview&&window.closeHearthReview(); return; }
     if(document.querySelector(SHEET_SELECTOR)){ event.preventDefault(); window.closeSheet&&window.closeSheet(); return; }
-    if(document.getElementById('hearthGatheringLayer')?.classList.contains('show')){ event.preventDefault(); window.closeHearthEvening&&window.closeHearthEvening(); }
+    if(document.getElementById('hearthGatheringLayer')?.classList.contains('show')){ event.preventDefault(); window.closeHearthEvening&&window.closeHearthEvening(); return; }
+    /* Settings is last in the chain deliberately: anything it opened on top of itself —
+       the contacts sheet, About, the calendar review — has already answered above, so one
+       Escape closes one layer rather than the whole presentation. */
+    if(document.getElementById('hearthSettingsLayer')?.classList.contains('show')){ event.preventDefault(); window.closeHearthSettings&&window.closeHearthSettings(); }
   });
 
   const presentationObserver=new MutationObserver(syncPresentationState);
@@ -9628,7 +9776,7 @@ saveMemory = function(){
   /* 3b. Native local notifications: gentle reminders fire even when the app
      is closed — scheduled on-device, no push server needed. */
 
-  /* What iOS has actually said about notifications, in a form the You screen can read.
+  /* What iOS has actually said about notifications, in a form the Settings rows can read.
 
      That answer used to live only inside the scheduling call below, so the settings row had
      no way to reach it and asked `Notification` instead — a *web* API that does not exist in
@@ -9952,7 +10100,7 @@ saveMemory = function(){
     window.heToggleCalendarContextV20=window.heToggleCalendarContextV22;
   }
 
-  /* ═══════════ 4. REAL PERMISSION TOGGLES (You tab) ═══════════ */
+  /* ═══════════ 4. REAL PERMISSION TOGGLES (Settings) ═══════════ */
   function setTog(id,on){
     const el=document.getElementById(id);
     if(el){ el.classList.toggle('on',!!on); el.setAttribute('aria-checked',on?'true':'false'); }
@@ -9972,7 +10120,7 @@ saveMemory = function(){
       try{ localStorage.setItem('hearth_calendar_context', ok?'on':'off'); }catch(e){}
       if(ok) window.hearthRecordCalendarScope();
       setTog('permToggleCalendar', ok);
-      // The Gathering shows its own calendar card; switching from You keeps it in step.
+      // The Gathering shows its own calendar card; switching from Settings keeps it in step.
       window.hearthSyncCalendarSurfaces&&window.hearthSyncCalendarSurfaces();
       if(ok && granted){
         window.hearthCalendar.refresh().then(s=>{
@@ -12290,9 +12438,14 @@ window.hearthOpenAbout=function(){
    From a Gathering the draft is passed through and a chosen time comes back into it, so
    the plan the user was half-way through is still there when the sheet closes. Nothing
    here writes to a calendar: choosing a time inside a Gathering is still choosing. */
+/* Tending's Calendar action is now a way into Plan rather than a second calendar.
+
+   It used to open the modal sheet, which meant Hearth had two general calendars — one you
+   could stand in and one that floated over Tending — and the two would have drifted. The
+   name is kept because "Calendar" is what the user is looking for; where it lands is the
+   place that owns the whole of their time. */
 function hearthOpenCalendarFromTending(){
-  if(!window.HearthCalendarSurface){ showToast('The calendar isn’t available in this build.'); return; }
-  window.HearthCalendarSurface.open({ source:'tending' });
+  if(typeof go==='function') go('plan');
 }
 function hearthOpenCalendarFromGathering(){
   if(!window.HearthCalendarSurface){ showToast('The calendar isn’t available in this build.'); return; }

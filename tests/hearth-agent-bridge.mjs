@@ -46,10 +46,11 @@ function fixture() {
     add('screen-home', { shown: true, screen: true }),
     add('screen-circle', { screen: true }),
     add('screen-tales', { screen: true }),
-    add('screen-profile', { screen: true })
+    // Plan took You's place in the bar on 2026-09-09; Settings is a layer, not a screen.
+    add('screen-plan', { screen: true })
   ];
   for (const id of [
-    'hearthGatheringLayer', 'showUpSheet', 'heCalendarExport', 'sheet', 'talesMemoryBookSheet',
+    'hearthGatheringLayer', 'hearthSettingsLayer', 'showUpSheet', 'heCalendarExport', 'sheet', 'talesMemoryBookSheet',
     'memoryDetailSheet', 'talesEvening', 'hearthCapture', 'editPersonSheet',
     'editSaveBtn', 'navSpark', 'quickCaptureLiveStatus',
     'showUpDraft', 'showUpManualDate', 'showUpManualTime'
@@ -130,9 +131,14 @@ function fixture() {
       elements.get('hearthCapture').classList.add('confirming');
     },
     closeHearthReview() { elements.get('hearthCapture').classList.remove('show', 'confirming'); },
+    /* The four roots, and the names Settings still answers to. */
     go(root) {
+      if (root === 'profile' || root === 'you' || root === 'settings') { elements.get('hearthSettingsLayer').classList.add('show'); return; }
+      elements.get('hearthSettingsLayer').classList.remove('show');
       screens.forEach(screen => { screen.style.display = screen.id === `screen-${root}` ? 'flex' : 'none'; });
     },
+    openHearthSettings() { elements.get('hearthSettingsLayer').classList.add('show'); },
+    closeHearthSettings() { elements.get('hearthSettingsLayer').classList.remove('show'); },
     openPerson() {},
     openShowUpSheet() {},
     closeShowUpSheet() {},

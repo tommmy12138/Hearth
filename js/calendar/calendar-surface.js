@@ -29,7 +29,26 @@
   const DAY = 86400000;
 
   let wired = null;      // the domain stack, built lazily so load order cannot matter
-  let session = null;    // {source, draft, onPick, selectedDay, returnFocus}
+  let session = null;    // {mode, source, draft, onPick, selectedDay, returnFocus}
+  /* Where the calendar is painting. One session exists at a time, so this is the one
+     element the whole surface draws into: the modal sheet, or Plan's root. */
+  const SHEET_BODY = 'hearthCalendarBody';
+  const ROOT_BODY = 'hearthPlanBody';
+  const hostId = () => (session && session.mode === 'root') ? ROOT_BODY : SHEET_BODY;
+  /* A Plan root set aside while a modal calendar is up — choosing a time inside a Gathering
+     opens the sheet, and the sheet and the root cannot both be painting. Plan is handed
+     back exactly as it was when the sheet closes. */
+  let suspendedRoot = false;
+  /* Where Plan was when the user last stepped away from it, for this session and no
+     further: the day they were reading, the month behind it, how far apart they had pulled
+     the hours, and any event they were half-way through writing. Nothing is persisted — a
+     selected day that survived a relaunch would be Hearth deciding which day mattered. */
+  let planMemory = null;
+  /* How many plans of Hearth's own the loaded span holds. It decides whether a calendar
+     that cannot be read may take the day: with nothing of the user's to show, the trouble
+     is the whole answer; with their own plans on the screen, it is a sentence beside them. */
+  let ownedInSpan = 0;
+  const HEARTH_ONLY = 'hearth:';
 
   /* localStorage behind the storage adapter the stores expect, going through the app's
      own quota-aware writer so a full device fails the same way everywhere else. */
@@ -224,7 +243,16 @@
   async function loadRange(fromMs, toMs) {
     const stack = build();
     if (!stack) return { ok: false, reason: 'unavailable', events: [] };
-    if (!(await stack.authorization.canRead())) return { ok: false, reason: 'no_access', events: [] };
+    if (!(await stack.authorization.canRead())) {
+      /* Which of the four it is. "Not asked yet", "you said no", "your device does not
+         allow it" and "this build has no calendar at all" are different sentences, and only
+         one of them has anything the user can do about it. They were all "no access" while
+         this was a sheet somebody opened on purpose; a place they arrive at has to say
+         which. Read only on the way out, so the ordinary path costs nothing extra. */
+      let access = null;
+      try { access = await stack.authorization.status(); } catch (e) {}
+      return { ok: false, reason: 'no_access', access, events: [] };
+    }
     const result = await stack.events.listInRange(fromMs, toMs);
     if (!result.ok) return { ok: false, reason: result.reason, events: [] };
     // Mark which of these Hearth is already keeping in step with.
@@ -237,18 +265,91 @@
     };
   }
 
+  /* Everything Hearth itself is holding in this span, drawn as blocks the day can show.
+
+     This surface has only ever read EventKit, which was right while it was a sheet somebody
+     opened to look at their week. It is a place now, and a place that shows nothing at all
+     because the phone's calendar is switched off would be a screen that lies: the plans the
+     user reviewed and Hearth kept are still real, still theirs, and still the answer to
+     "what is ahead". So the canonical occurrence store is read too, beside whatever the
+     calendar returned — or on its own, when it returned nothing.
+
+     Strictly a read, through the store the rest of Hearth writes through. Nothing here
+     creates, links, or modifies anything, and selecting Plan has never written a record.
+
+     An occurrence that already owns a calendar event is left out when the read succeeded,
+     because it came back from that read wearing `hearth: true` and is already on the day.
+     When the read failed it is not on the day at all, so Hearth draws its own copy — the
+     one case where hiding it would mean an integration failure had erased a plan. */
+  function hearthOwnedInRange(fromMs, toMs, externalReadOk) {
+    const stack = build();
+    if (!stack) return [];
+    let alreadyDrawn = new Set();
+    if (externalReadOk) {
+      try {
+        alreadyDrawn = new Set(stack.links.all()
+          .filter(l => l && l.externalEventIdentifier)
+          .map(l => String(l.occurrenceId)));
+      } catch (e) { /* an unreadable link table is not a reason to hide a plan */ }
+    }
+    let scheduled = [];
+    try { scheduled = stack.occurrences.scheduled({ from: fromMs, to: toMs, limit: 50 }); } catch (e) { return []; }
+    return scheduled
+      .filter(o => o && o.startDate !== null && !alreadyDrawn.has(String(o.id)))
+      .map(o => ({
+        id: HEARTH_ONLY + o.id,
+        calendarId: null,
+        title: o.title || 'A plan',
+        location: o.location || null,
+        description: describeOccurrence(o),
+        startDate: o.startDate,
+        endDate: (o.endDate !== null && o.endDate > o.startDate) ? o.endDate : o.startDate + 3600000,
+        allDay: false,
+        timeZone: o.timeZone || null,
+        lastModifiedDate: null,
+        isDetached: false,
+        hearth: true,
+        hearthOnly: true
+      }));
+  }
+
+  /* Hearth's own Calendar switch, which is a different question from iOS's permission.
+
+     Somebody who turned Calendar off in Settings has not been refused anything — they said
+     no, and Plan should say so in those words and offer the way back rather than reporting
+     it as a missing permission. A device with no storage at all falls through to the real
+     permission check, because that is the more honest of the two answers. */
+  const calendarConnected = () => {
+    try { return root.localStorage.getItem('hearth_calendar_context') === 'on'; }
+    catch (e) { return true; }
+  };
+
   async function loadMonth(monthStart) {
     const from = monthStart - 7 * DAY;
     const to = addMonths(monthStart, 1) + 7 * DAY;
-    const result = await loadRange(from, to);
-    if (!result.ok) return result;
+    /* Arriving at Plan asks iOS for nothing. Selecting a destination is not consent, so
+       with Hearth's own switch off the plugin is not reached at all — and what Hearth is
+       keeping is still drawn below. The sheet is deliberately unchanged: it is opened on
+       purpose, from a Gathering, to choose a time. */
+    const result = (session && session.mode === 'root' && !calendarConnected())
+      ? { ok: false, reason: 'disconnected', events: [] }
+      : await loadRange(from, to);
+    const owned = hearthOwnedInRange(from, to, result.ok);
+    ownedInSpan = owned.length;
+    /* A failed read with nothing of Hearth's own behind it leaves the cache empty and
+       unclaimed, exactly as before: a day Hearth has not read must never be able to say it
+       is free. With the user's own plans to show, the span is cached so they can be drawn,
+       and `paint` keeps the day from claiming to be empty on the strength of it. */
+    if (!result.ok && !owned.length) return result;
     dayCache = new Map();
     cacheRange = { from: startOfDay(from), to: startOfDay(to) };
-    result.events.forEach(e => {
-      const key = startOfDay(e.startDate);
-      if (!dayCache.has(key)) dayCache.set(key, []);
-      dayCache.get(key).push(e);
-    });
+    (result.ok ? result.events : []).concat(owned)
+      .sort((a, b) => a.startDate - b.startDate)
+      .forEach(e => {
+        const key = startOfDay(e.startDate);
+        if (!dayCache.has(key)) dayCache.set(key, []);
+        dayCache.get(key).push(e);
+      });
     return result;
   }
 
@@ -401,7 +502,7 @@
     const sameYear = new Date(monthStart).getFullYear() === new Date(today).getFullYear();
     return `<div class="hcal-daybar">
       <div class="hcal-daybar-lead">
-        <button type="button" class="hcal-close" data-hcal-close aria-label="Close calendar">✕</button>
+        ${session && session.mode === 'root' ? '' : '<button type="button" class="hcal-close" data-hcal-close aria-label="Close calendar">✕</button>'}
       </div>
       <div class="hcal-daybar-mid">
         <button type="button" class="hcal-nav" data-hcal-month="-1" aria-label="Previous month">‹</button>
@@ -528,14 +629,16 @@
        plan says "Kept by Hearth" in words too, so nothing here is carried by colour. */
     const tint = colorForEvent(e);
     const style = [position, tint ? `--hcal-event-color:${tint}` : ''].filter(Boolean).join(';');
-    return `<div class="hcal-event${position ? ' hcal-block' : ''}${e.hearth ? ' hearth' : ''}${tint ? ' tinted' : ''}${lifted ? ' lifted' : ''}${tight ? ' tight' : ''}"${style ? ` style="${esc(style)}"` : ''}
+    // Said in words in the block and in its label, never by the dashed edge alone.
+    const kept = e.hearthOnly ? 'Kept by Hearth only' : e.hearth ? 'Kept by Hearth' : '';
+    return `<div class="hcal-event${position ? ' hcal-block' : ''}${e.hearth ? ' hearth' : ''}${e.hearthOnly ? ' hearth-only' : ''}${tint ? ' tinted' : ''}${lifted ? ' lifted' : ''}${tight ? ' tight' : ''}"${style ? ` style="${esc(style)}"` : ''}
       data-hcal-event="${esc(e.id)}"${position ? ' data-hcal-drag' : ''} role="button" tabindex="0"
-      aria-label="${esc(`${e.title || 'Busy'}, ${when}${e.location ? ', ' + e.location : ''}${e.hearth ? ', kept by Hearth' : ''}. Open`)}">
+      aria-label="${esc(`${e.title || 'Busy'}, ${when}${e.location ? ', ' + e.location : ''}${kept ? ', ' + kept.toLowerCase() : ''}. Open`)}">
       <span class="hcal-event-bar" aria-hidden="true"></span>
       <span class="hcal-event-body">
         <span class="hcal-event-title">${esc(e.title || 'Busy')}</span>
         <span class="hcal-event-meta">${e.allDay ? 'All day' : `${esc(fmtTime(e.startDate))} – ${esc(fmtTime(e.endDate))}`}${e.location ? ` · ${esc(e.location)}` : ''}</span>
-        ${e.hearth ? '<span class="hcal-event-kept">Kept by Hearth</span>' : ''}
+        ${kept ? `<span class="hcal-event-kept">${esc(kept)}</span>` : ''}
       </span>
       ${lifted ? grips() : ''}
     </div>`;
@@ -640,25 +743,78 @@
      whether it has one about this particular day. Both have to be true before the day may
      say it is empty or offer an hour — a bare grid is honest about a day nobody has looked
      at yet, and "Nothing on this day" is not. */
-  function dayPane(day, panel, read) {
+  function dayPane(day, panel, read, standing) {
     const inCache = !!(cacheRange && day >= cacheRange.from && day < cacheRange.to);
     const allDay = panel ? [] : eventsOn(day).filter(e => e.allDay);
     const timed = panel ? [] : timedEventsOn(day);
     const highlights = !panel && read && inCache ? highlightsFor(day, timed) : [];
-    const empty = !panel && inCache && !allDay.length && !timed.length;
+    /* "Nothing on this day" is a claim about the user's whole day, and only a calendar
+       Hearth actually read may make it. The span can now be cached without a successful
+       read — Hearth's own plans are drawn from it — so this asks for the read explicitly
+       rather than taking the cache as proof of one, which is what it used to do when the
+       two could not come apart. */
+    const empty = !panel && read && inCache && !allDay.length && !timed.length;
     return `<div class="hcal-pane">
       <div class="hcal-dayhead" role="heading" aria-level="3">${esc(longDay(day))}</div>
+      ${standing || ''}
       ${allDay.length ? `<div class="hcal-allday">${allDay.map(e => eventRow(e)).join('')}</div>` : ''}
       ${empty ? '<p class="hcal-dayempty">Nothing on this day.</p>' : ''}
       <div class="hcal-scroll" id="hearthCalendarScroll">${panel || timeline(day, timed, highlights)}</div>
     </div>`;
   }
 
+  /* What is true about the calendar right now, in four sentences that are not the same
+     sentence. Each offers at most one next step, and none of them asks for a permission:
+     arriving at Plan must never cause iOS to be asked anything.
+
+       disconnected  the user turned Calendar off in Hearth's own settings — they said no,
+                     which is not the same as having been refused
+       no_access     iOS has not granted the read: never asked, denied, or restricted
+       unavailable   this build has no calendar to talk to at all
+       failed        there is a calendar, Hearth asked, and the read did not come back */
+  function calendarTrouble(status) {
+    if (!status || status.ok) return null;
+    if (status.reason === 'loading') return null;
+    if (status.reason === 'disconnected') return 'disconnected';
+    if (status.reason === 'unavailable') return 'unavailable';
+    if (status.reason !== 'no_access') return 'failed';
+    if (status.access === 'unavailable') return 'unavailable';
+    if (status.access === 'denied') return 'denied';
+    if (status.access === 'restricted') return 'restricted';
+    return 'no_access';
+  }
+  const TROUBLE_COPY = {
+    disconnected: { say: 'Calendar is switched off in Settings, so this is only what Hearth is keeping.', act: 'settings' },
+    no_access: { say: 'Hearth does not have calendar access yet.', act: 'connect' },
+    denied: { say: 'Calendar access is turned off for Hearth. Your phone\u2019s Settings is where that changes.', act: null },
+    restricted: { say: 'This device does not allow calendar access.', act: null },
+    unavailable: { say: 'Your calendar is only available in the iOS app.', act: null },
+    failed: { say: 'Hearth could not read your calendar just now. Nothing was changed.', act: null }
+  };
+  const troubleAction = act => act === 'connect'
+    ? '<button type="button" class="hcal-connect" id="hearthCalendarConnect">Connect calendar</button>'
+    : act === 'settings'
+      ? '<button type="button" class="hcal-standing-do" id="hearthCalendarSettings">Open Settings</button>'
+      : '';
+  /* The whole day, when there is nothing of the user's own to put under it. */
+  function troublePanel(kind) {
+    const copy = TROUBLE_COPY[kind] || TROUBLE_COPY.failed;
+    return `<div class="hcal-empty"><p>${esc(copy.say)}</p>
+      ${troubleAction(copy.act)}
+      ${kind === 'no_access' ? '<p class="hcal-note">iOS asks for full access. Hearth reads times, names, and places on this device, and only ever adds a plan you have reviewed.</p>' : ''}</div>`;
+  }
+  /* One line above the day, when the user's own plans are on it. An integration that is
+     off, refused or broken must never take those off the screen. */
+  function troubleStanding(kind) {
+    const copy = TROUBLE_COPY[kind] || TROUBLE_COPY.failed;
+    return `<div class="hcal-standing" role="status"><p>${esc(copy.say)}</p>${troubleAction(copy.act)}</div>`;
+  }
+
   /* Everything is drawn from the same cache, so changing day is instant and only changing
      month costs a read. The header and the week keep their place while a read is in
      flight rather than blanking the whole sheet. */
   function paint(status) {
-    const body = q('hearthCalendarBody');
+    const body = q(hostId());
     if (!body || !session) return;
     /* Never replace the day out from under a hand. A repaint arriving mid-press — a receipt
        timing out, a refresh from elsewhere in the app — detaches the very node the touch is
@@ -702,21 +858,24 @@
        Hearth has actually read draws its hours bare rather than saying the day is free. */
     const loading = !!(status && status.reason === 'loading');
     const read = !!(status && status.ok);
+    const trouble = calendarTrouble(status);
     let panel = '';
-    if (status && status.reason === 'no_access') {
-      panel = `<div class="hcal-empty"><p>Hearth does not have calendar access yet.</p>
-        <button type="button" class="hcal-connect" id="hearthCalendarConnect">Connect calendar</button>
-        <p class="hcal-note">iOS asks for full access. Hearth reads times, names, and places on this device, and only ever adds a plan you have reviewed.</p></div>`;
-    } else if (loading && !session.drawnOnce) {
-      panel = '<div class="hcal-empty" role="status"><p>Reading your calendar…</p></div>';
-    } else if (status && !status.ok && !loading) {
-      panel = '<div class="hcal-empty"><p>Hearth could not read your calendar just now. Nothing was changed.</p></div>';
-    }
+    let standing = '';
+    /* Whether the trouble may have the day.
+
+       It may, when there is nothing else to put there — which is exactly what this surface
+       did before, and what the sheet still does on a build with no calendar. It may not,
+       when Hearth is holding plans of the user's own in this span: those are theirs, they
+       are still true, and a screen that replaced them with a message about an integration
+       would have made a failure look like an empty life. */
+    if (trouble && !ownedInSpan) panel = troublePanel(trouble);
+    else if (trouble) standing = troubleStanding(trouble);
+    else if (loading && !session.drawnOnce) panel = '<div class="hcal-empty" role="status"><p>Reading your calendar…</p></div>';
 
     body.innerHTML = `${dayBar(session.monthStart, day, loading && session.drawnOnce)}
       ${weekStrip(day)}
       <div class="hcal-pager${session.dayArriving && !reduceMotion() ? ' hcal-arrive' : ''}" id="hearthCalendarPager">
-        <div class="hcal-track" id="hearthCalendarTrack">${dayPane(day, panel, read)}</div>
+        <div class="hcal-track" id="hearthCalendarTrack">${dayPane(day, panel, read, standing)}</div>
       </div>
       ${noticeBar()}${holdBar()}`;
 
@@ -887,8 +1046,14 @@
   function open(options = {}) {
     const sheet = q('hearthCalendarSheet');
     if (!sheet) return false;
+    /* Choosing a time from inside a Gathering opens this sheet, and the user may well have
+       been standing in Plan when the Gathering began. One session paints at a time, so Plan
+       steps aside here and is handed back — its day, its month, its hours, and anything it
+       was half-way through writing — when the sheet closes. */
+    if (session && session.mode === 'root') { unmount(); suspendedRoot = true; }
     const selectedDay = startOfDay(options.day || Date.now());
     session = {
+      mode: 'modal',
       source: options.source === 'gathering' ? 'gathering' : 'tending',
       draft: options.draft || null,
       onPick: typeof options.onPick === 'function' ? options.onPick : null,
@@ -956,10 +1121,14 @@
       return;
     }
     if (event.key !== 'Escape') return;
+    if (session.editor) { event.preventDefault(); event.stopPropagation(); closeEditor(); return; }
+    if (session.lifted) { event.preventDefault(); event.stopPropagation(); session.lifted = null; paint(session.status); return; }
+    /* Plan is a destination, not something presenting over one, so there is nothing here for
+       Escape to close. The key is deliberately left alone rather than swallowed: whatever
+       else in the app is listening for it should still hear it. */
+    if (session.mode === 'root') return;
     event.preventDefault();
     event.stopPropagation();
-    if (session.editor) { closeEditor(); return; }
-    if (session.lifted) { session.lifted = null; paint(session.status); return; }
     close();
   }
 
@@ -985,6 +1154,96 @@
     root.syncHiddenStates && root.syncHiddenStates();
     // Back to precisely where the user was, including the control they opened it from.
     if (focus && typeof focus.focus === 'function') { try { focus.focus({ preventScroll: true }); } catch (e) {} }
+    /* And if Plan was underneath, back to Plan — on the day the user left it, not today. */
+    if (suspendedRoot) {
+      suspendedRoot = false;
+      const plan = doc.getElementById('screen-plan');
+      if (plan && plan.style.display !== 'none') mount();
+    }
+  }
+
+  /* ── Plan ──────────────────────────────────────────────────────────────────
+     The same calendar, standing still. `mount` paints the session into Plan's root instead
+     of into the sheet; everything else — the day, the week strip, the timeline, the lift,
+     the editor, the notices — is the code above, unchanged. There is no second calendar
+     here and no second idea of an occurrence.
+
+     It reads. It does not write, and arriving at Plan has never created a record of any
+     kind: the only calls made on the way in are `listInRange` on the calendar and
+     `scheduled` on the occurrence store. */
+  function mount(options = {}) {
+    const host = q(ROOT_BODY);
+    if (!host) return false;
+    // Already standing here — a repeated arrival refreshes the day rather than restarting it.
+    if (session && session.mode === 'root') { render(); return true; }
+    // A modal calendar is up. It is the thing in front of the user; it goes first.
+    if (session) close();
+    const remembered = planMemory;
+    const day = startOfDay(options.day != null ? options.day : (remembered ? remembered.selectedDay : Date.now()));
+    session = {
+      mode: 'root',
+      source: 'plan',
+      draft: null,
+      onPick: null,
+      highlight: null,
+      suggest: options.suggest !== false,
+      prefer: null,
+      preferSettled: true,
+      calendarColors: null,
+      hourPx: (remembered && remembered.hourPx) || rememberedHourPx(),
+      selectedDay: day,
+      monthStart: startOfMonth(day),
+      timelineDay: null,
+      drawnOnce: false,
+      status: null,
+      hold: null,
+      lifted: null,
+      // An event the user was half-way through writing when they stepped away from Plan.
+      editor: (remembered && remembered.editor) || null,
+      dayArriving: false,
+      notice: null,
+      staleWhileEditing: false,
+      resumeTop: null,
+      returnFocus: null
+    };
+    planMemory = null;
+    dayCache = new Map();
+    cacheRange = null;
+    ownedInSpan = 0;
+    doc.addEventListener('keydown', onKeydown, true);
+    render();
+    return true;
+  }
+
+  /* Leaving Plan. The day is set aside rather than forgotten, so coming back lands where the
+     user was, and nothing is left painting into a screen nobody is looking at. */
+  function unmount() {
+    if (!session || session.mode !== 'root') return false;
+    if (session.editor) syncEditorFields();   // whatever they had typed goes with it
+    planMemory = {
+      selectedDay: session.selectedDay,
+      monthStart: session.monthStart,
+      hourPx: session.hourPx,
+      editor: session.editor
+    };
+    endGesture();
+    if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = null; }
+    doc.removeEventListener('keydown', onKeydown, true);
+    dayCache = new Map();
+    cacheRange = null;
+    ownedInSpan = 0;
+    session = null;
+    const host = q(ROOT_BODY);
+    if (host) host.innerHTML = '';
+    return true;
+  }
+
+  /* The day Plan is showing, as the date string the agent's context already speaks in.
+     Read from the live session, or from what Plan was left on. */
+  function selectedDay() {
+    if (session && session.mode === 'root') return dateInput(session.selectedDay);
+    if (planMemory) return dateInput(planMemory.selectedDay);
+    return null;
   }
 
   doc.addEventListener('click', event => {
@@ -1003,7 +1262,10 @@
        at a time for the same reason: a control that discards a half-written event because
        it is also the way out of the calendar is a control nobody presses twice. */
     if (routeEditorClick(event)) return;
-    if (event.target.closest('[data-hcal-close]')) { close(); return; }
+    /* Plan is a destination and has nothing to close — leaving it is choosing another
+       destination. The control is not drawn there, and this refuses it anyway, because a
+       tap that emptied the screen the user was standing on would leave them nowhere. */
+    if (event.target.closest('[data-hcal-close]')) { if (session.mode !== 'root') close(); return; }
     const newButton = event.target.closest('[data-hcal-new]');
     if (newButton) { openEditorForNew(defaultNewStart(session.selectedDay)); return; }
     const undoButton = event.target.closest('[data-hcal-undo]');
@@ -1046,6 +1308,12 @@
       if (session.onPick) { try { session.onPick(start, end); } catch (e) {} }
       else if (root.showToast) root.showToast(`Held ${new Date(start).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' })}. Nothing is on your calendar yet.`);
       close();
+      return;
+    }
+    /* Hearth's own Calendar switch lives in Settings, and this is the way to it. It opens a
+       presentation; it asks iOS for nothing, because arriving somewhere is not consent. */
+    if (event.target.closest && event.target.closest('#hearthCalendarSettings')) {
+      root.openHearthSettings && root.openHearthSettings();
       return;
     }
     if (event.target.closest && event.target.closest('#hearthCalendarConnect')) {
@@ -1499,6 +1767,11 @@
 
   /* Which Hearth plan, if any, this calendar event is the other half of. */
   function occurrenceIdFor(externalId) {
+    /* A plan Hearth is holding on its own has no external event to look a link up from, so
+       it carries its occurrence in its id. Checked before the link table rather than after,
+       because there is nothing in that table to find. */
+    const raw = String(externalId || '');
+    if (raw.startsWith(HEARTH_ONLY)) return raw.slice(HEARTH_ONLY.length) || null;
     const stack = build();
     if (!stack || !externalId) return null;
     try {
@@ -1727,7 +2000,13 @@
       if (changes.location !== undefined) mapped.location = changes.location || null;
       const pushed = await stack.sync.pushUpdate(occurrenceId, mapped);
       if (!pushed.ok) return { ok: false, reason: pushed.reason };
-      if (!pushed.externalWritten) return { ok: false, reason: pushed.reason || 'failed' };
+      /* A plan Hearth is keeping that never reached a calendar is finished when the plan is
+         written; there is no external event, so there is nothing else to wait for and
+         nothing to report as failed. Reporting `unlinked` as a failure told the user their
+         change had not been made while it sat saved in front of them — which is the exact
+         shape of lie this surface exists not to tell. Every other reason still means what it
+         has always meant: the record moved and the calendar did not. */
+      if (!pushed.externalWritten && pushed.reason !== 'unlinked') return { ok: false, reason: pushed.reason || 'failed' };
       return { ok: true };
     }
     return stack.events.update(id, changes);
@@ -1814,10 +2093,15 @@
     if (!ed || ed.mode !== 'edit' || ed.busy) return;
     syncEditorFields();
     const label = String(ed.title || '').trim() || 'this event';
+    // A plan Hearth is holding on its own is not on anybody's calendar, and saying it is
+    // would be asking the user to agree to something that is not what happens.
+    const hearthOnly = !!(ed.id && String(ed.id).startsWith(HEARTH_ONLY));
     const agreed = await ask({
-      summary: ed.occurrenceId
-        ? `Delete “${label}” from your calendar? The plan Hearth is keeping goes with it.`
-        : `Delete “${label}” from your calendar? This cannot be undone.`
+      summary: hearthOnly
+        ? `Let go of “${label}”? Hearth stops keeping this plan. Nothing on your calendar changes.`
+        : ed.occurrenceId
+          ? `Delete “${label}” from your calendar? The plan Hearth is keeping goes with it.`
+          : `Delete “${label}” from your calendar? This cannot be undone.`
     });
     if (agreed !== true || !session || session.editor !== ed) return;
     ed.busy = true; ed.error = '';
@@ -1826,8 +2110,9 @@
     let result;
     if (!stack) result = { ok: false, reason: 'unavailable' };
     else if (ed.occurrenceId) {
-      const done = await stack.sync.cancelOccurrence(ed.occurrenceId, { externalAction: 'delete' });
-      result = done.ok && done.externalAction === 'delete' ? { ok: true } : { ok: false, reason: done.reason || 'failed' };
+      const done = await stack.sync.cancelOccurrence(ed.occurrenceId, { externalAction: hearthOnly ? 'leave' : 'delete' });
+      const settled = done.ok && done.externalAction === (hearthOnly ? 'leave' : 'delete');
+      result = settled ? { ok: true } : { ok: false, reason: done.reason || 'failed' };
     } else result = await stack.events.remove(ed.id);
     if (!session || session.editor !== ed) return;
     if (!result.ok) { failEditor(ed, result.reason); return; }
@@ -1836,7 +2121,7 @@
     session.staleWhileEditing = false;
     session.staleWhileEditing = false;
     haptic('light');
-    notice(`“${label}” was deleted from your calendar.`, null);
+    notice(hearthOnly ? `Hearth has let go of “${label}”.` : `“${label}” was deleted from your calendar.`, null);
   }
 
   async function undoCreate(id, title) {
@@ -2245,7 +2530,13 @@
   doc.addEventListener('pointerdown', onPageStart, { passive: true });
   doc.addEventListener('touchstart', onPinchStart, { passive: true });
 
-  root.HearthCalendarSurface = { open, close, render, stack: build, isOpen: () => !!session, describeOccurrence, findOpenWindows };
+  root.HearthCalendarSurface = {
+    open, close, render, stack: build,
+    // `isOpen` has always meant the modal sheet, and callers depend on that meaning.
+    isOpen: () => !!(session && session.mode !== 'root'),
+    mount, unmount, selectedDay, isMounted: () => !!(session && session.mode === 'root'),
+    describeOccurrence, findOpenWindows
+  };
 
   /* Built at load rather than on first open. The stack used to appear only once the
      calendar sheet had been opened, so a command arriving from the agent, a notification,

@@ -244,7 +244,7 @@ Two consequences follow, and both are enforced rather than asked for:
 
 ### What leaves the device, and what the user is told
 
-While the user holds the hearth: their speech, and a compact summary of the screen they are on — the people and plans already in front of them. Not the archive, not unrelated records, not contact details or photos. The consent copy says this in the user's own terms before they agree, and the **Talking with Hearth** row in You repeats it in the on state and can withdraw it at any time.
+While the user holds the hearth: their speech, and a compact summary of the screen they are on — the people and plans already in front of them. Not the archive, not unrelated records, not contact details or photos. The consent copy says this in the user's own terms before they agree, and the **Talking with Hearth** row in Settings repeats it in the on state and can withdraw it at any time.
 
 A plan the agent commits becomes a real event in the user's calendar, carrying first names and the intention in its notes, and travels wherever that calendar syncs. That is a genuine widening of where relationship detail can end up, and the permission copy says so plainly rather than describing it as a local action.
 

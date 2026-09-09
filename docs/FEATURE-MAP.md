@@ -3,7 +3,7 @@
 **Status:** Current-product authority — what is built, where it lives, and what should happen to it
 **Product track:** Current browser implementation
 **Derived from:** the code, at branch `codex/hearth-core-loop-reliability`
-**Last reviewed:** 2026-08-19
+**Last reviewed:** 2026-09-09
 
 ## What this document is for
 
@@ -33,7 +33,7 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 
 | Capability | State | Lives at | Taps | Verdict |
 |---|---|---|---|---|
-| Realtime Hearth, from any tab, without navigation | structural harness built; live transport unconfigured | `js/app.js` › center control → `HearthAgent.toggle()` | 1 hold | keep |
+| Realtime Hearth, from any destination, without navigation | structural harness built; live transport unconfigured. Confirmed against real Chrome on 2026-09-09 that activating it changes no destination and survives one | `js/app.js` › center control → `HearthAgent.toggle()` | 1 hold | keep |
 | Manual typed memory entry | built | `openTalesAddMemory()` → `#hearthCapture` review sheet | 2 | keep |
 | Person-scoped manual memory | built | `js/app.js` › `openTalesAddMemory(personId)` → `openHearthReview('person', …)` | 3 | keep |
 | Follow-up-scoped manual memory | built | `js/app.js` › `captureFromFollowUp()` | 2 | keep |
@@ -69,7 +69,7 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Restore an archived person | built | `js/app.js` › `restorePerson(id)` | 2 | keep |
 | Duplicate-person catch and merge | built | `index.html` › `#duplicatePersonSheet` | — | keep |
 | Contacts picker when adding someone | built — permission-gated, unverified on device | `js/integrations/` › contacts adapter, `#permToggleContacts` | 3 | keep |
-| Import all Contacts | built — explicit disclosure, preview, confirmation, deduplication, and atomic rollback; available from You and onboarding step 3; native permission flow unverified on device | `js/app.js` › `hearthOpenContactsImport()`, `hearthConfirmContactsImport()` | 2 from You | keep |
+| Import all Contacts | built — explicit disclosure, preview, confirmation, deduplication, and atomic rollback; available from Settings and onboarding step 3; native permission flow unverified on device | `js/app.js` › `hearthOpenContactsImport()`, `hearthConfirmContactsImport()` | 2 from Settings | keep |
 | Upcoming important-date banner | built | `js/app.js` › `upcomingDate(p)` → `#dateBanner` | 2 | keep |
 | Recency as a phrase, never a count | built | `js/app.js` › `softRecencyPhrase()`, `connectionRecencyPhrase()` | — | keep |
 | Elapsed time as an input, never as output | built — every caller of `daysSinceContact` either scores with it or converts it to a phrase; no surface shows the user a duration | `js/app.js` › `softRecencyPhrase()`, `bookStateFor()` | — | keep |
@@ -85,7 +85,7 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 | Gathering entrance | built — above the plan list on Tending; hidden until there is at least one person | `js/app.js` › `renderHearthEveningLegend()` → `#hearthEveningLegend` in `#screen-home` | 1 | keep |
 | Gathering as a presentation layer | built — a top-level layer that presents over the entry screen, above the screens and below the navigation | `index.html` › `#hearthGatheringLayer`, `js/app.js` › `openHearthEvening()`, `heSetLayerOpen()` | 2 | keep |
 | Stage 1, Arrive — the week Hearth has been holding | built | `js/app.js` › `heArriveMarkup()` | 2 | keep |
-| Weekly day and time setting | built — two doors, one implementation | `js/app.js` › `heSettingControls()` in the Gathering and `renderGatheringSetting()` in You, both on `updateHearthEveningSetting()` | 2 | keep |
+| Weekly day and time setting | built — two doors, one implementation | `js/app.js` › `heSettingControls()` in the Gathering and `renderGatheringSetting()` in Settings, both on `updateHearthEveningSetting()` | 2 | keep |
 | Stage 2, Look back — memories, promises, open threads | built | `js/app.js` › `renderHearthLookBack()` | 3 | keep |
 | Stage 3, Plan forward — the focused-person queue | built | `js/app.js` › `renderHearthPlanner()` | 4 | keep |
 | Swipe right — Show up | built | `js/app.js` › `heSwipePlanCurrentV21()` → `openShowUpSheet()` | 5 | keep |
@@ -164,7 +164,11 @@ The app launches on **Tending**, so every count below starts there. Before the 2
 
 | Capability | State | Lives at | Taps | Verdict |
 |---|---|---|---|---|
-| Five-tab navigation with the central spark | built | `index.html` › `.navbar` → `go(screen)` | — | keep |
+| Four destinations plus the central hearth | built 2026-09-09 (Phase 11) — Tending · My Folks · Tales · Plan. The hearth is a control over all four on its own layer and is not one of them; there is no fifth destination | `index.html` › `.navbar` → `go(screen)`, `js/app.js` › `HEARTH_ROOTS`, `#hearthDock` | — | keep |
+| Settings as a presentation rather than a destination | built 2026-09-09 (Phase 11) — every control that was on the You screen, opened from a persistent header button over whichever destination the user is on, returning them to it with its state and their focus. `go('profile')` and `go('you')` survive as aliases | `index.html` › `#appSettingsButton`, `#hearthSettingsLayer`; `js/app.js` › `openHearthSettings()`, `closeHearthSettings()` | 1 | keep |
+| Plan — the whole of the user's time, as a place | built 2026-09-09 (Phase 11) — the existing calendar surface mounted into a root instead of a sheet. Same session, same day, same timeline, same event editor; no second occurrence or calendar projection | `index.html` › `#screen-plan`, `#hearthPlanBody`; `js/calendar/calendar-surface.js` › `mount`, `unmount`, `selectedDay` | 1 | keep |
+| Hearth's own plans visible with the calendar off | built 2026-09-09 (Phase 11) — Plan reads canonical occurrences as well as EventKit, so a disconnected, denied, unavailable or failed integration hides nothing Hearth is keeping and is named in its own words | `js/calendar/calendar-surface.js` › `hearthOwnedInRange`, `calendarTrouble`, `TROUBLE_COPY` | — | keep |
+| Session-only navigation state | built 2026-09-09 (Phase 11) — each root keeps its scroll, My Folks its search, Tales its subtab and search, Plan its day and hour scale. No persistent key; a fresh launch opens on Tending | `js/app.js` › `hearthRootScroll`; `js/calendar/calendar-surface.js` › `planMemory` | — | keep |
 | Launch screen | built — opens on Tending | `js/app.js` › `go('home')` at boot | — | keep |
 | The first meeting: four quiet screens, then a conversation | built — replaced the five-form onboarding on 2026-08-18. Opening, name, manner, voice; then the shell dissolves and Hearth is talked to. Creates no people. | `js/onboarding/onboarding-flow.js` › `begin`, `enterMeeting`, `finish` | — | keep |
 | Everything the first meeting says, in one file | built — one substitution (`{name}`), every beat scripted so a model cannot improvise its way out of ending | `js/onboarding/onboarding-script.js` | — | keep |

@@ -54,11 +54,19 @@
        mean Hearth kept a journal only while Tales happened to be open. */
     'write_journal_entry'
   ]);
+  /* The four roots, and nothing else.
+
+     `profile: 'you'` sat here until 2026-09-09, when You stopped being a destination and
+     Plan took its place in the bar. Plan must be in this table: `screenContext` falls back
+     to `hearth_home` for a root it does not recognise, so a missing entry would not fail —
+     it would quietly tell the agent the user was standing in Tending while they were
+     looking at their week, and hand it Tending's actions to act on. Settings is a
+     presentation below rather than a root, because it is not a place. */
   const ROOT_SCREENS = Object.freeze({
     home: 'hearth_home',
     circle: 'my_folks',
     tales: 'tales',
-    profile: 'you'
+    plan: 'plan'
   });
   const selection = { personIds: [], planIds: [], memoryIds: [], calendarPlanId: null };
   let remoteConfiguration = { transport: null, consent: null };
@@ -189,6 +197,11 @@
     if (presentation === 'calendar') {
       return [...common, ...CALENDAR_PROPOSE, ...CALENDAR_EDITS, 'update_plan_draft', 'navigate_to_existing_screen'];
     }
+    /* Settings holds switches about Hearth, not records about anybody's life. It gets the
+       reads and the ambient writes every screen gets, and the way out. Nothing more: a
+       presentation that is not about the user's world should not widen what may be done
+       to it. */
+    if (presentation === 'settings') return [...common, 'navigate_to_existing_screen'];
     if (presentation === 'person_profile' || presentation === 'show_up') {
       return [...common, ...CALENDAR_PROPOSE, ...EMAIL_REPLY_DRAFT, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
     }
@@ -200,6 +213,13 @@
     }
     if (screen === 'my_folks' || screen === 'tales') {
       return [...common, ...EMAIL_REPLY_DRAFT, 'create_tending_intention', 'draft_outreach_message', 'open_memory_draft', 'navigate_to_existing_screen'];
+    }
+    /* Plan is the same week the calendar sheet showed, standing still. It is offered
+       exactly what that sheet was offered — no less, because the week is genuinely in
+       front of the user, and no more, because becoming a root did not make it a different
+       surface. */
+    if (screen === 'plan') {
+      return [...common, ...CALENDAR_PROPOSE, ...CALENDAR_EDITS, 'update_plan_draft', 'navigate_to_existing_screen'];
     }
     return [...common, 'navigate_to_existing_screen'];
   }
@@ -227,6 +247,12 @@
       visible.memoryIds.push(id(completedMemoryContext.memoryId));
       visible.planIds.push(id(completedMemoryContext.planId));
       visible.personIds.push(...uniqueIds(completedMemoryContext.personIds));
+    } else if (documentObject.getElementById('hearthSettingsLayer')?.classList.contains('show')) {
+      /* Settings, over whichever root the user is on. It is not a root — `route.root` still
+         names the place underneath it, which is where closing it returns them — but an
+         agent asked about "this" with Settings filling the screen is not being asked about
+         the destination behind it. */
+      presentation = 'settings';
     } else if (documentObject.getElementById('hearthGatheringLayer')?.classList.contains('show')) {
       presentation = 'gathering_flow';
       section = globalObject.HE_STAGE || documentObject.getElementById('talesEvening')?.dataset.stage || 'arrive';
@@ -269,6 +295,11 @@
       memoryIds: uniqueIds(selection.memoryIds).slice(0, 8)
     };
     const calendarDate = documentObject.getElementById('heCalendarDate')?.value || null;
+    /* The day Plan is showing, when Plan is what is showing. Read from the surface's own
+       session rather than from a second idea of "the selected day" kept here. */
+    const planDay = root === 'plan' && !presentation
+      ? (globalObject.HearthCalendarSurface?.selectedDay?.() ?? null)
+      : null;
 
     return {
       schemaVersion: 1,
@@ -277,7 +308,8 @@
       selected,
       draft,
       unsavedChanges: !!draft?.dirty,
-      dateRange: calendarDate ? { start: calendarDate, end: calendarDate } : null,
+      dateRange: calendarDate ? { start: calendarDate, end: calendarDate }
+        : planDay ? { start: planDay, end: planDay } : null,
       availableActions: availableActions(screen, presentation, !!draft?.dirty)
     };
   }
@@ -304,11 +336,21 @@
   }
 
   wrap('go', screen => {
+    /* Settings answers to `go` under its old names, and opening it is not going anywhere:
+       the destination underneath keeps its place, so it keeps what was selected on it too.
+       Clearing here would mean glancing at Settings from a person's page lost the person. */
+    if (screen === 'profile' || screen === 'you' || screen === 'settings') return;
     if (screen !== 'circle' && screen !== 'tales') selection.personIds = [];
     selection.planIds = [];
     selection.memoryIds = [];
     selection.calendarPlanId = null;
   });
+  /* Settings changes what is in front of the user without changing where they are, so the
+     context has to be re-read when it opens and again when it closes. Without this an agent
+     asked "what am I looking at" while Settings filled the screen would answer with the
+     destination behind it, which is the same class of mistake as a root the table forgot. */
+  wrap('openHearthSettings');
+  wrap('closeHearthSettings');
   wrap('openPerson', personId => { selection.personIds = uniqueIds([personId]); });
   wrap('openShowUpSheet', personId => { selection.personIds = uniqueIds([personId]); selection.planIds = []; });
   wrap('rescheduleProposedPlan', planId => {
@@ -829,7 +871,7 @@
     {
       type: 'object',
       properties: {
-        destination: { type: 'string', enum: ['hearth_home', 'my_folks', 'tales', 'you', 'person_profile', 'gathering_flow', 'calendar_event_review'] },
+        destination: { type: 'string', enum: ['hearth_home', 'my_folks', 'tales', 'plan', 'settings', 'you', 'person_profile', 'gathering_flow', 'calendar_event_review'] },
         object_id: { type: 'string', minLength: 1, maxLength: 128 }
       },
       required: ['destination'],
@@ -837,8 +879,17 @@
     },
     ({ destination, object_id }) => {
       const previous = screenContext();
-      const roots = { hearth_home: 'home', my_folks: 'circle', tales: 'tales', you: 'profile' };
+      const roots = { hearth_home: 'home', my_folks: 'circle', tales: 'tales', plan: 'plan' };
       if (roots[destination]) globalObject.go?.(roots[destination]);
+      /* Settings, and the name it used to answer to. `you` is kept in the enum because a
+         model may have been told about it, a saved conversation may still name it, and an
+         old value silently doing nothing is worse than an old value doing the right thing.
+         Neither is a root: both open the presentation, and `route.root` still names the
+         place underneath. */
+      else if (destination === 'settings' || destination === 'you') {
+        if (!globalObject.openHearthSettings) throw new Error('Settings is not available in this build');
+        globalObject.openHearthSettings();
+      }
       else if (destination === 'person_profile') {
         if (!object_id || !byPersonId(object_id)) throw new Error('Person not found');
         globalObject.openPerson?.(object_id);
@@ -854,6 +905,7 @@
           globalObject.closeHearthEvening?.();
           globalObject.closeShowUpSheet?.();
           globalObject.closeSheet?.();
+          globalObject.closeHearthSettings?.();
           documentObject.querySelector?.('#heCalendarExport [data-calendar-close]')?.click?.();
           globalObject.go?.(priorRoot);
           const priorPersonId = previous.selected.personIds[0] || previous.visible.personIds[0];
@@ -862,6 +914,7 @@
           else if (previous.route.presentation === 'show_up' && priorPersonId) globalObject.openShowUpSheet?.(priorPersonId);
           else if (previous.route.presentation === 'gathering_flow') globalObject.openHearthEvening?.(previous.route.section || 'arrive');
           else if (previous.route.presentation === 'calendar_event_review' && priorPlanId) globalObject.hearthOpenCalendarExport?.(priorPlanId);
+          else if (previous.route.presentation === 'settings') globalObject.openHearthSettings?.();
           requestContextRefresh('rollback:navigation');
           return { restored: true, screen: previous.route.screen, presentation: previous.route.presentation };
         }

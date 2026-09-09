@@ -149,7 +149,7 @@ There are two different things in this repository that involve a microphone, and
 The realtime agent is **disabled until both a transport and a current-version consent exist**, and that is the intended resting state. No provider, key, or endpoint is bundled.
 
 - A transport is supplied by `HearthAgent.configure({ transport })`, or by setting `window.HearthRealtimeTransport` before the bridge installs. `configure` updates only the keys it is given.
-- Consent is the user's separate answer, granted in a sheet raised the first time they reach for the hearth, stored by version in `hearth_realtime_consent_v1`, withdrawable from the **Talking with Hearth** row in You, and cleared by Reset Hearth. That row appears only in a build where a transport was configured.
+- Consent is the user's separate answer, granted in a sheet raised the first time they reach for the hearth, stored by version in `hearth_realtime_consent_v1`, withdrawable from the **Talking with Hearth** row in Settings, and cleared by Reset Hearth. That row appears only in a build where a transport was configured.
 - The harness is closed and exercised against a fake transport: context revisions, stale-call recovery, tool execution, confirmation approval and rejection, and teardown.
 
 ### Meeting Hearth
@@ -266,7 +266,7 @@ transport. Realtime speech will be the second and will reuse it rather than dupl
   action record, so a held action is answered by a person and cannot be self-approved.
 - **Receipts, not prose.** Every call produces an action record carrying the kernel's status;
   nothing parses the assistant's sentence to decide application state.
-- **Surface:** a deliberately plain sheet reached from You. The production interaction is
+- **Surface:** a deliberately plain sheet reached from Settings. The production interaction is
   meant to be voice; this exists so the intelligence can be driven and inspected first.
 
 **Not built, deliberately:** proactivity, autonomous action between turns, external

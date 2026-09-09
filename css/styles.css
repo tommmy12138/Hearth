@@ -8094,3 +8094,81 @@ body[data-theme="day"] .meeting-input{
     font-size:0.9375rem; line-height:1.4; color:var(--gold); margin:10px 0 2px;
     overflow-wrap:anywhere; white-space:pre-wrap}
 .email-reply-quote:empty{display:none}
+
+/* ═══════════ The shell, after Settings stopped being a place ═══════════
+
+   Four destinations and the hearth. The fourth used to be You; it is Plan now, and the
+   settings it held moved to a control in the header, which is where a thing about the app
+   rather than about the user's life belongs. Recorded 2026-09-09 in docs/DECISIONS.md. */
+
+/* The header carries the wordmark on the left and one control on the right. It was
+   `display:flex` with a gap and a single child, so pushing the control to the trailing
+   edge is all that changes about it. */
+#appHeader{justify-content:space-between}
+.header-settings{
+    flex:0 0 auto; margin-left:auto;
+    width:44px; height:44px; min-width:44px; min-height:44px;   /* the iOS target, exactly */
+    display:flex; align-items:center; justify-content:center;
+    background:none; border:none; padding:0; cursor:pointer;
+    border-radius:50%; color:var(--muted);
+    transition:color .2s, background .2s;}
+.header-settings svg{width:21px; height:21px; display:block}
+.header-settings:active{color:var(--ember); background:var(--tint-8)}
+.header-settings:focus-visible{outline:2px solid var(--ember); outline-offset:2px}
+.header-settings[aria-expanded="true"]{color:var(--ember); background:var(--tint-8)}
+
+/* Settings, presenting over whichever destination the user is on.
+
+   Built like the Gathering layer beside it — absolute inside the phone, faded in — but one
+   step higher, because it covers the bottom bar too. Changing destination behind an open
+   presentation is the thing every other modal in Hearth already refuses, and Settings
+   holds switches that reach iOS; it is not a thing to leave half-open behind a tab. */
+.settings-layer{
+    position:absolute; inset:0; z-index:32;
+    display:flex; flex-direction:column;
+    opacity:0; visibility:hidden; pointer-events:none;
+    transition:opacity var(--motion-sheet,480ms) ease, visibility 0s linear var(--motion-sheet,480ms);
+    background:
+      radial-gradient(120% 80% at 50% 0%, var(--glow1), transparent 55%),
+      var(--night);}
+.settings-layer.show{
+    opacity:1; visibility:visible; pointer-events:auto;
+    transition:opacity var(--motion-sheet,480ms) ease;}
+@media (prefers-reduced-motion:reduce){
+  .settings-layer{transition:none}
+  .settings-layer.show{transition:none}
+}
+.settings-bar{
+    flex:0 0 auto; display:flex; align-items:center; justify-content:space-between;
+    gap:12px; padding:calc(26px + env(safe-area-inset-top)) 24px 10px;}
+.settings-heading{
+    font-family:"EB Garamond","Georgia",serif; font-size:1.625rem; font-weight:700;
+    letter-spacing:.2px; color:var(--gold); margin:0;}
+.settings-heading:focus{outline:none}
+.settings-heading:focus-visible{outline:2px solid var(--ember); outline-offset:3px; border-radius:6px}
+.settings-close{
+    flex:0 0 auto; min-height:44px; padding:0 14px;
+    background:none; border:none; cursor:pointer;
+    font-family:"Figtree",sans-serif; font-size:0.9375rem; font-weight:700;
+    color:var(--ember); border-radius:16px;}
+.settings-close:active{background:var(--tint-8)}
+.settings-close:focus-visible{outline:2px solid var(--ember); outline-offset:2px}
+
+/* Plan's root. The calendar surface paints exactly what it paints into the sheet; the only
+   difference here is that the day has to clear the bottom bar, which a sheet did not. */
+.plan-body{flex:1 1 auto; min-height:0; padding-bottom:calc(78px + env(safe-area-inset-bottom))}
+/* A day Hearth is holding on its own, with no calendar behind it. Same block, said plainly
+   in words rather than by colour — the label inside it is what carries the meaning. */
+.hcal-event.hearth-only{border-style:dashed}
+/* What is true about the calendar, under the day rather than instead of it. Hearth-owned
+   plans stay on screen whatever the integration is doing, so this is a sentence beside
+   them, never a panel that replaces them. */
+.hcal-standing{margin:0 16px 10px; padding:11px 14px;
+    border:1px solid var(--line); border-radius:16px; background:var(--tint-3);
+    font-family:"Figtree",sans-serif; font-size:0.8125rem; line-height:1.45; color:var(--muted);}
+.hcal-standing p{margin:0}
+.hcal-standing .hcal-standing-do{
+    margin-top:8px; min-height:44px; padding:0 14px;
+    background:none; border:1px solid var(--line); border-radius:16px; cursor:pointer;
+    font-family:"Figtree",sans-serif; font-size:0.8125rem; font-weight:700; color:var(--ember);}
+.hcal-standing .hcal-standing-do:focus-visible{outline:2px solid var(--ember); outline-offset:2px}

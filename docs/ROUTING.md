@@ -4,6 +4,15 @@ Read the smallest set that fully governs the task.
 
 ## Recently completed
 
+The shell was reorganised on 2026-09-09 (Phase 11). Hearth's destinations are **Tending ·
+My Folks · Tales · Plan**; the central hearth is a control over all four rather than one of
+them; and **You** is no longer a tab — every control it held is a Settings presentation
+opened from the header, over whichever destination the user is on. Plan is the existing
+calendar surface mounted as a persistent root, reading canonical occurrences so that a
+switched-off calendar hides nothing Hearth is keeping. The decision is in `DECISIONS.md`;
+what is built and where is in `FEATURE-MAP.md`.
+
+
 `UI-LOOP-ALIGNMENT-PLAN.md` has been carried out (2026-07-27). The interface is now arranged around
 the core loop: the Gathering is entered from Tending and presents over the entry screen, the central
 spark captures from any tab in one tap, the app launches on Tending, and the unreachable surfaces are
@@ -27,6 +36,7 @@ Begin with the relevant active authority file and check `FEATURE-MAP.md` before 
 | Copy or terminology | `COPY.md`, `DECISIONS.md` |
 | AI or privacy behavior | `AI.md`, `DECISIONS.md`, relevant code |
 | Logic or persistence fix | `DECISIONS.md`, relevant code, `tests/browser-smoke.mjs` |
+| Where a destination lives, what a root owns, or where Settings is reached | `DECISIONS.md` (2026-09-09), `FEATURE-MAP.md`, `tests/navigation-shell.mjs`, `tests/browser-navigation.mjs` |
 | Release readiness | Current scope and decision documents, current test evidence, relevant code |
 
 `FEATURE-MAP.md` is the answer to "does this already exist?" — check it before building anything that sounds like it might. `product/core-loop.md`, `product/v1-scope.md`, and `architecture/navigation.md` each describe themselves as a source of truth; `STATUS.md` records what each is actually authoritative for. None of them is evidence that a behavior is built.

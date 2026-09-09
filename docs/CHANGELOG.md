@@ -1,5 +1,34 @@
 # Hearth Documentation Changelog
 
+## Product navigation and information architecture — 2026-09-09 (Phase 11)
+
+Hearth was reorganised around four places, on an owner decision recorded in `DECISIONS.md`
+that supersedes the "Not settled" paragraph of the 2026-08-31 entry and closes open decisions
+3 and 4 in `ROADMAP-FOUNDATION.md`.
+
+- **Four destinations: Tending · My Folks · Tales · Plan.** The central hearth stays where it
+  is, on its own layer over all four, and is not one of them. There is no fifth destination.
+- **You is retired as a tab.** Every control it held is a Settings presentation, opened from a
+  persistent header button over whichever destination the user is on, returning them to it
+  with its scroll, its search and their focus. `go('profile')` and `go('you')` survive as
+  compatibility aliases that open it; neither becomes a destination.
+- **Plan is a place, not a sheet.** It is the calendar surface Hearth already had, mounted
+  into a root instead of a modal — the same session, day, timeline and event editor. It adds
+  no second occurrence, plan or calendar projection, and opening it writes nothing.
+- **Tending and Plan are deliberately different questions.** Tending is the bounded subset
+  that deserves attention now, and Phase 09 remains the only thing that decides it. Plan is
+  the complete projection of time and ranks nobody.
+- **A switched-off calendar no longer hides a plan.** The surface read only EventKit, so with
+  the calendar off it showed nothing at all. Plan reads canonical occurrences too, and the
+  states it can be in — disconnected, not granted, denied, restricted, unavailable, failed —
+  are six sentences rather than one. Arriving at Plan asks iOS for nothing.
+- **The Gathering notification stops going through Tales.** It opens the Gathering over
+  Tending and gives Tending back. The Journal invitation reaches Tales with the Journal
+  section already selected.
+- **Navigation state is session-only.** Each root keeps its scroll, My Folks its search, Tales
+  its subtab and search, Plan its day and hour scale. No persistent key was added, and a fresh
+  launch opens on Tending.
+
 ## Pre-API alignment fix pass — 2026-08-19
 
 The stabilisation pass before a live model is connected, working from

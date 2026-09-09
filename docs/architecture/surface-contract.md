@@ -3,7 +3,7 @@
 **Status:** Approved current-product authority
 **Authority:** Source of truth for where each canonical store is written, read, displayed, and corrected.
 **Applies to:** The current browser implementation. `architecture/life-model.md` owns the concepts; this owns where they surface.
-**Last reviewed:** 2026-08-19
+**Last reviewed:** 2026-09-09
 
 ---
 
@@ -522,6 +522,46 @@ Correction
 
 ---
 
+## Navigation state — no store, deliberately
+
+Rearranging Hearth around four places on 2026-09-09 added no canonical store and no
+persistent key. Which destination the user is on, where each one was scrolled to, what
+My Folks was searched for, which Tales section was open, and which day Plan was showing all
+live in memory for the length of one session.
+
+That is a decision rather than an omission. A remembered destination that survived a
+relaunch would be Hearth deciding where somebody starts their day, and Hearth opens on
+Tending — what deserves attention now — precisely so that the first thing anybody sees is
+their life rather than the place they happened to leave the app.
+
+```text
+Written by
+  · nothing durable. `hearthRootScroll` in js/app.js is a Map; `planMemory` in
+    js/calendar/calendar-surface.js is a module-level object; both die with the tab
+
+Read by
+  · go() in js/app.js, when a destination is arrived at
+  · HearthCalendarSurface.mount(), when Plan is arrived at
+
+Visible at
+  · the destination itself, which is where the user left it
+
+Backup
+  · none. There is no key, so there is nothing to back up, reset or restore
+
+Correction
+  · going somewhere else, which is the whole of the interaction
+```
+
+The one key Plan does read is `hearth_calendar_context`, which already existed: it is
+Hearth's own Calendar switch, and Plan reads it so that arriving at a destination never
+causes iOS to be asked for a permission. Plan writes nothing at all — opening it calls
+`listInRange` on the calendar and `scheduled` on the occurrence store, and neither is a
+write. Settings is a presentation over a destination and holds no state of its own beyond
+which control opened it, so that focus can be given back.
+
+---
+
 ## Known gaps
 
 Named so a reader can tell a decision from an oversight.
@@ -529,7 +569,7 @@ Named so a reader can tell a decision from an oversight.
 | Store | Gap | Disposition |
 |---|---|---|
 | `hearth_self_v1` | What the user said about themselves has no review surface. They can tell Hearth things about their own life and cannot see the list back. | Real gap. Smaller than the life-context one — it is their own words rather than Hearth's paraphrase, so there is less to be wrong about — but the same argument applies. Not built. |
-| `hearth_persona_v1` | Renaming Hearth is only reachable during the first meeting. | Real gap. The name is shown in You; changing it is not offered there yet. |
+| `hearth_persona_v1` | Renaming Hearth is only reachable during the first meeting. | Real gap. The name is shown in Settings; changing it is not offered there yet. |
 | `fireside_events` | A legacy array read by look-back, memories and backup. No dedicated surface. | Legacy. Superseded in practice by occurrences; not yet migrated. |
 
 ---
