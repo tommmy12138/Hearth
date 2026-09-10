@@ -12730,16 +12730,6 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     if(plan?.planKind==='reach_out_intention')return `Reached out to ${names}`;
     return `${activityLabel(plan)} with ${names}`;
   }
-  function absoluteDate(plan){
-    const start=exactStart(plan);
-    if(start===null)return 'No exact date';
-    const ts=start;
-    const date=new Date(ts);
-    if(!Number.isFinite(date.getTime()))return 'Date not recorded';
-    const options={month:'short',day:'numeric',year:'numeric'};
-    options.hour='numeric';options.minute='2-digit';
-    return date.toLocaleString(undefined,options);
-  }
   function displayWhen(plan){
     const start=exactStart(plan);
     if(start!==null)return new Date(start).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
@@ -13581,13 +13571,57 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     if(event.key==='Enter'||event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){event.preventDefault();openEditor(card.dataset.lifecyclePlanId);}
   }
   function lifecycleContextMenu(event){const card=event.target.closest('.lifecycle-plan-card');if(!card)return;event.preventDefault();openEditor(card.dataset.lifecyclePlanId);}
+  /* Shared history, over the canonical records rather than over `PLANS`.
+
+     `PLANS` is the workflow store Tending owns, and reading it as the definition of what two
+     people have shared meant the page could only see evenings that began with a tap. Seven
+     paths in Hearth write an Occurrence and one of them writes a plan row, so a dinner
+     accepted from an email sat in the store, dated, with her id on it, and her page said
+     nothing had ever happened. `js/domain/person-history.js` composes the two — the
+     Occurrence as the spine, the plan consulted for the one thing it is authority for — and
+     deduplicates them by the identifiers that already join them.
+
+     With no occurrence store on the device the composition falls back to exactly what this
+     rendered before: every plan for that person, ordered newest first. */
+  function personHistoryEntries(personId){
+    const compose=window.HearthPersonHistory?.composePersonHistory;
+    if(typeof compose!=='function')return [];
+    let occurrences=[];
+    try{occurrences=window.HearthCalendarStack?.occurrences?.all?.()||[];}catch(e){occurrences=[];}
+    try{return compose({personId:String(personId),occurrences,plans:PLANS||[],planPersonIds}).entries;}
+    catch(e){return [];}
+  }
+  /* What the row is called. A plan-backed entry keeps the label Tending gave it, including
+     "Reach out" for an intention that has no activity — the occurrence's title is derived
+     from other fields and would quietly read "Time together" instead. */
+  function entryLabel(entry){
+    const plan=entry.planId?planById(entry.planId):null;
+    if(plan)return activityLabel(plan);
+    return entry.title||'Time together';
+  }
+  function entryDate(entry){
+    if(entry.at===null)return 'No exact date';
+    const date=new Date(entry.at);
+    if(!Number.isFinite(date.getTime()))return 'Date not recorded';
+    return date.toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+  }
+  /* Where it stands. A plan says so itself, in the words Tending has always used. Without
+     one, the occurrence's own lifecycle is the honest answer — and "In Tending" is not
+     available to it, because nothing in Tending is holding it. */
+  function entryStatus(entry){
+    const plan=entry.planId?planById(entry.planId):null;
+    if(plan)return historyStatus(plan);
+    if(entry.lifecycleStatus==='cancelled')return 'Let rest';
+    if(entry.occurredAt!==null||entry.lifecycleStatus==='completed')return 'Happened';
+    return 'Coming up';
+  }
   function renderProfileHistory(personId){
     if(personId===null||personId===undefined)return;
     const memoryNest=document.querySelector('#sheet .history-nest');if(!memoryNest)return;
     let section=document.getElementById('personPlanHistory');
     if(!section){section=document.createElement('section');section.id='personPlanHistory';section.className='plan-history-nest ui';memoryNest.parentNode.insertBefore(section,memoryNest);}
-    const plans=(PLANS||[]).filter(plan=>planPersonIds(plan).includes(String(personId))).sort((a,b)=>(exactStart(b)??Number(b.planned||0))-(exactStart(a)??Number(a.planned||0)));
-    section.innerHTML=`<div class="plan-history-head"><div><div class="history-kicker">Plans</div><div class="history-title">Shared history</div></div></div>${plans.length?`<div class="plan-history-list">${plans.map(plan=>`<div class="plan-history-row"><div><div class="plan-history-name">${esc(activityLabel(plan))}</div><div class="plan-history-date">${esc(absoluteDate(plan))}</div></div><span class="plan-history-status">${historyStatus(plan)}</span></div>`).join('')}</div>`:'<div class="plan-history-empty">Plans you make together will stay here after they leave Tending.</div>'}`;
+    const entries=personHistoryEntries(personId);
+    section.innerHTML=`<div class="plan-history-head"><div><div class="history-kicker">Plans</div><div class="history-title">Shared history</div></div></div>${entries.length?`<div class="plan-history-list">${entries.map(entry=>`<div class="plan-history-row" data-person-history-key="${esc(entry.key)}"><div><div class="plan-history-name">${esc(entryLabel(entry))}</div><div class="plan-history-date">${esc(entryDate(entry))}</div></div><span class="plan-history-status">${esc(entryStatus(entry))}</span></div>`).join('')}</div>`:'<div class="plan-history-empty">Plans you make together will stay here after they leave Tending.</div>'}`;
   }
   window.hearthRenderPlanHistory=renderProfileHistory;
   const priorOpenPerson=window.openPerson;

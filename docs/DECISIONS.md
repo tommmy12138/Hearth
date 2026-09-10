@@ -3359,3 +3359,94 @@ put down.
 
 Accepted. Amends the Phase 11 entry of 2026-09-09 on the Tending Calendar action only; everything
 else in that entry stands.
+
+## 2026-09-10 — Phase 13: a person is not a view of the plan table
+
+### Context
+
+`PLANS` is the store Tending owns — reach out, awaiting a reply, elapsed, reflected, released.
+It is not, and has not been since the substrate pass, the record of what two people have
+shared. That is the Occurrence. Seven paths in Hearth write an Occurrence and exactly one of
+them writes a `PLANS` row:
+
+| Writer | Writes a plan row |
+|---|---|
+| `js/domain/plan-bridge.js` — a plan made by tap | yes, it *is* the plan |
+| the command layer — `propose_occurrence`, `commit_occurrence` | no |
+| `record_interaction`, and the agent's life-context mutation | no |
+| a commitment whose completion was contact | no |
+| an accepted external-context plan proposal | no |
+| an approved email reply a provider confirmed sending | no |
+
+The person page read `PLANS`. So a dinner accepted from an email was a real, dated, canonical
+record sitting in the store with her id on it, and the page about her said nothing had ever
+happened between them. `get_person_context.plans` had the same defect and a second one: it
+matched `plan.personId` only, so a group plan naming somebody else made her a participant
+rather than the plan's person, and she fell out of her own context.
+
+### Decision
+
+**One person-centric read over the canonical records, and no second copy of them.**
+`js/domain/person-history.js` › `composePersonHistory({ personId, occurrences, plans })` is a
+pure function: plain arrays in, entries out, nothing written. `life-model.md` §4 names the
+failure it exists to avoid — "a new screen needing information in a different arrangement, and
+getting its own copy of the data rather than a new view over the same records."
+
+**The Occurrence is the spine; the plan is consulted.** A history built by iterating plans can
+only ever see plans. Built over occurrences it sees everything, and the plan row becomes what
+it actually is: the answer to *is this still in Tending*, asked of an entry rather than
+defining it. This follows the ownership table already in `life-model.md`.
+
+**Deduplication rests on identifiers, in both directions, and on nothing else.** A plan and its
+occurrence are one entry, joined by `plan.occurrenceId` (in all three shapes app.js has
+accepted) and by `occurrence.legacyPlanId` — both, because either half can be the one that
+survived a partial write. Time proximity is never evidence: two dinners on one night stay two
+dinners.
+
+**Nothing is projected and no plan is manufactured.** There is no `occurrence → plan` write and
+no bridge added in that direction, so there is no `plan → occurrence → plan` loop to make
+idempotent. The one write in this area remains `plan-bridge.js`, unchanged.
+
+**A plan whose occurrence is gone is still an entry.** `plan-bridge.js` › `releaseDeleted`
+deliberately leaves a plan in profile history after its calendar event is deleted. Building
+history from occurrences alone would delete an evening out of somebody's past because they
+tidied their calendar.
+
+**Contact that needed no plan stays with the read that owns it.** An Occurrence with an
+`occurredAt` and no `startDate` — "I ran into Ryan after church", an answered email — is
+excluded from shared history and remains under Interactions. Drawing it in both would have one
+phone call appear twice on one page under two headings.
+
+**Identity is exact.** Membership is string comparison against the ids records carry. No name
+matching, no fuzzy resolution, no new identity layer — the existing conservative sender/person
+resolution already refuses to attach a stranger's message to somebody the user loves, and an
+occurrence Hearth cannot place stays whole in the store and appears on nobody's page.
+
+**Copy stays with the surface.** Entries carry facts — tense, lifecycle, whether Tending holds
+it. The word printed is the surface's. A plan says where it stands in Tending's own words; an
+occurrence no plan owns may read "Coming up", "Happened" or "Let rest", and may never claim
+"In Tending", because nothing in Tending is holding it.
+
+### Consequences
+
+- `get_person_context.plans` is Occurrences and `PLANS` composed, soonest first. A row with a
+  null `id` is a standing plan nothing in Tending owns; its canonical id is `occurrenceId`.
+  `tests/retrieval-graph.mjs` no longer assumes the plan-backed row is first.
+- `absoluteDate(plan)` is gone; `entryDate(entry)` formats an entry's own time.
+- Adding an eighth writer of Occurrences now needs no change here. That is the point.
+
+### Deferred, and named so it reads as a decision rather than an oversight
+
+A plan the user closed appears under **Interactions** *and* under **Shared history** — once as
+contact that happened, once as a plan that happened. Measured against the same seeded state,
+the pre-Phase-13 render produced the identical pair, so this is older than this change and was
+not introduced by it. Both framings are honest and the two sections are the product's, not the
+domain's; resolving it means either narrowing Interactions to contact that needed no plan
+(which makes "when did we last connect" incomplete) or dropping completed plans from shared
+history (which makes the ledger incomplete). That is a presentation decision of the same
+family as the repeated-memory question deferred from Phase 12, and it is left with it.
+
+### Status
+
+Accepted. Extends the "plan / occurrence / calendar relationship" entry of the substrate pass;
+nothing in it is superseded.

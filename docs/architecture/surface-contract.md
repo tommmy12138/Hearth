@@ -3,7 +3,7 @@
 **Status:** Approved current-product authority
 **Authority:** Source of truth for where each canonical store is written, read, displayed, and corrected.
 **Applies to:** The current browser implementation. `architecture/life-model.md` owns the concepts; this owns where they surface.
-**Last reviewed:** 2026-09-09
+**Last reviewed:** 2026-09-10
 
 ---
 
@@ -139,14 +139,20 @@ Written by
 
 Read by
   · agent tools — get_occurrence, get_recent_interactions, list_calendar_attention
+  · get_person_context, through js/domain/person-history.js — the standing plans for one
+    person, composed over this store and PLANS together and deduplicated against each other
   · the calendar surface and sync coordinator
   · Tending, through the PLANS projection the bridge keeps in step
-  · the person sheet — personInteractions(personId) → interactions(personId, { limit: 3 })
+  · the person sheet — personInteractions(personId) → interactions(personId, { limit: 3 }),
+    and renderProfileHistory(personId) → composePersonHistory over this store and PLANS
 
 Visible at
   · Tending           the plan cards
   · Calendar sheet    the event, where one is linked
-  · Person → Plans    shared history, after a plan leaves Tending
+  · Person → Plans    shared history — every occurrence naming that person, whichever of the
+                      seven writers above made it, plus any plan whose occurrence is gone.
+                      One row per underlying record: a plan and its occurrence are joined by
+                      plan.occurrenceId and occurrence.legacyPlanId and drawn once
   · Person → Interactions  up to 3 completed Occurrences, newest first; an emailed reply
                            reads as "Email", from the same channel vocabulary as the rest
 

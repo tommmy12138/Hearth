@@ -29,6 +29,7 @@ const MODULES = [
   '../../js/domain/attention.js',
   '../../js/domain/commitment.js',
   '../../js/domain/people-query.js',
+  '../../js/domain/person-history.js',
   '../../js/domain/self-model.js',
   '../../js/domain/person-identity.js',
   '../../js/domain/identity-registry.js',

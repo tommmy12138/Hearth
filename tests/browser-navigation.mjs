@@ -1105,6 +1105,126 @@ check('Reduced motion turns off the arrival animation and the Settings fade, and
   && parseFloat(motionOn.settingsTransition) > 0 && parseFloat(motionOff.settingsTransition) === 0,
   { motionOn, motionOff });
 
+/* ── Scenario 11 — one person, every pathway ──────────────────────────────────
+   Her page could not see an evening that had not come from Tending. `PLANS` is the
+   workflow store, seven paths write an Occurrence and one of them writes a plan row, so
+   the choir recital in the fixture — dated, canonical, with her id on it — was invisible
+   on the page about her. This walks all three doors into her history at once: a plan made
+   by tap, an occurrence Hearth was already holding, and a dinner she proposed by email and
+   the user accepted, through the real ingestion runtime. */
+scenario('11 — Person history across pathways');
+
+const personHistory = await probe(SCENARIO, `(async () => {
+  // A plan the ordinary way, joined to its canonical record by the same reconciliation boot runs.
+  const canalAt = new Date(Date.now() + 5 * 86400000); canalAt.setHours(12, 0, 0, 0);
+  PLANS.push({ id: 'plan-nav-canal', personId: 9101, personIds: ['9101'], activity: 'Walk by the canal',
+    what: 'Walk by the canal', whenTimestamp: canalAt.getTime(), planned: Date.now(), done: false, state: 'confirmed' });
+  /* savePlans() emits state:plans, which is what boot subscribed the reconciliation to —
+     so the join has already happened by the time anything here asks. What matters is that
+     the canonical record exists and names the plan, not which call made it. */
+  savePlans();
+  hearthReconcilePlans('phase-13');
+
+  /* And a dinner she sent, read and accepted the way a person accepts one. Nothing in that
+     path writes a plan row: the acceptance gate writes an Occurrence and only an Occurrence.
+     The date is computed forward from today so the message says a real, future evening
+     whichever day this suite runs. */
+  const supper = new Date(Date.now() + 12 * 86400000);
+  const MONTH = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const provider = HearthEmailSource.createFixtureEmailProvider({
+    id: 'email-phase13', userAddresses: ['me@example.com'],
+    messages: [{
+      messageId: 'p13-supper', threadId: 'p13-thread',
+      from: 'Nadia Okonkwo <nadia@example.com>', to: 'me@example.com',
+      date: Date.now(), subject: 'Supper',
+      body: 'We are meeting ' + MONTH[supper.getMonth()] + ' ' + supper.getDate() + ' at 7 PM.'
+    }]
+  });
+  hearthExternalContext().register(provider);
+  const ingested = hearthExternalContext().ingest({ provider: 'email-phase13' }).status;
+  const proposal = hearthExternalContext().pending({ limit: 50 })
+    .find(one => one.kind === 'plan' && String(one.personId) === '9101' && one.acceptable
+      && one.mutation && one.mutation.startDate);
+  const accepted = proposal ? hearthExternalContext().accept(proposal.id) : { ok: false, reason: 'no_proposal' };
+  const plansAfterAccept = PLANS.length;
+
+  go('circle');
+  await new Promise(r => setTimeout(r, 220));
+  // In through the front door, by tapping her row rather than by calling openPerson.
+  const row = [...document.querySelectorAll('#circleList [onclick*="openPerson"]')]
+    .find(node => /Nadia/.test(node.innerText || ''));
+  if (row) row.click(); else openPerson(9101);
+  await new Promise(r => setTimeout(r, 340));
+
+  const rows = [...document.querySelectorAll('#personPlanHistory .plan-history-row')].map(node => ({
+    key: node.dataset.personHistoryKey,
+    name: (node.querySelector('.plan-history-name')?.innerText || '').trim(),
+    status: (node.querySelector('.plan-history-status')?.innerText || '').trim()
+  }));
+  const store = HearthCalendarStack.occurrences;
+  const sheetOpen = document.getElementById('sheet').classList.contains('show');
+  closeSheet();
+  await new Promise(r => setTimeout(r, 300));
+
+  return {
+    ingested,
+    acceptedOk: accepted.ok === true, acceptedStore: accepted.store || accepted.reason,
+    plansAfterAccept, sheetOpen,
+    returnedRoot: document.querySelector('.navitem[aria-current="page"]').dataset.screen,
+    rows,
+    keys: rows.map(r => r.key),
+    // Every occurrence naming her, so the page can be compared against the store itself.
+    hers: store.forPerson('9101').map(o => ({ id: o.id, title: o.title, plan: o.legacyPlanId })),
+    // The interaction with no plan behind it stays with the read that owns it.
+    interactionRows: [...document.querySelectorAll('#personKnowledge [data-person-interaction-id]')].length
+  };
+})()`);
+
+const named = (personHistory.rows || []).map(row => row.name);
+const joinedPlan = (personHistory.hers || []).find(one => one.plan === 'plan-nav-canal');
+check('A plan made in Hearth, an occurrence Hearth held, and a dinner accepted from an email are all on her page',
+  !!joinedPlan && personHistory.ingested === 'read'
+  && personHistory.acceptedOk && personHistory.acceptedStore === 'occurrences'
+  && named.includes('Walk by the canal') && named.includes('Choir recital with Nadia')
+  && named.includes('Supper')
+  && (personHistory.hers || []).length === 4,
+  personHistory);
+check('The email pathway wrote an occurrence and manufactured no plan to be seen through',
+  personHistory.plansAfterAccept === 1
+  && (personHistory.hers || []).filter(one => one.plan === null).length === 3,
+  { plansAfterAccept: personHistory.plansAfterAccept, hers: personHistory.hers });
+check('Nothing appears twice, however many ways it can be reached',
+  named.length === new Set(named).size
+  && (personHistory.keys || []).length === new Set(personHistory.keys || []).size
+  /* Four occurrences name her; one is contact that needed no plan, and it stays under
+     Interactions rather than being drawn a second time here. */
+  && named.length === 3 && personHistory.interactionRows >= 1,
+  { named, keys: personHistory.keys, interactionRows: personHistory.interactionRows });
+check('Her page opens by tapping her in My Folks and closing returns there',
+  personHistory.sheetOpen && personHistory.returnedRoot === 'circle', personHistory);
+
+/* No regression to the three roots beside her page, walked again after all of that. */
+const afterHistory = await probe(SCENARIO, `(async () => {
+  const out = {};
+  for (const root of ['home', 'tales', 'plan']) {
+    document.querySelector('.navitem[data-screen="' + root + '"]').click();
+    await new Promise(r => setTimeout(r, 260));
+    const screen = document.getElementById('screen-' + root);
+    out[root] = {
+      shown: screen.style.display !== 'none',
+      title: (document.getElementById('appTitle').textContent || '').trim(),
+      text: (screen.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 600)
+    };
+  }
+  return out;
+})()`);
+check('Tending, Tales and Plan still render their own records after the history is composed',
+  afterHistory.home?.shown && afterHistory.tales?.shown && afterHistory.plan?.shown
+  && afterHistory.home.title === 'Tending' && afterHistory.tales.title === 'Tales' && afterHistory.plan.title === 'Plan'
+  && /descant/.test(afterHistory.tales.text)
+  && /Walk by the canal|Choir recital/.test(afterHistory.plan.text),
+  afterHistory);
+
 // ── Storage, and what the console had to say ─────────────────────────────────
 const storage = await evaluate(`(() => {
   const keys = Object.keys(localStorage).sort();

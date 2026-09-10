@@ -431,6 +431,60 @@
     };
   }
 
+  /* A standing plan that nothing in Tending owns.
+
+     Same keys as `compactPlan`, so a model reading the list does not have to branch, with
+     `id` null because there is no plan to fetch or change — the canonical record is the
+     occurrence, and `get_occurrence` is what takes that id. Everything else about it is as
+     real as any plan: an evening accepted from an email is dated, has the person on it, and
+     is on the user's week. */
+  function compactStandingOccurrence(entry, occurrence) {
+    return {
+      id: null,
+      occurrenceId: entry.occurrenceId,
+      personId: null,
+      participantIds: uniqueIds(occurrence?.participantIds || []).slice(0, 8),
+      kind: occurrence?.gatheringId ? 'group' : 'occurrence',
+      activity: String(entry.title || '').slice(0, 240),
+      when: null,
+      startsAt: entry.startDate === null ? null : new Date(entry.startDate).toISOString(),
+      state: entry.lifecycleStatus
+    };
+  }
+
+  /* Planned time with one person that is still standing, however the record was made.
+
+     This used to read `PLANS` and match `plan.personId`, which failed twice: it could not see
+     an occurrence that never came from Tending — the email-derived dinner sitting in the
+     store with her id on it — and it missed a group plan where she was a participant rather
+     than the named one. `js/domain/person-history.js` composes the two stores and
+     deduplicates a plan against its own occurrence, so neither can be lost and neither is
+     returned twice. Soonest first, because what is ahead is what the question is usually
+     about. */
+  function standingPlansFor(personId, limit = 4) {
+    const compose = globalObject.HearthPersonHistory?.composePersonHistory;
+    const store = occurrenceStore();
+    if (typeof compose !== 'function') {
+      return plans().filter(plan => !plan.done && id(plan.personId) === id(personId)).slice(0, limit).map(compactPlan);
+    }
+    const occurrences = store?.all() || [];
+    const byOccurrenceId = new Map(occurrences.map(occurrence => [String(occurrence.id), occurrence]));
+    return compose({ personId, occurrences, plans: plans() }).entries
+      .filter(entry => entry.occurredAt === null
+        && entry.lifecycleStatus !== 'cancelled'
+        && entry.lifecycleStatus !== 'completed')
+      .sort((left, right) => {
+        const a = left.at === null ? Infinity : left.at;
+        const b = right.at === null ? Infinity : right.at;
+        return a - b || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
+      })
+      .slice(0, limit)
+      .map(entry => entry.planId
+        ? compactPlan(byPlanId(entry.planId))
+        : compactStandingOccurrence(entry, byOccurrenceId.get(entry.occurrenceId)))
+      .filter(Boolean);
+  }
+
   function compactMemory(memory) {
     if (!memory) return null;
     return {
@@ -502,7 +556,7 @@
           channelKnown: o.channel !== null,
           title: o.title
         })),
-        plans: plans().filter(plan => !plan.done && id(plan.personId) === id(person_id)).slice(0, 4).map(compactPlan),
+        plans: standingPlansFor(person_id, 4),
         intentions: owed.slice(0, 4).map(item => ({
           id: id(item.id),
           text: String(item.text || '').slice(0, 240),

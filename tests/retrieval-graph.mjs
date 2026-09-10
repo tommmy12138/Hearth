@@ -137,10 +137,14 @@ test('no conversational read needs an identifier that nothing hands out', async 
   await read('propose_occurrence', { title: 'Something', start_at: iso(now + DAY), person_ids: ['3'] });
   world.evaluate(`PLANS.push({ id: 'plan-tap-2', personId: 3, what: 'Coffee', when: 'Thursday', planned: Date.now(), state: 'reach_out_later', done: false })`);
 
+  /* `plans` composes the plan table and the occurrence store and orders by when a thing is,
+     not by which store holds it — so the row carrying a plan id is whichever one Tending
+     owns, and it is not necessarily first. A row with a null `id` is a standing evening no
+     plan owns; its canonical id is the occurrence, which `get_occurrence` already takes. */
   const exposed = {
     person_id: (await read('resolve_person', { reference: 'Ryan' })).personId,
     occurrence_id: (await read('get_scheduled_occurrences', { start_at: iso(now), end_at: iso(now + 7 * DAY) })).occurrences[0].id,
-    plan_id: (await read('get_person_context', { person_id: '3' })).plans[0].id
+    plan_id: (await read('get_person_context', { person_id: '3' })).plans.find(row => row.id)?.id
   };
 
   for (const [key, value] of Object.entries(exposed)) {

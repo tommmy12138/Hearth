@@ -42,7 +42,7 @@ filter. "When have I talked about starting a company?" is layer 4, because no fi
 
 | Question type | Example | Tool | Canonical source |
 |---|---|---|---|
-| One person, everything current | "What's going on with Josh?" | `get_person_context` | person + life context + occurrences + commitments + memories + opportunities |
+| One person, everything current | "What's going on with Josh?" | `get_person_context` | person + life context + occurrences + commitments + memories + opportunities; its `plans` are Occurrences and `PLANS` composed by `composePersonHistory()` |
 | A period | "What have I got this week?" | `get_scheduled_occurrences` | Occurrences, `scheduled()` |
 | **One day, whatever it held** | "What happened on the 12th?" | **`get_day`** | Occurrences + memories + Journal, composed by `composeDay()` |
 | Contact that happened | "When did I last see Josh?" | `get_recent_interactions` | Occurrences, `interactions()` |
@@ -90,6 +90,16 @@ question about March to every month Hearth holds is worse than failing.
 
 **No tool calls a model.** Retrieval is deterministic all the way down. Nothing in `js/domain/` or
 in any read handler makes a network call.
+
+**A person's plans are not the plan table.** `get_person_context.plans` used to filter `PLANS` on
+`plan.personId`, which made it blind twice over: to an evening that never came from Tending — an
+accepted email proposal writes an Occurrence and no plan row — and to a group plan where the person
+was a participant rather than the named one. It now composes both stores through
+`js/domain/person-history.js`, which joins a plan to its own occurrence through
+`plan.occurrenceId` and `occurrence.legacyPlanId` so neither can be lost and neither is returned
+twice. A row whose `id` is null is a standing plan nothing in Tending owns; its canonical id is
+`occurrenceId`, which `get_occurrence` takes. Graded by `tests/person-history.mjs` and
+`tests/person-context-retrieval.mjs`.
 
 **Every identifier a read requires is handed out by a read that needs none.** Four reads take a
 canonical id — `get_person_context` and `get_recent_interactions` take a person, `get_occurrence`

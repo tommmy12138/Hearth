@@ -296,3 +296,73 @@ test('with dinner tonight, what comes back is about tonight', async () => {
   assert.equal(context.recentInteractions.length, 3);
   assert.equal(JSON.stringify(context).match(/Old message/g)?.length ?? 0, 2, 'the deep past is cut off by the bound');
 });
+
+/* ── Person context is not a view of the plan table ──────────────────────────────── */
+
+/* `plans` used to read `PLANS` and match `plan.personId`, which failed the same two ways the
+   person page did. `PLANS` is the workflow store Tending owns; seven paths in Hearth write an
+   Occurrence and one of them writes a plan row, so an evening accepted from an email was
+   dated, canonical, had his id on it — and a tool named person context did not have it. And a
+   group plan naming somebody else made him a participant rather than the plan's person, so he
+   fell out of his own context. `js/domain/person-history.js` composes the two stores and
+   deduplicates a plan against its own occurrence. */
+
+test('an evening that never came from Tending is still in his context', async () => {
+  const seed = world => {
+    seedRyan(world);
+    world.evaluate(`HearthCalendarStack.occurrences.create({
+      title: 'Dinner at the Anchor', startDate: ${Date.now() + 4 * 86400000}, participantIds: ['${RYAN}'],
+      lifecycleStatus: 'draft', provenance: { sourceType: 'external', sourceId: 'external:msg-1:key-1' } })`);
+  };
+  const { world, context } = await askAboutRyan(seed);
+
+  assert.equal(world.state().plans.length, 0, 'no plan row was manufactured so a read could see it');
+  const dinner = context.plans.find(plan => plan.activity === 'Dinner at the Anchor');
+  assert.ok(dinner, 'and it is in his context anyway');
+  assert.equal(dinner.id, null, 'with no plan id, because nothing in Tending owns it');
+  assert.ok(dinner.occurrenceId, 'and the canonical id the model would need to change it');
+  assert.ok(dinner.startsAt, 'dated, like any other evening on his week');
+});
+
+test('a plan he is a participant in, rather than the named person, is his too', async () => {
+  const seed = world => {
+    seedRyan(world);
+    world.evaluate(`(() => { const o = HearthCalendarStack.occurrences.create({
+        title: 'Climbing night', startDate: ${Date.now() + 2 * 86400000},
+        participantIds: ['1', '${RYAN}'], lifecycleStatus: 'confirmed' });
+      PLANS.push({ id: 'plan-group', personId: 1, personIds: ['1', '${RYAN}'], groupActivity: true,
+        activity: 'Climbing night', what: 'Climbing night', whenTimestamp: ${Date.now() + 2 * 86400000},
+        occurrenceId: o.occurrence.id, planned: 1, done: false, state: 'confirmed' });
+      savePlans(); return 1; })()`);
+  };
+  const { context } = await askAboutRyan(seed);
+  const climbing = context.plans.filter(plan => plan.activity === 'Climbing night');
+  assert.equal(climbing.length, 1, 'once, not twice, and not never');
+  assert.equal(climbing[0].id, 'plan-group', 'and Tending still owns it');
+});
+
+test('one evening held in both stores is returned once', async () => {
+  const { context } = await askAboutRyan(seedRyan, { dinnerTonight: true });
+  /* The fixture writes the occurrence and the plan that points at it — the ordinary state of
+     every plan since the bridge landed. A read over both stores that did not join them would
+     hand the model the same dinner twice and let it say so out loud. */
+  assert.equal(context.plans.filter(plan => plan.activity === 'Dinner').length, 1);
+  assert.equal(context.plans[0].id, 'plan-dinner');
+  assert.ok(context.plans[0].occurrenceId);
+});
+
+test('an evening already behind him is not offered as something ahead', async () => {
+  const seed = world => {
+    seedRyan(world);
+    world.evaluate(`HearthCalendarStack.occurrences.create({
+      title: 'Last month\\u2019s supper', startDate: ${Date.now() - 30 * 86400000},
+      occurredAt: ${Date.now() - 30 * 86400000}, participantIds: ['${RYAN}'], lifecycleStatus: 'completed' })`);
+    world.evaluate(`HearthCalendarStack.occurrences.create({
+      title: 'A night they let go', startDate: ${Date.now() + 9 * 86400000},
+      participantIds: ['${RYAN}'], lifecycleStatus: 'cancelled' })`);
+  };
+  const { context } = await askAboutRyan(seed);
+  const encoded = JSON.stringify(context.plans);
+  assert.equal(encoded.includes('supper'), false, 'what happened is `recentInteractions`, not a standing plan');
+  assert.equal(encoded.includes('let go'), false, 'and a plan let go is not a plan');
+});
