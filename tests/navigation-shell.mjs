@@ -101,11 +101,29 @@ test('navigation and every destination carry a name assistive technology can hea
   for (const label of ['Tending', 'My Folks', 'Tales', 'Plan']) {
     assert.ok(HTML.includes(`<span class="ni-label">${label}</span>`), `${label} has a discernible name`);
   }
-  // Each root names itself, so arriving somewhere says where you arrived.
-  assert.match(HTML, /id="tendingHeading"[^>]*>Tending</);
-  assert.match(HTML, /id="myFolksHeading"[^>]*>My Folks</);
-  assert.match(HTML, /id="planHeading"[^>]*>Plan</);
-  assert.match(HTML, /<h2 class="t-headline ui">Tales<\/h2>/);
+  /* Each root names itself, so arriving somewhere says where you arrived.
+
+     Phase 11 did this with four sr-only headings, one per screen, announced and never
+     drawn — while the header above them spent its space repeating the name of the app on
+     every destination. Phase 12 moved the name into the header, where it is the page's one
+     h1: visible, announced, and the focus target on arrival. So the contract is stronger
+     than it was, and it is asserted on the mechanism that now carries it. */
+  const header = HTML.match(/<header class="ui" id="appHeader">([\s\S]*?)<\/header>/)[1];
+  assert.match(header, /<h1 class="app-title" id="appTitle" tabindex="-1">Tending<\/h1>/);
+  assert.match(header, /<p class="app-subtitle" id="appSubtitle">/);
+  assert.equal(/class="sr-only" id="(tending|myFolks|plan)Heading"/.test(HTML), false,
+    'and no screen keeps a silent second heading beside it');
+
+  // One title per destination, written on arrival, and never a count or a measure.
+  assert.match(APP, /const HEARTH_ROOT_TITLES=\{/);
+  for (const [root, name] of [['home', 'Tending'], ['circle', 'My Folks'], ['tales', 'Tales'], ['plan', 'Plan']]) {
+    assert.match(APP, new RegExp(`${root}:\\{title:'${name}'`), `${root} has no header title`);
+  }
+  const write = functionSource('hearthWriteAppTitle');
+  assert.match(write, /getElementById\('appTitle'\)/);
+  assert.match(write, /getElementById\('appSubtitle'\)/);
+  assert.match(functionSource('go'), /hearthWriteAppTitle\(screen\);/,
+    'the header is rewritten by the same pass that changes destination');
 });
 
 test('exactly one destination is current, and selection is not carried by colour alone', () => {
@@ -399,11 +417,18 @@ test('the Gathering’s pick-a-time calendar is still a modal that hands a time 
   assert.equal(/go\('plan'\)/.test(gathering), false, 'choosing a time is not a trip to Plan');
 });
 
-test('the Tending Calendar action goes to Plan rather than opening a second calendar', () => {
-  const action = functionSource('hearthOpenCalendarFromTending');
-  assert.match(action, /go\('plan'\)/);
-  assert.equal(/HearthCalendarSurface\.open\(/.test(action), false);
-  assert.match(HTML, /class="tending-calendar-action" onclick="hearthOpenCalendarFromTending\(\)" aria-label="Open your calendar"/);
+/* Tending used to carry its own "Calendar" pill, from a time when there was no other way
+   through to a calendar from this screen. Phase 11 put Plan in the bar; a second route to
+   it sitting at the top of Tending is the navigation saying the same thing twice, and it
+   was the first thing the eye met on the screen whose question is about today. Removed in
+   Phase 12 — the bar is the route, and this asserts there is no second one. */
+test('Tending does not carry a second route to Plan', () => {
+  const home = HTML.slice(HTML.indexOf('id="screen-home"'), HTML.indexOf('id="screen-circle"'));
+  assert.equal(/tending-calendar-action/.test(home), false);
+  assert.equal(/go\('plan'\)/.test(home), false);
+  assert.equal(/hearthOpenCalendarFromTending/.test(APP), false, 'and nothing is left behind it');
+  // Plan is still one tap away, from the bar, on every destination.
+  assert.match(HTML, /<button class="navitem" data-screen="plan" onclick="go\('plan'\)">/);
 });
 
 test('Plan reads canonical occurrences, so a switched-off calendar hides nothing', () => {

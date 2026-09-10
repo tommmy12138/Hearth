@@ -1018,7 +1018,6 @@ function renderCircle(){
   const cc0=document.getElementById('circleCount'); if(cc0) cc0.textContent = allActive.length + (allActive.length===1?' person':' people');
   const c = document.getElementById('circleList');
   c.innerHTML='';
-  const visibleGroupCount=hearthAppendGroupShelf(c,folksQuery);
 
   // group by category, in defined order; skip empty groups
   Object.keys(CATEGORIES).forEach(catKey=>{
@@ -1032,6 +1031,12 @@ function renderCircle(){
     c.appendChild(catHeader('New connections', CAT_COLORS._default.solid, uncat.length));
     uncat.forEach(p=> c.appendChild(circleItem(p)) );
   }
+  /* Groups, after the people in them.
+
+     The shelf used to open this screen, so "the people in your life" began with two group
+     cards and the first face was below the fold. A group is a way of looking at people the
+     user has already put here; it belongs under them, not in front of them. */
+  const visibleGroupCount=hearthAppendGroupShelf(c,folksQuery);
   // A search that finds no one says so plainly, and leaves the way back obvious.
   if(folksQuery && !activePeople.length && !visibleGroupCount && allActive.length){
     c.innerHTML=`<div class="folks-empty ui">No one here matches “${escapeHtml(folksQuery)}” yet.<br>Hearth searches names, groups, and the details you've saved.</div>`;
@@ -1096,10 +1101,12 @@ function circleItem(p){
   el.onclick=()=>openPerson(p.id);
   // soft recency — a feeling, never a number
   const days = daysSinceContact(p);
-  const recency = softRecencyPhrase(days);
+  /* With no contact recorded this said "nothing here yet", which then ran on into "· 1
+     memory" — the row denying it held anything and listing what it held, in one line. */
+  const recency = Number.isFinite(days) ? softRecencyPhrase(days) : '';
   const up = upcomingDateDays(p);
-  const dateHint = (up && up.days<=14) ? ` · ${up.occ} soon` : '';
-  const memHint = memCount ? ` · ${memCount} memor${memCount>1?'ies':'y'}` : '';
+  const dateHint = (up && up.days<=14) ? `${recency?' · ':''}${up.occ} soon` : '';
+  const memHint = memCount ? `${(recency||dateHint)?' · ':''}${memCount} memor${memCount>1?'ies':'y'}` : '';
   el.innerHTML=`
     <div class="folk-head">
       <div class="avatar" style="width:46px;height:46px;border-radius:16px;font-size:1rem;${avatarBG(p,cc)}">${avatarInner(p)}</div>
@@ -1195,6 +1202,25 @@ function hearthCurrentRoot(){
   return open || 'home';
 }
 
+/* What the header says, per destination.
+
+   One heading and one line under it, written on arrival. The line is what this place is
+   for in the plainest words that are still Hearth's — never a count, never a measure of
+   how the user is doing, and never an instruction. */
+const HEARTH_ROOT_TITLES={
+  home:{title:'Tending', sub:'What\u2019s worth noticing today.'},
+  circle:{title:'My Folks', sub:'The people in your life.'},
+  tales:{title:'Tales', sub:'Everything you\u2019ve kept.'},
+  plan:{title:'Plan', sub:'Your time, and what\u2019s in it.'}
+};
+function hearthWriteAppTitle(screen){
+  const named=HEARTH_ROOT_TITLES[screen]||HEARTH_ROOT_TITLES.home;
+  const title=document.getElementById('appTitle');
+  const sub=document.getElementById('appSubtitle');
+  if(title) title.textContent=named.title;
+  if(sub) sub.textContent=named.sub;
+}
+
 function go(screen){
   /* The names Settings used to answer to. Anything written before the restructure — a
      stored notification payload, the agent's own route table, a caller in a file nobody
@@ -1244,6 +1270,7 @@ function go(screen){
     // The selected tab was colour-only, so assistive tech had no way to hear it.
     if(on) n.setAttribute('aria-current','page'); else n.removeAttribute('aria-current');
   });
+  hearthWriteAppTitle(screen);
   // refresh dynamic screens on entry
   if(screen==='home') renderFollowUp();
   if(screen==='tales'){ renderHearth(); renderTalesLibrary(); renderHearthEvening(); renderHearthPlanner(); }
@@ -1436,7 +1463,11 @@ function commitmentIsRipe(c, at=Date.now()){
    asks how something went, because only a follow-up is about something that has already
    happened. */
 function commitmentPrompt(c){
-  const first = c.personName ? String(c.personName).split(' ')[0] : 'them';
+  /* `personName` is only present when whoever wrote the commitment denormalised one. Reading
+     it alone had the card asking "You told them you'd…" directly under a brief saying "You
+     told Mum you'd…", about the same promise. The person is the source of truth. */
+  const owner = c.personName || (PEOPLE||[]).find(x=>String(x.id)===String(c.personId))?.name || '';
+  const first = owner ? String(owner).split(' ')[0] : 'them';
   const what = String(c.text||c.action||'').trim();
   const kind = commitmentKind(c);
   if(kind==='promise'){
@@ -2292,10 +2323,28 @@ function formatBookDate(ts, withYear=false){
    a duration into something a person reads. */
 function bookStateFor(p){
   const days=daysSinceContact(p);
-  if(!Number.isFinite(days)) return {label:'New to Hearth', cls:''};
+  /* "New to Hearth" was shown to anybody with no recorded contact — including somebody with
+     memories kept, things Hearth had been told, a promise open and a plan three days out.
+     A page full of a person is not a page about a stranger, and the chip is the first thing
+     read on it. With nothing recorded either way there is nothing to say, and saying nothing
+     is the honest answer; the chip is only "new" when the page really is. */
+  if(!Number.isFinite(days)) return {label: hearthPersonIsUnknown(p) ? 'New to Hearth' : '', cls:''};
   if(days<=3) return {label:'Recently tended', cls:'recent'};
   if(days<21) return {label:'Warm thread', cls:''};
   return {label:'Quiet lately', cls:''};
+}
+/* Does Hearth actually hold anything about this person? Memories, things it was told,
+   details or dates the user typed, and promises still open — the same four sources the page
+   itself renders, so the chip cannot disagree with what is underneath it. */
+function hearthPersonIsUnknown(p){
+  if(!p) return true;
+  try{
+    if((p.details||[]).length || (p.dates||[]).length) return false;
+    if(typeof personMemories==='function' && personMemories(p).length) return false;
+    if(typeof hearthPersonContextNotes==='function' && hearthPersonContextNotes(p.id).length) return false;
+    if((COMMITMENTS||[]).some(c=>c && c.status==='open' && String(c.personId)===String(p.id))) return false;
+  }catch(e){ return false; }
+  return true;
 }
 function relationBookName(p){ return `${p.name.split(' ')[0]}’s book`; }
 function sharedChaptersFor(p,m){
@@ -2434,7 +2483,7 @@ function renderBookCover(p, mems){
     </div>
 
     <div class="cover-statusrow">
-      <div class="cover-state ${state.cls}">${state.label}</div>
+      ${state.label?`<div class="cover-state ${state.cls}">${state.label}</div>`:'<span></span>'}
       <button class="mb-add" onclick="openEditPerson(openPersonId)" aria-label="Edit ${escapeHtml(p.name)}">Edit</button>
     </div>
 
@@ -9090,12 +9139,23 @@ saveMemory = function(){
     const latest=allItems.find(x=>x.p) || null;
     if(hero){
       if(latest && latest.p){ const p=latest.p, m=latest.m, cc=catColor(p), count=mems(p).length; const photo=m&&m.photo?`<img src="${m.photo}" alt="Memory photo">`:(p.photo?`<img src="${p.photo}" alt="${h(p.name)}">`:`<div class="tales-photo-fallback" style="--pc:${cc.solid}">A moment kept warm</div>`);
-        hero.innerHTML=`<div class="tales-feature-card" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-kicker">From Tales</div><div class="tales-feature-grid"><div class="tales-photo-card">${photo}</div><div class="tales-feature-copy"><div class="tales-feature-quote">${h(firstName(p))}'s Memory Book is glowing.</div><div class="tales-feature-body">“${h(short((m&&m.text)||'You showed up.',132))}”</div><div class="tales-feature-meta"><span>Memory archive</span><span>${count} saved moment${count===1?'':'s'}</span><span>opens in Tales</span></div><div class="tales-feature-cta">Open Memory Book →</div></div></div></div>`;
-      } else { hero.innerHTML=`<div class="tales-feature-card" onclick="openTalesAddMemory()"><div class="tales-kicker">From Tales</div><div class="tales-feature-grid"><div class="tales-photo-card"><div class="tales-photo-fallback" style="--pc:var(--ember)">Your first story</div></div><div class="tales-feature-copy"><div class="tales-feature-quote">Books begin when something is worth keeping.</div><div class="tales-feature-body">Tell Hearth about a moment worth keeping. Whatever you choose to keep lives here.</div><div class="tales-feature-meta"><span>${peopleCountLabel(activePeopleCount())}</span><span>private by default</span></div><div class="tales-feature-cta">Tell Hearth →</div></div></div></div>`; }
+        /* The last thing the user kept, in their own words.
+
+           This card used to announce that somebody's "Memory Book is glowing" over three
+           chips reading "Memory archive", "N saved moments" and "opens in Tales" — a
+           sentence Hearth cannot know is true, above the names of its own storage and its
+           own navigation. Tales is meant to be reflective, and the most reflective thing
+           on this screen is the memory itself, so that is what the card is now: the line
+           they wrote, whose it is, and when. */
+        hero.innerHTML=`<div class="tales-feature-card" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-feature-grid"><div class="tales-photo-card">${photo}</div><div class="tales-feature-copy"><div class="tales-kicker">The last thing you kept</div><div class="tales-feature-quote">“${h(short((m&&m.text)||'You showed up.',120))}”</div><div class="tales-feature-body">${h(p.name)}${m&&m.ts?` · ${h(dateLabel(m.ts))}`:''}</div><div class="tales-feature-cta">Open ${h(firstName(p))}’s memories →</div></div></div></div>`;
+      } else { hero.innerHTML=`<div class="tales-feature-card" onclick="openTalesAddMemory()"><div class="tales-feature-grid"><div class="tales-photo-card"><div class="tales-photo-fallback" style="--pc:var(--ember)">A moment kept warm</div></div><div class="tales-feature-copy"><div class="tales-kicker">Nothing kept here yet</div><div class="tales-feature-quote">The first one can be small.</div><div class="tales-feature-body">A line about something you don’t want to lose is enough to begin.</div><div class="tales-feature-cta">Add memory →</div></div></div></div>`; }
     }
     if(bookList){
       const ps=people().filter(p=>{ if(!q) return true; const hay=[p.name,p.meta,p.why,cats()[p.cat],...(p.details||[]),...mems(p).map(m=>m.text)].join(' ').toLowerCase(); return hay.includes(q); });
-      const bookCard=function(p){ const cc=catColor(p), pm=mems(p), l=pm[0]; const rawDays=safe(()=>daysSinceContact(p),null); const days=Number.isFinite(rawDays)?Math.floor(rawDays):null; const contactLine=softRecencyPhrase(days); const meta=`${pm.length} saved moment${pm.length===1?'':'s'} · ${contactLine}`; return `<div class="tales-book ${Number.isFinite(days)&&days<=3?'recent':''}" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-book-head"><div class="avatar sm" style="${avBg(p,cc)}">${avInner(p)}</div><div><div class="tales-book-name">${h(p.name)}</div><div class="tales-book-meta">${h(meta)}</div></div><span class="tales-pill">Tales</span></div><div class="tales-book-snippet">${l?'Latest: “'+h(short(l.text,92))+'”':'No memories yet. The first saved moment will begin this book.'}</div></div>`; };
+      const bookCard=function(p){ const cc=catColor(p), pm=mems(p), l=pm[0]; const rawDays=safe(()=>daysSinceContact(p),null); const days=Number.isFinite(rawDays)?Math.floor(rawDays):null; /* "1 saved moment · nothing here yet" was the line this produced for a book with a
+           memory in it and no recorded contact — the second half appearing to contradict the
+           first. With nothing to say about recency it now says nothing. */
+        const contactLine=Number.isFinite(days)?softRecencyPhrase(days):''; const meta=`${pm.length} saved moment${pm.length===1?'':'s'}${contactLine?` · ${contactLine}`:''}`; return `<div class="tales-book ${Number.isFinite(days)&&days<=3?'recent':''}" style="--cat:${cc.solid};--cat-soft:${cc.soft};--cat-light:${cc.light}" onclick="openMemoryBook(${JSON.stringify(String(p.id)).replace(/"/g,'&quot;')})"><div class="tales-book-head"><div class="avatar sm" style="${avBg(p,cc)}">${avInner(p)}</div><div><div class="tales-book-name">${h(p.name)}</div><div class="tales-book-meta">${h(meta)}</div></div></div><div class="tales-book-snippet">${l?'Latest: “'+h(short(l.text,92))+'”':'No memories yet. The first saved moment will begin this book.'}</div></div>`; };
       if(!ps.length) bookList.innerHTML=q
         ? `<div class="tales-empty">No books match that search. Try a name, memory, or chapter.</div>`
         : `<div class="tales-empty">Memory Books begin with the people you choose to keep close.<div style="margin-top:14px"><button class="btn primary" onclick="go('circle');setTimeout(()=>openAddPerson(),80)">Add someone</button></div></div>`;
@@ -9121,13 +9181,21 @@ saveMemory = function(){
 
   function normalizePersonProfile(){
     const sheet=document.getElementById('sheet'); if(!sheet) return;
-    const kicker=sheet.querySelector('.history-kicker'); if(kicker){kicker.textContent='From Tales'; kicker.classList.add('profile-mode');}
-    const title=sheet.querySelector('.history-title'); if(title){title.textContent='Your book together'; title.classList.add('profile-mode-title');}
-    const sub=sheet.querySelector('.history-sub'); if(sub){sub.textContent='The last few things you kept. Everything is in Tales.';}
+    /* Scoped to the memory section, for the same reason the button below it is.
+
+       `#personPlanHistory` is inserted immediately before `.history-nest` and reuses these
+       three class names for its own head, so an unscoped query found the Plans section
+       first: the list of plans was retitled "Your book together", described as "the last
+       few things you kept", and the memory section underneath was left showing the static
+       fallback copy that was only ever meant for a sheet nobody had opened yet. */
+    const nest=sheet.querySelector('.history-nest'); if(!nest) return;
+    const kicker=nest.querySelector('.history-kicker'); if(kicker){kicker.textContent='From Tales'; kicker.classList.add('profile-mode');}
+    const title=nest.querySelector('.history-title'); if(title){title.textContent='Your book together'; title.classList.add('profile-mode-title');}
+    const sub=nest.querySelector('.history-sub'); if(sub){sub.textContent='The last few things you kept. Everything is in Tales.';}
     /* Scoped to the Recent threads header. An unscoped `.mb-add` also matched the
        Cover's Edit button — the only way into a person's profile — and relabelled it,
        leaving no route to fix a name, a category, or a saved detail. */
-    const add=sheet.querySelector('.history-head .mb-add'); if(add){add.textContent='Open full book'; add.onclick=function(e){e.preventDefault(); if(typeof openPersonId!=='undefined' && openPersonId!=null) window.openMemoryBookFromProfile(openPersonId);};}
+    const add=nest.querySelector('.history-head .mb-add'); if(add){add.textContent='Open full book'; add.onclick=function(e){e.preventDefault(); if(typeof openPersonId!=='undefined' && openPersonId!=null) window.openMemoryBookFromProfile(openPersonId);};}
   }
   const oldOpenPerson=window.openPerson;
   if(typeof oldOpenPerson==='function'){
@@ -12444,9 +12512,6 @@ window.hearthOpenAbout=function(){
    could stand in and one that floated over Tending — and the two would have drifted. The
    name is kept because "Calendar" is what the user is looking for; where it lands is the
    place that owns the whole of their time. */
-function hearthOpenCalendarFromTending(){
-  if(typeof go==='function') go('plan');
-}
 function hearthOpenCalendarFromGathering(){
   if(!window.HearthCalendarSurface){ showToast('The calendar isn’t available in this build.'); return; }
   window.HearthCalendarSurface.open({
@@ -12504,7 +12569,6 @@ function hearthOpenCalendarFromGathering(){
   else watch();
 })();
 
-window.hearthOpenCalendarFromTending=hearthOpenCalendarFromTending;
 window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
 
 /* The calendar sheet closes through the same path as every other sheet, so the drag
@@ -12813,7 +12877,12 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
   function commitmentRowMarkup(c){
     const id=esc(String(c.id));
     const kind=typeof commitmentKind==='function'?commitmentKind(c):'follow_up';
-    const first=c.personName?String(c.personName).split(' ')[0]:'them';
+    /* A commitment carries `personName` only when whoever wrote it happened to denormalise
+       one. Reading only that field had the row saying "You told them you'd…" directly under
+       a brief that said "You told Mum you'd…", from the same record — two sentences about
+       one promise disagreeing about who it is to. The person is the source of truth. */
+    const owner=c.personName||(typeof personById==='function'?(personById(c.personId)||{}).name:'')||'';
+    const first=owner?String(owner).split(' ')[0]:'them';
     const what=String(c.text||'').trim();
     const line = kind==='promise' ? (what?`You told ${first} you’d ${what}`:`A promise to ${first}`)
       : kind==='intention' ? (what?`You wanted to ${what}`:`You wanted to reach out to ${first}`)
@@ -12822,7 +12891,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const label = kind==='promise'?'Promised':kind==='intention'?'You meant to':kind==='reminder'?'Reminder':'Follow up';
     const due=typeof commitmentDueAt==='function'?commitmentDueAt(c):0;
     const when=due?bucketFor(due):'';
-    return `<div class="tending-commitment" data-commitment-id="${id}">
+    return `<div class="tending-commitment tending-asking" data-commitment-id="${id}">
       <div class="tc-main">
         <div class="tc-label">${esc(label)}${when?` · ${esc(when)}`:''}</div>
         <div class="tc-line">${esc(line)}</div>
@@ -12934,7 +13003,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
      one line, and showing the line is the honest form of what it knows. */
   function proposalRowMarkup(item){
     const id=esc(String(item.sourceId));
-    return `<div class="tending-commitment tending-attention" data-attention-id="${esc(item.id)}" data-proposal-id="${id}">
+    return `<div class="tending-commitment tending-attention tending-asking" data-attention-id="${esc(item.id)}" data-proposal-id="${id}">
       <div class="tc-main">
         <div class="tc-label">${esc(item.reason)}</div>
         <div class="tc-line">${esc(item.headline)}</div>
@@ -12951,7 +13020,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
      carries the date, so tomorrow evening is a different question rather than a suppression
      that has to be remembered and reset. Nothing is written by showing this. */
   function journalInvitationRowMarkup(item){
-    return `<div class="tending-commitment tending-attention" data-attention-id="${esc(item.id)}" data-journal-day="${esc(item.sourceId)}">
+    return `<div class="tending-commitment tending-attention tending-asking" data-attention-id="${esc(item.id)}" data-journal-day="${esc(item.sourceId)}">
       <div class="tc-main">
         <div class="tc-label">${esc(item.reason)}</div>
         <div class="tc-line">${esc(item.headline)}</div>
@@ -12979,6 +13048,12 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
   /* One attention item, drawn by whichever renderer already owned its shape. */
   function attentionRowMarkup(item){
     if(item.source==='commitment'){
+      /* The follow-up card above may already be asking about exactly this promise, in the
+         same words, with three answers under it. A row saying it again turns one question
+         into two things to read and gives the user two places to answer it from. Whichever
+         is asking, the promise is on the screen once. */
+      if(hhActiveIntention && String(hhActiveIntention.id)===String(item.sourceId)
+        && (document.getElementById('tendingFollowUp')?.innerHTML||'').trim()) return '';
       const commitment=(COMMITMENTS||[]).find(c=>c&&String(c.id)===String(item.sourceId));
       return commitment?commitmentRowMarkup(commitment):'';
     }
@@ -13003,6 +13078,17 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     let composed=null;
     try{ composed=attention?attention.brief():null; }catch(e){ composed=null; }
     if(!composed || composed.quiet || composed.daypart!=='morning'){
+      host.style.display='none'; host.innerHTML=''; return;
+    }
+    /* A precis is only a precis when there is more than it to take in.
+
+       The brief is `surfaced()` with a floor and a cap, so on a morning with three rows it
+       prints those same three rows, in the same order, immediately above themselves - the
+       screen saying everything twice and the user reading it twice to be sure the two halves
+       agreed. It appears when it is genuinely shorter than the list below it, and otherwise
+       the list is already the glance. */
+    const rows=(typeof tendingAttention==='function'?tendingAttention():[]).length;
+    if(rows<=composed.items.length){
       host.style.display='none'; host.innerHTML=''; return;
     }
     host.style.display='block';
@@ -13501,7 +13587,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     let section=document.getElementById('personPlanHistory');
     if(!section){section=document.createElement('section');section.id='personPlanHistory';section.className='plan-history-nest ui';memoryNest.parentNode.insertBefore(section,memoryNest);}
     const plans=(PLANS||[]).filter(plan=>planPersonIds(plan).includes(String(personId))).sort((a,b)=>(exactStart(b)??Number(b.planned||0))-(exactStart(a)??Number(a.planned||0)));
-    section.innerHTML=`<div class="plan-history-head"><div><div class="history-kicker">Plans</div><div class="history-title">Shared history</div><div class="history-sub">Plans stay here after they leave Tending. Memories remain separate below.</div></div></div>${plans.length?`<div class="plan-history-list">${plans.map(plan=>`<div class="plan-history-row"><div><div class="plan-history-name">${esc(activityLabel(plan))}</div><div class="plan-history-date">${esc(absoluteDate(plan))}</div></div><span class="plan-history-status">${historyStatus(plan)}</span></div>`).join('')}</div>`:'<div class="plan-history-empty">No plans are connected to this profile yet.</div>'}`;
+    section.innerHTML=`<div class="plan-history-head"><div><div class="history-kicker">Plans</div><div class="history-title">Shared history</div></div></div>${plans.length?`<div class="plan-history-list">${plans.map(plan=>`<div class="plan-history-row"><div><div class="plan-history-name">${esc(activityLabel(plan))}</div><div class="plan-history-date">${esc(absoluteDate(plan))}</div></div><span class="plan-history-status">${historyStatus(plan)}</span></div>`).join('')}</div>`:'<div class="plan-history-empty">Plans you make together will stay here after they leave Tending.</div>'}`;
   }
   window.hearthRenderPlanHistory=renderProfileHistory;
   const priorOpenPerson=window.openPerson;

@@ -2074,8 +2074,10 @@ body[data-theme="day"]{
 }
 #screen-tales .tales-library-tabs{
   display:grid;
-  /* Five sections since the Journal joined them. */
-  grid-template-columns:repeat(5,1fr);
+  /* Four ways of looking at what you kept, then a hairline, then the Journal — which is
+     not a fifth view of the same records but a different kind of record altogether. The
+     strip is where that difference costs nothing to show. */
+  grid-template-columns:repeat(4,1fr) 9px 1fr;
   gap:4px;
   margin:0 20px 14px;
   padding:4px;
@@ -6606,7 +6608,6 @@ select:focus-visible,
 .he-back,
 .he-forward-summary-btn,
 .section-row-actions button,
-.tending-calendar-action,
 .ptog{
   position:relative;
 }
@@ -6621,7 +6622,6 @@ select:focus-visible,
 .he-back::after,
 .he-forward-summary-btn::after,
 .section-row-actions button::after,
-.tending-calendar-action::after,
 .ptog::after{
   content:"";
   position:absolute;
@@ -7070,9 +7070,6 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
    relationship content underneath. Warm and editorial rather than a productivity grid:
    a week as a row of days, a day as a short list, and open time offered quietly. */
 .section-row-actions{display:flex;align-items:center;gap:10px}
-/* Tending's own way into the calendar, on the same rail as the cards below it. */
-.tending-top-actions{display:flex;justify-content:flex-end;margin:0 18px 10px}
-
 /* Feedback you have kept, read back in your own words. Quiet cards, newest first, each
    with the way to take it back — reading a note and being stuck with it is only half an
    answer. */
@@ -7089,11 +7086,11 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
   color:var(--muted);font-family:"Figtree",sans-serif;font-size:0.75rem;font-weight:700;
   cursor:pointer;-webkit-tap-highlight-color:transparent}
 .fb-note-remove:active{color:var(--ember-soft)}
-.tending-calendar-action,.he-calendar-action{display:inline-flex;align-items:center;gap:6px;
+.he-calendar-action{display:inline-flex;align-items:center;gap:6px;
   min-height:34px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;
   background:var(--tint-3);color:var(--muted);font-family:"Figtree",sans-serif;
   font-size:0.78125rem;font-weight:600;cursor:pointer;transition:.16s}
-.tending-calendar-action:active,.he-calendar-action:active{background:var(--tint-6);color:var(--cream);transform:scale(.98)}
+.he-calendar-action:active{background:var(--tint-6);color:var(--cream);transform:scale(.98)}
 /* Back sat on an 18px margin of its own while Calendar had none, so one button was
    inset from the content rail and the other ran into the edge of the screen, four
    pixels lower. The row carries the gutter for both. */
@@ -7539,11 +7536,11 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .hcal-delete:active{background:var(--tint-5)}
 
 @media (prefers-reduced-motion:reduce){
-  .hcal-wday-num,.hcal-today,.hcal-open,.tending-calendar-action,.he-calendar-action,
+  .hcal-wday-num,.hcal-today,.hcal-open,.he-calendar-action,
   .hcal-holdbar-cancel,.hcal-holdbar-confirm{transition:none}
   .hcal-wday:active .hcal-wday-num,.hcal-today:active,.hcal-open:active,
   .hcal-holdbar-cancel:active,.hcal-holdbar-confirm:active,
-  .tending-calendar-action:active,.he-calendar-action:active{transform:none}
+  .he-calendar-action:active{transform:none}
 }
 
 /* Tending lifecycle: the plan itself is the quiet surface. Exactly two actions remain
@@ -8073,7 +8070,7 @@ body[data-theme="day"] .meeting-input{
    shadow — because it is a sentence about the day rather than a thing to act on. Anything
    here that needs answering is already a row further down, and giving it a second button
    would be asking the same question twice on one screen. */
-.tending-brief{margin:0 0 16px}
+.tending-brief{margin:0 var(--gutter,18px) 18px}
 .tb-kicker{font-family:"Figtree",sans-serif; font-size:0.6875rem; font-weight:700;
     letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-bottom:8px}
 .tb-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px}
@@ -8172,3 +8169,232 @@ body[data-theme="day"] .meeting-input{
     background:none; border:1px solid var(--line); border-radius:16px; cursor:pointer;
     font-family:"Figtree",sans-serif; font-size:0.8125rem; font-weight:700; color:var(--ember);}
 .hcal-standing .hcal-standing-do:focus-visible{outline:2px solid var(--ember); outline-offset:2px}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════
+   PHASE 12 — one product, not five screens
+
+   Appended last, deliberately, because this file is cascade-ordered and several of the
+   rules below have to win against earlier `!important` overrides of the same elements.
+   Nothing here changes structure or behaviour: it is hierarchy, rhythm and weight.
+
+   The only shared value introduced is the gutter. Hearth already had four different page
+   insets — 18px on Tending, 20px in Tales, 24px on section rows, and none at all on the
+   morning brief, which is why that one ran off the edge of the phone. New and corrected
+   rules read it from here so the four destinations line up down a single edge.
+   ═══════════════════════════════════════════════════════════════════════════════════ */
+:root, body[data-theme="night"], body[data-theme="day"]{
+  --gutter:18px;
+  /* One step above the gutter, for the space between one section and the next. Sections
+     are separated by air rather than by rules and boxes. */
+  --section-gap:26px;
+}
+
+/* ── The header ─────────────────────────────────────────────────────────────────────
+   Names the place the user is standing, in the serif the rest of Hearth writes in, with
+   one plain line under it. Both are written by `go()`. It is the page's only h1. */
+.app-title-block{min-width:0}
+.app-title{
+  font-family:"EB Garamond","Georgia",serif;
+  font-size:1.75rem; line-height:1.06; letter-spacing:-.02em; font-weight:600;
+  color:var(--cream); margin:0;
+}
+.app-title:focus{outline:none}
+.app-title:focus-visible{outline:2px solid var(--ember); outline-offset:3px; border-radius:6px}
+.app-subtitle{
+  font-family:"Figtree",-apple-system,system-ui,sans-serif;
+  font-size:0.8125rem; line-height:1.35; letter-spacing:.01em;
+  color:var(--muted); margin:3px 0 0;
+}
+header{padding-left:var(--gutter); padding-right:var(--gutter);
+  padding-top:calc(30px + env(safe-area-inset-top)); padding-bottom:14px;
+  gap:12px; align-items:flex-start;}
+.header-settings{margin-top:-2px}
+/* The title is a duplicate of the destination already announced by the bar's current item,
+   so it is drawn for the eye and left to the h1 to be heard once. */
+body[data-theme="day"] .app-title{color:#4a382b}
+body[data-theme="day"] .app-subtitle{color:#74665a}
+
+/* ── One section heading, everywhere ────────────────────────────────────────────────
+   Small, quiet, uppercase, and always at the gutter. It exists so a list can say what it
+   is without a card, a rule or a second colour doing the work. */
+.hearth-section-head{
+  display:flex; align-items:baseline; justify-content:space-between; gap:12px;
+  margin:var(--section-gap) var(--gutter) 10px;
+}
+.hearth-section-head h2, .hearth-section-head h3{
+  font-family:"Figtree",-apple-system,system-ui,sans-serif;
+  font-size:0.6875rem; font-weight:700; letter-spacing:.09em; text-transform:uppercase;
+  color:var(--muted); margin:0;
+}
+
+/* ── Tales ──────────────────────────────────────────────────────────────────────────
+   The hairline that separates the four memory views from the Journal beside them. */
+.tales-tab-divider{
+  align-self:center; justify-self:center;
+  width:1px; height:18px; background:var(--line); border-radius:1px;
+}
+/* Keeping a moment is what this surface is for, so it is drawn as something to press
+   rather than as another small grey label above the search field. */
+#screen-tales .tales-library-head{justify-content:flex-start; margin:0 var(--gutter) 12px}
+#screen-tales .tales-library-head button{
+  min-height:40px; padding:0 16px;
+  border:1px solid var(--line); border-radius:999px;
+  background:var(--tint-4); color:var(--ember);
+  font-size:0.8125rem; font-weight:700;
+}
+#screen-tales .tales-library-head button:active{background:var(--tint-8)}
+#screen-tales .tales-library-head button:focus-visible{outline:2px solid var(--ember); outline-offset:2px}
+/* The hero now carries a memory rather than a headline about one, so the display size that
+   suited four words is wrong for a sentence somebody wrote. It is quieter and shorter, and
+   the kicker sits with the copy it labels instead of over the whole card. */
+#screen-tales .tales-feature-card{padding:16px !important; border-radius:24px !important;
+  margin-left:var(--gutter) !important; margin-right:var(--gutter) !important}
+#screen-tales .tales-photo-card{height:104px !important}
+#screen-tales .tales-feature-quote{
+  font-size:1.1875rem !important; line-height:1.28 !important; letter-spacing:-.01em !important;
+  margin:0 0 8px !important}
+#screen-tales .tales-kicker{margin-bottom:7px !important}
+#screen-tales .tales-feature-body{font-size:0.8125rem !important; color:var(--muted) !important}
+
+/* ── Tending: what is asking, and what is simply ahead ──────────────────────────────
+   Every row on Tending was drawn alike, so a promise the user made and a dinner already
+   in the diary carried the same weight — which makes a screen that has to be read rather
+   than glanced at. Rows that hold a question keep a warm edge; rows that are only ahead
+   stay flat. The words still carry the meaning ("Promised", "Happening today"), and the
+   answers are still the buttons, so nothing here is said by colour alone. */
+.tending-asking{
+  border-color:color-mix(in srgb, var(--ember) 26%, var(--line));
+  background:linear-gradient(180deg, var(--tint-8), var(--tint-3));
+}
+.tending-asking .tc-label{color:var(--ember-soft)}
+body[data-theme="day"] .tending-asking .tc-label{color:#a8542a}
+/* The one answer on a row that is asking is the one thing to press on it. */
+.tending-asking .tc-open:not(.tc-quiet){color:var(--ember); border-color:color-mix(in srgb, var(--ember) 34%, var(--line))}
+
+/* The rows sit at the gutter with the rest of the page, and breathe a little more. */
+#screen-home #people{margin:0 var(--gutter)}
+#screen-home #people .tending-commitment{margin-top:10px}
+#screen-home #people .tending-commitment:first-child{margin-top:0}
+
+/* The Gathering, in its new place under the day. It stops being the loudest thing on the
+   screen and becomes what it is: an hour later in the week, offered rather than pressed. */
+#screen-home #hearthEveningLegend{margin-top:var(--section-gap)}
+
+/* ── My Folks ───────────────────────────────────────────────────────────────────────
+   The two acts, under the search field they belong with, drawn as pills rather than as
+   two seventy-two-pixel cards standing between the user and the first face. Same acts,
+   same order, same destinations. */
+#screen-circle .circle-actions{margin:10px var(--gutter) 20px !important}
+#screen-circle .circle-action{
+  flex:0 1 auto !important; flex-direction:row !important; align-items:center !important;
+  /* 44px, because these stopped being seventy-two-pixel cards and a pill still has to be
+     reachable by a thumb. */
+  gap:7px !important; min-height:44px !important; padding:0 16px !important;
+  border-radius:999px !important;
+  background:var(--tint-4) !important; box-shadow:none !important;
+}
+body[data-theme="day"] #screen-circle .circle-action{box-shadow:none !important}
+#screen-circle .circle-action .ca-plus{
+  width:18px !important; height:18px !important; margin-bottom:0 !important;
+  background:transparent !important; font-size:1.0625rem !important;
+}
+#screen-circle .circle-action .ca-label{font-size:0.8125rem !important; font-weight:700 !important}
+#screen-circle .folks-search{margin-top:0}
+
+/* Showing up stays exactly one tap from every row — it is the loop's central act and
+   burying it was the mistake this control was built to fix. What it stops doing is
+   shouting: an ember-filled pill repeated down a list of faces turns the people in your
+   life into a queue of things to action. It is a quiet control on a card that is already
+   entirely tappable, and it keeps its accessible name. */
+.folk-showup{
+  background:transparent !important;
+  border-color:var(--line) !important;
+  color:var(--muted) !important;
+  font-weight:700 !important;
+}
+.folk-showup:active{background:var(--tint-7) !important; color:var(--cream) !important}
+.folk-showup:focus-visible{outline:2px solid var(--ember); outline-offset:2px}
+
+/* Groups, now under the people rather than over them, read as a shelf rather than as the
+   headline of the screen. */
+#screen-circle .hearth-groups-shelf{margin-top:var(--section-gap)}
+
+/* ── Plan ───────────────────────────────────────────────────────────────────────────
+   The day you are looking at, said as a heading rather than as a caption. It carries the
+   word "Today" now, so it deserves the weight of a heading. */
+.hcal-dayhead{
+  font-size:0.875rem !important; font-weight:700 !important; color:var(--cream) !important;
+  letter-spacing:.01em; padding-top:10px !important; margin-bottom:8px !important;
+}
+/* The marks that say a day has something in it were drawn at five pixels in a colour a
+   shade off the background, which on a phone is a day that looks empty. Same two marks,
+   the same two meanings, legible. */
+.hcal-wday-dots{gap:4px !important; height:6px !important}
+.hcal-dot{width:6px !important; height:6px !important; opacity:.95}
+.hcal-wday.on .hcal-dot{opacity:1}
+
+/* What is true about the calendar, said as a line beside the day rather than as a panel
+   above it. This sentence is on the screen every time Plan is opened without calendar
+   access, so it must not take the place a day's first hours should have. */
+.hcal-standing{
+  margin:0 var(--gutter) 8px !important; padding:9px 12px !important;
+  border-radius:14px !important; font-size:0.78125rem !important; line-height:1.4 !important;
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+}
+.hcal-standing p{flex:1 1 150px; min-width:0}
+.hcal-standing .hcal-standing-do{
+  margin-top:0 !important; min-height:34px !important; padding:0 12px !important;
+  font-size:0.75rem !important; flex:0 0 auto;
+}
+/* The calendar's two colours, on Plan.
+
+   `--hcal-mine` (the ember, for a plan Hearth made) and `--hcal-theirs` (the calm slate,
+   for the rest of a week) were declared on `.hearth-calendar-sheet` alone. Phase 11 mounted
+   the very same surface into this root instead, which is outside that selector — so on
+   Plan every `var(--hcal-mine)` resolved to nothing: the marks under a day that has
+   something in it were transparent, the selected day lost its ember pill, and the line
+   showing the current hour was drawn in no colour at all. The tokens belong to the surface,
+   not to the sheet it used to live in. */
+.plan-body{
+  --hcal-mine:var(--ember);
+  --hcal-theirs:var(--build);
+}
+
+/* ── The person page ────────────────────────────────────────────────────────────────
+   The memory section carried three ways of saying the same thing at once: a kicker
+   reading "From Tales", a title reading "Your book together", and a button reading "Open
+   full book". The title names it and the button says where the rest lives; the kicker was
+   the third. */
+#sheet .history-kicker.profile-mode{display:none}
+#sheet .history-head{align-items:center}
+
+/* ── Settings ───────────────────────────────────────────────────────────────────────
+   Half of these rows are `<div>`s and half are `<button>`s, and a button shrinks to fit
+   its contents however its display is set. So "Contacts", "Back up my Hearth" and every
+   other row that does something sat narrower than the rows around them, with their text
+   centred — one settings list drawn two different ways down the same edge. The refinements
+   that used to correct this were written against `#screen-profile`, which stopped existing
+   when Settings became a presentation. Said once, on the rows themselves. */
+.settings-layer .prow{width:auto}
+.settings-layer button.prow, .settings-layer .prow-action{
+  width:calc(100% - 48px); text-align:left; font:inherit; color:var(--cream);
+  background:none; border-left:none; border-right:none; border-top:none; cursor:pointer;
+}
+.settings-layer .prow-action:focus-visible{outline:2px solid var(--ember); outline-offset:-2px; border-radius:8px}
+.settings-layer .prow > span:first-child{min-width:0}
+
+/* Switching a tab in Tales still faded and lifted its panel under a reduced-motion
+   preference: the shared `ritual-fade-block` exemption never covered this rule, because
+   the panel declares an animation of its own. Changing tab is a change of view, and under
+   this preference a change of view should simply have happened. */
+@media (prefers-reduced-motion: reduce){
+  #screen-tales .tales-library-panel.active{animation:none}
+}
+/* On the narrowest phones the hero's picture takes a quarter of the width and leaves the
+   memory four lines to wrap through, so the card alone fills the screen and the library
+   underneath begins below the fold. The memory is the point of the card; at this width it
+   gets the whole of it, and the placeholder tile steps aside. */
+@media (max-width:360px){
+  #screen-tales .tales-feature-grid{grid-template-columns:1fr !important; gap:0 !important}
+  #screen-tales .tales-photo-card{display:none !important}
+}

@@ -184,6 +184,22 @@
   const monthLabel = ms => new Date(ms).toLocaleDateString([], { month: 'long', year: 'numeric' });
   const monthName = ms => new Date(ms).toLocaleDateString([], { month: 'long' });
   const longDay = ms => new Date(ms).toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  /* What a day is called, when the day is the one you are standing in.
+
+     The heading over the timeline read "Thursday, September 10, 2026" whichever day it was,
+     including today — so the one fact a person opens a calendar already knowing was the only
+     one it would not say, and the difference between today and next Thursday had to be worked
+     out from a small ember ring in the strip above. Tomorrow and yesterday are named for the
+     same reason; every other day keeps its full date, because that is what it needs. */
+  const dayHeading = ms => {
+    const day = startOfDay(ms);
+    const today = startOfDay(Date.now());
+    const shortDay = new Date(ms).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    if (day === today) return `Today · ${shortDay}`;
+    if (day === addDays(today, 1)) return `Tomorrow · ${shortDay}`;
+    if (day === addDays(today, -1)) return `Yesterday · ${shortDay}`;
+    return longDay(ms);
+  };
   const reduceMotion = () => { try { return !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; } };
   const round = n => Math.round(n * 1000) / 1000;
   const dateInput = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -755,7 +771,7 @@
        two could not come apart. */
     const empty = !panel && read && inCache && !allDay.length && !timed.length;
     return `<div class="hcal-pane">
-      <div class="hcal-dayhead" role="heading" aria-level="3">${esc(longDay(day))}</div>
+      <div class="hcal-dayhead" role="heading" aria-level="3">${esc(dayHeading(day))}</div>
       ${standing || ''}
       ${allDay.length ? `<div class="hcal-allday">${allDay.map(e => eventRow(e)).join('')}</div>` : ''}
       ${empty ? '<p class="hcal-dayempty">Nothing on this day.</p>' : ''}
@@ -1174,8 +1190,15 @@
   function mount(options = {}) {
     const host = q(ROOT_BODY);
     if (!host) return false;
-    // Already standing here — a repeated arrival refreshes the day rather than restarting it.
-    if (session && session.mode === 'root') { render(); return true; }
+    // Already standing here — a repeated arrival refreshes the day rather than restarting it,
+    // and an arrival that names a day goes to that day. Plan is the one calendar somebody can
+    // already be standing on when something asks it to show a date, so ignoring the date it was
+    // handed left the caller looking at whichever day happened to be open.
+    if (session && session.mode === 'root') {
+      const wanted = options.day != null ? startOfDay(options.day) : null;
+      if (wanted != null && wanted !== session.selectedDay) goToDay(wanted); else render();
+      return true;
+    }
     // A modal calendar is up. It is the thing in front of the user; it goes first.
     if (session) close();
     const remembered = planMemory;

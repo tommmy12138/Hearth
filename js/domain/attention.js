@@ -220,6 +220,20 @@
 
   const firstNameOf = name => String(name || '').trim().split(/\s+/)[0] || 'them';
 
+  /* Does this line already say who it is with?
+
+     Titles people write almost always name the person — "Choir recital with Nadia", "Walk
+     with Tobias" — and a surface that appends the name again produces "Walk with Tobias with
+     Tobias". One duplicated name is enough to make an entire screen read as generated rather
+     than as somebody's own words handed back to them. */
+  const namesTitleUses = (title, person) => {
+    const haystack = ` ${String(title || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+    return [person && person.name, firstNameOf(person && person.name)]
+      .map(value => String(value || '').trim().toLowerCase())
+      .filter(value => value && value !== 'them')
+      .some(value => haystack.includes(` ${value.replace(/[^\p{L}\p{N}]+/gu, ' ')} `));
+  };
+
   /* ── The one persisted thing ────────────────────────────────────────────────────────────
 
      Three ledgers, and none of them is a fact about the user's life. A dismissal is their
@@ -476,7 +490,7 @@
           materialKey: hash(`${occurrence.startDate}|${occurrence.lifecycleStatus}|${title}`),
           personId: person ? String(person.id) : null,
           personName: person ? person.name : null,
-          headline: first ? `${title} with ${first}` : title,
+          headline: first && !namesTitleUses(title, person) ? `${title} with ${first}` : title,
           when: finite(occurrence.startDate, null),
           /* A card is a surface Tending already owns. Saying it again as a row would be the
              same dinner twice on one screen. */

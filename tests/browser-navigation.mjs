@@ -299,6 +299,11 @@ const walk = await probe(SCENARIO, `(async () => {
       othersHidden: hidden.every(display => display === 'none'),
       current,
       text: (screen.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 900),
+      /* Phase 12 moved each destination's name out of its scroll and into the header, where
+         it is the page's one h1 and is rewritten on every arrival. So "where am I" is read from
+         there, and the root itself is asked only for its own records. */
+      title: (document.getElementById('appTitle').textContent || '').trim(),
+      subtitle: (document.getElementById('appSubtitle').textContent || '').trim(),
       sparkVisible: !!document.getElementById('navSpark').offsetParent,
       settingsVisible: !!document.getElementById('appSettingsButton').offsetParent
     });
@@ -312,9 +317,15 @@ check('Every destination shows its own root, hides the other three, and is the o
   walk.map(({ root, shown, othersHidden, current }) => ({ root, shown, othersHidden, current })));
 check('Each root shows its own identifying content',
   /Nadia Okonkwo/.test(at('circle').text)
-  && /Tales/.test(at('tales').text)
+  && /descant/.test(at('tales').text)
   && /Choir recital with Nadia|Calendar|Settings/.test(at('plan').text),
   { folks: at('circle').text.slice(0, 200), tales: at('tales').text.slice(0, 200), plan: at('plan').text.slice(0, 300) });
+check('The header names the destination the user is standing on, and says what it is for',
+  walk.every(entry => entry.title === { home: 'Tending', circle: 'My Folks', tales: 'Tales', plan: 'Plan' }[entry.root])
+  && walk.every(entry => entry.subtitle.length > 0)
+  // Never a count, and never a measure of how the user is doing.
+  && walk.every(entry => !/\\d/.test(entry.subtitle)),
+  walk.map(({ root, title, subtitle }) => ({ root, title, subtitle })));
 check('The hearth and the settings control are reachable from all four destinations',
   walk.every(entry => entry.sparkVisible && entry.settingsVisible), walk.map(e => ({ root: e.root, spark: e.sparkVisible, settings: e.settingsVisible })));
 
@@ -638,19 +649,26 @@ check('Plan keeps its selected day across a destination change, and writes nothi
   && plan.occurrencesAfter === plan.occurrencesBefore,
   plan);
 
+/* Tending's own "Calendar" pill went in Phase 12: it opened Plan, which the bar already
+   does, from the top of the one screen that is supposed to be about today. What has to
+   remain true is that the bar still reaches Plan, and still reaches the mounted root
+   rather than the modal sheet. */
 const tendingCalendar = await probe(SCENARIO, `(async () => {
   go('home');
   await new Promise(r => setTimeout(r, 240));
-  document.querySelector('.tending-calendar-action').click();
+  const shortcut = document.querySelector('#screen-home .tending-calendar-action');
+  document.querySelector('.navitem[data-screen="plan"]').click();
   await new Promise(r => setTimeout(r, 700));
   return {
+    shortcutGone: !shortcut,
     root: document.querySelector('.navitem[aria-current="page"]').dataset.screen,
     mounted: HearthCalendarSurface.isMounted(),
     sheetOpen: !!document.querySelector('#hearthCalendarSheet.show')
   };
 })()`);
-check('Tending’s Calendar action arrives at Plan rather than a second calendar',
-  tendingCalendar.root === 'plan' && tendingCalendar.mounted && !tendingCalendar.sheetOpen, tendingCalendar);
+check('Plan is reached from the bar, and Tending carries no second route to it',
+  tendingCalendar.shortcutGone && tendingCalendar.root === 'plan'
+  && tendingCalendar.mounted && !tendingCalendar.sheetOpen, tendingCalendar);
 
 // ── Scenario 6 — Tending Reply ───────────────────────────────────────────────
 scenario('6 — Tending Reply');

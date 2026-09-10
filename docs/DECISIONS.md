@@ -3296,3 +3296,66 @@ ranking anybody.
 
 Accepted. Supersedes the "Not settled" paragraph of 2026-08-31 and closes open decisions 3 and 4
 in `docs/ROADMAP-FOUNDATION.md`.
+
+## 2026-09-10 — Phase 12: one product, not five screens
+
+### Context
+
+Phase 11 settled the architecture — Tending, My Folks, Tales, Plan, the central hearth, and
+Settings as a presentation. It did not settle how those four surfaces *read*. Each had grown its
+own idea of a page inset, its own way of heading a section, its own idea of how loud an action
+should be, and each opened by telling the user the name of the app they had just chosen to open.
+The four places worked; they did not look like one product.
+
+### Decision
+
+**The header names the place, not the app.** The wordmark and its tagline sat above all four
+destinations. `#appTitle` and `#appSubtitle` are written by `go()` on every arrival: the
+destination's name in the serif, and one plain line saying what the place is for. It is the page's
+one h1 and the focus target on arrival, which retired the four `sr-only` headings that used to do
+that job silently, and the in-screen `<h2>Tales</h2>` that duplicated it.
+
+**One gutter.** `--gutter` (18px) and `--section-gap` (26px), declared once. New and corrected
+rules read them. Existing rules were not swept — this file is cascade-ordered and a sweep is a
+different, riskier change than the one this phase was asked for.
+
+**A row that asks something looks different from a row that is only ahead.** `.tending-asking` on
+commitments, email proposals and the journal invitation. Colour is never the signal on its own:
+the label ("Promised", "Happening today") and the answers still carry it.
+
+**One question is asked once.** The follow-up card and the attention row were drawing the same
+promise, in the same words, on the same screen; the row stands down while the card is asking. The
+morning brief appears only when it is genuinely shorter than the list it summarises.
+
+**Navigation says a thing once.** Tending's own "Calendar" pill opened Plan, which the bar already
+does, from the top of the one screen that is about today. Removed. This supersedes the Phase 11
+consequence line "The Tending Calendar action navigates to Plan"; the bar is the route.
+
+**Tales leads with a memory, not with a claim about one.** The hero said a person's "Memory Book
+is glowing" above three chips naming Hearth's own storage and navigation. It now carries the last
+thing the user kept, in their words, with whose it is and when. The Journal is separated from the
+four memory views by a hairline in the tab strip, because it is a different kind of record.
+
+**Plan says which day it is.** "Today · Thursday, September 10", and tomorrow and yesterday by
+name. What is true about the calendar is a line beside the day rather than a panel above it.
+
+### Rationale
+
+Every change above removes something the user had to read, look past, or work out. None of them
+add a capability. That is the whole shape of the phase: Hearth is a place you visit briefly to
+understand your life and then leave, and the measure of these surfaces is how quickly they can be
+put down.
+
+### Consequences
+
+- Destination names live in the header. Anything that wants to name a root reads
+  `HEARTH_ROOT_TITLES`.
+- A subtitle may never be a count or a measure of how the user is doing; `tests/browser-navigation.mjs`
+  asserts no digit appears in one.
+- `--hcal-mine` and `--hcal-theirs` belong to the calendar surface, not to the sheet it used to
+  live in. They are declared on `.plan-body` as well.
+
+### Status
+
+Accepted. Amends the Phase 11 entry of 2026-09-09 on the Tending Calendar action only; everything
+else in that entry stands.

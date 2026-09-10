@@ -96,7 +96,10 @@ test('the new rows reuse the existing row shape rather than inventing one', () =
   for (const fn of ['proposalRowMarkup', 'journalInvitationRowMarkup', 'occurrenceRowMarkup']) {
     const body = APP.match(new RegExp(`function ${fn}\\(item\\)\\{[\\s\\S]*?\\n  \\}`));
     assert.ok(body, `${fn} is missing`);
-    assert.match(body[0], /class="tending-commitment tending-attention"/,
+    /* One shape for "something is here", however it got here. A row may add `tending-asking`
+       on top of it — Phase 12's distinction between a row holding a question and a row that
+       is only something ahead — but the shared shape underneath it is not optional. */
+    assert.match(body[0], /class="tending-commitment tending-attention(?: tending-asking)?"/,
       'one shape for "something is here", however it got here');
     assert.match(body[0], /tc-main|tc-line/);
   }

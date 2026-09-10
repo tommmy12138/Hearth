@@ -57,7 +57,8 @@ test('the Journal is a Tales library panel like the four beside it, and displace
   const panels = [...HTML.matchAll(/data-tales-panel="([a-z]+)"/g)].map(match => match[1]);
   assert.deepEqual(panels, ['people', 'recent', 'groups', 'shared', 'journal']);
 
-  assert.match(HTML, /id="talesTabJournal"[^>]*class="tales-library-tab"/, 'the tab carries the shared class');
+  assert.match(HTML, /id="talesTabJournal"[^>]*class="tales-library-tab(?: [^"]*)?"/,
+    'the tab carries the shared class, whatever else it carries beside it');
   assert.match(HTML, /id="talesTabJournal"[^>]*role="tab"/);
   assert.match(HTML, /id="talesTabJournal"[^>]*aria-controls="talesPanelJournal"/);
   assert.match(HTML, /id="talesPanelJournal"[^>]*class="tales-library-panel"/, 'and the panel carries the shared class');
@@ -77,8 +78,17 @@ test('the panel is revealed by exactly the display handling the other panels use
   assert.match(CSS, /#screen-tales \.tales-library-panel\.active\{\s*display:block/,
     'and revealed by the shared rule, which is what the toggle above sets');
 
-  // A fifth section means a fifth column, or the tabs silently overflow their row.
-  assert.match(CSS, /#screen-tales \.tales-library-tabs\{[\s\S]*?grid-template-columns:repeat\(5,1fr\)/);
+  /* Five sections need five tab tracks, or the strip silently wraps and the Journal drops
+     onto a second row inside the pill. Phase 12 added a sixth track between the fourth tab
+     and the Journal — a nine-pixel hairline, because the Journal is a different kind of
+     record from the four views of memories beside it — so the contract asserted here is
+     that every tab still has a track of its own. */
+  const strip = CSS.match(/#screen-tales \.tales-library-tabs\{[\s\S]*?grid-template-columns:([^;]+);/);
+  assert.ok(strip, 'the tab strip has no column definition');
+  assert.match(strip[1], /repeat\(4,1fr\) 9px 1fr/,
+    'four memory views, a hairline, then the Journal — six tracks for five tabs and a rule');
+  assert.match(HTML, /<span class="tales-tab-divider" aria-hidden="true"><\/span>/,
+    'and the hairline is the sixth item, so it occupies the track rather than a tab doing so');
 });
 
 // ── The render path actually reaches it ──────────────────────────────────────
