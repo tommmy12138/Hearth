@@ -431,6 +431,47 @@ test('a status word is never claimed for a record Tending is not holding', () =>
   assert.ok(/Coming up/.test(source) && /Happened/.test(source) && /Let rest/.test(source));
 });
 
+/* ── The word the row actually prints ────────────────────────────────────────────────────
+
+   Run rather than read, over entries the real composition produced.
+
+   Nothing closes an ordinary plan when its evening passes, so an occurrence sits at
+   `lifecycleStatus: 'draft'` with `occurredAt: null` indefinitely. `entryStatus` decided the
+   tense itself from those two fields and so printed "Coming up" beside a dinner from last
+   week, in a section headed Shared history. The entry already carries a tense the domain
+   decided; the surface's job is only to choose the word.
+
+   And the word may not be "Happened". Hearth was never told whether it did. */
+
+const statusEntry = new Function(`
+  const planById = () => null;
+  const historyStatus = () => 'In Tending';
+  ${functionSource('entryStatus')}
+  return entryStatus;
+`)();
+
+test('an evening whose date has gone by does not read as coming up', () => {
+  const { occurrences } = planStack();
+  occurrences.create({ title: 'Dinner last week', startDate: days(-5), participantIds: [NADIA], lifecycleStatus: 'draft' });
+  occurrences.create({ title: 'Lunch on Saturday', startDate: days(3), participantIds: [NADIA], lifecycleStatus: 'draft' });
+
+  const said = new Map(compose({ occurrences: occurrences.all(), plans: [] })
+    .entries.map(entry => [entry.title, statusEntry(entry)]));
+
+  assert.equal(said.get('Lunch on Saturday'), 'Coming up');
+  assert.equal(said.get('Dinner last week'), 'Went by', 'the date passed; what happened is still unknown');
+});
+
+test('a plan the user closed still reads as having happened', () => {
+  const { occurrences } = planStack();
+  occurrences.create({
+    title: 'The supper', startDate: days(-9), occurredAt: days(-9),
+    participantIds: [NADIA], lifecycleStatus: 'completed'
+  });
+  const [entry] = compose({ occurrences: occurrences.all(), plans: [] }).entries;
+  assert.equal(statusEntry(entry), 'Happened', 'the correction must not blunt what Hearth was actually told');
+});
+
 test('the module is loaded by the page that needs it', () => {
   const html = readFileSync('index.html', 'utf8');
   assert.ok(html.includes('js/domain/person-history.js'), 'a domain nothing loads is a domain nothing uses');

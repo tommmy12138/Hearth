@@ -460,7 +460,14 @@
      than the named one. `js/domain/person-history.js` composes the two stores and
      deduplicates a plan against its own occurrence, so neither can be lost and neither is
      returned twice. Soonest first, because what is ahead is what the question is usually
-     about. */
+     about.
+
+     Standing means still ahead, which is the tense `composePersonHistory` already decides —
+     not merely "nobody closed it". Reading only `occurredAt` kept an evening that went by
+     last week in the answer to "what has she got coming up", sorted to the top because it
+     was the earliest date there. Nothing marks an ordinary plan as done when its evening
+     passes, so every plan became a permanent upcoming one. The tense is the domain's
+     answer and this is a view over it. */
   function standingPlansFor(personId, limit = 4) {
     const compose = globalObject.HearthPersonHistory?.composePersonHistory;
     const store = occurrenceStore();
@@ -470,7 +477,7 @@
     const occurrences = store?.all() || [];
     const byOccurrenceId = new Map(occurrences.map(occurrence => [String(occurrence.id), occurrence]));
     return compose({ personId, occurrences, plans: plans() }).entries
-      .filter(entry => entry.occurredAt === null
+      .filter(entry => entry.tense !== 'past'
         && entry.lifecycleStatus !== 'cancelled'
         && entry.lifecycleStatus !== 'completed')
       .sort((left, right) => {
@@ -1328,6 +1335,18 @@
     /* So an interaction claiming to be the doing of a commitment can be checked against
        one that actually exists, and against the person it is about. */
     find: id => commitmentStore.find(id),
+    /* And so reporting that contact happened can settle the promise it was the keeping of.
+       The occurrence carries the commitment's causal identity, so this writes no second
+       record of the same call — see `settleCommitment` in life-context-mutation.js. The
+       event is the one every other completion emits, because Tending, the Gathering and the
+       notification queue must not care which path closed it. */
+    complete(id) {
+      const closed = commitmentStore.complete(id);
+      if (closed.ok) {
+        globalObject.HearthEvents?.emit?.(globalObject.HearthEvent?.FOLLOWUP_COMPLETED || 'followup:completed', { source: 'agent', commitmentId: id });
+      }
+      return closed;
+    },
     forget: id => commitmentStore.forget(id)
   } : null;
 
@@ -2060,13 +2079,16 @@
         interactions: [{ person_refs, occurred_at, channel, title, note, completes_commitment_id }]
       });
       requestContextRefresh('interaction:written');
-      globalObject.HearthStateSync?.refresh?.('people', 'hearth');
+      /* The same views a completion refreshes. Reporting the call can settle the promise it
+         was, so Tending, the Gathering and the notification queue all have to be told —
+         refreshing only people and hearth left a kept promise still asking to be kept. */
+      globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering', 'notifications');
       if (!receipt.ok) return receipt;
       return {
         value: receipt,
         rollback() {
           const restored = journal.restore(before);
-          globalObject.HearthStateSync?.refresh?.('people', 'hearth');
+          globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering', 'notifications');
           return { restored, mutationId: receipt.mutationId };
         }
       };

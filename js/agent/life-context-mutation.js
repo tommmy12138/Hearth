@@ -163,6 +163,29 @@
       return participants.has(String(commitment.personId)) ? String(commitment.id) : null;
     }
 
+    /* Reporting the call *was* reporting that the promise was kept.
+
+       `completedCommitmentFor` has already checked the claim against the people this
+       contact was with, so by here the link is one Hearth believes. Without this the two
+       halves of the same sentence disagreed: the occurrence carried the commitment's causal
+       identity — this call was the doing of that promise — while the commitment store still
+       held it open, so Tending went on asking the user to do the thing they had just said
+       they did. An item that stays actionable after it is done is the one kind of reminder
+       Hearth must never produce.
+
+       Nothing is written here. The occurrence the caller just recorded carries
+       `commitment:<id>`, which is exactly what `findCompletionOccurrence` looks for, so a
+       later completion from any surface reuses it rather than writing the call twice.
+       `already_resolved` is silence rather than a failure: the loop was closed either way,
+       and the moment's other records must not be rolled back over an argument about who
+       closed it. */
+    function settleCommitment(commitmentId, receipt) {
+      if (!commitmentId) return;
+      if (!commitmentPort || typeof commitmentPort.complete !== 'function') return;
+      const result = commitmentPort.complete(commitmentId);
+      if (result && result.ok) receipt.closed.push(String(commitmentId));
+    }
+
     /* Deterministic admission control. Everything here is a mechanical property of the
        proposal, never an opinion about whether it was worth saying. */
     function admissible(text) {
@@ -224,6 +247,10 @@
         mutationId,
         written: { notes: [], memories: [], intentions: [], interactions: [], aliases: [] },
         duplicates: [],
+        /* Commitments this moment settled by reporting the thing itself being done. Its own
+           field rather than a member of `written`, because nothing here was created and the
+           turn summary counts everything under `written` as a new record. */
+        closed: [],
         rejected: [],
         questions: [],
         people: [],
@@ -485,7 +512,11 @@
         const causal = completesCommitmentId && typeof occurrences.bySourceId === 'function'
           ? occurrences.bySourceId(commitmentSourceId(completesCommitmentId))[0] || null
           : null;
-        if (causal) { receipt.duplicates.push({ what: 'interaction', id: causal.id }); continue; }
+        if (causal) {
+          receipt.duplicates.push({ what: 'interaction', id: causal.id });
+          settleCommitment(completesCommitmentId, receipt);
+          continue;
+        }
         const recorded = occurrences.recordInteraction({
           ...fields,
           provenance: completesCommitmentId
@@ -494,6 +525,7 @@
         });
         if (!recorded.ok) return fail('interaction', recorded.reason);
         receipt.written.interactions.push(String(recorded.occurrence.id));
+        settleCommitment(completesCommitmentId, receipt);
       }
 
       for (const planned of plannedAliases) {

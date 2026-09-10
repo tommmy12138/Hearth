@@ -771,11 +771,17 @@ test('completing a commitment that was an errand claims no contact', async () =>
   assert.deepEqual((await run(setup, 'get_recent_interactions', { person_id: '1' })).value.interactions, []);
 });
 
-/* "I just called Maya" while a promise to call her is open. The model records the call and
-   closes the promise, and says which commitment the call was — so one phone call leaves one
-   record, and the completion reports honestly that the contact is held rather than that it
-   wrote nothing. Nothing here depends on the two landing close together in time. */
-test('recording a call as the doing of a commitment leaves one record when it is closed', async () => {
+/* "I just called Maya" while a promise to call her is open. Saying the call happened is
+   saying the promise was kept, so reporting it settles the promise — one sentence from the
+   user, one closed loop — and one phone call still leaves exactly one record.
+
+   This test used to close the promise with a second `complete_commitment` call and assert
+   that it was still open until then. That was the defect: `completes_commitment_id` stamped
+   the occurrence with the commitment's causal identity — this call *was* the doing of that
+   promise — while the commitment store went on holding it open, so Tending kept asking the
+   user to do the thing they had just said they did. The one-record invariant below is
+   unchanged and is still the point; only who closes the loop has been corrected. */
+test('recording a call as the doing of a commitment closes it and leaves one record', async () => {
   const setup = fixture();
   await new Promise(resolve => setImmediate(resolve));
 
@@ -790,11 +796,15 @@ test('recording a call as the doing of a commitment leaves one record when it is
     title: 'Called Maya', completes_commitment_id: commitmentId
   });
   assert.equal(spoken.value.written.interactions.length, 1);
+  assert.deepEqual(spoken.value.closed, [commitmentId], 'the promise the call kept is settled by reporting it');
 
-  const done = await run(setup, 'complete_commitment', { commitment_id: commitmentId });
-  assert.equal(done.value.status, 'closed');
-  assert.equal(done.value.interactionRecorded, true,
-    'the contact is on record, whether or not this call was the one that wrote it');
+  const still = await run(setup, 'get_open_commitments', {});
+  assert.equal(still.value.found, 0, 'nothing is left asking to be done');
+
+  // Closing it a second time changes nothing and says so, rather than writing another call.
+  const again = await run(setup, 'complete_commitment', { commitment_id: commitmentId });
+  assert.equal(again.ok, false);
+  assert.match(again.message, /already settled/);
 
   const asked = await run(setup, 'get_recent_interactions', { person_id: '1' });
   assert.equal(asked.value.interactions.length, 1, 'one call, one record');

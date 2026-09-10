@@ -62,6 +62,18 @@ const personRowSandbox = new Function(`
   return { personIntentionRowMarkup };
 `)();
 
+/* The Tending row itself, so what the user reads is asserted rather than inferred from the
+   record behind it. */
+const rowSandbox = new Function(`
+  const PEOPLE = [{ id: 3, name: 'Dad Rivera' }];
+  const personById = id => PEOPLE.find(person => String(person.id) === String(id)) || null;
+  const esc = s => String(s).replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
+  ${extract('commitmentKind')}
+  ${extract('bucketFor')}
+  ${extract('commitmentRowMarkup')}
+  return { commitmentRowMarkup };
+`)();
+
 const { commitmentKind, commitmentDueAt, commitmentIsRipe, commitmentPrompt } = sandbox;
 
 const HOUR = 3600000;
@@ -229,4 +241,34 @@ test('the follow-up card renders the prompt for the kind it is about', () => {
   assert.match(body, /commitmentPrompt\(c\)/, 'the sentence comes from the kind');
   assert.equal(/How did it go with <b>/.test(body), false,
     'the hard-coded "How did it go" that was asked about every kind must be gone');
+});
+
+/* ── An undated intention carries no time ────────────────────────────────────────────────
+
+   "I should catch up with Jake sometime" has no date, and the row used to put one on it.
+   `commitmentDueAt` falls back to when the record was written so ripeness and ordering have
+   something to sort by; reading that fallback as a deadline printed "You meant to · Today"
+   the day it was said, and "· Someday"/"· Today" thereafter depending only on how long ago
+   the user happened to say it. The person page never did this — it reads `dueAt` directly —
+   so two surfaces described one record differently. */
+
+test('an undated intention shows no due time in Tending', () => {
+  const row = rowSandbox.commitmentRowMarkup({
+    id: 'c1', personId: 3, kind: 'intention', text: 'catch up with him', status: 'open',
+    made: Date.now() - 3 * DAY, dueAt: null
+  });
+  assert.match(row, /You wanted to catch up with him/);
+  assert.match(row, /You meant to/);
+  assert.match(row, /<div class="tc-label">You meant to<\/div>/, 'the label stands alone');
+  assert.doesNotMatch(row, /·/, 'no time bucket is appended to an undated intention');
+  assert.doesNotMatch(row, /Today|Tomorrow|Someday|This week/, 'and no date is invented for it');
+});
+
+test('a dated promise still shows when it is owed', () => {
+  const row = rowSandbox.commitmentRowMarkup({
+    id: 'c2', personId: 3, kind: 'promise', text: 'call him', status: 'open',
+    made: Date.now() - DAY, dueAt: Date.now() + 2 * HOUR
+  });
+  assert.match(row, /Promised · Today/, 'a real deadline is still named');
+  assert.match(row, /You told Dad you’d call him/);
 });

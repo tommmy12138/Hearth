@@ -431,8 +431,17 @@
 
         const kind = ['promise', 'intention', 'reminder', 'follow_up'].includes(String(commitment.kind))
           ? String(commitment.kind) : 'follow_up';
-        const due = finite(commitment.dueAt, null) ?? finite(commitment.made, null);
-        const ripe = kind === 'follow_up' || due === null || due <= at + commitmentLeadMs;
+        /* When it is actually owed, and when it merely got written down. Conflating the two
+           made "I should catch up with Jake sometime" — an intention with no date at all —
+           read as due the day it was said and overdue every day after, because the fallback
+           below was handed to `bandFor` as though the user had named a time. An undated
+           intention is BAND.OPEN: Hearth is holding it, nothing is late. Hearth may name the
+           load; it may never tell someone they are behind on something they never dated. */
+        const owedAt = finite(commitment.dueAt, null);
+        /* Ripeness and ordering still fall back to when it was made — a follow-up recorded
+           before due dates existed has to sort somewhere — and neither is shown to anyone. */
+        const anchor = owedAt ?? finite(commitment.made, null);
+        const ripe = kind === 'follow_up' || anchor === null || anchor <= at + commitmentLeadMs;
         if (!ripe) continue;
 
         const what = text(commitment.text, 200);
@@ -448,11 +457,11 @@
         out.push({
           source: SOURCE.COMMITMENT,
           sourceId: String(commitment.id),
-          materialKey: hash(`${commitment.status}|${due}|${what}|${kind}`),
+          materialKey: hash(`${commitment.status}|${anchor}|${what}|${kind}`),
           personId: commitment.personId == null ? null : String(commitment.personId),
           personName: commitment.personName || person?.name || null,
           headline,
-          when: due,
+          when: owedAt,
           kind,
           ownWord: kind === 'promise' || kind === 'intention',
           evidence: { type: 'commitment', id: String(commitment.id) },

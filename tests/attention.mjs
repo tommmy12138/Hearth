@@ -22,7 +22,7 @@ const external = require('../js/domain/external-context.js');
 const opportunity = require('../js/domain/opportunity.js');
 const lifeContext = require('../js/domain/life-context.js');
 
-const { SOURCE, BAND } = attention;
+const { SOURCE, BAND, BASE_PRIORITY, BAND_PRIORITY } = attention;
 
 const DAY = 86400000;
 /* A Wednesday morning. Local, because every boundary in the model is a local day boundary
@@ -97,6 +97,40 @@ test('a commitment due today is something that deserves attention', () => {
   assert.equal(item.source, SOURCE.COMMITMENT);
   assert.equal(item.band, BAND.TODAY);
   assert.match(item.headline, /You told Jenny you’d send the photos/);
+});
+
+/* "I should catch up with Jake sometime." No date was given, and none may be invented.
+
+   The record still has a `made` timestamp, and ripeness and ordering are allowed to fall
+   back to it — but it was being handed to the band as though it were a deadline, so an
+   undated intention read as due the day it was said and OVERDUE every morning after, at the
+   highest band bonus there is, while the commitment store went on correctly reporting it as
+   not overdue at all. Hearth may name the load. It may never tell someone they are late for
+   something they never put a time on. */
+test('an intention with no date is open, not due today', () => {
+  const { projection } = world({ commitments: [commitment({ kind: 'intention', text: 'catch up with him', dueAt: null })] });
+  const [item] = projection.surfaced();
+  assert.ok(item, 'Hearth is still holding it');
+  assert.equal(item.band, BAND.OPEN);
+  assert.equal(item.when, null, 'no time is reported for something the user never timed');
+});
+
+test('an intention with no date never becomes overdue, however long it sits', () => {
+  const { projection } = world({
+    now: MORNING + 30 * DAY,
+    commitments: [commitment({ kind: 'intention', text: 'catch up with him', dueAt: null, made: MORNING })]
+  });
+  const [item] = projection.surfaced();
+  assert.ok(item, 'a month on, Hearth is still holding it');
+  assert.equal(item.band, BAND.OPEN, 'a month of not doing an undated thing is not lateness');
+  assert.ok(item.priority < BASE_PRIORITY[SOURCE.COMMITMENT] + BAND_PRIORITY[BAND.OVERDUE],
+    'and it never outranks something genuinely owed today');
+});
+
+test('a dated promise still becomes overdue when its date passes', () => {
+  const { projection } = world({ commitments: [commitment({ dueAt: MORNING - 2 * DAY })] });
+  const [item] = projection.surfaced();
+  assert.equal(item.band, BAND.OVERDUE, 'the fix must not blunt a real deadline');
 });
 
 test('a promise owed a fortnight out is held rather than surfaced', () => {

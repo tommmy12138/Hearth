@@ -37,6 +37,7 @@ const LifeContext = require('../js/domain/life-context.js');
 const Resolver = require('../js/agent/entity-resolver.js');
 const WorkingSet = require('../js/agent/session-working-set.js');
 const Mutation = require('../js/agent/life-context-mutation.js');
+const Attention = require('../js/domain/attention.js');
 
 const APP = readFileSync('js/app.js', 'utf8');
 
@@ -748,4 +749,92 @@ test('a completion occurrence written before sourceId existed is still found', (
   assert.equal(result.created, false);
   assert.equal(result.reason, 'already_recorded');
   assert.equal(w.occurrences.interactions(3).length, 1);
+});
+
+/* ── Closing the loop by saying the thing itself happened ─────────────────────────────────
+
+   The last step of `life input → … → action → outcome understood`, told as the user tells
+   it. They promised to call Dad. They called Dad. They say "I called Dad" — and Hearth's
+   answer to that has to be that the promise is kept, not a second question about whether
+   they kept it.
+
+   Before this, `record_interaction`'s `completes_commitment_id` stamped the occurrence with
+   the commitment's causal identity and left the commitment open, so the two stores held
+   opposite answers to one question and Tending went on asking. These assert the whole arc
+   through the real coordinator, the real stores, and the real attention projection Tending
+   renders — not the field that fixed it. */
+
+const asksAbout = (commitments, occurrences, people, at) => Attention.createAttentionProjection({
+  store: null,
+  getPeople: () => people,
+  getCommitments: () => commitments,
+  getOccurrences: () => occurrences,
+  now: () => at
+}).surfaced().map(item => item.headline);
+
+test('saying the call happened closes the promise it kept, and Tending stops asking', () => {
+  const w = world();
+  const at = Date.now();
+  const promise = w.said(1, {
+    person_ref: 'Dad', text: 'call him', kind: 'promise',
+    completion_effect: 'interaction', due_at: new Date(at + 2 * 3600000).toISOString()
+  });
+  assert.match(asksAbout(w.COMMITMENTS, w.occurrences, w.PEOPLE, at).join(' '), /You told Dad you’d call him/,
+    'the promise is what Tending is asking about before the call');
+
+  const spoken = w.coordinator.apply({
+    mutationId: 'turn-2',
+    interactions: [{ person_ref: 'Dad', title: 'Called Dad', channel: 'phone', completes_commitment_id: promise.id }]
+  });
+
+  assert.equal(spoken.ok, true);
+  assert.deepEqual(spoken.closed, [promise.id], 'the receipt says which promise this settled');
+  assert.equal(w.commitments.find(promise.id).status, 'closed');
+  assert.equal(w.commitments.find(promise.id).outcome, 'kept', 'kept, never let go');
+  assert.equal(w.commitments.unresolved().length, 0);
+  assert.deepEqual(asksAbout(w.COMMITMENTS, w.occurrences, w.PEOPLE, at), [],
+    'nothing is left asking the user to do what they just said they did');
+
+  assert.equal(w.occurrences.interactions(3).length, 1, 'one call, one record');
+  assert.equal(w.occurrences.lastInteraction(3).channel, 'phone');
+});
+
+/* The claim is still checked before it is acted on. A commitment id belonging to somebody
+   else cannot close their promise by being named in a call with a different person — and
+   the call itself is still kept, on its own. */
+test('a call naming someone else’s commitment closes nothing', () => {
+  const w = world();
+  const dads = w.said(1, { person_ref: 'Dad', text: 'call him', kind: 'promise', completion_effect: 'interaction' });
+
+  const spoken = w.coordinator.apply({
+    mutationId: 'turn-2',
+    interactions: [{ person_ref: 'Jamie', title: 'Called Jamie', channel: 'phone', completes_commitment_id: dads.id }]
+  });
+
+  assert.equal(spoken.ok, true);
+  assert.deepEqual(spoken.closed, [], 'an unverifiable link settles nothing');
+  assert.equal(w.commitments.find(dads.id).status, 'open', 'the promise to Dad is still owed');
+  assert.equal(w.occurrences.interactions(4).length, 1, 'and the call with Jamie is kept on its own');
+});
+
+/* A promise whose keeping was never contact — "order Mom flowers" — closes the same way
+   when the user reports doing it, and still claims no conversation with her. */
+test('reporting a non-contact errand settles it without inventing a conversation', () => {
+  const w = world();
+  const errand = w.said(1, { person_ref: 'Mom', text: 'order her flowers', kind: 'promise', completion_effect: 'non_interaction' });
+
+  const spoken = w.coordinator.apply({
+    mutationId: 'turn-2',
+    interactions: [{ person_ref: 'Mom', title: 'Ordered the flowers', completes_commitment_id: errand.id }]
+  });
+
+  assert.deepEqual(spoken.closed, [errand.id]);
+  assert.equal(w.commitments.find(errand.id).status, 'closed');
+  // The user reported one thing happening, so exactly one record exists — and completing it
+  // again writes nothing more, because the record it would look for is already there.
+  assert.equal(w.occurrences.interactions(6).length, 1);
+  const again = Commitments.recordCompletionInteraction({
+    commitment: w.commitments.find(errand.id), occurrences: w.occurrences
+  });
+  assert.equal(again.created, false, 'no second record of one errand');
 });

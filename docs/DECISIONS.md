@@ -3450,3 +3450,108 @@ family as the repeated-memory question deferred from Phase 12, and it is left wi
 
 Accepted. Extends the "plan / occurrence / calendar relationship" entry of the substrate pass;
 nothing in it is superseded.
+
+## 2026-09-10 — Phase 14: a thing reported as done stops asking to be done
+
+### Context
+
+Phase 14 was a dogfooding pass: eight realistic situations driven through the running app,
+entered where a real sentence enters — the typed tool boundary the model calls — and followed
+across every surface rather than examined screen by screen.
+
+Most of the loop held. Person resolution stayed conservative, an email-derived evening kept its
+person and its single canonical record across a reload, a memory stayed a memory, and no vague
+sentence became a calendar event. Three failures were found, and all three were the same shape:
+**a surface deciding a fact the domain had already decided, and deciding it differently.** In
+each case the record was right and the sentence about it was wrong.
+
+### Decision
+
+**Reporting the doing of a thing settles it.** `record_interaction`'s `completes_commitment_id`
+already stamped the occurrence with the commitment's causal identity — this call *was* the
+keeping of that promise — and left the commitment open. Saying "I called Mom" now closes the
+promise to call Mom, in the mutation coordinator that validates the link, and the receipt names
+what it closed. Nothing new is written: the occurrence already carries `commitment:<id>`, which
+is what `findCompletionOccurrence` looks for, so one call stays one record from either
+direction. A commitment already settled is silence, not a failure.
+
+**When something was written down is not when it is owed.** Both attention projections fell
+back from `dueAt` to `made` and handed the result to the band. So "I should catch up with Jake
+sometime" read as due the day it was said and **overdue** every morning after, at the highest
+band bonus there is, while the commitment store correctly reported it as not overdue at all.
+The fallback is kept for ripeness and ordering, which nobody sees; the band and the printed
+label now read the real `dueAt`, and an undated intention is `BAND.OPEN` for as long as it
+lives. Hearth may name the load. It may never tell someone they are late for something they
+never put a time on.
+
+**Standing means still ahead, not merely unclosed.** Nothing marks an ordinary plan as done
+when its evening passes, so an occurrence keeps `lifecycleStatus: 'draft'` and a null
+`occurredAt` indefinitely. Person context filtered on exactly that pair and so returned every
+plan Hearth had ever held as still standing — sorted soonest-first, which put last week's
+dinner at the top of "what has he got coming up". `composePersonHistory` already decides the
+tense and its own comment names this case; both the retrieval and the person page read that
+tense now instead of re-deriving it.
+
+**An evening whose date passed and which nobody closed reads "Went by".** This is the fourth
+status word, and it exists because the other three would all lie. It is not "Coming up",
+because it is not. It is not "Happened", because Hearth was never told that it did — it states
+what it recorded and does not interpret what it did not see. "Went by" is the whole of what it
+knows.
+
+### Rationale
+
+The tempting repair in each case was local: close the commitment in the tool handler, special-
+case the label in the row, filter the past out of the person page. All three would have added a
+second opinion about a fact that already had an owner, which is the failure this architecture
+exists to prevent. Every fix here deletes a derivation rather than adding one.
+
+Rejected: closing the commitment from the bridge's tool handler instead of the coordinator —
+the coordinator is where the claim is validated against the people the contact was with, and
+splitting those two apart is how an unverifiable link would start closing promises. Rejected:
+dropping the `made` fallback outright — a follow-up recorded before due dates existed still has
+to sort somewhere. Rejected: writing an `occurredAt` when a plan's date passes, so "standing"
+could keep its old test — that would have Hearth recording that an evening happened on no
+evidence but the clock.
+
+### Consequences
+
+- The mutation receipt has a top-level `closed` array. It is deliberately not a member of
+  `written`: the turn summary counts everything under `written` as a newly created record, and
+  nothing was created.
+- `intentionsPort` gained `complete`, which emits the same `followup:completed` event every
+  other completion emits, so Tending, the Gathering and the notification queue do not care
+  which path closed a commitment. `record_interaction` refreshes that same set of views.
+- An undated commitment scores `BAND_PRIORITY[OPEN]` (0) rather than `OVERDUE` (60), so it no
+  longer outranks something genuinely owed today.
+- `tests/browser-core-loop.mjs` drives the whole loop in a real browser and takes the same
+  suite lock as the other two browser files.
+
+### Superseded by this entry
+
+The Phase 13 entry above lists the status words an occurrence no plan owns may read as "Coming
+up", "Happened" or "Let rest". That list was missing the case where the date has passed and
+nobody answered for it; **"Went by" is added to it.** Nothing else in that entry changes.
+
+### Still deferred, and now measured rather than assumed
+
+**A completed plan under both Interactions and Shared history.** Phase 13 deferred this. It was
+reproduced in Phase 14 and the finding is narrower than recorded: it needs an Occurrence
+carrying *both* a `startDate` and an `occurredAt`, and no product path exercised in dogfooding
+produces one. Completing a plan through `HearthPlanLifecycle.happened` leaves `occurredAt`
+null; `record_interaction` and commitment completion write no `startDate`; external acceptance
+writes no `occurredAt`. The pair renders twice only for a record constructed directly against
+the store. Left deferred, with the precise condition written down so it is recognisable if a
+future path starts creating it.
+
+**One memory shown twice on a screen.** Deferred from Phase 12, re-examined against a realistic
+several-memory state rather than a single-memory one. Tales shows the newest memory as "the
+last thing you kept" and again as the "Latest:" preview on that person's shelf; the person page
+shows it as "Latest page" and again as the first row of the book. Both are the ordinary
+featured-plus-list pattern, both framings are honestly scoped differently (across everyone
+versus about this person), and the counts beside them are explicit and correct — "2 saved
+moments" — so no user can be misled into thinking two things were kept. It creates no ambiguity
+and no false meaning, which is the bar for repairing duplication, so it is not repaired.
+
+### Status
+
+Accepted. Amends the status-word list in the Phase 13 entry; nothing else is superseded.

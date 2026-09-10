@@ -84,10 +84,24 @@ const seedJamieJob = world => world.evaluate(`
   });
 `);
 
+/* The dinner this eval moves has to be a dinner that has not happened yet — you do not move
+   an evening that already went by. These dates were written as literals when "next Saturday"
+   was in August 2026, and person context has since learned to stop reporting a plan whose
+   date has passed as one still standing, so the fixture aged into an empty list. Anchored to
+   the run instead: the coming Saturday, moved to the day after. */
+const SATURDAY_DINNER = (() => {
+  const start = new Date();
+  start.setDate(start.getDate() + ((6 - start.getDay() + 7) % 7 || 7));
+  start.setHours(19, 0, 0, 0);
+  const moved = new Date(start);
+  moved.setDate(moved.getDate() + 1);
+  return { start: start.getTime(), moved: moved.toISOString() };
+})();
+
 const seedSaturdayDinner = world => world.evaluate(`
   PLANS.push({
     id: 'plan-jamie-dinner', personId: 1, what: 'Dinner with Jamie', activity: 'Dinner',
-    whenTimestamp: Date.parse('2026-08-22T19:00:00Z'), state: 'confirmed', done: false,
+    whenTimestamp: ${SATURDAY_DINNER.start}, state: 'confirmed', done: false,
     planned: Date.now(), durationMinutes: 60
   });
   savePlans();
@@ -568,7 +582,7 @@ test('Eval 12 — moving a plan changes the plan that exists', async () => {
         return {
           toolCalls: [{
             name: 'propose_occurrence_change',
-            arguments: { occurrence_id: parsed.value.plans[0].occurrenceId, start_at: '2026-08-23T19:00:00Z' }
+            arguments: { occurrence_id: parsed.value.plans[0].occurrenceId, start_at: SATURDAY_DINNER.moved }
           }]
         };
       },
@@ -583,8 +597,8 @@ test('Eval 12 — moving a plan changes the plan that exists', async () => {
   assert.equal(state.occurrences.length, 1, 'one canonical activity throughout');
   assert.equal(state.plans.length, 1, 'and one plan');
   assert.equal(state.occurrences[0].id, occurrenceId, 'the same one that existed before');
-  assert.equal(state.occurrences[0].startDate, Date.parse('2026-08-23T19:00:00Z'));
-  assert.equal(state.plans[0].whenTimestamp, Date.parse('2026-08-23T19:00:00Z'),
+  assert.equal(state.occurrences[0].startDate, Date.parse(SATURDAY_DINNER.moved));
+  assert.equal(state.plans[0].whenTimestamp, Date.parse(SATURDAY_DINNER.moved),
     'and Tending followed it, because the plan is a projection of the occurrence');
 });
 

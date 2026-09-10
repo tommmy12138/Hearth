@@ -12879,8 +12879,13 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       : kind==='reminder' ? (what?what:`Something about ${first}`)
       : `How it went with ${first}`;
     const label = kind==='promise'?'Promised':kind==='intention'?'You meant to':kind==='reminder'?'Reminder':'Follow up';
-    const due=typeof commitmentDueAt==='function'?commitmentDueAt(c):0;
-    const when=due?bucketFor(due):'';
+    /* Only a date the user actually gave. `commitmentDueAt` falls back to when the record
+       was written so that ripeness and ordering have something to work with, and reading
+       that fallback here put "· Today" on "I should catch up with Jake sometime" and
+       "· Overdue" on it the next morning — a deadline Hearth invented and then held the
+       user to. Undated is undated, and the row simply carries no time. */
+    const due=Number(c&&c.dueAt);
+    const when=Number.isFinite(due)&&due>0?bucketFor(due):'';
     return `<div class="tending-commitment tending-asking" data-commitment-id="${id}">
       <div class="tc-main">
         <div class="tc-label">${esc(label)}${when?` · ${esc(when)}`:''}</div>
@@ -13607,13 +13612,20 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
   }
   /* Where it stands. A plan says so itself, in the words Tending has always used. Without
      one, the occurrence's own lifecycle is the honest answer — and "In Tending" is not
-     available to it, because nothing in Tending is holding it. */
+     available to it, because nothing in Tending is holding it.
+
+     There is a fourth state, and leaving it out put "Coming up" next to a dinner from last
+     week: an evening whose date has gone by that nobody ever closed. Hearth was not told
+     whether it happened, so it may not say "Happened" — it states what it recorded and does
+     not interpret what it did not see. "Went by" is the whole of what it knows. The tense
+     comes from `composePersonHistory`, which already decides it; re-deriving it from
+     `occurredAt` here is what produced a plan that was upcoming forever. */
   function entryStatus(entry){
     const plan=entry.planId?planById(entry.planId):null;
     if(plan)return historyStatus(plan);
     if(entry.lifecycleStatus==='cancelled')return 'Let rest';
     if(entry.occurredAt!==null||entry.lifecycleStatus==='completed')return 'Happened';
-    return 'Coming up';
+    return entry.tense==='past'?'Went by':'Coming up';
   }
   function renderProfileHistory(personId){
     if(personId===null||personId===undefined)return;

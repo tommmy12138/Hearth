@@ -366,3 +366,52 @@ test('an evening already behind him is not offered as something ahead', async ()
   assert.equal(encoded.includes('supper'), false, 'what happened is `recentInteractions`, not a standing plan');
   assert.equal(encoded.includes('let go'), false, 'and a plan let go is not a plan');
 });
+
+/* ── An evening that has already gone by is not something coming up ─────────────────
+
+   Nothing marks an ordinary plan as done when its evening passes: the occurrence keeps
+   `lifecycleStatus: 'draft'` and `occurredAt: null` for as long as nobody closes it. Person
+   context filtered on exactly that pair, so every plan Hearth ever held stayed in the answer
+   to "what has he got coming up" — and, sorted soonest-first, an evening from last week came
+   back at the top of the list, ahead of the one that has not happened yet.
+
+   `js/domain/person-history.js` already decides the tense and its own comment names this
+   failure: a dinner last Tuesday that nobody closed is past. This is a view over that
+   answer, so it reads the tense rather than guessing at it again. The evening is not lost —
+   it is his history, which is a different question and a different read. */
+
+test('a plan whose evening has passed is not returned as still standing', async () => {
+  const seed = world => {
+    seedRyan(world);
+    world.evaluate(`HearthCalendarStack.occurrences.create({
+      title: 'Dinner last Tuesday', startDate: ${Date.now() - 5 * 86400000}, participantIds: ['${RYAN}'],
+      lifecycleStatus: 'draft' })`);
+    world.evaluate(`HearthCalendarStack.occurrences.create({
+      title: 'Lunch on Saturday', startDate: ${Date.now() + 3 * 86400000}, participantIds: ['${RYAN}'],
+      lifecycleStatus: 'draft' })`);
+  };
+  const { world, context } = await askAboutRyan(seed);
+
+  assert.deepEqual(context.plans.map(plan => plan.activity), ['Lunch on Saturday'],
+    'only what is actually ahead of him');
+
+  /* And the evening itself is still held — it became history rather than disappearing. */
+  const history = world.evaluate(`(() => {
+    const compose = HearthPersonHistory.composePersonHistory;
+    return compose({ personId: '${RYAN}', occurrences: HearthCalendarStack.occurrences.all(), plans: [] })
+      .past.map(entry => entry.title);
+  })()`);
+  assert.ok(history.includes('Dinner last Tuesday'), 'last Tuesday is part of what they have shared');
+});
+
+test('a plan later today is still ahead of him', async () => {
+  const seed = world => {
+    seedRyan(world);
+    world.evaluate(`HearthCalendarStack.occurrences.create({
+      title: 'Drinks this evening', startDate: ${Date.now() + 3 * 3600000}, participantIds: ['${RYAN}'],
+      lifecycleStatus: 'draft' })`);
+  };
+  const { context } = await askAboutRyan(seed);
+  assert.ok(context.plans.some(plan => plan.activity === 'Drinks this evening'),
+    'the correction must not swallow something a few hours away');
+});
