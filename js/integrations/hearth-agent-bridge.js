@@ -997,10 +997,15 @@
     if (!c) throw new Error('Calendar is not available in this build');
     return c;
   };
+  /* `occurredAt` and `outcome` so a model reading one plan can tell what became of it. Without
+     them "the user said it didn't happen" and "the user let it go" were the same `cancelled`,
+     and a model could tell the user they had called off an evening they had only reported
+     falling through. */
   const compactOccurrence = o => o && ({
     id: o.id, title: o.title, startDate: o.startDate, endDate: o.endDate,
     location: o.location, participantIds: o.participantIds,
-    lifecycleStatus: o.lifecycleStatus, timeZone: o.timeZone
+    lifecycleStatus: o.lifecycleStatus, occurredAt: o.occurredAt ?? null, outcome: o.outcome ?? null,
+    timeZone: o.timeZone
   });
   /* Fresh objects every time: the kernel's schema clone rejects a repeated reference as
      circular, so these are factories rather than shared constants. */

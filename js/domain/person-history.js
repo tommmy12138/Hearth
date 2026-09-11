@@ -133,6 +133,9 @@
       at: occurredAt !== null ? occurredAt : startDate,
       tense: tenseOf({ occurredAt, startDate }, now),
       lifecycleStatus: occurrence.lifecycleStatus || 'draft',
+      /* "It didn't happen" as against "let go" — both cancelled, and only this says which.
+         Null on everything else, including every plan nobody has answered for. */
+      outcome: occurrence.outcome ?? null,
       channel: occurrence.channel ?? null,
       location: occurrence.location ?? null,
       /* Whether Tending still holds it, which is the one thing the plan row is authority for
@@ -167,6 +170,7 @@
       at: occurredAt !== null ? occurredAt : startDate,
       tense: tenseOf({ occurredAt, startDate }, now),
       lifecycleStatus,
+      outcome: plan?.outcome === 'did_not_happen' ? 'did_not_happen' : null,
       channel: null,
       location: plan?.location ?? null,
       inTending: plan.done !== true,

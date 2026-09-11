@@ -12,11 +12,17 @@
    Every write goes through the typed tool boundary the model calls, because that is the entry
    point a spoken sentence actually reaches. Nothing here stubs a Hearth store.
 
-   The three scenarios are the ones Phase 14 dogfooding found broken:
+   The first three scenarios are the ones Phase 14 dogfooding found broken:
 
    1. A promise reported as kept stops asking to be kept.
    2. An intention with no date is never given one.
-   3. An evening whose date has gone by stops being something coming up. */
+   3. An evening whose date has gone by stops being something coming up.
+
+   The fourth is the step Phase 14 found missing rather than broken, and Phase 15 built:
+
+   4. An evening that went by is asked about — once, by its own id — and the answer is kept.
+      Whether it came from a conversation, an email or a Tending plan, "it happened" becomes
+      contact and "it didn't happen" becomes nothing of the kind, and both survive a reload. */
 import fs from 'node:fs';
 import { acquireBrowserLock } from './support/browser-lock.mjs';
 
@@ -204,6 +210,229 @@ check('The evening that went by is still part of their history', /Dinner at Dad�
 check('And it no longer reads as coming up', /Went by/.test(rows), (rows.match(/Dinner at Dad’s[\s\S]{0,80}/) || [''])[0]);
 check('While Hearth still does not claim it happened',
   !/Dinner at Dad’s[\s\S]{0,60}Happened/.test(rows), (rows.match(/Dinner at Dad’s[\s\S]{0,80}/) || [''])[0]);
+
+/* ── 4. An evening that went by is asked about, and the answer is kept ──────────────────
+   Before Phase 15 "Went by" was the whole story forever: nothing asked whether an evening
+   nothing in Tending owned had happened, so it could never become contact, and a dinner that
+   fell through could never be told apart from one that simply went unmentioned. Every answer
+   below is a tap on the row Tending actually drew. */
+scenario('An evening that went by is asked about, and the answer is kept');
+await boot();
+const dayAt = (days, hour) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d; };
+const carly = await call('add_hearth_person', { name: 'Carly', reason: 'The user has dinners and lunches with her' });
+const carlyId = carly?.value?.personId;
+const planned = async (title, day, hour, minutes, personId) => (await call('propose_occurrence', {
+  title, start_at: dayAt(day, hour).toISOString(), duration_minutes: minutes, person_ids: [personId]
+}))?.value?.value?.occurrenceId;
+const aheadId = await planned('Dinner', 1, 18, 120, carlyId);
+const dinnerId = await planned('Dinner', -2, 18, 120, carlyId);
+const lunchId = await planned('Lunch', -1, 12, 60, carlyId);
+
+const outcomeRows = async () => { await tendingText(); return evaluate(`[...document.querySelectorAll('#screen-home [data-outcome-occurrence-id]')].map(row => ({ id: row.dataset.outcomeOccurrenceId, text: row.innerText.replace(/\\s+/g, ' ').trim() }))`); };
+const answer = async (occurrenceId, which) => {
+  const pressed = await evaluate(`(() => { const button = document.querySelector('#screen-home [data-outcome-occurrence-id="${occurrenceId}"] [data-outcome-answer="${which}"]'); if (!button) return false; button.click(); return true; })()`);
+  await sleep(600);
+  return { pressed, toast: await evaluate(`(document.getElementById('toast')?.innerText || '').trim()`) };
+};
+const shared = async name => {
+  await evaluate(`window.go('circle')`); await sleep(400);
+  await evaluate(`window.openPerson(PEOPLE.find(p => p.name === ${JSON.stringify(name)}).id)`); await sleep(900);
+  const read = await evaluate(`({
+    rows: [...document.querySelectorAll('#personPlanHistory .plan-history-row')].map(row => ({
+      name: (row.querySelector('.plan-history-name')?.innerText || '').trim(),
+      when: (row.querySelector('.plan-history-date')?.innerText || '').trim(),
+      status: (row.querySelector('.plan-history-status')?.innerText || '').trim() })),
+    interactions: [...document.querySelectorAll('#personKnowledge [data-person-interaction-id]')].map(row => row.dataset.personInteractionId)
+  })`);
+  await evaluate(`typeof closeSheet === 'function' && closeSheet()`); await sleep(300);
+  return read;
+};
+const stored = id => evaluate(`(() => { const o = HearthCalendarStack.occurrences.find(${JSON.stringify(id)}); return o && { lifecycleStatus: o.lifecycleStatus, occurredAt: o.occurredAt, outcome: o.outcome, startDate: o.startDate }; })()`);
+
+// Before anything is answered: ahead is ahead, and gone by is unknown rather than happened.
+const firstAsk = await outcomeRows();
+check('An evening still ahead is not asked about', !firstAsk.some(row => row.id === aheadId), firstAsk);
+check('Both evenings that went by are asked about, separately, each by its own day',
+  firstAsk.length === 2 && firstAsk.some(row => row.id === dinnerId) && firstAsk.some(row => row.id === lunchId)
+  && firstAsk.every(row => /Went by/i.test(row.text) && /with Carly — did it happen\?/.test(row.text))
+  && firstAsk[0].text !== firstAsk[1].text, firstAsk);
+const unknownContext = await call('get_person_context', { person_id: carlyId });
+check('Until somebody answers, nothing is claimed: no contact, and nothing gone by is standing',
+  (unknownContext?.value?.recentInteractions || []).length === 0
+  && (unknownContext?.value?.plans || []).length === 1 && unknownContext.value.plans[0].occurrenceId === aheadId,
+  { recent: unknownContext?.value?.recentInteractions, plans: unknownContext?.value?.plans });
+const unknownPage = await shared('Carly');
+check('Her page reads the two as having gone by, not as having happened',
+  unknownPage.rows.filter(row => row.status === 'Went by').length === 2 && !unknownPage.rows.some(row => row.status === 'Happened'), unknownPage);
+
+// "It happened", on the lunch only.
+const clockBefore = await evaluate(`PEOPLE.find(p => p.name === 'Carly').lastTended || null`);
+const yes = await answer(lunchId, 'happened');
+check('Tapping "It happened" answers it, and says so', yes.pressed && /time together/i.test(yes.toast), yes);
+const afterYes = await outcomeRows();
+check('That question is gone, and only that one — the other dinner with her is still asked',
+  !afterYes.some(row => row.id === lunchId) && afterYes.some(row => row.id === dinnerId), afterYes);
+const lunchRecord = await stored(lunchId);
+check('The lunch is settled as having happened, at the hour it was held',
+  lunchRecord?.lifecycleStatus === 'completed' && lunchRecord.occurredAt === lunchRecord.startDate, lunchRecord);
+const yesContext = await call('get_person_context', { person_id: carlyId });
+check('Person context now knows they saw each other',
+  (yesContext?.value?.recentInteractions || []).map(one => one.id).join() === lunchId, yesContext?.value?.recentInteractions);
+check('And the outreach clock moved with it, as it does for a kept call',
+  clockBefore === null && await evaluate(`Number.isFinite(PEOPLE.find(p => p.name === 'Carly').lastTended)`), clockBefore);
+
+// "It didn't happen", on the dinner.
+const no = await answer(dinnerId, 'did_not_happen');
+check('Tapping "It didn’t happen" answers it, and says the plan is kept', no.pressed && /didn’t happen/i.test(no.toast), no);
+const afterNo = await outcomeRows();
+check('Tending stops asking about her evenings altogether', afterNo.length === 0, afterNo);
+const carlyContacts = await call('get_recent_interactions', { person_id: carlyId });
+check('No interaction was invented for the dinner that fell through',
+  carlyContacts?.value?.found === 1 && carlyContacts.value.interactions?.[0]?.id === lunchId, carlyContacts?.value);
+const settledPage = await shared('Carly');
+check('Her page says what was answered, in Tending’s own words',
+  settledPage.rows.some(row => row.name === 'Lunch' && row.status === 'Happened')
+  && settledPage.rows.some(row => row.name === 'Dinner' && row.status === 'Didn’t happen')
+  && settledPage.rows.some(row => row.name === 'Dinner' && row.status === 'Coming up'), settledPage.rows);
+check('And the lunch is on her page once — in shared history, not again as an interaction',
+  settledPage.rows.filter(row => row.name === 'Lunch').length === 1 && !settledPage.interactions.includes(lunchId), settledPage);
+
+// An evening accepted from an email goes through the same question and the same write.
+const nadia = await call('add_hearth_person', { name: 'Nadia Okonkwo', reason: 'She emails about dinners' });
+const nadiaId = nadia?.value?.personId;
+/* Her address, as the edit sheet would store it — sender resolution is by address, never by name. */
+await evaluate(`(() => { const p = PEOPLE.find(x => String(x.id) === ${JSON.stringify(String(nadiaId))}); p.email = 'nadia@example.com'; save(); return true; })()`);
+const emailed = await evaluate(`(() => {
+  const MONTH = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const evening = new Date(); evening.setDate(evening.getDate() - 2); evening.setHours(18, 0, 0, 0);
+  const sent = new Date(); sent.setDate(sent.getDate() - 5); sent.setHours(9, 0, 0, 0);
+  const provider = HearthEmailSource.createFixtureEmailProvider({
+    id: 'email-phase15', userAddresses: ['me@example.com'],
+    messages: [{ messageId: 'p15-dinner', threadId: 'p15-thread', from: 'Nadia Okonkwo <nadia@example.com>', to: 'me@example.com',
+      date: sent.getTime(), subject: 'Dinner', body: 'We are meeting ' + MONTH[evening.getMonth()] + ' ' + evening.getDate() + ' at 6 PM.' }]
+  });
+  const runtime = hearthExternalContext();
+  runtime.register(provider);
+  runtime.ingest({ provider: 'email-phase15' });
+  const proposal = runtime.pending({ limit: 50 }).find(one => one.kind === 'plan' && one.acceptable && String(one.personId) === ${JSON.stringify(String(nadiaId))});
+  const accepted = proposal ? runtime.accept(proposal.id) : { ok: false, reason: 'no_proposal' };
+  return { ok: accepted.ok === true, store: accepted.store || accepted.reason, recordId: accepted.recordId || null, plans: PLANS.length };
+})()`);
+check('The email’s evening was accepted into the occurrence store, and no plan row was made for it',
+  emailed.ok && emailed.store === 'occurrences' && emailed.plans === 0, emailed);
+const emailAsk = await outcomeRows();
+const emailRow = emailAsk.find(row => row.id === emailed.recordId);
+check('Once it has gone by, it is asked about exactly like one made in Hearth, and says where it came from',
+  !!emailRow && /from an email/i.test(emailRow.text) && /Dinner with Nadia — did it happen\?/.test(emailRow.text), emailAsk);
+const emailYes = await answer(emailed.recordId, 'happened');
+const emailRecord = await stored(emailed.recordId);
+const nadiaPage = await shared('Nadia Okonkwo');
+check('Answering it settles the canonical occurrence and nothing else',
+  emailYes.pressed && emailRecord?.lifecycleStatus === 'completed' && emailRecord.occurredAt === emailRecord.startDate
+  && await evaluate(`PLANS.length`) === 0
+  && await evaluate(`HearthCalendarStack.occurrences.forPerson(${JSON.stringify(String(nadiaId))}).length`) === 1,
+  { emailYes, emailRecord });
+check('And her page says it happened, once',
+  nadiaPage.rows.length === 1 && nadiaPage.rows[0].status === 'Happened', nadiaPage);
+
+// A plan Tending holds is asked on its own card, and its answer reaches the same record at once.
+const momPerson = await call('add_hearth_person', { name: 'Mom', reason: 'Sunday lunches' });
+const momId = momPerson?.value?.personId;
+const cardPlan = await evaluate(`(() => {
+  const when = new Date(); when.setDate(when.getDate() - 2); when.setHours(12, 0, 0, 0);
+  PLANS.push({ id: 'plan-p15-lunch', personId: ${JSON.stringify(momId)}, personIds: [String(${JSON.stringify(momId)})],
+    activity: 'Lunch', what: 'Lunch', whenTimestamp: when.getTime(), planned: Date.now() - 6 * 86400000, done: false, state: 'confirmed' });
+  savePlans();
+  hearthReconcilePlans('phase-15');
+  return PLANS.find(p => p.id === 'plan-p15-lunch').occurrenceId || null;
+})()`);
+await tendingText();
+const cardState = await evaluate(`({
+  card: !!document.querySelector('.lifecycle-plan-card[data-lifecycle-plan-id="plan-p15-lunch"][data-lifecycle-phase="after"]'),
+  row: !!document.querySelector('#screen-home [data-outcome-occurrence-id="${cardPlan}"]')
+})`);
+check('Its card asks how it went, and no second question about the same lunch appears', cardState.card && !cardState.row && !!cardPlan, cardState);
+await evaluate(`document.querySelector('.lifecycle-plan-card[data-lifecycle-plan-id="plan-p15-lunch"] [data-lifecycle-action="missed"]').click()`);
+await sleep(600);
+const cardRecord = await stored(cardPlan);
+check('The card’s “It didn’t happen” is on the canonical occurrence at once, in the same word',
+  cardRecord?.lifecycleStatus === 'cancelled' && cardRecord.outcome === 'did_not_happen' && cardRecord.occurredAt === null, cardRecord);
+
+// One evening nobody answers, so the reload carries all four states: ahead, unknown,
+// happened, and did not happen.
+const walkId = await planned('Walk', -4, 10, 60, momId);
+
+// Reload: every answer comes back as itself, and only the unanswered evening is asked about.
+await send('Page.navigate', { url: appURL });
+await sleep(1200);
+const afterReload = {
+  ahead: await stored(aheadId), dinner: await stored(dinnerId), lunch: await stored(lunchId),
+  email: await stored(emailed.recordId), card: await stored(cardPlan), walk: await stored(walkId)
+};
+check('Every outcome survives a reload unchanged, and the unanswered one is still unanswered',
+  afterReload.ahead?.lifecycleStatus === 'draft' && afterReload.ahead.occurredAt === null
+  && afterReload.dinner?.outcome === 'did_not_happen' && afterReload.dinner.occurredAt === null
+  && afterReload.lunch?.lifecycleStatus === 'completed' && afterReload.lunch.occurredAt !== null
+  && afterReload.email?.lifecycleStatus === 'completed'
+  && afterReload.card?.outcome === 'did_not_happen'
+  && afterReload.walk?.lifecycleStatus === 'draft' && afterReload.walk.occurredAt === null && afterReload.walk.outcome === null,
+  afterReload);
+const reloadedAsk = await outcomeRows();
+check('After the reload Tending asks only about the evening nobody answered',
+  reloadedAsk.length === 1 && reloadedAsk[0].id === walkId && /Walk with Mom — did it happen\?/.test(reloadedAsk[0].text), reloadedAsk);
+const momPage = await shared('Mom');
+check('And her page tells the lunch that fell through from the walk nobody has answered for',
+  momPage.rows.some(row => row.name === 'Lunch' && row.status === 'Didn’t happen')
+  && momPage.rows.some(row => row.name === 'Walk' && row.status === 'Went by'), momPage.rows);
+
+// The four places still render their own records after all of that.
+const places = {};
+for (const root of ['home', 'circle', 'tales', 'plan']) {
+  await evaluate(`document.querySelector('.navitem[data-screen="${root}"]').click()`);
+  await sleep(350);
+  places[root] = await evaluate(`({ shown: document.getElementById('screen-${root}').style.display !== 'none', title: (document.getElementById('appTitle')?.textContent || '').trim() })`);
+}
+check('Tending, My Folks, Tales and Plan all still render',
+  places.home.shown && places.circle.shown && places.tales.shown && places.plan.shown
+  && places.home.title === 'Tending' && places.circle.title === 'My Folks' && places.tales.title === 'Tales' && places.plan.title === 'Plan', places);
+const reopenedPage = await shared('Carly');
+check('And her page is the same page after the reload',
+  reopenedPage.rows.some(row => row.name === 'Lunch' && row.status === 'Happened')
+  && reopenedPage.rows.some(row => row.name === 'Dinner' && row.status === 'Didn’t happen'), reopenedPage.rows);
+await evaluate(`window.go('home')`);
+await sleep(400);
+await send('Emulation.setDeviceMetricsOverride', { width: 430, height: 932, deviceScaleFactor: 1, mobile: true, screenWidth: 430, screenHeight: 932 });
+await sleep(400);
+const wide = await evaluate(`({ wide: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1, scrollWidth: document.documentElement.scrollWidth })`);
+check('No horizontal overflow at 430px', wide.wide === false, wide);
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844 });
+await sleep(300);
+
+/* ── 5. What a conversation can and cannot settle ───────────────────────────────────────
+   "Dinner with Ryan was great." The one typed path that sentence reaches is
+   record_interaction, and nothing it accepts names an occurrence. So the contact is kept as
+   its own record and the dinner stays unanswered: with no identifier linking the two, Hearth
+   does not guess that this contact was that evening — least of all when there could be two. */
+scenario('A conversation cannot settle a plan it cannot name');
+await boot();
+const ryan = await call('add_hearth_person', { name: 'Ryan', reason: 'The user had dinner with him' });
+const ryanDinner = (await call('propose_occurrence', {
+  title: 'Dinner', start_at: dayAt(-2, 19).toISOString(), duration_minutes: 90, person_ids: [ryan?.value?.personId]
+}))?.value?.value?.occurrenceId;
+const reportedDinner = await call('record_interaction', {
+  mutation_id: mutation(), person_refs: ['Ryan'], channel: 'in_person', title: 'Dinner with Ryan'
+});
+check('The reported dinner is kept as contact', reportedDinner?.ok === true && reportedDinner?.value?.ok !== false, reportedDinner?.value);
+const ryanRecord = await stored(ryanDinner);
+check('And the planned dinner is left unanswered rather than guessed at',
+  ryanRecord?.lifecycleStatus === 'draft' && ryanRecord.occurredAt === null && ryanRecord.outcome === null, ryanRecord);
+const ryanAsk = await outcomeRows();
+check('So Tending still asks about it, and the answer stays the user’s', ryanAsk.some(row => row.id === ryanDinner), ryanAsk);
+const smuggled = await call('record_interaction', {
+  mutation_id: mutation(), person_refs: ['Ryan'], title: 'Dinner with Ryan', occurrence_id: ryanDinner
+});
+check('An occurrence link a tool does not define is refused, not quietly honoured',
+  smuggled?.ok === false && (await stored(ryanDinner))?.occurredAt === null, smuggled);
 
 /* ── The page still behaves like a page ─────────────────────────────────────────────── */
 scenario('Nothing broke around it');

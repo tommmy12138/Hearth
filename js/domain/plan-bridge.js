@@ -76,7 +76,19 @@
       if (!plan || plan.id === undefined || plan.id === null) return { ok: false, reason: 'invalid_plan' };
 
       const stated = statedOccurrenceId(plan);
-      if (stated && occurrences.find(stated)) return { ok: true, occurrenceId: String(stated), created: false };
+      const statedOccurrence = stated ? occurrences.find(stated) : null;
+      if (statedOccurrence) {
+        /* The join, recorded on the occurrence's side as well. An older build could point a
+           plan at an occurrence without naming the plan back, and `legacyPlanId` is how the
+           occurrence store knows a plan owns it — so without this, "did it happen?" could be
+           answered beside the plan and then overwritten from it at the next reconciliation.
+           Written once, and only where nothing is named yet. */
+        if (statedOccurrence.legacyPlanId === null) {
+          const stamped = occurrences.update(statedOccurrence.id, { legacyPlanId: String(plan.id) });
+          if (!stamped.ok) return { ok: false, reason: stamped.reason, occurrenceId: String(stated) };
+        }
+        return { ok: true, occurrenceId: String(stated), created: false };
+      }
 
       /* A plan that was joined and whose occurrence is now gone must never be rebuilt.
 
@@ -165,6 +177,10 @@
       const patch = {};
       if (occurrence.lifecycleStatus !== state.lifecycleStatus) patch.lifecycleStatus = state.lifecycleStatus;
       if (occurrence.occurredAt !== state.occurredAt) patch.occurredAt = state.occurredAt;
+      /* "It didn't happen" as against "let go". Both close the plan as cancelled; only the
+         plan's own answer says which, and the canonical record should say it too. */
+      const outcome = state.outcome ?? null;
+      if ((occurrence.outcome ?? null) !== outcome) patch.outcome = outcome;
 
       const participants = [...new Set(participantsOf(plan).map(String))];
       if (!sameIds(occurrence.participantIds, participants)) patch.participantIds = participants;

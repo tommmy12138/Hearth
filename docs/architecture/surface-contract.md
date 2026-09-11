@@ -136,25 +136,37 @@ Written by
     draft before approving it (js/integrations/email-reply-runtime.js, recordInteraction).
     It has no startDate, so like every interaction it is invisible to linkable(). Nothing
     writes it except a confirmed send: a failed one records nothing at all
+  · the user answering "did it happen?" about a plan no Tending card holds — through the
+    command layer (mark_occurrence_happened / mark_occurrence_did_not_happen) into
+    settleOutcome, which is idempotent and refuses a different answer. "It happened" sets
+    occurredAt to the plan's start; "it didn't happen" cancels it with outcome
+    'did_not_happen'. Neither touches a calendar. A plan-owned occurrence is refused: its card
+    asks, and the bridge carries that answer (including outcome) from the plan
 
 Read by
   · agent tools — get_occurrence, get_recent_interactions, list_calendar_attention
   · get_person_context, through js/domain/person-history.js — the standing plans for one
     person, composed over this store and PLANS together and deduplicated against each other
   · the calendar surface and sync coordinator
-  · Tending, through the PLANS projection the bridge keeps in step
-  · the person sheet — personInteractions(personId) → interactions(personId, { limit: 3 }),
-    and renderProfileHistory(personId) → composePersonHistory over this store and PLANS
+  · Tending, through the PLANS projection the bridge keeps in step, and through attention —
+    scheduled() for what is on the day, awaitingOutcome() for plans that went by unanswered
+  · the person sheet — personInteractions(personId) → interactions(personId) narrowed to
+    contact that needed no plan, and renderProfileHistory(personId) → composePersonHistory
+    over this store and PLANS
 
 Visible at
-  · Tending           the plan cards
+  · Tending           the plan cards; a row for something on the day; and, once a plan no
+                      card holds has ended, "Went by · <date> — did it happen?" with two
+                      answers — for a fortnight, two at a time, never as a notification
   · Calendar sheet    the event, where one is linked
   · Person → Plans    shared history — every occurrence naming that person, whichever of the
-                      seven writers above made it, plus any plan whose occurrence is gone.
+                      writers above made it, plus any plan whose occurrence is gone.
                       One row per underlying record: a plan and its occurrence are joined by
-                      plan.occurrenceId and occurrence.legacyPlanId and drawn once
-  · Person → Interactions  up to 3 completed Occurrences, newest first; an emailed reply
-                           reads as "Email", from the same channel vocabulary as the rest
+                      plan.occurrenceId and occurrence.legacyPlanId and drawn once. A plan-free
+                      occurrence reads Coming up · Went by · Happened · Didn't happen · Let rest
+  · Person → Interactions  up to 3 contacts that needed no plan, newest first; an emailed reply
+                           reads as "Email", from the same channel vocabulary as the rest. A
+                           planned evening that happened is drawn under Plans instead, once
 
 Backup
   · canonical, person-scoped.
@@ -163,6 +175,8 @@ Correction
   · Editing a plan in Tending, or in the calendar sheet where it has an event.
   · Occurrences are cancelled, never removed. The one exception is the sync coordinator
     confirming an event was deleted in Apple Calendar, which is the user letting the plan go.
+  · An answered "did it happen?" has no correction path yet: a second, different answer is
+    refused rather than applied (DECISIONS, Phase 15).
 ```
 
 ---

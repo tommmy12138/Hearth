@@ -116,7 +116,8 @@ Two consequences worth stating plainly. A plan whose occurrence has been removed
 
 - An interaction requires no prior Plan. "I ran into Ryan after church" is created directly, with no `startDate`, so it is invisible to `linkable()` and can never reach a calendar. No fake plan is invented to satisfy a schema.
 - `channel` is `in_person` · `phone` · `video` · `text` · `other` · **null**. Null is a real and common answer meaning contact happened and Hearth does not know how. A channel-specific question excludes unknown channels; a general one includes them. Hearth never promotes unknown contact to "saw".
-- A plan closed as "didn't happen" reads as cancelled, never completed, so Tending's honest answer never becomes evidence that two people met.
+- A plan closed as "didn't happen" reads as cancelled, never completed, so Tending's honest answer never becomes evidence that two people met — and it carries `outcome: 'did_not_happen'`, so it is never mistaken for a plan that was let go.
+- A plan whose time has passed with no answer is neither. It is *outcome unknown*, derived on every read and never written, and Tending asks about it; the clock alone never settles one. "It happened" is `occurredAt`, set to when it was held, and no second interaction record is made. See DECISIONS, Phase 15.
 
 `person.lastTended` is **not** interaction history and must never be read as it. It is an outreach clock, set from eleven places that mean slightly different things — tapping Call before any call happens, saying you are waiting to hear back, closing a follow-up, confirming a Gathering. As a cadence input that conflation is harmless. As evidence that two people saw each other it would report an unanswered text as a meeting.
 
@@ -485,12 +486,14 @@ Three boundaries make this safe to expose:
 
 The model receives who, what it was told, the date, how far off it is, and the canonical note ids — so it can correct the fact if the user says the plan changed. It does not receive fingerprints, mutation ids, internal hashes, or the attention tier. Developer tracing knows more; the model does not need to.
 
-### 14d. What is built — one attention model over five sources
+### 14d. What is built — one attention model over six sources
 
-**CURRENT**, as of 2026-09-09. Noticing (§14a) answered "has a dated fact become timely". It could not answer the question Tending actually asks, because four other things also deserved a place on that screen and each had its own idea of what mattered:
+**CURRENT**, as of 2026-09-09; the sixth source added 2026-09-11 (Phase 15). Noticing (§14a) answered "has a dated fact become timely". It could not answer the question Tending actually asks, because other things also deserved a place on that screen and each had its own idea of what mattered:
 
-> commitments · upcoming occurrences · opportunities · pending external proposals · an unwritten day
+> commitments · upcoming occurrences · plans that went by unanswered · opportunities · pending external proposals · an unwritten day
 > → `js/domain/attention.js` → one ordered list → Tending · morning brief · notification seam
+
+A plan that went by is the same occurrence as an upcoming one, asked a different question after its end — never both at once. It is never banded by its date, so it cannot become "overdue"; it is asked for a fortnight, two at a time, and never notified.
 
 `opportunity.js` is unchanged and is now one of five candidate generators. Attention calls its `surfaced()` rather than re-deciding relevance, so the row on Tending and the projection behind it cannot disagree about the same fact — and the attention horizon deliberately does not apply to it, because that layer already applied its own.
 
@@ -499,9 +502,9 @@ The model receives who, what it was told, the date, how far off it is, and the c
 | **Derived, like noticing** | An attention item is a projection. Identity is `source:sourceId`, so recomputation is idempotent by construction and repeated launches produce no second prompt. |
 | **One persisted thing** | `hearth_attention_v1` holds a dismissal, a delivery and a viewing — the three facts about the conversation between the user and Hearth that cannot be recomputed from their life. Nothing derived is written beside them. |
 | **Arithmetic, not judgment** | A frozen base-per-source table plus a frozen band-per-nearness table, one bonus for the user's own word, one penalty for having been seen. No model is asked whether to interrupt somebody. |
-| **Resolution is an absence** | A completed commitment, a cancelled occurrence and an answered proposal simply stop generating a candidate. There is no resolve transition to forget to call. |
+| **Resolution is an absence** | A completed commitment, a cancelled occurrence, an answered "did it happen?" and an answered proposal simply stop generating a candidate. There is no resolve transition to forget to call. |
 | **Dismissal is versioned** | A dismissal is keyed to the item *and* to a fingerprint of what makes it that version, so an unchanged thing stays dismissed and a rescheduled one is genuinely a new question. |
-| **Delivery is the narrower permission** | `NOTIFIABLE` is a frozen set — commitment, proposal, Journal invitation — smaller than the set that may reach Tending. Opportunities are absent on principle; occurrences because the gentle-reminder queue has warned before a confirmed plan since long before this. |
+| **Delivery is the narrower permission** | `NOTIFIABLE` is a frozen set — commitment, proposal, Journal invitation — smaller than the set that may reach Tending. Opportunities are absent on principle; occurrences because the gentle-reminder queue has warned before a confirmed plan since long before this; outcome questions because nothing about last week's dinner is worth waking anybody for. |
 
 The morning brief is `surfaced()` with a floor and a cap, not a second engine, which is why it cannot disagree with the rows beneath it. A quiet day is allowed to be quiet.
 

@@ -52,8 +52,13 @@ test('Tending builds one attention projection and renders from it', () => {
 test('every attention source has a way to be drawn', () => {
   const fn = APP.match(/function attentionRowMarkup\(item\)\{[\s\S]*?\n  \}/);
   assert.ok(fn, 'attentionRowMarkup is missing');
-  for (const source of ['commitment', 'opportunity', 'proposal', 'journal_invitation', 'occurrence']) {
+  for (const source of ['commitment', 'opportunity', 'proposal', 'journal_invitation', 'occurrence', 'occurrence_outcome']) {
     assert.ok(fn[0].includes(`'${source}'`), `${source} has no renderer, so it would surface as nothing`);
+  }
+  /* Read from the model rather than restated, so a seventh source added to `SOURCE` without
+     a renderer fails here instead of surfacing as an empty row. */
+  for (const source of Attention.SOURCE_VALUES) {
+    assert.ok(fn[0].includes(`'${source}'`), `${source} is a source the model can produce and nothing draws`);
   }
 });
 
@@ -93,7 +98,7 @@ test('the brief is styled, and nothing about it is a card', () => {
 });
 
 test('the new rows reuse the existing row shape rather than inventing one', () => {
-  for (const fn of ['proposalRowMarkup', 'journalInvitationRowMarkup', 'occurrenceRowMarkup']) {
+  for (const fn of ['proposalRowMarkup', 'journalInvitationRowMarkup', 'occurrenceRowMarkup', 'outcomeRowMarkup']) {
     const body = APP.match(new RegExp(`function ${fn}\\(item\\)\\{[\\s\\S]*?\\n  \\}`));
     assert.ok(body, `${fn} is missing`);
     /* One shape for "something is here", however it got here. A row may add `tending-asking`

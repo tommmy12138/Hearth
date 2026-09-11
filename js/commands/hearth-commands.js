@@ -101,15 +101,40 @@
       return receipt(true, 'Kept in Hearth.', { occurrence: created.occurrence });
     }
 
-    /* A plan the user says happened. Local only: the calendar does not need to hear that
-       dinner went ahead, and the event stays exactly where it is. */
-    async function mark_occurrence_happened(occurrenceId, options = {}) {
-      const marked = occurrences.markOccurred(occurrenceId, options);
-      if (!marked.ok) return receipt(false, 'Hearth could not update this plan.', { reason: marked.reason });
+    /* What the user said about a plan whose time has come: it happened, or it did not.
+
+       Local only, both ways. The calendar does not need to hear that dinner went ahead, and
+       an evening that fell through is still an evening that was on it — the event stays
+       exactly where it is either way, which is why neither answer asks for confirmation.
+
+       The store decides everything that matters — whether the plan has begun, whether a plan
+       in Tending owns the question, whether it was already answered, and whether this answer
+       disagrees with that one. The receipt reports what it decided rather than what was
+       asked for, so a second tap reads as nothing having changed rather than as a second
+       success. */
+    const SETTLE_REFUSED = Object.freeze({
+      not_found: 'Hearth could not find this plan.',
+      not_yet: 'This plan hasn’t happened yet. Nothing was changed.',
+      not_scheduled: 'This plan does not have a time yet. Nothing was changed.',
+      owned_by_plan: 'This plan is answered on its card in Tending. Nothing was changed.',
+      already_settled: 'Hearth already has an answer for this plan. Nothing was changed.'
+    });
+    function settle(occurrenceId, answer, options = {}) {
+      const settled = occurrences.settleOutcome(occurrenceId, answer, options);
+      if (!settled.ok) {
+        return receipt(false, SETTLE_REFUSED[settled.reason] || 'Hearth could not update this plan. Nothing was changed.',
+          { reason: settled.reason, outcome: settled.outcome ?? null, changed: false });
+      }
+      if (!settled.changed) {
+        return receipt(true, 'Hearth already has this. Nothing was changed.', { outcome: settled.outcome, changed: false, occurrence: settled.occurrence });
+      }
       announce('occurrence:updated', { occurrenceId });
-      changed(occurrenceId, 'happened');
-      return receipt(true, 'Kept in Hearth.', { occurrence: marked.occurrence });
+      changed(occurrenceId, answer);
+      return receipt(true, answer === 'happened' ? 'Kept in Hearth.' : 'Kept in Hearth. Your calendar is unchanged.',
+        { outcome: settled.outcome, changed: true, occurrence: settled.occurrence });
     }
+    const mark_occurrence_happened = async (occurrenceId, options = {}) => settle(occurrenceId, 'happened', options);
+    const mark_occurrence_did_not_happen = async occurrenceId => settle(occurrenceId, 'did_not_happen');
 
     /* Confirming a plan is the moment it becomes real enough for the calendar. */
     async function commit_occurrence(occurrenceId) {
@@ -212,7 +237,7 @@
     return Object.freeze({
       propose_occurrence, propose_occurrence_change, commit_occurrence,
       update_calendar_event, cancel_occurrence, unlink_calendar_event, resolve_calendar_conflict,
-      record_interaction, mark_occurrence_happened,
+      record_interaction, mark_occurrence_happened, mark_occurrence_did_not_happen,
       get_occurrence, list_occurrences, get_sync_state, list_needing_attention,
       list_interactions, last_interaction,
       EXTERNAL

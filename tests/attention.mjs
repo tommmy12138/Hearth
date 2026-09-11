@@ -590,11 +590,13 @@ test('a developer can see one attention run, and it carries no sentence about an
 
 test('the set of sources that may leave the app is smaller than the set that may reach Tending', () => {
   assert.deepEqual([...attention.SOURCE_VALUES].sort(),
-    ['commitment', 'journal_invitation', 'occurrence', 'opportunity', 'proposal']);
+    ['commitment', 'journal_invitation', 'occurrence', 'occurrence_outcome', 'opportunity', 'proposal']);
   assert.deepEqual([...attention.NOTIFIABLE].sort(),
     ['commitment', 'journal_invitation', 'proposal']);
   /* An occurrence is absent because the gentle-reminder queue has sent a reminder before a
-     confirmed plan since long before this layer; an opportunity is absent on principle. */
+     confirmed plan since long before this layer; an opportunity is absent on principle; and
+     whether last week's dinner happened is never worth waking somebody for. */
   assert.equal(attention.NOTIFIABLE.has('occurrence'), false);
   assert.equal(attention.NOTIFIABLE.has('opportunity'), false);
+  assert.equal(attention.NOTIFIABLE.has('occurrence_outcome'), false);
 });

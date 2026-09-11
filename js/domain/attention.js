@@ -67,12 +67,17 @@
   const STORAGE_KEY = 'hearth_attention_v1';
   const SCHEMA_VERSION = 1;
 
-  /* Where an attention item can come from. Five, and each names a canonical Hearth record
+  /* Where an attention item can come from. Six, and each names a canonical Hearth record
      rather than a screen — an item knows it came from a commitment, never that it came from
-     "the Tending list". */
+     "the Tending list".
+
+     `occurrence_outcome` is the same record as `occurrence`, asked a different question at a
+     different time: before a plan's end, it is something on the day; after it, it is a thing
+     nobody has said happened. The two never describe one plan at once. */
   const SOURCE = Object.freeze({
     COMMITMENT: 'commitment',
     OCCURRENCE: 'occurrence',
+    OCCURRENCE_OUTCOME: 'occurrence_outcome',
     OPPORTUNITY: 'opportunity',
     PROPOSAL: 'proposal',
     JOURNAL_INVITATION: 'journal_invitation'
@@ -88,7 +93,11 @@
 
      `occurrence` is absent for a different and duller reason: the gentle-reminder queue in
      js/app.js has sent a reminder before a confirmed plan since long before this file, and a
-     second one derived from here would be the same plan said twice. */
+     second one derived from here would be the same plan said twice.
+
+     `occurrence_outcome` is absent because nothing about it is time-sensitive. Whether last
+     Tuesday's dinner happened is worth asking when the user is already looking at Tending,
+     and never worth lighting up a phone for. */
   const NOTIFIABLE = Object.freeze(new Set([
     SOURCE.COMMITMENT, SOURCE.PROPOSAL, SOURCE.JOURNAL_INVITATION
   ]));
@@ -111,10 +120,15 @@
      A scoring function nobody can hold in their head is a scoring function nobody can be held
      to. The bases encode one claim — a thing the user themselves said they would do outranks
      a thing Hearth read somewhere, which outranks a thing Hearth merely noticed. */
+  /* A question about a plan that went by sits under everything that is asking for something
+     now — a promise, today's evening, an email waiting on an answer — and above what Hearth
+     merely noticed, because it is about a plan the user made rather than a fact it was told.
+     It is never banded by its date (see `outcomeCandidates`), so nothing can push it higher. */
   const BASE_PRIORITY = Object.freeze({
     [SOURCE.COMMITMENT]: 100,
     [SOURCE.OCCURRENCE]: 80,
     [SOURCE.PROPOSAL]: 70,
+    [SOURCE.OCCURRENCE_OUTCOME]: 50,
     [SOURCE.OPPORTUNITY]: 40,
     [SOURCE.JOURNAL_INVITATION]: 20
   });
@@ -141,6 +155,17 @@
      visible on Monday, short enough that a dinner three weeks out is not sitting on the screen
      for three weeks pretending to need something. */
   const HORIZON_DAYS = 7;
+  /* How long after its end a plan is still worth asking about. A fortnight — the time a plan
+     card already stays in Tending after its evening (PLAN_FADE_DAYS in js/app.js, which
+     passes it in), because the same question about the same kind of evening should not last
+     a different length of time depending on which door the plan came in by. After that
+     "Went by" on the person's page is the honest record, and the question stops taking a
+     place something current could have. Nothing is closed or changed when it leaves. */
+  const OUTCOME_WINDOW_DAYS = 14;
+  /* And never more than two of those questions at once. A week with four dinners in it would
+     otherwise put four "did it happen?" rows down the screen, which is a checklist — the one
+     shape Tending must never take. Answering one brings the next. */
+  const OUTCOME_QUESTION_LIMIT = 2;
 
   /* The hours of the day Hearth behaves differently in. Only two of these change any
      behaviour — the morning brief and the evening invitation — and they are named rather
@@ -384,7 +409,8 @@
     canReply = () => false,
     now = Date.now,
     commitmentLeadMs = COMMITMENT_LEAD_MS,
-    horizonDays = HORIZON_DAYS
+    horizonDays = HORIZON_DAYS,
+    outcomeWindowDays = OUTCOME_WINDOW_DAYS
   } = {}) {
 
     const roster = () => (safely(getPeople, []) || []).filter(person => person && !person.archived);
@@ -487,6 +513,10 @@
       const out = [];
       for (const occurrence of scheduled) {
         if (!occurrence) continue;
+        /* Over is not on the day any more. "Happening today" beside a lunch that finished at
+           two is untrue by three, and from its end the plan is a different question —
+           `outcomeCandidates` below asks it. */
+        if (typeof store_.hasEnded === 'function' && safely(() => store_.hasEnded(occurrence), false)) continue;
         const participants = (occurrence.participantIds || []).map(String);
         const person = participants.map(personById).find(Boolean) || null;
         if (participants.length && !person) continue;   // only archived people left on it
@@ -626,6 +656,56 @@
       }];
     }
 
+    /* F. A plan whose time is over, and nobody has said whether it happened.
+
+       The store decides which plans those are — over by its own clock, unanswered, not held
+       by a plan in Tending — and this decides only which of them are worth asking about now:
+       ended inside the window, with somebody on them whose history the answer would change,
+       and no more than two at once. A plan nobody is on is still held and still answerable;
+       it just changes nobody's history, so it does not take a place here.
+
+       Never banded by its date. The band is how close something is to being owed, and a
+       question about an evening that went by is not late for anything — handing its date to
+       `bandFor` would call it overdue the morning after, at the highest bonus there is. */
+    function outcomeCandidates(at) {
+      const store_ = safely(getOccurrences, null);
+      if (!store_ || typeof store_.awaitingOutcome !== 'function') return [];
+      const windowDays = Number.isFinite(Number(outcomeWindowDays)) && Number(outcomeWindowDays) > 0
+        ? Number(outcomeWindowDays) : OUTCOME_WINDOW_DAYS;
+      const waiting = safely(() => store_.awaitingOutcome({
+        since: at - windowDays * 86400000, limit: 25
+      }), []) || [];
+
+      const out = [];
+      for (const occurrence of waiting) {
+        if (out.length >= OUTCOME_QUESTION_LIMIT) break;
+        if (!occurrence) continue;
+        // A card already asks "how'd it go?" about its own evening; never a second question.
+        if (safely(() => hasPlanCard(occurrence), false)) continue;
+        const participants = (occurrence.participantIds || []).map(String);
+        const person = participants.map(personById).find(Boolean) || null;
+        if (!person) continue;
+
+        const title = text(occurrence.title, 160) || 'Time together';
+        out.push({
+          source: SOURCE.OCCURRENCE_OUTCOME,
+          sourceId: String(occurrence.id),
+          materialKey: hash(`${occurrence.startDate}|${occurrence.lifecycleStatus}|${title}`),
+          personId: String(person.id),
+          personName: person.name,
+          /* The plan itself, named as the row before it named it. The question is the row's
+             to ask; the item only says which plan it is about. */
+          headline: namesTitleUses(title, person) ? title : `${title} with ${firstNameOf(person.name)}`,
+          when: finite(occurrence.startDate, null),
+          band: BAND.OPEN,
+          external: occurrence.provenance?.sourceType === 'external',
+          evidence: { type: 'occurrence', id: String(occurrence.id) },
+          actions: ['happened', 'did_not_happen']
+        });
+      }
+      return out;
+    }
+
     /* Why Hearth is showing this, in the user's terms.
 
        Stored provenance and the clock, never a narrative. "From an email Sarah sent you" is
@@ -648,6 +728,9 @@
         if (band === BAND.SOON) return `Tomorrow${fromEmail}`;
         return `This week${fromEmail}`;
       }
+      /* The word the person's page already uses for exactly this state: the date passed and
+         nobody said what became of it. Not "missed", not "overdue" — nothing is owed. */
+      if (candidate.source === SOURCE.OCCURRENCE_OUTCOME) return candidate.external ? 'Went by — from an email' : 'Went by';
       if (candidate.source === SOURCE.OPPORTUNITY) return 'Coming up';
       if (candidate.source === SOURCE.PROPOSAL) {
         const who = candidate.personName ? firstNameOf(candidate.personName) : null;
@@ -671,7 +754,8 @@
         ...occurrenceCandidates(at),
         ...opportunityCandidates(),
         ...proposalCandidates(),
-        ...journalInvitationCandidates(at)
+        ...journalInvitationCandidates(at),
+        ...outcomeCandidates(at)
       ];
 
       const byId = new Map();
@@ -681,7 +765,8 @@
            thing needing attention, and the first wins rather than both appearing. */
         if (byId.has(id)) continue;
 
-        const band = bandFor(candidate.when ?? null, at);
+        // A source may say its date is not a deadline; see `outcomeCandidates`.
+        const band = candidate.band || bandFor(candidate.when ?? null, at);
         /* Held rather than surfaced. A dated thing beyond the horizon is real and Hearth is
            still holding it; putting it on the screen for a week would not make it more real. */
         if (!candidate.horizonExempt && candidate.when !== null && candidate.when !== undefined
@@ -906,7 +991,7 @@
     STORAGE_KEY, SCHEMA_VERSION,
     SOURCE, SOURCE_VALUES, NOTIFIABLE, BAND,
     BASE_PRIORITY, BAND_PRIORITY, OWN_WORD_BONUS, SEEN_PENALTY,
-    COMMITMENT_LEAD_MS, HORIZON_DAYS, DAYPART,
+    COMMITMENT_LEAD_MS, HORIZON_DAYS, OUTCOME_WINDOW_DAYS, OUTCOME_QUESTION_LIMIT, DAYPART,
     BRIEF_LIMIT, BRIEF_FLOOR, BRIEF_NOTIFICATION_HOUR, JOURNAL_NOTIFICATION_HOUR,
     EVENING_HOUR, LEDGER_CAP, LEDGER_MAX_AGE_MS,
     daypart, bandFor, dayOf,

@@ -74,6 +74,18 @@
     DECLINED: 'declined'
   });
 
+  /* The two answers a person can give about a plan once its time has gone by.
+
+     A scheduled evening is not evidence that it happened, so the clock alone moves nothing:
+     a plan whose end has passed and that nobody has answered for is simply unknown, and it
+     stays unknown until somebody says. "It happened" is `occurredAt`, as it always has been.
+     "It didn't happen" closes the plan as cancelled — which is also what letting a plan go
+     does — and so it is the one answer that needs a field of its own, below. */
+  const OUTCOME = Object.freeze({
+    HAPPENED: 'happened',
+    DID_NOT_HAPPEN: 'did_not_happen'
+  });
+
   const STATUS_VALUES = Object.freeze(Object.values(OCCURRENCE_STATUS));
   const OUTREACH_VALUES = Object.freeze(Object.values(OUTREACH_STATUS));
   const CONFIRMATION_VALUES = Object.freeze(Object.values(CONFIRMATION_STATUS));
@@ -164,6 +176,20 @@
       occurredAt,
       channel: CHANNEL_VALUES.includes(raw.channel) ? raw.channel : null,
 
+      /* What the user said about a plan that did not take place — the one answer the fields
+         above cannot hold. Letting a plan go and saying afterwards that it did not happen
+         both close it as cancelled, and they are two different things to have been told: one
+         is a decision made before, the other is a report made after. `plan.outcome` has
+         always kept them apart on a plan row, and this keeps them apart on the canonical
+         record, in the same word. "It happened" is not stored here, because `occurredAt`
+         already is that answer and a second copy of it could only ever disagree.
+
+         Only ever beside a cancelled plan that did not occur. Anywhere else it would
+         contradict the record it sits on, so it is dropped rather than believed. */
+      outcome: lifecycle === OCCURRENCE_STATUS.CANCELLED && occurredAt === null && raw.outcome === OUTCOME.DID_NOT_HAPPEN
+        ? OUTCOME.DID_NOT_HAPPEN
+        : null,
+
       // Kept so a migrated record can still be traced back to the plan it came from.
       legacyPlanId: raw.legacyPlanId ? String(raw.legacyPlanId) : null,
 
@@ -236,13 +262,16 @@
       startDate,
       lifecycleStatus,
       // Only a plan the user said happened carries a time it happened at.
-      occurredAt: closedAsDone ? (finite(plan?.happenedAt, null) ?? startDate) : null
+      occurredAt: closedAsDone ? (finite(plan?.happenedAt, null) ?? startDate) : null,
+      /* And a plan the user said did not happen says so on its occurrence too, so the
+         canonical record can tell it apart from a plan that was let go. */
+      outcome: didNotHappen ? OUTCOME.DID_NOT_HAPPEN : null
     };
   }
 
   function occurrenceFromPlan(plan, options = {}) {
     if (!plan || typeof plan !== 'object') return null;
-    const { startDate, lifecycleStatus: lifecycle, occurredAt } = planLifecycle(plan);
+    const { startDate, lifecycleStatus: lifecycle, occurredAt, outcome } = planLifecycle(plan);
     const durationMinutes = finite(plan.durationMinutes, 60);
     const participants = plan.personIds && plan.personIds.length
       ? plan.personIds
@@ -262,11 +291,48 @@
       confirmationStatus: plan.state === 'confirmed' ? CONFIRMATION_STATUS.CONFIRMED_BY_USER : CONFIRMATION_STATUS.UNCONFIRMED,
       lifecycleStatus: lifecycle,
       occurredAt,
+      outcome,
       // Hearth knows this plan happened. It has never known how, so it does not say.
       channel: null,
       provenance: { sourceType: 'migration', createdAt: finite(plan.planned, null) },
       createdAt: finite(plan.planned, undefined)
     }, options);
+  }
+
+  /* When a planned time is over, which is the moment it can first be asked about.
+
+     The end rather than the start: a dinner at six has not "gone by" at five past. An all-day
+     plan is over when its day is, not an hour after midnight, which is where normalizing an
+     end-less all-day record would otherwise put it. Undated plans are never over — there is
+     no time for them to have passed. */
+  function occurrenceEnd(occurrence) {
+    const start = finite(occurrence?.startDate, null);
+    if (start === null) return null;
+    const stated = finite(occurrence.endDate, null);
+    const end = stated !== null && stated > start ? stated : start + 3600000;
+    if (occurrence.allDay !== true) return end;
+    const nextDay = new Date(start);
+    nextDay.setHours(24, 0, 0, 0);
+    return Math.max(end, nextDay.getTime());
+  }
+
+  /* What has already been settled about this plan, if anything.
+
+       'happened'        — `occurredAt` is set; Hearth was told it took place
+       'did_not_happen'  — cancelled, and the user said it did not take place
+       'cancelled'       — let go; nobody has said anything about whether it would have
+       null              — nothing has been said, whatever the clock reads
+
+     Null is the honest state of every plan whose time has passed and that nobody answered
+     for. The clock can make a plan eligible to be asked about; it can never settle one. */
+  function settledOutcome(occurrence) {
+    if (!occurrence) return null;
+    if (occurrence.occurredAt !== null && occurrence.occurredAt !== undefined) return OUTCOME.HAPPENED;
+    if (occurrence.lifecycleStatus === OCCURRENCE_STATUS.COMPLETED) return OUTCOME.HAPPENED;
+    if (occurrence.lifecycleStatus === OCCURRENCE_STATUS.CANCELLED) {
+      return occurrence.outcome === OUTCOME.DID_NOT_HAPPEN ? OUTCOME.DID_NOT_HAPPEN : OCCURRENCE_STATUS.CANCELLED;
+    }
+    return null;
   }
 
   function createOccurrenceStore({ storage, now = Date.now, createId = defaultCreateId, storageKey = STORAGE_KEY } = {}) {
@@ -393,6 +459,76 @@
       });
     }
 
+    // Whether a planned time is over, by the store's own clock.
+    const hasEnded = occurrence => {
+      const end = occurrenceEnd(occurrence);
+      return end !== null && end <= now();
+    };
+
+    /* Plans whose time is over and that nobody has answered for, most recently ended first.
+
+       Derived on every read, and never written: nothing moves a plan into this state, the
+       clock simply makes it true, and an answer simply makes it false. So there is nothing to
+       keep in step and nothing a crash could leave half-done.
+
+       A plan Tending holds is not returned. Its card asks this question itself and its answer
+       belongs to the plan — the bridge carries it to the occurrence, and would overwrite an
+       answer recorded here from the plan it follows. Nor is anything undated, still under
+       way, already answered, or let go.
+
+       `since` is a floor on when it ended. How far back a question stays worth asking is the
+       asker's decision, not the record's. */
+    function awaitingOutcome({ since = null, limit = 20 } = {}) {
+      const floor = finite(since, null);
+      return load()
+        .filter(o => o.startDate !== null
+          && o.legacyPlanId === null
+          && settledOutcome(o) === null
+          && hasEnded(o)
+          && (floor === null || occurrenceEnd(o) >= floor))
+        .sort((a, b) => occurrenceEnd(b) - occurrenceEnd(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .slice(0, Math.max(1, Math.min(50, Number(limit) || 20)));
+    }
+
+    /* Recording what the user said about a plan whose time has come.
+
+       The one write behind "did it happen?", wherever it is asked. Every refusal below leaves
+       the record exactly as it was and says why.
+
+       - **Happened** is `markOccurred`, so the plan becomes contact in the only sense Hearth
+         has one: `interactions()` returns it, and "when did I last see Carly" is answered
+         from it. Nothing else is written. The occurrence already *is* the interaction, so
+         there is no second record to keep from duplicating it.
+       - **Did not happen** cancels it and says why. No interaction exists, and the plan stays
+         on the record as something that was planned, because it was.
+       - **The same answer twice** changes nothing and succeeds. A double tap, a retry, a
+         second device answering the same question: one settled record.
+       - **A different answer** is refused. A plan the user said happened is not quietly
+         rewritten as one that did not, or the reverse — if Hearth ever lets an answer be
+         corrected, that will be a correction the user can see, not a second tap that happens
+         to land on the other button.
+       - **A plan Tending holds** is refused: its card asks, and the bridge carries the answer.
+       - **A plan that has not begun** is refused. Before its time, letting it go is a
+         cancellation, and that is a different question with its own path. */
+    function settleOutcome(id, answer, { channel = null } = {}) {
+      if (answer !== OUTCOME.HAPPENED && answer !== OUTCOME.DID_NOT_HAPPEN) return { ok: false, reason: 'invalid_answer' };
+      const existing = find(id);
+      if (!existing) return { ok: false, reason: 'not_found' };
+      if (existing.legacyPlanId !== null) return { ok: false, reason: 'owned_by_plan', occurrence: existing };
+      if (existing.startDate === null) return { ok: false, reason: 'not_scheduled', occurrence: existing };
+      if (existing.startDate > now()) return { ok: false, reason: 'not_yet', occurrence: existing };
+
+      const settled = settledOutcome(existing);
+      if (settled === answer) return { ok: true, changed: false, outcome: settled, occurrence: existing };
+      if (settled !== null) return { ok: false, reason: 'already_settled', outcome: settled, occurrence: existing };
+
+      const written = answer === OUTCOME.HAPPENED
+        ? markOccurred(id, { channel })
+        : update(id, { lifecycleStatus: OCCURRENCE_STATUS.CANCELLED, outcome: OUTCOME.DID_NOT_HAPPEN });
+      if (!written.ok) return { ok: false, reason: written.reason, occurrence: existing };
+      return { ok: true, changed: true, outcome: answer, occurrence: written.occurrence };
+    }
+
     /* A caller may supply `createdAt` — migration does, so a plan made in June keeps its
        June. Everything else omits it and gets now, which is what a new plan means. */
     function create(input) {
@@ -479,15 +615,16 @@
     return Object.freeze({
       storageKey, version: SCHEMA_VERSION,
       all, find, forPerson, linkable, byLegacyPlanId, byMutationId, bySourceId,
-      interactions, lastInteraction, scheduled,
-      create, update, cancel, remove, recordInteraction, markOccurred, migrateFromPlans, reload
+      interactions, lastInteraction, scheduled, hasEnded, awaitingOutcome,
+      create, update, cancel, remove, recordInteraction, markOccurred, settleOutcome, migrateFromPlans, reload
     });
   }
 
   return Object.freeze({
     STORAGE_KEY, SCHEMA_VERSION,
-    OCCURRENCE_STATUS, OUTREACH_STATUS, CONFIRMATION_STATUS, CALENDAR_ELIGIBLE,
+    OCCURRENCE_STATUS, OUTREACH_STATUS, CONFIRMATION_STATUS, CALENDAR_ELIGIBLE, OUTCOME,
     INTERACTION_CHANNEL, CHANNEL_VALUES,
-    normalizeOccurrence, occurrenceFromPlan, planLifecycle, createOccurrenceStore, deviceTimeZone
+    normalizeOccurrence, occurrenceFromPlan, planLifecycle, occurrenceEnd, settledOutcome,
+    createOccurrenceStore, deviceTimeZone
   });
 });

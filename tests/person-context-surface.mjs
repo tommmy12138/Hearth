@@ -269,9 +269,21 @@ test('intentions are a bounded live adapter over the canonical commitment implem
 test('interaction history uses canonical occurrences and never the outreach clock', () => {
   const reader = functionSource('personInteractions');
   assert.match(reader, /HearthCalendarStack\?\.occurrences/);
-  assert.match(reader, /\.interactions\(String\(personId\),\{limit:3\}\)/);
+  assert.match(reader, /\.interactions\(String\(personId\),\{limit:\d+\}\)/);
+  assert.match(reader, /\.slice\(0,3\)/, 'still three rows at most');
   assert.doesNotMatch(reader, /lastTended/,
     'lastTended can mean an attempted outreach and is not interaction evidence');
+});
+
+/* A planned dinner that happened is contact, and it is also a planned dinner. Shared history
+   draws every planned evening with "Happened" beside it, so drawing the same record under
+   Interactions too put one dinner on one page twice. The two sections split on the one
+   predicate both read — the same one that keeps a plan-free phone call out of Shared history. */
+test('interactions on the person page are contact that needed no plan, by the one shared definition', () => {
+  const reader = functionSource('personInteractions');
+  assert.match(reader, /HearthPersonHistory\?\.isRecordedInteraction/,
+    'the complement of shared history is read from shared history’s own rule, not re-derived');
+  assert.match(reader, /\.filter\(planFree\)/);
 });
 
 test('person opportunities reuse the one application projection and narrow before the cap', () => {

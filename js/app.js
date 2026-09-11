@@ -12969,7 +12969,11 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
           const replies=typeof window.hearthEmailReplies==='function'?window.hearthEmailReplies():null;
           return !!replies&&replies.replyable(candidate);
         },
-        commitmentLeadMs: typeof COMMITMENT_LEAD_MS==='number' ? COMMITMENT_LEAD_MS : undefined
+        commitmentLeadMs: typeof COMMITMENT_LEAD_MS==='number' ? COMMITMENT_LEAD_MS : undefined,
+        /* How long "did it happen?" is asked about an evening no card holds: the fortnight a
+           plan card already stays after its own evening, so the same question lasts the same
+           time whichever way the plan was made. */
+        outcomeWindowDays: typeof PLAN_FADE_DAYS==='number' ? PLAN_FADE_DAYS : undefined
       });
     }catch(e){ return null; }
     return window.HearthAttention;
@@ -13040,6 +13044,31 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     </div>`;
   }
 
+  /* A plan whose time is over, that nobody has said happened.
+
+     The clock is not evidence that an evening took place, so Hearth asks — once the plan is
+     over, about that one plan, by its own id. Both answers go to the one settlement every
+     path shares, through the command layer, which is what makes a second tap, a second
+     device or a row left stale harmless.
+
+     The row carries the plan's date because two dinners with the same person in one week
+     are two questions, and an answer must never be able to land on the other one. */
+  function outcomeRowMarkup(item){
+    const id=esc(String(item.sourceId));
+    const day=Number.isFinite(item.when)?new Date(item.when).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'}):'';
+    const what=`${item.headline}${day?`, ${day}`:''}`;
+    return `<div class="tending-commitment tending-attention tending-asking" data-attention-id="${esc(item.id)}" data-outcome-occurrence-id="${id}">
+      <div class="tc-main">
+        <div class="tc-label">${esc(item.reason)}${day?` · ${esc(day)}`:''}</div>
+        <div class="tc-line">${esc(item.headline)} — did it happen?</div>
+      </div>
+      <div class="tc-actions">
+        <button type="button" class="tc-open" data-outcome-answer="happened" data-occurrence-id="${id}" aria-label="${esc(`It happened: ${what}`)}">It happened</button>
+        <button type="button" class="tc-open tc-quiet" data-outcome-answer="did_not_happen" data-occurrence-id="${id}" aria-label="${esc(`It didn’t happen: ${what}`)}">It didn’t happen</button>
+      </div>
+    </div>`;
+  }
+
   /* One attention item, drawn by whichever renderer already owned its shape. */
   function attentionRowMarkup(item){
     if(item.source==='commitment'){
@@ -13059,6 +13088,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     if(item.source==='proposal') return proposalRowMarkup(item);
     if(item.source==='journal_invitation') return journalInvitationRowMarkup(item);
     if(item.source==='occurrence') return occurrenceRowMarkup(item);
+    if(item.source==='occurrence_outcome') return outcomeRowMarkup(item);
     return '';
   }
 
@@ -13343,9 +13373,18 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const message=receipt?.message||'Plan canceled. It remains in profile history. No one was contacted.';
     announce(message);if(typeof showToast==='function')showToast(message+(hasLegacyCalendarLink(plan)?' The calendar entry is unchanged.':''));
   }
+  /* The card's answer belongs to the plan, and the bridge carries it to the occurrence.
+     `mutatePlan` writes through a verified path that raises no `state:plans`, so without this
+     the canonical record went on reading "still standing" — no contact recorded, nothing
+     cancelled — until the next launch reconciled it, and every read of the occurrence
+     disagreed with the card the user had just answered. */
+  function carryPlanOutcome(){
+    if(typeof window.hearthReconcilePlans==='function')window.hearthReconcilePlans('plan-outcome');
+  }
   function didNotHappen(planId){
     const plan=planById(planId);if(!plan||phaseFor(plan)!=='after')return;
     if(!mutatePlan(plan.id,target=>{target.outcome='did_not_happen';target.didNotHappenAt=Date.now();target.closedAt=Date.now();setPlanState(target,'completed');}))return;
+    carryPlanOutcome();
     renderLifecyclePlans();renderProfileHistory(openPersonId);
     requestAnimationFrame(()=>document.querySelector('.lifecycle-plan-card,#hearthEveningLegend')?.focus({preventScroll:true}));
     announce('Marked as didn’t happen. No memory was created.');
@@ -13377,8 +13416,45 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     if(!mutatePlan(plan.id,target=>{target.outcome='happened';target.happenedAt=Date.now();target.completedMemoryId=memory.id;target.reflectionMemoryKeptAt=Date.now();setPlanState(target,'reflected');})){
       announce('The factual memory is safe, but Hearth could not close the plan.');return;
     }
+    carryPlanOutcome();
     renderLifecyclePlans();renderProfileHistory(openPersonId);if(typeof renderTalesLibrary==='function')renderTalesLibrary();
     announce('Factual memory saved. You can add details or finish for now.');openMemoryFollowUp(plan,memory);
+  }
+  /* Answering a plan no card in Tending holds — an evening agreed in conversation, or one
+     accepted from an email. The store's settlement decides; this only reports what it did.
+
+     "It happened" is contact, so the outreach clock moves with it, the way a kept promise
+     that was a phone call moves it in `answerCommitment`, and only on the answer that
+     recorded it — never on a repeat or a refusal. "It didn't happen" moves nothing, because
+     there was nothing to record. No memory is written either way: a plan that happened is
+     kept as a plan that happened, and what it meant is the user's to add.
+
+     A failure of any kind still ends in a redrawn row and a sentence, so the answers are
+     never left standing down with nothing said. */
+  async function answerOccurrenceOutcome(occurrenceId,answer){
+    const commands=calendarCommands();
+    let receipt={ok:false,reason:'unavailable'};
+    if(commands&&typeof commands.mark_occurrence_did_not_happen==='function'){
+      try{
+        receipt=answer==='happened'
+          ? await commands.mark_occurrence_happened(occurrenceId)
+          : await commands.mark_occurrence_did_not_happen(occurrenceId);
+      }catch(error){ receipt={ok:false,reason:'failed'}; }
+    }
+    if(receipt.ok&&receipt.changed&&receipt.outcome==='happened'){
+      const seen=(receipt.occurrence?.participantIds||[]).map(personById).filter(person=>person&&!person.archived);
+      if(seen.length&&typeof tend==='function'){seen.forEach(person=>tend(person));if(typeof save==='function')save();}
+    }
+    renderLifecyclePlans();
+    if(openPersonId!==null&&openPersonId!==undefined){renderProfileHistory(openPersonId);renderPersonKnowledge(openPersonId);}
+    requestAnimationFrame(()=>document.querySelector('#screen-home [data-outcome-answer],.lifecycle-plan-card,#hearthEveningLegend')?.focus({preventScroll:true}));
+    const message=!receipt.ok
+      ? (receipt.reason==='already_settled'?'Hearth already has a different answer for this one. Nothing changed.':'Hearth couldn’t save that. Nothing changed.')
+      : !receipt.changed ? 'Hearth already has this.'
+        : receipt.outcome==='happened' ? 'Kept as time together.'
+          : 'Marked as didn’t happen. It stays in your shared history.';
+    announce(message);if(typeof showToast==='function')showToast(message);
+    return receipt;
   }
   function manualReflection(){
     const host=document.getElementById('hearthLifecycleManual');if(!host)return;
@@ -13506,6 +13582,15 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       renderLifecyclePlans();
       return;
     }
+    /* Whether a plan that went by happened. Both buttons stand down at the first press, so
+       a double tap is one answer; the settlement behind them is idempotent regardless. */
+    const outcomeAnswer=event.target.closest('[data-outcome-answer]');
+    if(outcomeAnswer){
+      event.preventDefault();event.stopPropagation();
+      outcomeAnswer.closest('[data-outcome-occurrence-id]')?.querySelectorAll('[data-outcome-answer]').forEach(button=>{button.disabled=true;});
+      void answerOccurrenceOutcome(outcomeAnswer.dataset.occurrenceId,outcomeAnswer.dataset.outcomeAnswer);
+      return;
+    }
     /* Answering the message itself. This opens a draft and nothing more: the reply is
        inert until the user approves it in the sheet, and Hearth cannot send from here. */
     const replyTo=event.target.closest('[data-attention-reply]');
@@ -13619,12 +13704,20 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
      whether it happened, so it may not say "Happened" — it states what it recorded and does
      not interpret what it did not see. "Went by" is the whole of what it knows. The tense
      comes from `composePersonHistory`, which already decides it; re-deriving it from
-     `occurredAt` here is what produced a plan that was upcoming forever. */
+     `occurredAt` here is what produced a plan that was upcoming forever.
+
+     Once somebody answers, it says what they answered, in the words a plan in Tending has
+     always used for the same answer: "Happened", or "Didn’t happen" — which is not "Let
+     rest", because the user did not let it go; they said it did not take place.
+
+     Contact comes first, in the same order `settledOutcome` reads a record: an evening that
+     happened and was later let go is still an evening that happened, and "when did we last
+     connect" counts it, so the page must not call it "Let rest". */
   function entryStatus(entry){
     const plan=entry.planId?planById(entry.planId):null;
     if(plan)return historyStatus(plan);
-    if(entry.lifecycleStatus==='cancelled')return 'Let rest';
     if(entry.occurredAt!==null||entry.lifecycleStatus==='completed')return 'Happened';
+    if(entry.lifecycleStatus==='cancelled')return entry.outcome==='did_not_happen'?'Didn’t happen':'Let rest';
     return entry.tense==='past'?'Went by':'Coming up';
   }
   function renderProfileHistory(personId){
@@ -13655,12 +13748,24 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       return store.unresolved({personId:String(personId),limit:4});
     }catch(e){ return []; }
   }
+  /* Contact that needed no plan — the call, the text, the coffee nobody arranged.
+
+     A planned evening that happened is contact too, and `interactions()` rightly returns it:
+     it is what "when did I last see Carly" is answered from, and nothing here narrows that
+     answer. But this page already draws every planned evening under Shared history, with
+     "Happened" beside it, and drawing it here as well had one dinner on one page twice under
+     two headings. So the two sections take one rule each, from the one definition both read:
+     Shared history leaves out what `isRecordedInteraction` names, and this keeps only that.
+     Without that module shared history draws nothing, so there is nothing to draw twice and
+     every contact stays here. */
   function personInteractions(personId){
     if(personId===null||personId===undefined) return [];
     try{
       const occurrences=window.HearthCalendarStack?.occurrences;
       if(!occurrences||typeof occurrences.interactions!=='function') return [];
-      return occurrences.interactions(String(personId),{limit:3});
+      const planFree=window.HearthPersonHistory?.isRecordedInteraction;
+      const contact=occurrences.interactions(String(personId),{limit:50});
+      return (typeof planFree==='function'?contact.filter(planFree):contact).slice(0,3);
     }catch(e){ return []; }
   }
   function personOpportunities(personId){

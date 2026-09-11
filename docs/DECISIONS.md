@@ -3555,3 +3555,192 @@ and no false meaning, which is the bar for repairing duplication, so it is not r
 ### Status
 
 Accepted. Amends the status-word list in the Phase 13 entry; nothing else is superseded.
+
+## 2026-09-11 — Phase 15: a plan that went by is asked about, and the answer is kept
+
+### Context
+
+Phase 14 gave an evening whose date had passed its honest word, "Went by", and named what was
+still missing: nothing ever asked. Tending's plan card asks "How'd it go?" about a plan Tending
+holds. An occurrence nothing in Tending owns — an evening agreed in conversation, a dinner
+accepted from an email — had no way to be closed at all, so it read "Went by" for as long as
+Hearth held it. It could never become contact, and a dinner that fell through could not be told
+apart from one nobody mentioned. The loop stopped one step short:
+
+```
+plan → time passes → [outcome understood] → history updated
+```
+
+### Decision
+
+**Time passing is not evidence.** A scheduled occurrence whose end has passed and that nobody
+has answered for is *outcome unknown*. That state is derived on every read and never written:
+the clock can make a plan eligible to be asked about, and it can never settle one.
+
+**The states, and the fields that already hold them:**
+
+| State | Held as | Set by |
+|---|---|---|
+| Scheduled | not yet ended — `occurrenceEnd()` is after now | nothing; it is the clock |
+| Outcome unknown | ended, `occurredAt === null`, neither completed nor cancelled | nothing; derived |
+| Happened | `occurredAt !== null`, `lifecycleStatus: 'completed'` | an answer, or any existing completion path |
+| Did not happen | `lifecycleStatus: 'cancelled'`, `outcome: 'did_not_happen'` | an answer |
+| Let go *(preserved)* | `lifecycleStatus: 'cancelled'`, `outcome: null` | cancelling, before or after |
+
+**One new field, and why the existing ones were not enough.** "It didn't happen" and "let it go"
+both close a plan as cancelled — `planLifecycle` has always read a plan's `did_not_happen` that
+way, so that Tending's honest answer never becomes evidence two people met — and they are two
+different things to have been told: a decision made before, a report made after. `plan.outcome`
+has always kept them apart on the plan row ("Didn't happen" and "Canceled" are different history
+words), and an occurrence no plan owns had nowhere to keep it. So the Occurrence gains one
+nullable field, `outcome`, in the same word the plan row uses. Normalization lets it hold exactly
+one value, and only beside a cancelled plan that did not occur; anywhere else it would contradict
+its own record, so it is dropped. "Happened" is deliberately *not* stored in it — `occurredAt`
+already is that answer, and a second copy of it could only ever disagree. It is written by the
+closure answer and carried by the plan bridge from a plan closed as "didn't happen"; nothing else
+writes it, and nothing time-driven ever does.
+
+**The Occurrence is the canonical record of what became of a plan.** For a plan Tending holds,
+the card asks and the plan row keeps its own answer; the bridge carries that answer to the
+occurrence — now at once, rather than at the next launch, because the card's verified write raises
+no `state:plans`. `settleOutcome` refuses a plan-owned occurrence (`owned_by_plan`): the bridge
+follows the plan, and would overwrite an answer recorded beside it. `legacyPlanId` is how the store
+knows a plan owns an occurrence, so the bridge now records it on the occurrence whenever it finds a
+plan pointing at one that does not name the plan back — data from an older build — once.
+
+**"It happened" is the interaction; nothing else is written.** Settling uses `markOccurred`, so
+the occurrence becomes contact in the only sense Hearth has one — `interactions()` returns it and
+"when did I last see Carly" is answered from it — at the hour it was held, not the hour it was
+confirmed. No separate interaction record is created, so there is none to deduplicate. The
+surface that recorded the answer moves the outreach clock, as `answerCommitment` does for a kept
+call, and only on the answer that recorded the contact. No memory is assumed. A plan card's "How'd
+it go?" keeps the rules it already had — its occurrence takes the plan's `happenedAt`, as the
+substrate pass decided and `tests/life-intelligence-harness.mjs` pins, and it does not move the
+clock — so the two paths differ on both, and that is an open question below rather than a change
+made here.
+
+**"It didn't happen" writes no contact.** It cancels the occurrence with its reason, leaves any
+calendar event exactly where it is, and keeps the plan in the person's shared history, reading
+"Didn't happen".
+
+**The same answer twice is one answer.** `settleOutcome` returns `changed: false` and writes
+nothing — not even `updatedAt` — so a double tap, a retry, or a second device answering the same
+question leaves one settled record. The row's buttons also stand down at the first press.
+
+**A different answer is refused, not applied.** There is no correction mechanism for an outcome,
+so a plan settled as happened is not quietly rewritten by the other button, or the reverse.
+`already_settled` carries what Hearth already holds and writes nothing. Correction, when it comes,
+must be something the user can see — not a second tap that happens to land elsewhere.
+
+**Where it is asked.** One more attention source, `occurrence_outcome`, over
+`occurrences.awaitingOutcome()`:
+
+- base priority 50 — under everything asking for something now, above what Hearth merely noticed;
+- never banded by its date, so it is never "overdue" and can never climb;
+- not notifiable, and never in the morning brief;
+- asked for the fortnight a plan card already stays after its evening (`PLAN_FADE_DAYS`, passed
+  in by `js/app.js`), and no more than two at once;
+- only about plans with somebody on them, since the answer changes nobody else's history.
+
+The existing `occurrence` source now stops at a plan's end, so a lunch that finished at two is
+never "Happening today" at three, and one plan is never both.
+
+**One evening, one question, answered by its id.** Two dinners with the same person are two
+questions and each row carries its own date. Nothing is settled because its title, person or day
+resembles another's.
+
+**Conversation cannot settle an occurrence yet.** `record_interaction` links only to
+commitments, and no tool settles an occurrence. "Dinner with Carly was awesome" is kept as its own
+contact and the planned dinner stays unanswered — Hearth does not guess that this contact was that
+evening. This is a model-layer capability, deferred below, not an oversight.
+
+**A planned evening is drawn once on the person page.** Shared history draws every plan with its
+status; the Interactions section now lists only contact that needed no plan, by the same
+`isRecordedInteraction` definition shared history uses to leave those out. `interactions()` — what
+"when did we last connect" is answered from — is unchanged.
+
+### Rationale
+
+Every alternative was a second opinion about a fact that already had an owner, or a guess:
+
+- **Writing `occurredAt` when a date passes** — rejected in Phase 14 for the same reason: Hearth
+  would record a meeting on no evidence but the clock.
+- **A new `did_not_happen` lifecycle status** — every reader of `lifecycleStatus` (`scheduled()`,
+  `linkable()`, attention, the sync coordinator, the commands, person history, people-query,
+  noticing) would have had to learn it, when `cancelled` already means "not happening".
+- **No new field** — the person page would print "Let rest" beside a dinner the user said fell
+  through, a word that claims a decision they never made.
+- **Recording an interaction on "happened"** — a second record of one evening, which is the
+  duplication `sourceId` exists to prevent.
+- **Letting the closure question answer plan-owned occurrences** — two writers of one fact.
+- **Settling from `record_interaction` by person and time** — deduplication by clock, which
+  2026-08-19 ruled out.
+- **A "Not now" on the row** — not built. The fortnight and the two-at-a-time cap already bound
+  it, and the plan card offers no dismissal once its evening has passed either.
+
+### Consequences
+
+- `hearth_occurrences_v1` records gain `outcome`. No new store and no new key; backup and restore
+  carry it because it is embedded in a store the inventory already declares. Records from before
+  it read as unanswered. The first reconciliation after upgrade writes it onto plan-backed
+  occurrences whose plan was already closed as "didn't happen" — derived from the plan's own
+  answer, once.
+- `mark_occurrence_happened` now validates through `settleOutcome` (it had no callers);
+  `mark_occurrence_did_not_happen` is new. Neither is in `EXTERNAL`.
+- `get_occurrence` returns `occurredAt` and `outcome`, so a model reading one plan cannot mistake
+  "it didn't happen" for "you let it go". No tool writes either.
+- The person page reads a record in the domain's order — contact first — so an evening that
+  happened and was later cancelled by another path still reads "Happened", as `interactions()`
+  counts it.
+- Attention has six sources. `tests/attention.mjs` enumerates them.
+- Plan draws only standing occurrences, so a settled Hearth-only evening leaves Plan's past day,
+  as a plan-backed one already did once closed.
+- `tests/occurrence-outcome.mjs` holds the domain stories; `tests/browser-core-loop.mjs` drives
+  the whole arc in Chrome, including the email path, the plan card, and a reload.
+
+### Superseded by this entry
+
+- **Phase 13 / Phase 14 deferred: "A completed plan under both Interactions and Shared
+  history."** Resolved. Phase 15 makes the condition — an occurrence carrying both a `startDate`
+  and an `occurredAt` — an ordinary product path, which is exactly the case both entries said to
+  watch for. It is resolved on the page, where it appeared, rather than by narrowing retrieval.
+- **The status words a plan-free occurrence may read** (Phase 13, extended in Phase 14): "Coming
+  up", "Went by", "Happened", "Let rest", and now **"Didn't happen"**.
+
+### Open decisions for the owner
+
+Raised by the architecture review of this phase and deliberately not decided inside it, because
+each one is the edge of a decision already made rather than a gap in this one.
+
+- **An answered plan and its calendar event.** 2026-08-05 decided that an event deleted in Apple
+  Calendar deletes the plan in Hearth, and that an external move is a move. Neither rule knew
+  about answered plans. For a plan with no Tending card that was committed to the calendar,
+  deleting its past event now removes the occurrence and, with it, the answer — a "happened"
+  evening leaves `interactions()`. Moving the event after "it didn't happen" gives the record
+  next week's date while it still reads "Didn't happen". Recommended: an answered plan is
+  history, so its event's later deletion or move unlinks it rather than rewriting it. Not done
+  here because it amends an established decision.
+- **When a plan-card evening happened, and whether it moves the clock.** The card records the
+  moment of the tap (`happenedAt`) and its factual memory is dated at the plan's start, so the
+  card's own two records disagree, and the Tending question dates the same kind of evening at its
+  start. Recommended: the plan's exact start where there is one, and `happenedAt` for an undated
+  plan — which rewrites the recorded time of every plan already closed this way, once, at the next
+  reconciliation, and changes two assertions the substrate pass wrote on purpose.
+- **Correcting an answer.** Refused today, as the phase required. The two answers sit side by
+  side in Tending's existing button size, 34px tall as rendered — under the 44pt iOS guideline — so a
+  mis-tap is plausible and cannot be undone from the product.
+
+### Still deferred
+
+- **Settling from conversation.** Needs an explicit, verified occurrence link on the typed tool
+  boundary and past unanswered occurrences in the model's retrieval, then evals of the model's
+  choice. Ambiguity must stay a question: with two candidate evenings, no link.
+- **"We moved it" as an answer.** Moving an evening that went by already works where plans are
+  moved, and makes it ahead again rather than "didn't happen"; the question itself offers only
+  two answers.
+- **A reflection offer after "It happened"** on a plan-free evening, as the plan card makes.
+
+### Status
+
+Accepted. Resolves the item deferred in the Phase 13 and Phase 14 entries; extends the Phase 13
+status-word list; supersedes nothing else. The three open decisions above await the owner.
