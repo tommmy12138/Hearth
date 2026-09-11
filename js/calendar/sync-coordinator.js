@@ -11,6 +11,13 @@
    plan, and a revoked permission short-circuits the whole pass rather than making every
    linked event look deleted at once.
 
+   Both rules stop at a plan the user has already answered for. The calendar owns when a
+   plan is meant to be; once somebody has said it happened, or that it didn't, that answer
+   is Hearth's, and the time it was held for is part of it. An event moved or deleted after
+   that is the user doing something with their calendar, not rewriting their past — so the
+   link is let go and the record is left exactly as it was. Hearth never guesses that a moved
+   event is a second attempt; a new evening is a new plan.
+
    Nothing here decides to write on its own. Every push arrives already confirmed by the
    command layer above; this file's job is to make the write happen, notice when the two
    sides disagree, and record what is now true.
@@ -39,6 +46,18 @@
     const SYNC = linkStatus;
     const LIFE = occurrenceStatus;
     const announce = (type, detail) => { if (typeof emit === 'function') { try { emit(type, detail); } catch (e) {} } };
+    // The store's own rule, so this file and the store can never disagree about what is history.
+    const answered = occurrence => !!occurrence && typeof occurrences.isAnswered === 'function' && occurrences.isAnswered(occurrence);
+
+    /* The calendar event of an answered plan changed or went away. The schedule has stopped
+       being the authority on this record, so the two stop following each other: the link is
+       forgotten, the occurrence is untouched, and the event — wherever it now is — is simply
+       the user's own. Nothing is deleted in either place. */
+    function detach(occurrenceId, reason, extra = {}) {
+      links.unlink(occurrenceId);
+      announce('calendar:detached', { occurrenceId, reason });
+      return { ok: true, changed: false, deleted: false, detached: true, reason, ...extra };
+    }
 
     const titleFor = occurrence => occurrence.title || 'Time together';
     /* What Hearth writes into the event's notes. The owner asked for the relationship
@@ -174,7 +193,9 @@
             return { ok: false, reason: verified.reason, occurrenceKept: true };
           }
           if (verified.exists) {
-            // It moved a long way rather than disappearing. Take the new time.
+            // It moved a long way rather than disappearing. Take the new time — unless the
+            // plan has been answered, in which case its time is history and stays.
+            if (answered(occurrence)) return detach(occurrenceId, 'movedExternally');
             const moved = verified.event;
             occurrences.update(occurrenceId, {
               startDate: moved.startDate, endDate: moved.endDate,
@@ -187,7 +208,12 @@
           }
           /* Confirmed gone. Hearth and Apple Calendar are one shared time layer, so an
              event deleted there is a plan that no longer exists here. Memories are in
-             their own store keyed by person and are untouched by this. */
+             their own store keyed by person and are untouched by this.
+
+             Except a plan somebody already answered for. That is no longer a plan; it is
+             an evening they told Hearth about, and tidying a calendar does not take it
+             out of their life. The link goes; the record stays. */
+          if (answered(occurrence)) return detach(occurrenceId, 'deletedExternally', { title: occurrence.title });
           links.unlink(occurrenceId);
           const removed = occurrences.remove(occurrenceId);
           announce('calendar:external-deleted', { occurrenceId, removed: removed.ok });
@@ -197,6 +223,16 @@
         return { ok: false, reason: found.reason, occurrenceKept: true };
       }
       const event = found.event;
+      const changed = occurrence.startDate !== event.startDate || occurrence.endDate !== event.endDate
+        || occurrence.location !== (event.location || null) || occurrence.allDay !== event.allDay;
+      /* An answered plan is history before it is a conflict: there is no Hearth version of its
+         schedule left to keep in step, so a change on the calendar's side ends the link rather
+         than asking the user to choose between two times for an evening already over. */
+      if (answered(occurrence)) {
+        if (changed) return detach(occurrenceId, 'movedExternally');
+        links.markSynced(occurrenceId, { externalModificationDate: event.lastModifiedDate });
+        return { ok: true, changed: false };
+      }
       const classified = links.classifyExternalChange(occurrenceId, event.lastModifiedDate);
       if (classified === SYNC.CONFLICT) {
         links.setStatus(occurrenceId, SYNC.CONFLICT);
@@ -207,8 +243,6 @@
           calendar: { startDate: event.startDate, endDate: event.endDate, title: event.title, location: event.location, updatedAt: event.lastModifiedDate }
         };
       }
-      const changed = occurrence.startDate !== event.startDate || occurrence.endDate !== event.endDate
-        || occurrence.location !== (event.location || null) || occurrence.allDay !== event.allDay;
       if (!changed) {
         links.markSynced(occurrenceId, { externalModificationDate: event.lastModifiedDate });
         return { ok: true, changed: false };
@@ -227,7 +261,7 @@
     async function pullAll({ fromMs, toMs } = {}) {
       const from = Number(fromMs) || (now() - 7 * 86400000);
       const to = Number(toMs) || (now() + 60 * 86400000);
-      const results = { checked: 0, changed: 0, conflicts: 0, missing: 0, deleted: 0 };
+      const results = { checked: 0, changed: 0, conflicts: 0, missing: 0, deleted: 0, detached: 0 };
       /* One permission check for the whole sweep. Without it a revoked permission would
          make every linked event look missing at once, and the deletion rule would take
          the user's entire week with it. */
@@ -240,11 +274,12 @@
         results.checked++;
         const outcome = await pullOccurrence(link.occurrenceId);
         if (outcome.ok && outcome.deleted) results.deleted++;
+        else if (outcome.ok && outcome.detached) results.detached++;
         else if (outcome.ok && outcome.changed) results.changed++;
         else if (outcome.reason === 'conflict') results.conflicts++;
         else if (outcome.reason === 'missingExternalEvent') results.missing++;
       }
-      if (results.changed || results.conflicts || results.missing || results.deleted) announce('calendar:pulled', results);
+      if (results.changed || results.conflicts || results.missing || results.deleted || results.detached) announce('calendar:pulled', results);
       return results;
     }
 
@@ -273,26 +308,37 @@
     }
 
     /* Cancelling a plan never decides the fate of the calendar event by itself. The caller
-       passes what the user chose, and "leave" is the only option that touches nothing. */
+       passes what the user chose, and "leave" is the only option that touches nothing.
+
+       A plan the user has answered for is not cancelled by any of it. Letting go is a decision
+       about an evening still ahead; one that happened, or that the user said didn't, has nothing
+       left to let go of. What remains is its calendar event, which may still be unlinked or
+       deleted — the answer stays exactly as it was given, and `answered` says so. With no event
+       to act on, there is nothing to do at all, and that is a refusal rather than a success. */
     async function cancelOccurrence(occurrenceId, { externalAction = 'leave', span = 'thisEvent' } = {}) {
       const link = links.forOccurrence(occurrenceId);
-      const cancelled = occurrences.cancel(occurrenceId);
-      if (!cancelled.ok) return { ok: false, reason: cancelled.reason };
+      const isAnswered = answered(occurrences.find(occurrenceId));
+      if (isAnswered) {
+        if (!link || !link.externalEventIdentifier || externalAction === 'leave') return { ok: false, reason: 'answered' };
+      } else {
+        const cancelled = occurrences.cancel(occurrenceId);
+        if (!cancelled.ok) return { ok: false, reason: cancelled.reason };
+      }
       if (!link || !link.externalEventIdentifier || externalAction === 'leave') {
         return { ok: true, externalAction: 'leave' };
       }
       if (externalAction === 'unlink') {
         links.unlink(occurrenceId);
-        return { ok: true, externalAction: 'unlink' };
+        return { ok: true, externalAction: 'unlink', answered: isAnswered };
       }
       if (externalAction === 'delete') {
         const removed = await events.remove(link.externalEventIdentifier, { span });
         if (!removed.ok) {
           links.setStatus(occurrenceId, SYNC.FAILED, { lastError: removed.reason });
-          return { ok: true, externalAction: 'failed', reason: removed.reason };
+          return { ok: true, externalAction: 'failed', reason: removed.reason, answered: isAnswered };
         }
         links.unlink(occurrenceId);
-        return { ok: true, externalAction: 'delete' };
+        return { ok: true, externalAction: 'delete', answered: isAnswered };
       }
       return { ok: false, reason: 'unknown_external_action' };
     }

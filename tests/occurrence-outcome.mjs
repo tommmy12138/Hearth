@@ -618,7 +618,11 @@ test('an evening that happened and was later let go still reads as having happen
   const h = hearth();
   const dinner = plan(h, { title: 'Dinner', participantIds: [CARLY], startDate: at(-2, 18) });
   h.occurrences.settleOutcome(dinner.id, 'happened');
-  h.occurrences.cancel(dinner.id);
+  /* Phase 16 closed the path that made this record: `cancel()` now refuses an answered evening,
+     because an evening that happened has nothing left to let go of. A record written by an older
+     build can still hold both, so the page must still read it in the domain's order. */
+  assert.equal(h.occurrences.cancel(dinner.id).reason, 'answered');
+  h.occurrences.update(dinner.id, { lifecycleStatus: 'cancelled' });
   assert.equal(Occurrences.settledOutcome(h.occurrences.find(dinner.id)), 'happened');
   assert.equal(h.occurrences.interactions(CARLY).length, 1);
   assert.equal(statusOf(h, CARLY, 'Dinner'), 'Happened', 'the page and the retrieval agree');
@@ -726,7 +730,12 @@ test('both answers go through the command layer, and only "it happened" moves th
   assert.match(answer, /mark_occurrence_did_not_happen\(occurrenceId\)/);
   assert.match(answer, /receipt\.ok&&receipt\.changed&&receipt\.outcome==='happened'/,
     'contact moves the clock once, on the answer that recorded it — never on a repeat or a refusal');
-  assert.match(answer, /tend\(person\)/);
+  /* Phase 16: this asserted `tend(person)`, which set the clock to the moment of the tap — so a
+     dinner confirmed a week late read as contact today, and nothing recorded which move the
+     answer made, so a correction could not take it back. The clock now moves to the evening,
+     through the one helper that records the move (see the outreach-clock stories below). */
+  assert.match(answer, /applyOutcomeToOutreachClock\(receipt\)/);
+  assert.doesNotMatch(answer, /tend\(/);
   assert.doesNotMatch(answer, /HearthCalendarStack\.occurrences|settleOutcome|markOccurred|recordInteraction|HearthMemories/,
     'nothing is written around the command layer, and no memory is assumed');
 

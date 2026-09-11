@@ -147,6 +147,15 @@
       if (existing && existing.externalEventIdentifier) {
         return { ok: true, adopted: false, alreadyLinked: true };
       }
+      /* A link deliberately let go is not adopted back. `unlinked` is what the user unlinking,
+         a conflict resolved by unlinking, and the sync coordinator letting go of an answered
+         plan's event all leave behind — and `plan.calendarWrite` outlives every one of them, so
+         without this the next reconciliation would re-link at the next launch, and the year-wide
+         deletion sweep would run again every time. This adopts only a plan that has never had a
+         link record at all, which is the one case it was built for. */
+      if (existing && existing.syncStatus === 'unlinked') {
+        return { ok: true, adopted: false, released: true };
+      }
       const upserted = links.upsert({
         occurrenceId,
         externalEventIdentifier: String(eventId),
@@ -190,11 +199,15 @@
 
       /* Time. Unlinked, the plan is where the user edits and the occurrence follows it.
          Linked, the calendar owns the schedule and the occurrence already holds what the
-         calendar last said, so the plan is the one brought up to date. */
+         calendar last said, so the plan is the one brought up to date.
+
+         Once the occurrence has been answered, its time is history and the plan does not move
+         it: the store refuses to, and asking would fail the rest of this patch with it. */
       let planPatched = false;
+      const answered = typeof occurrences.isAnswered === 'function' && occurrences.isAnswered(occurrence);
       if (!linked) {
         const minutes = finite(plan.durationMinutes, 60);
-        if (occurrence.startDate !== state.startDate) {
+        if (!answered && occurrence.startDate !== state.startDate) {
           patch.startDate = state.startDate;
           patch.endDate = state.startDate === null ? null : state.startDate + minutes * 60000;
         }

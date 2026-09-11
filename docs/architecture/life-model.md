@@ -110,6 +110,8 @@ There is now one canonical record for a planned life activity, and the division 
 
 Two consequences worth stating plainly. A plan whose occurrence has been removed is **never rebuilt** — occurrences are cancelled rather than removed, and the single exception is the sync coordinator confirming an event was deleted in Apple Calendar, which is the user letting the plan go. And `plan.occurrenceId` now means "has a canonical record", not "is on the calendar"; the second question is `links.forOccurrence(id).externalEventIdentifier`.
 
+**The calendar's authority ends at an answer.** It owns when a plan is meant to be — start, end, all-day, place, which event. Hearth owns whether it happened — `occurredAt`, `outcome` — and everything that follows from that. Once the user has said a plan happened or didn't (`isAnswered`), its time is history: the store refuses to move it, whoever asks, and an external move or deletion of its event unlinks the event and leaves the record exactly as it was. The deletion exception above therefore applies only to plans nobody has answered for. Hearth never reads a moved event as a second attempt; a new evening is a new plan. See DECISIONS, Phase 16.
+
 ### Interaction
 
 **CURRENT.** A completed interaction is an Occurrence that actually happened, not a separate entity. `occurredAt !== null` is the whole definition, and it is what "when did I last see Ryan" is answered from.
@@ -118,6 +120,7 @@ Two consequences worth stating plainly. A plan whose occurrence has been removed
 - `channel` is `in_person` · `phone` · `video` · `text` · `other` · **null**. Null is a real and common answer meaning contact happened and Hearth does not know how. A channel-specific question excludes unknown channels; a general one includes them. Hearth never promotes unknown contact to "saw".
 - A plan closed as "didn't happen" reads as cancelled, never completed, so Tending's honest answer never becomes evidence that two people met — and it carries `outcome: 'did_not_happen'`, so it is never mistaken for a plan that was let go.
 - A plan whose time has passed with no answer is neither. It is *outcome unknown*, derived on every read and never written, and Tending asks about it; the clock alone never settles one. "It happened" is `occurredAt`, set to when it was held, and no second interaction record is made. See DECISIONS, Phase 15.
+- `occurredAt` is when the evening was held — the plan's start, on every path and however late the answer — never when somebody tapped. An all-day plan's is the start of its day, read as a date. Only a plan that never had a time falls back to when it was answered. An answer can be corrected, from the person's shared history, by one command that moves the one record between the two answers; every read above follows it, and the outreach clock is put back only where that evening's own recorded move still holds it. See DECISIONS, Phase 16.
 
 `person.lastTended` is **not** interaction history and must never be read as it. It is an outreach clock, set from eleven places that mean slightly different things — tapping Call before any call happens, saying you are waiting to hear back, closing a follow-up, confirming a Gathering. As a cadence input that conflation is harmless. As evidence that two people saw each other it would report an unanswered text as a meeting.
 

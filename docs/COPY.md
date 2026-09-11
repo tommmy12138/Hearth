@@ -209,7 +209,7 @@ Say what does not happen, not only what does. "Hearth does not add guests or sen
 A plan the user reviews becomes a real event in their own calendar. Copy must say so rather than describing it as something Hearth keeps.
 
 - Say that the event carries first names and the intention in its notes, and that those travel wherever their calendar syncs. This is a real widening of where relationship detail ends up, and softening it would be the one dishonesty the product cannot afford.
-- Say that deleting the event in Apple Calendar lets go of the plan in Hearth. The link runs both ways and the user should learn that from the copy, not from a plan disappearing.
+- Say that deleting the event in Apple Calendar lets go of the plan in Hearth. The link runs both ways and the user should learn that from the copy, not from a plan disappearing. Say the exception too: an evening the user has already told Hearth about stays in their shared history whatever becomes of the event.
 - Never say "export," "sync your data," or "we'll handle it." Say what appears where.
 
 ### Speaking to Hearth

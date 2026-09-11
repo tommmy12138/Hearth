@@ -1395,7 +1395,10 @@ An accidental deletion in Apple Calendar now loses a Hearth plan. The mitigation
 
 ### Status
 
-Accepted
+Accepted, except that neither the deletion rule nor the external move rule applies to a plan the
+user has already answered for — superseded in part by 2026-09-11 ("Phase 16: what happened
+belongs to Hearth, and a calendar cannot take it back"). Its event's deletion or move now unlinks
+it and leaves the record as it was.
 
 ---
 
@@ -3743,4 +3746,189 @@ each one is the edge of a decision already made rather than a gap in this one.
 ### Status
 
 Accepted. Resolves the item deferred in the Phase 13 and Phase 14 entries; extends the Phase 13
-status-word list; supersedes nothing else. The three open decisions above await the owner.
+status-word list; supersedes nothing else. Superseded in part by 2026-09-11 ("Phase 16"), which
+decides the three open decisions above: an answered plan's event is unlinked rather than
+followed, `occurredAt` is the plan's start on every path, and an answer can be corrected from
+the person's shared history. A different answer through the question is still refused.
+
+## 2026-09-11 — Phase 16: what happened belongs to Hearth, and a calendar cannot take it back
+
+### Context
+
+Phase 15 made "scheduled" and "happened" two different facts and left them tied together at
+one place: the calendar link. Both of the edges its architecture review raised were reproduced
+against `90adccb` before anything changed:
+
+- **Happened, then deleted.** A dinner committed to the calendar and answered "It happened" was
+  removed by the sync coordinator when its event was deleted in Apple Calendar
+  (`sync-coordinator.js` › `pullOccurrence` → `occurrences.remove`). The occurrence was gone,
+  `lastInteraction` went from the dinner to nothing, and her page lost the row. A plan card's
+  evening went the same way one step later: the bridge released its plan as `calendar_deleted`.
+- **Didn't happen, then moved.** A lunch answered "It didn't happen" whose event was dragged to
+  next week was given next week's date (`pullOccurrence` → `occurrences.update`), stayed linked
+  and in sync, and read on her page as a future evening that "Didn't happen".
+
+Two further things were open. The plan card dated "It happened" at the moment of the tap
+(`happenedAt`) while the Tending question dated the same kind of evening at its start. And an
+answer could not be changed at all, beside two answers 34px tall.
+
+### Decision
+
+**Two owners, one record.** The Occurrence stays the one canonical record; what changed is who
+may write which half of it.
+
+| The calendar owns | Hearth owns |
+|---|---|
+| when the plan is meant to be — `startDate`, `endDate`, `allDay`, time zone | whether it happened — `occurredAt`, `lifecycleStatus` completed, `outcome: 'did_not_happen'` |
+| where, as a schedule fact — `location` | the answer's consequences — interactions, shared history, the outreach clock |
+| which event it is — the link record | the answer's correction |
+
+Until the user answers, the calendar's half is the whole story and every 2026-08-05 rule applies
+unchanged: a move there is a move here, and a confirmed deletion there lets the plan go here.
+
+**An answered plan is history.** *Answered* means Hearth was told it happened or that it didn't
+(`occurrence.js` › `isAnswered`). A plan let go is not answered in this sense — letting go is a
+decision about an evening still ahead, and the calendar may still take it with it. From the moment
+of an answer:
+
+- **External deletion or move lets go of the link, never the record.** When the sync coordinator
+  finds an answered plan's event confirmed gone, moved (near or far), or otherwise changed, it
+  unlinks it and leaves the occurrence byte-for-byte as it was. This is checked before conflict
+  classification: there is no Hearth version of an evening already over to reconcile. The event,
+  wherever it now is, is simply the user's own. Nothing is deleted in either place, and nothing
+  is announced, because nothing in Hearth changed.
+- **Nothing in Hearth moves it either.** `occurrences.update()` refuses a change to the start,
+  end or all-day of an answered occurrence (`reason: 'answered'`), so a drag on Plan, the agent's
+  `propose_occurrence_change` or `update_calendar_event`, and the plan bridge all meet the same
+  refusal. `commit_occurrence` is refused, because its lifecycle has no room for "didn't happen".
+  Title, place and people stay editable. Each refusal says what to do instead: a new evening is a
+  new plan.
+- **It cannot be let go.** `cancel_occurrence` and the calendar sheet's delete never cancel an
+  answered occurrence. Where it still has an event, the event may be unlinked or deleted —
+  confirmed as before, in words that say what the user told Hearth stays — and the answer is
+  untouched. With no event to act on there is nothing to do, and that is a refusal.
+- **Hearth never infers a second attempt.** An event dragged from last Wednesday to next Wednesday
+  does not become a new plan. If the user means to do it again, that is a plan they make.
+
+**`occurredAt` is when the evening was held.** For a plan with a time, it is the plan's start —
+whether answered on Tending's question, on a plan card, or by a correction, and however long after
+the evening the answer came. For an all-day plan it is the start of its day, read with `allDay` as
+a date; the person page prints a date and no hour. A plan that never had a time is the one
+exception: a plan card closed as "It happened" keeps `happenedAt`, the moment it was answered,
+because it is the only honest time there is; a plan-free occurrence with no time is never answered
+at all, so no time is invented for it. `plan.happenedAt` and `plan.didNotHappenAt` remain what
+they always were on the plan row — when it was said — and no new timestamp was added.
+
+**An answer can be corrected, on purpose.** `correctOutcome` is the one write that moves an
+occurrence between the two answers, and `correct_occurrence_outcome` the one command in front of
+it:
+
+- It names one occurrence by id and moves only between *happened* and *didn't happen*. It refuses
+  anything unanswered or let go (`not_answered` — answering is the question's job), a plan with no
+  time, and a plan Tending holds (`owned_by_plan`: its answer is on the plan row, and the bridge
+  would carry the old one straight back).
+- The same answer again returns `changed: false` and writes nothing. There is no road back to
+  "unknown", and no trail of earlier answers: the record holds one answer, the latest.
+- *Didn't happen → happened* writes exactly what "It happened" writes. *Happened → didn't happen*
+  takes `occurredAt` and the channel away and cancels it with `outcome: 'did_not_happen'`.
+- It is local. Nothing asks, nothing reaches the calendar, and the agent has no tool for it —
+  spoken assent is not approval. The first answer's other button is still refused
+  (`already_settled`): a correction is reached only from a control that says it changes the answer.
+- It is reached from the person's Shared history, the surface that owns historical truth: a quiet
+  **Change** under the status, which opens "Happened after all?" / "Didn't happen after all?" with
+  the other answer and **Never mind**. Two presses, so no single tap anywhere changes what Hearth
+  holds.
+
+**Consequences follow the record, by cause.** The occurrence *is* the interaction, so
+`interactions()`, `lastInteraction`, `get_person_context`, `get_recent_interactions`, people-query
+and shared history all follow a correction with nothing else written and nothing to find. The one
+consequence stored elsewhere is the outreach clock:
+
+- "It happened" moves `person.lastTended` to the evening's `occurredAt` — never to the tap, and
+  never backwards — and records the move beside the clock in `person.lastTendedByOutcome`: which
+  occurrence, what it set, and what was there before (at most eight, newest last).
+- Correcting away from "happened" puts the clock back only if this evening is what holds it now. If
+  anything else has set the clock since, that move is real and stays; if a later evening holds it,
+  it stays; and when that one is corrected too, the clock drops past every evening beneath it that
+  no longer happened, to the last value something real set. No person, date or title is matched.
+
+**Plan is a schedule surface.** It draws what is standing, so an answered evening whose event is
+gone is not on Plan's past day, and one whose event moved shows only the moved event, as the
+user's own. History is the person's page.
+
+### Rationale
+
+- The calendar was never the authority on whether two people met; it was the authority on when
+  they meant to. Letting its later edits reach an answer made tidying a calendar into rewriting
+  somebody's past — the one change a user would never think to check for.
+- Unlinking rather than following keeps both halves true. The event remains exactly what the user
+  made it; the evening remains exactly what they said. Following the move would have required
+  Hearth to decide what the user meant by it.
+- A refusal in the store, rather than in each caller, is deterministic protection every future
+  path inherits.
+- A correction that rewrites one record is exact. The interaction has no second record, so there
+  is nothing to guess about; the outreach clock needed one small causal record because `tend()` is
+  called from many places that never said why.
+
+### Alternatives considered
+
+- **Unlink every event at the moment of the answer.** Simpler, and wrong for an evening whose
+  event nobody touches: it would stop being drawn as Hearth's on Plan for no reason the user can
+  see, and "It didn't happen" would no longer leave the calendar "exactly where it is".
+- **Keep following a moved event.** Turns a dinner that happened into a plan that is coming up.
+- **Treat a moved event as a new plan.** A guess about intent, and a second record of one evening.
+- **Keep the deletion rule and tombstone the answer.** A second history store for one fact.
+- **Let `settleOutcome` accept a different answer.** Makes the other button on Tending a silent
+  flip — the exact accident a correction exists to repair.
+- **Undo on Tending's receipt.** Returns an answer to "unknown", which is a third transition nobody
+  asked for; and a correction days later needs a home that is not a toast.
+- **Leave the outreach clock at the tap.** A dinner confirmed a week late would read as contact
+  today, and nothing would say which move a correction should take back.
+- **Let a correction reach a plan card's answer.** That answer carries a factual memory in Tales;
+  changing it well is its own question (below).
+
+### Consequences
+
+- The 2026-08-05 rules now apply only until a plan is answered, and the calendar permission copy
+  says so: deleting the event lets go of the plan, unless the user has already told Hearth how it
+  went.
+- A link deliberately let go is not adopted back. `plan.calendarWrite` outlives an unlink, so the
+  bridge now adopts a legacy calendar write only for a plan that has never had a link record —
+  without which a detached event would be re-linked at the next launch and the year-wide deletion
+  sweep would run again every time.
+- An answer recorded before this change moved the clock with `tend()` and carries no record of
+  what it moved, so correcting one leaves the outreach clock where it is. It fails closed.
+- `hearth_occurrences_v1` gains no field. `occurredAt` on plan-backed occurrences closed through a
+  plan card is rewritten once, at the next reconciliation, from the answer's time to the plan's
+  start. Records from before this change are otherwise read unchanged.
+- `fireside_people` records may carry `lastTendedByOutcome`; it rides the person record, so backup
+  and restore carry it with the clock it explains. Absent, it reads as "no move to take back".
+- `pullAll` reports `detached` beside `deleted` and `changed`; the observer's refresh redraws on it
+  and says nothing.
+- New refusal reason `answered` in the store, the sync coordinator, the command layer and the
+  calendar sheet, each with one sentence.
+- `tests/outcome-integrity.mjs` holds the domain stories; `tests/browser-core-loop.mjs` drives the
+  whole arc in Chrome against a stand-in calendar plugin. Two assertions in
+  `tests/life-intelligence-harness.mjs` and one in `tests/occurrence-outcome.mjs` changed, each
+  because it pinned the tap as the time something happened.
+
+### Superseded by this entry
+
+- **2026-08-05, "An event deleted in Apple Calendar deletes the plan in Hearth"** and the external
+  move rule behind it — in part: neither applies to a plan the user has answered for.
+- **Phase 15, "A different answer is refused, not applied. There is no correction mechanism"** —
+  in part: a different answer through the question is still refused; a correction now exists.
+- **Phase 15, the plan card's `happenedAt` as `occurredAt`**, and all three of its open decisions
+  for the owner, which this entry decides.
+
+### Still deferred
+
+- **Correcting a plan card's answer.** Its "It happened" wrote a factual memory to Tales; changing
+  the answer means deciding what becomes of that memory, which a correction may never leave the
+  user with less of (2026-08-25).
+- **Correcting to "unknown"**, and any history of earlier answers.
+- **Settling or correcting from conversation**, unchanged from Phase 15.
+
+### Status
+
+Accepted. Supersedes in part the 2026-08-05 entry and the Phase 15 entry, as listed above.

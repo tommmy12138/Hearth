@@ -70,6 +70,13 @@
 
     const receipt = (ok, message, extra = {}) => ({ ok, message, at: now(), ...extra });
 
+    /* A plan the user has said happened, or didn't, keeps the day it was held for, and there is
+       nothing left to let go of. Two sentences, because those are two different refusals, and
+       each says what is still there and what the user can do instead. */
+    const ANSWERED = 'You told Hearth how this one went, so it keeps its day. Nothing was changed. You can make a new plan for another day.';
+    const ANSWERED_STANDS = 'You told Hearth how this one went, so it stays in your shared history. Nothing was changed.';
+    const isAnswered = occurrence => !!occurrence && typeof occurrences.isAnswered === 'function' && occurrences.isAnswered(occurrence);
+
     /* Draft and proposed states write nothing outward, so these need no confirmation.
        Exploring a Thursday is not claiming it. */
     async function propose_occurrence(input = {}) {
@@ -81,6 +88,7 @@
 
     async function propose_occurrence_change(occurrenceId, changes = {}) {
       const updated = occurrences.update(occurrenceId, changes);
+      if (!updated.ok && updated.reason === 'answered') return receipt(false, ANSWERED, { reason: 'answered' });
       if (!updated.ok) return receipt(false, 'Hearth could not change this plan.', { reason: updated.reason });
       announce('occurrence:updated', { occurrenceId });
       changed(occurrenceId, 'proposed_change');
@@ -136,11 +144,45 @@
     const mark_occurrence_happened = async (occurrenceId, options = {}) => settle(occurrenceId, 'happened', options);
     const mark_occurrence_did_not_happen = async occurrenceId => settle(occurrenceId, 'did_not_happen');
 
+    /* The user changing their answer: it happened after all, or it didn't.
+
+       Its own command, and not a looser `settle`, so the other button on a question still
+       cannot flip an answer by landing there. Only a surface whose control says it changes the
+       answer calls this — never the agent, which has no tool for it — and it names one plan by
+       its id. Local only, like the answer it corrects: the calendar is not told either way.
+
+       The receipt carries what the answer was before, because the surface has one consequence
+       of its own to put back: the outreach clock an "it happened" moved. */
+    const CORRECT_REFUSED = Object.freeze({
+      not_found: 'Hearth couldn’t find this plan.',
+      owned_by_plan: 'This one was answered in Tending, and can’t be changed here yet. Nothing was changed.',
+      not_scheduled: 'This plan doesn’t have a time. Nothing was changed.',
+      not_answered: 'Hearth doesn’t have an answer for this plan yet. Nothing was changed.'
+    });
+    async function correct_occurrence_outcome(occurrenceId, answer) {
+      const corrected = occurrences.correctOutcome(occurrenceId, answer);
+      if (!corrected.ok) {
+        return receipt(false, CORRECT_REFUSED[corrected.reason] || 'Hearth could not change this answer. Nothing was changed.',
+          { reason: corrected.reason, outcome: corrected.outcome ?? null, changed: false });
+      }
+      if (!corrected.changed) {
+        return receipt(true, 'Hearth already has this. Nothing was changed.', { outcome: corrected.outcome, previous: corrected.previous, changed: false, occurrence: corrected.occurrence });
+      }
+      announce('occurrence:updated', { occurrenceId });
+      changed(occurrenceId, 'corrected');
+      return receipt(true, answer === 'happened' ? 'Now kept as time together.' : 'Now marked as didn’t happen.',
+        { outcome: corrected.outcome, previous: corrected.previous, changed: true, occurrence: corrected.occurrence });
+    }
+
     /* Confirming a plan is the moment it becomes real enough for the calendar. */
     async function commit_occurrence(occurrenceId) {
       const occurrence = occurrences.find(occurrenceId);
       if (!occurrence) return receipt(false, 'Hearth could not find this plan.', { reason: 'not_found' });
       if (occurrence.startDate === null) return receipt(false, 'This plan does not have a time yet.', { reason: 'no_time' });
+      /* Confirming an answered plan would make "it didn't happen" into a plan that is coming up
+         — the lifecycle it writes has no room for the answer — and put an evening already over
+         back on the calendar. Refused before anything is asked. */
+      if (isAnswered(occurrence)) return receipt(false, ANSWERED, { reason: 'answered' });
       const agreed = await confirmed('commit_occurrence', {
         summary: `Add “${occurrence.title}” to your calendar for ${when(occurrence.startDate)}?`,
         occurrenceId
@@ -160,6 +202,11 @@
     async function update_calendar_event(occurrenceId, changes = {}, options = {}) {
       const occurrence = occurrences.find(occurrenceId);
       if (!occurrence) return receipt(false, 'Hearth could not find this plan.', { reason: 'not_found' });
+      // Asked before the confirmation, so nobody is asked to approve a move that cannot happen.
+      if (isAnswered(occurrence) && ((changes.startDate !== undefined && changes.startDate !== occurrence.startDate)
+        || (changes.endDate !== undefined && changes.endDate !== occurrence.endDate))) {
+        return receipt(false, ANSWERED, { reason: 'answered' });
+      }
       const nextStart = changes.startDate !== undefined ? changes.startDate : occurrence.startDate;
       const agreed = await confirmed('update_calendar_event', {
         summary: `Move “${occurrence.title}” from ${when(occurrence.startDate)} to ${when(nextStart)}?`,
@@ -172,6 +219,7 @@
         if (pushed.reason === 'conflict') {
           return receipt(false, 'This event also changed in Apple Calendar. Choose which version to keep before moving it again.', { reason: 'conflict' });
         }
+        if (pushed.reason === 'answered') return receipt(false, ANSWERED, { reason: 'answered' });
         return receipt(false, 'Hearth could not change this plan.', { reason: pushed.reason });
       }
       if (pushed.externalWritten) {
@@ -191,15 +239,29 @@
       if (!occurrence) return receipt(false, 'Hearth could not find this plan.', { reason: 'not_found' });
       const link = links.forOccurrence(occurrenceId);
       const hasEvent = !!(link && link.externalEventIdentifier);
+      /* An answered plan has nothing to let go of. Only its calendar event is left to act on,
+         and the question says so — the user is agreeing to lose an event, not an evening. */
+      const answered = isAnswered(occurrence);
+      if (answered && (!hasEvent || externalAction === 'leave')) return receipt(false, ANSWERED_STANDS, { reason: 'answered' });
       const agreed = await confirmed('cancel_occurrence', {
-        summary: hasEvent && externalAction === 'delete'
-          ? `Let go of “${occurrence.title}” and delete it from Apple Calendar?`
-          : `Let go of “${occurrence.title}”?`,
+        summary: answered
+          ? (externalAction === 'delete'
+            ? `Delete “${occurrence.title}” from Apple Calendar? It stays in your shared history.`
+            : `Stop keeping “${occurrence.title}” in step with Apple Calendar? It stays in your shared history.`)
+          : hasEvent && externalAction === 'delete'
+            ? `Let go of “${occurrence.title}” and delete it from Apple Calendar?`
+            : `Let go of “${occurrence.title}”?`,
         occurrenceId, externalAction
       }, { reaches: hasEvent && externalAction !== 'leave' });
       if (!agreed) return receipt(false, 'Nothing was changed.', { reason: 'not_confirmed' });
       const result = await sync.cancelOccurrence(occurrenceId, { externalAction, span });
+      if (!result.ok && result.reason === 'answered') return receipt(false, ANSWERED_STANDS, { reason: 'answered' });
       if (!result.ok) return receipt(false, 'Hearth could not let go of this plan.', { reason: result.reason });
+      if (result.answered) {
+        if (result.externalAction === 'delete') return receipt(true, `“${occurrence.title}” was deleted from Apple Calendar. It stays in your shared history.`, { externalWritten: true, answered: true });
+        if (result.externalAction === 'failed') return receipt(true, `Your calendar couldn’t remove “${occurrence.title}” just now. Nothing in Hearth changed. You can try again, or delete it in Apple Calendar.`, { externalWritten: false, reason: result.reason, answered: true });
+        return receipt(true, `“${occurrence.title}” is no longer linked to your calendar. The event stays there, and the evening stays in your shared history.`, { externalWritten: false, answered: true });
+      }
       announce('occurrence:cancelled', { occurrenceId });
       changed(occurrenceId, 'cancelled');
       if (result.externalAction === 'delete') return receipt(true, `“${occurrence.title}” was let go, and removed from Apple Calendar.`, { externalWritten: true });
@@ -237,7 +299,7 @@
     return Object.freeze({
       propose_occurrence, propose_occurrence_change, commit_occurrence,
       update_calendar_event, cancel_occurrence, unlink_calendar_event, resolve_calendar_conflict,
-      record_interaction, mark_occurrence_happened, mark_occurrence_did_not_happen,
+      record_interaction, mark_occurrence_happened, mark_occurrence_did_not_happen, correct_occurrence_outcome,
       get_occurrence, list_occurrences, get_sync_state, list_needing_attention,
       list_interactions, last_interaction,
       EXTERNAL

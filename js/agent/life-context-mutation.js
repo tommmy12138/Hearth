@@ -804,10 +804,12 @@
 
       if (occurrences && typeof occurrences.byMutationId === 'function') {
         for (const occurrence of occurrences.byMutationId(key)) {
-          /* Only an interaction is withdrawn here. A plan that reached a calendar is not
-             a sentence the user can unsay — letting it go is `cancel_occurrence`, which
-             asks about the calendar event first. */
-          if (occurrence.occurredAt === null) {
+          /* Only an interaction is withdrawn here. A plan is not a sentence the user can unsay —
+             letting it go is `cancel_occurrence`, which asks about the calendar event first, and
+             once they have said whether it happened it is their history rather than this turn's.
+             A dated record is a plan however it was answered, so "it happened" and "it didn't"
+             are treated alike here. */
+          if (occurrence.occurredAt === null || occurrence.startDate !== null) {
             receipt.unreachable.push({ what: 'occurrence', id: occurrence.id, reason: 'not_an_interaction' });
             continue;
           }

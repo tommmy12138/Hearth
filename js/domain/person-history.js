@@ -131,6 +131,9 @@
       startDate,
       occurredAt,
       at: occurredAt !== null ? occurredAt : startDate,
+      /* An all-day plan's times are the start of its day, which is a date and not an hour.
+         Carried so a surface can say "Sep 9" rather than "Sep 9, 12:00 AM". */
+      allDay: occurrence.allDay === true,
       tense: tenseOf({ occurredAt, startDate }, now),
       lifecycleStatus: occurrence.lifecycleStatus || 'draft',
       /* "It didn't happen" as against "let go" — both cancelled, and only this says which.
@@ -159,7 +162,8 @@
   function entryFromPlan(plan, now) {
     const startDate = planStart(plan);
     const lifecycleStatus = lifecycleOfOrphanedPlan(plan);
-    const occurredAt = lifecycleStatus === 'completed' ? (finite(plan?.happenedAt) ?? startDate) : null;
+    // When it was held, as `occurrence.js` › `planLifecycle` reads it; when it was answered only for a plan with no time.
+    const occurredAt = lifecycleStatus === 'completed' ? (startDate ?? finite(plan?.happenedAt)) : null;
     return {
       key: `plan:${plan.id}`,
       occurrenceId: null,
@@ -168,6 +172,7 @@
       startDate,
       occurredAt,
       at: occurredAt !== null ? occurredAt : startDate,
+      allDay: false,
       tense: tenseOf({ occurredAt, startDate }, now),
       lifecycleStatus,
       outcome: plan?.outcome === 'did_not_happen' ? 'did_not_happen' : null,

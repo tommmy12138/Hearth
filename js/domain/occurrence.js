@@ -261,8 +261,12 @@
     return {
       startDate,
       lifecycleStatus,
-      // Only a plan the user said happened carries a time it happened at.
-      occurredAt: closedAsDone ? (finite(plan?.happenedAt, null) ?? startDate) : null,
+      /* Only a plan the user said happened carries a time it happened at, and that time is
+         the plan's own — the same rule `markOccurred` follows. `happenedAt` is when the card
+         was answered, which is a different fact: a lunch confirmed the next morning happened
+         at lunch. It is used only for a plan that never had a time, where it is the one honest
+         time Hearth has. */
+      occurredAt: closedAsDone ? (startDate ?? finite(plan?.happenedAt, null)) : null,
       /* And a plan the user said did not happen says so on its occurrence too, so the
          canonical record can tell it apart from a plan that was let go. */
       outcome: didNotHappen ? OUTCOME.DID_NOT_HAPPEN : null
@@ -334,6 +338,20 @@
     }
     return null;
   }
+
+  /* Whether the user has told Hearth how this plan went — either answer.
+
+     From that moment the record is history, and history has one owner. The calendar owned
+     when the plan was *meant* to be, and while it was still ahead that was the whole of what
+     mattered; once somebody has said it happened, or that it didn't, the time it was held for
+     is part of what they said, and nothing that moves or deletes a calendar event may rewrite
+     it. A plan that was let go is not answered in this sense: letting go is a decision made
+     before, and the calendar may still take it with it. */
+  const isAnswered = occurrence => {
+    const settled = settledOutcome(occurrence);
+    return settled === OUTCOME.HAPPENED || settled === OUTCOME.DID_NOT_HAPPEN;
+  };
+  const SCHEDULE_FIELDS = Object.freeze(['startDate', 'endDate', 'allDay']);
 
   function createOccurrenceStore({ storage, now = Date.now, createId = defaultCreateId, storageKey = STORAGE_KEY } = {}) {
     if (!storage || typeof storage.read !== 'function' || typeof storage.write !== 'function') {
@@ -452,6 +470,9 @@
     function markOccurred(id, { occurredAt = null, channel = null } = {}) {
       const existing = find(id);
       if (!existing) return { ok: false, reason: 'not_found' };
+      /* An answered plan is changed by `correctOutcome` or not at all, so this cannot quietly
+         turn "it didn't happen" back into a meeting from any caller that happens to hold an id. */
+      if (isAnswered(existing)) return { ok: false, reason: 'answered', occurrence: existing };
       return update(id, {
         lifecycleStatus: OCCURRENCE_STATUS.COMPLETED,
         occurredAt: finite(occurredAt, existing.startDate ?? now()),
@@ -504,9 +525,9 @@
        - **The same answer twice** changes nothing and succeeds. A double tap, a retry, a
          second device answering the same question: one settled record.
        - **A different answer** is refused. A plan the user said happened is not quietly
-         rewritten as one that did not, or the reverse — if Hearth ever lets an answer be
-         corrected, that will be a correction the user can see, not a second tap that happens
-         to land on the other button.
+         rewritten as one that did not, or the reverse — a second tap that happens to land on
+         the other button is not a correction. Correcting is its own act, `correctOutcome`
+         below, reached from a control that says it changes the answer.
        - **A plan Tending holds** is refused: its card asks, and the bridge carries the answer.
        - **A plan that has not begun** is refused. Before its time, letting it go is a
          cancellation, and that is a different question with its own path. */
@@ -529,6 +550,48 @@
       return { ok: true, changed: true, outcome: answer, occurrence: written.occurrence };
     }
 
+    /* The user changing an answer they already gave: it did happen after all, or it didn't.
+
+       People mis-tap, and an answer that can never be changed is one Hearth would be holding
+       against them. So this is the one write that may move an occurrence from one answer to
+       the other — and only that. It is not an undo: there is no road back to "unknown", and
+       nothing here keeps a trail of earlier answers. The occurrence holds one answer, the
+       latest one the user gave.
+
+       Every consequence of the answer lives on this record, so correcting it here corrects
+       them all at once. `interactions()`, `lastInteraction()`, shared history, people-query
+       and `get_person_context` all read `occurredAt` from this record and nothing else —
+       there is no second interaction record to find, guess at, or leave behind.
+
+       - **Did not happen → happened** is exactly what "It happened" writes: completed, at the
+         time the plan was held.
+       - **Happened → did not happen** takes `occurredAt` away, and the channel with it, so no
+         read can go on counting an evening the user says never took place.
+       - **The same answer again** changes nothing and writes nothing.
+       - **Anything without an answer** is refused: there is nothing to correct, and answering
+         is `settleOutcome`'s job. A plan let go is not an answer either.
+       - **A plan Tending holds** is refused, as it is for `settleOutcome`: its answer lives on
+         the plan row and the bridge would carry the old one straight back. */
+    function correctOutcome(id, answer) {
+      if (answer !== OUTCOME.HAPPENED && answer !== OUTCOME.DID_NOT_HAPPEN) return { ok: false, reason: 'invalid_answer' };
+      const existing = find(id);
+      if (!existing) return { ok: false, reason: 'not_found' };
+      if (existing.legacyPlanId !== null) return { ok: false, reason: 'owned_by_plan', occurrence: existing };
+      if (existing.startDate === null) return { ok: false, reason: 'not_scheduled', occurrence: existing };
+      /* A record left sitting in the future by an older build must not be corrected into an
+         evening that happens next week; nothing may write contact at a time that has not come. */
+      if (existing.startDate > now()) return { ok: false, reason: 'not_yet', occurrence: existing };
+      const previous = settledOutcome(existing);
+      if (!isAnswered(existing)) return { ok: false, reason: 'not_answered', outcome: previous, occurrence: existing };
+      if (previous === answer) return { ok: true, changed: false, outcome: previous, previous, occurrence: existing };
+
+      const written = answer === OUTCOME.HAPPENED
+        ? write(id, { lifecycleStatus: OCCURRENCE_STATUS.COMPLETED, occurredAt: existing.startDate, outcome: null })
+        : write(id, { lifecycleStatus: OCCURRENCE_STATUS.CANCELLED, occurredAt: null, channel: null, outcome: OUTCOME.DID_NOT_HAPPEN });
+      if (!written.ok) return { ok: false, reason: written.reason, occurrence: existing };
+      return { ok: true, changed: true, outcome: answer, previous, occurrence: written.occurrence };
+    }
+
     /* A caller may supply `createdAt` — migration does, so a plan made in June keeps its
        June. Everything else omits it and gets now, which is what a new plan means. */
     function create(input) {
@@ -543,8 +606,26 @@
     }
 
     /* Patches are merged onto the stored record, never onto a caller's stale copy, so two
-       surfaces editing different fields of the same occurrence cannot erase each other. */
+       surfaces editing different fields of the same occurrence cannot erase each other.
+
+       One refusal lives here rather than in any caller, so no path can forget it: once the
+       user has said how a plan went, its time is part of what they said. Moving a calendar
+       event, dragging a block, or asking the agent to "make it Sunday" may not carry a dinner
+       that happened last Wednesday into next week, or turn one that fell through into a plan
+       that is coming up. A new evening is a new plan. Everything else about the record — its
+       title, where it was, who was there — stays editable. */
     function update(id, patch) {
+      /* `hasOwnProperty` rather than `!== undefined`: a patch carrying an explicit `undefined`
+         still overwrites, because the merge spreads it, so it has to be judged as a change. */
+      const previous = find(id);
+      if (previous && isAnswered(previous) && patch && SCHEDULE_FIELDS.some(field =>
+        Object.prototype.hasOwnProperty.call(patch, field)
+        && (field === 'allDay' ? patch.allDay === true : finite(patch[field], null)) !== previous[field])) {
+        return { ok: false, reason: 'answered', occurrence: previous };
+      }
+      return write(id, patch);
+    }
+    function write(id, patch) {
       const list = load();
       const index = list.findIndex(o => String(o.id) === String(id));
       if (index === -1) return { ok: false, reason: 'not_found' };
@@ -560,8 +641,14 @@
     }
 
     /* Cancelling is a state, not a deletion. What happens to any linked calendar event is
-       a separate decision the user makes, and it is never taken from here. */
+       a separate decision the user makes, and it is never taken from here.
+
+       Letting go is a decision about an evening still ahead. One the user has answered for has
+       nothing left to let go of, and cancelling it would write a record that contradicts itself
+       — cancelled, and still counted as contact. */
     function cancel(id) {
+      const existing = find(id);
+      if (existing && isAnswered(existing)) return { ok: false, reason: 'answered', occurrence: existing };
       return update(id, { lifecycleStatus: OCCURRENCE_STATUS.CANCELLED });
     }
 
@@ -615,8 +702,8 @@
     return Object.freeze({
       storageKey, version: SCHEMA_VERSION,
       all, find, forPerson, linkable, byLegacyPlanId, byMutationId, bySourceId,
-      interactions, lastInteraction, scheduled, hasEnded, awaitingOutcome,
-      create, update, cancel, remove, recordInteraction, markOccurred, settleOutcome, migrateFromPlans, reload
+      interactions, lastInteraction, scheduled, hasEnded, awaitingOutcome, isAnswered,
+      create, update, cancel, remove, recordInteraction, markOccurred, settleOutcome, correctOutcome, migrateFromPlans, reload
     });
   }
 
@@ -624,7 +711,7 @@
     STORAGE_KEY, SCHEMA_VERSION,
     OCCURRENCE_STATUS, OUTREACH_STATUS, CONFIRMATION_STATUS, CALENDAR_ELIGIBLE, OUTCOME,
     INTERACTION_CHANNEL, CHANNEL_VALUES,
-    normalizeOccurrence, occurrenceFromPlan, planLifecycle, occurrenceEnd, settledOutcome,
+    normalizeOccurrence, occurrenceFromPlan, planLifecycle, occurrenceEnd, settledOutcome, isAnswered,
     createOccurrenceStore, deviceTimeZone
   });
 });

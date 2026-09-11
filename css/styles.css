@@ -7608,6 +7608,18 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .plan-history-date{margin-top:3px;font-family:"Figtree",sans-serif;font-size:.71875rem;line-height:1.4;color:var(--muted)}
 .plan-history-status{flex:0 0 auto;padding:5px 8px;border:1px solid var(--line);border-radius:999px;font-family:"Figtree",sans-serif;font-size:.65625rem;font-weight:750;color:var(--muted)}
 .plan-history-empty{padding:8px 0 2px;font-family:"Figtree",sans-serif;font-size:.78125rem;line-height:1.5;color:var(--muted)}
+/* An answer the user gave can be changed where it is shown. Quiet until asked for: the word
+   "Change" under the status, then the other answer and Never mind below the row — two presses,
+   so nothing is ever changed by one. */
+.plan-history-correctable{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:14px}
+.plan-history-side{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end}
+.plan-history-change{min-height:44px;min-width:44px;padding:0 0 0 12px;text-align:right;background:transparent;border:0;
+  font-family:"Figtree",sans-serif;font-size:.71875rem;font-weight:700;color:var(--muted);cursor:pointer}
+.plan-history-change[aria-expanded="true"]{color:var(--cream)}
+.plan-history-correct{grid-column:1/-1;padding-top:2px}
+.plan-history-correct-line{margin:0 0 8px;font-family:"Figtree",sans-serif;font-size:.78125rem;line-height:1.4;color:var(--cream)}
+.plan-history-correct-actions{display:flex;flex-wrap:wrap;gap:8px}
+.plan-history-correct-actions .tc-open{min-height:44px}
 
 /* Three distinct, read-only projections of what Hearth knows about this person. The host
    has no box or spacing while empty; only populated domains become visible groups. */
@@ -8270,6 +8282,10 @@ body[data-theme="day"] .app-subtitle{color:#74665a}
 body[data-theme="day"] .tending-asking .tc-label{color:#a8542a}
 /* The one answer on a row that is asking is the one thing to press on it. */
 .tending-asking .tc-open:not(.tc-quiet){color:var(--ember); border-color:color-mix(in srgb, var(--ember) 34%, var(--line))}
+/* "Did it happen?" is answered with a thumb, often in passing, and a mis-tap there is the one
+   answer that changes somebody's history — so both answers reach the 44pt target, and keep
+   the same hierarchy: the affirmative bordered, the other quiet. */
+.tending-attention[data-outcome-occurrence-id] .tc-open{min-height:44px}
 
 /* The rows sit at the gutter with the rest of the page, and breathe a little more. */
 #screen-home #people{margin:0 var(--gutter)}

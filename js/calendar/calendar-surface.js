@@ -244,6 +244,7 @@
     invalidInput: 'That time does not work.',
     conflict: 'This event also changed in Apple Calendar. Open it there to settle the difference.',
     not_found: 'Hearth could not find that plan.',
+    answered: 'You told Hearth how this one went, so it keeps its day. Nothing was changed. You can make a new plan for another day.',
     failed: 'Your calendar could not be changed just now. Nothing was altered.'
   };
   const sayReason = reason => REASON_COPY[reason] || REASON_COPY.failed;
@@ -1913,6 +1914,11 @@
       notesLocked: !!occurrenceId,
       title: found.title || '', location: found.location || '', notes: found.description || '',
       date: dateInput(found.startDate), start: timeInput(found.startDate), end: timeInput(found.endDate),
+      /* The hours this event already had, so a save that only changed its name does not send a
+         time nobody touched — the fields are minute-precision, so re-sending them can differ
+         from the stored value by seconds, and for a plan already answered for that is the
+         difference between a title being saved and the whole save being refused. */
+      wasStart: found.startDate, wasEnd: found.endDate,
       error: '', busy: false
     };
     paint(session.status);
@@ -2086,7 +2092,7 @@
 
     const changes = { title, location };
     if (!ed.notesLocked) changes.description = String(ed.notes || '');
-    if (!ed.allDay) { changes.startDate = start; changes.endDate = end; }
+    if (!ed.allDay && (start !== ed.wasStart || end !== ed.wasEnd)) { changes.startDate = start; changes.endDate = end; }
     const result = await writeEvent(ed.id, ed.occurrenceId, changes);
     if (!session || session.editor !== ed) return;
     if (!result.ok) { failEditor(ed, result.reason); return; }
@@ -2119,12 +2125,19 @@
     // A plan Hearth is holding on its own is not on anybody's calendar, and saying it is
     // would be asking the user to agree to something that is not what happens.
     const hearthOnly = !!(ed.id && String(ed.id).startsWith(HEARTH_ONLY));
+    /* A plan the user already answered for is not taken with its event — only the event goes,
+       and the question must not say otherwise. */
+    const known = ed.occurrenceId ? build() : null;
+    const plan = known ? known.occurrences.find(ed.occurrenceId) : null;
+    const answered = !!(plan && known.occurrences.isAnswered(plan));
     const agreed = await ask({
       summary: hearthOnly
         ? `Let go of “${label}”? Hearth stops keeping this plan. Nothing on your calendar changes.`
-        : ed.occurrenceId
-          ? `Delete “${label}” from your calendar? The plan Hearth is keeping goes with it.`
-          : `Delete “${label}” from your calendar? This cannot be undone.`
+        : answered
+          ? `Delete “${label}” from your calendar? It stays in your shared history.`
+          : ed.occurrenceId
+            ? `Delete “${label}” from your calendar? The plan Hearth is keeping goes with it.`
+            : `Delete “${label}” from your calendar? This cannot be undone.`
     });
     if (agreed !== true || !session || session.editor !== ed) return;
     ed.busy = true; ed.error = '';
@@ -2144,7 +2157,9 @@
     session.staleWhileEditing = false;
     session.staleWhileEditing = false;
     haptic('light');
-    notice(hearthOnly ? `Hearth has let go of “${label}”.` : `“${label}” was deleted from your calendar.`, null);
+    notice(hearthOnly ? `Hearth has let go of “${label}”.`
+      : answered ? `“${label}” was deleted from your calendar. It stays in your shared history.`
+        : `“${label}” was deleted from your calendar.`, null);
   }
 
   async function undoCreate(id, title) {

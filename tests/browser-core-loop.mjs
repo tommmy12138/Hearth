@@ -22,7 +22,12 @@
 
    4. An evening that went by is asked about — once, by its own id — and the answer is kept.
       Whether it came from a conversation, an email or a Tending plan, "it happened" becomes
-      contact and "it didn't happen" becomes nothing of the kind, and both survive a reload. */
+      contact and "it didn't happen" becomes nothing of the kind, and both survive a reload.
+
+   The fifth is Phase 16's:
+
+   5. An answer outlives its calendar event — deleted or moved in Apple Calendar — and can be
+      changed on purpose from the person's page, in two presses, surviving a reload. */
 import fs from 'node:fs';
 import { acquireBrowserLock } from './support/browser-lock.mjs';
 
@@ -68,6 +73,19 @@ async function evaluate(expression) {
   return result.result.value;
 }
 
+/* Wait for the app to have finished assembling itself, rather than assuming it has after a
+   fixed sleep. Under load — the whole suite running at once — the kernel and the calendar stack
+   can take longer to appear than any sleep chosen in advance, and a test that reads them a
+   moment too early fails for a reason that has nothing to do with Hearth. */
+async function ready(what = 'window.HearthAgentKernelInstance && window.HearthCalendarStack', patience = 12000) {
+  const until = Date.now() + patience;
+  for (;;) {
+    if (await evaluate(`!!(${what})`)) return true;
+    if (Date.now() > until) throw new Error(`The app never became ready: ${what}`);
+    await sleep(200);
+  }
+}
+
 const checks = [];
 const scenarios = [];
 let SCENARIO = 'Setup';
@@ -98,6 +116,7 @@ async function boot() {
   })()`);
   await send('Page.navigate', { url: appURL });
   await sleep(900);
+  await ready();
   /* The kernel, addressed exactly as the realtime and typed transports address it: one
      session id, the live context revision, and no privileged path of any kind. */
   await evaluate(`(() => {
@@ -365,6 +384,7 @@ const walkId = await planned('Walk', -4, 10, 60, momId);
 // Reload: every answer comes back as itself, and only the unanswered evening is asked about.
 await send('Page.navigate', { url: appURL });
 await sleep(1200);
+await ready();
 const afterReload = {
   ahead: await stored(aheadId), dinner: await stored(dinnerId), lunch: await stored(lunchId),
   email: await stored(emailed.recordId), card: await stored(cardPlan), walk: await stored(walkId)
@@ -408,7 +428,260 @@ check('No horizontal overflow at 430px', wide.wide === false, wide);
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844 });
 await sleep(300);
 
-/* ── 5. What a conversation can and cannot settle ───────────────────────────────────────
+/* ── 5. An answer outlives its calendar event, and can be changed on purpose ─────────────
+   Phase 15 left the answer tied to the calendar link: an evening the user said happened
+   vanished from their history when they tidied its event out of Apple Calendar, and one they
+   said fell through became next week's plan when they dragged its event. And an answer could
+   never be changed. Here the calendar is a stand-in for Apple Calendar installed before the
+   app loads — the same plugin surface EventKit presents, and the native observer's
+   "calendarChanged" signal — so every sync below runs through the app's own refresh path. */
+scenario('An answer outlives its calendar event, and can be changed on purpose');
+const FAKE_CALENDAR = `(() => {
+  const KEY = '__phase16_calendar';
+  const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } };
+  const write = events => localStorage.setItem(KEY, JSON.stringify(events));
+  const listeners = [];
+  window.__phase16Calendar = {
+    remove: id => { const e = read(); delete e[id]; write(e); },
+    move: (id, startDate, endDate) => { const e = read(); e[id] = { ...e[id], startDate, endDate, lastModifiedDate: Date.now() + 1000 }; write(e); },
+    get: id => read()[id] || null,
+    notify: () => listeners.forEach(fn => { try { fn({}); } catch (e) {} })
+  };
+  window.Capacitor = { Plugins: {
+    CapacitorCalendar: {
+      checkPermission: async () => ({ result: 'granted' }),
+      listEventsInRange: async ({ from, to }) => ({ result: Object.values(read()).filter(e => e.startDate < to && e.endDate > from) }),
+      createEvent: async payload => { const e = read(); const id = 'EK-p16-' + (Object.keys(e).length + 1); e[id] = { id, calendarId: 'CAL-1', isAllDay: false, lastModifiedDate: Date.now(), ...payload }; write(e); return { id }; },
+      modifyEvent: async payload => { const e = read(); if (!e[payload.id]) throw new Error('Event not found'); e[payload.id] = { ...e[payload.id], ...payload, lastModifiedDate: Date.now() }; write(e); return {}; },
+      deleteEvent: async ({ id }) => { const e = read(); delete e[id]; write(e); return {}; }
+    },
+    HearthCalendarObserver: { addListener: (name, fn) => { if (name === 'calendarChanged') listeners.push(fn); return { remove() {} }; }, start() {} }
+  } };
+})();`;
+const fakeCalendar = await send('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_CALENDAR });
+await boot();
+await evaluate(`(() => {
+  localStorage.setItem('hearth_calendar_context', 'on');
+  window.confirm = () => true;
+  window.__p16Pulled = [];
+  HearthEvents.on('calendar:pulled', event => window.__p16Pulled.push(event.detail));
+  return true;
+})()`);
+const p16 = await call('add_hearth_person', { name: 'Carly', reason: 'The user has dinners and lunches with her' });
+const p16Id = p16?.value?.personId;
+await call('record_interaction', { mutation_id: mutation(), person_refs: ['Carly'], channel: 'phone', title: 'Called Carly', occurred_at: dayAt(-6, 9).toISOString() });
+const p16Lunch = await planned('Lunch', -2, 12, 60, p16Id);
+const p16Dinner = await planned('Dinner', -1, 18, 120, p16Id);
+const p16Walk = await planned('Walk', -3, 9, 60, p16Id);
+const p16Committed = await evaluate(`(async () => {
+  const out = [];
+  for (const id of ${JSON.stringify([p16Lunch, p16Dinner])}) {
+    const receipt = await HearthCalendarStack.commands.commit_occurrence(id);
+    out.push({ id, externalWritten: receipt.externalWritten === true, event: HearthCalendarStack.links.forOccurrence(id)?.externalEventIdentifier || null });
+  }
+  return out;
+})()`);
+check('The lunch and the dinner are real events on the calendar before anything is answered',
+  p16Committed.length === 2 && p16Committed.every(one => one.externalWritten && one.event), p16Committed);
+const p16Events = Object.fromEntries(p16Committed.map(one => [one.id, one.event]));
+const p16Clock = () => evaluate(`PEOPLE.find(p => p.name === 'Carly').lastTended ?? null`);
+const p16ClockBefore = await p16Clock();
+const notifyCalendar = async () => {
+  await evaluate(`window.__p16Pulled.length = 0; __phase16Calendar.notify(); true`);
+  await sleep(1200);
+  return { pulled: await evaluate(`window.__p16Pulled.slice()`), toast: await evaluate(`(document.getElementById('toast')?.innerText || '').trim()`) };
+};
+
+// The answers, tapped on the rows Tending drew — the dinner on the morning after.
+await outcomeRows();
+const p16Yes = await answer(p16Dinner, 'happened');
+const p16No = await answer(p16Lunch, 'did_not_happen');
+check('Both answers were given on Tending', p16Yes.pressed && p16No.pressed, { p16Yes, p16No });
+const p16DinnerAnswered = await stored(p16Dinner);
+check('Answered the next day, the dinner happened yesterday at six — not at the moment of the tap',
+  p16DinnerAnswered?.occurredAt === dayAt(-1, 18).getTime() && p16DinnerAnswered.occurredAt === p16DinnerAnswered.startDate, p16DinnerAnswered);
+const p16ClockAfterYes = await p16Clock();
+check('And the outreach clock moved to the evening, not to the tap',
+  (p16ClockBefore === null || p16ClockBefore < dayAt(-1, 18).getTime()) && p16ClockAfterYes === dayAt(-1, 18).getTime(),
+  { p16ClockBefore, p16ClockAfterYes });
+const p16Page = await shared('Carly');
+check('Her page dates the dinner at the evening it was held',
+  p16Page.rows.some(row => row.name === 'Dinner' && row.status === 'Happened'
+    && row.when === dayAt(-1, 18).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })), p16Page.rows);
+
+// The dinner's event is deleted in Apple Calendar.
+await evaluate(`__phase16Calendar.remove(${JSON.stringify(p16Events[p16Dinner])}); true`);
+const p16Deleted = await notifyCalendar();
+check('Deleting the answered dinner’s event lets go of the link — nothing in Hearth is deleted, and nobody is told Hearth let it go',
+  p16Deleted.pulled.length === 1 && p16Deleted.pulled[0].detached === 1 && p16Deleted.pulled[0].deleted === 0
+  && !/let (it|them) go too/.test(p16Deleted.toast), p16Deleted);
+const p16DinnerAfterDelete = await stored(p16Dinner);
+check('The dinner is still a dinner that happened, exactly as it was',
+  JSON.stringify(p16DinnerAfterDelete) === JSON.stringify(p16DinnerAnswered)
+  && await evaluate(`HearthCalendarStack.links.forOccurrence(${JSON.stringify(p16Dinner)})?.externalEventIdentifier ?? null`) === null,
+  { before: p16DinnerAnswered, after: p16DinnerAfterDelete });
+const p16Context = await call('get_person_context', { person_id: p16Id });
+const p16Recent = await call('get_recent_interactions', { person_id: p16Id });
+check('Person context still counts the dinner as the last time they saw each other',
+  (p16Context?.value?.recentInteractions || [])[0]?.id === p16Dinner && p16Recent?.value?.found === 2
+  && await p16Clock() === dayAt(-1, 18).getTime(), { recent: p16Context?.value?.recentInteractions, found: p16Recent?.value?.found });
+const p16PageAfterDelete = await shared('Carly');
+check('Her page still says it happened, once',
+  p16PageAfterDelete.rows.filter(row => row.name === 'Dinner').length === 1
+  && p16PageAfterDelete.rows.find(row => row.name === 'Dinner')?.status === 'Happened', p16PageAfterDelete.rows);
+
+// The lunch's event is dragged to next week in Apple Calendar.
+const p16LunchAnswered = await stored(p16Lunch);
+await evaluate(`__phase16Calendar.move(${JSON.stringify(p16Events[p16Lunch])}, ${dayAt(5, 12).getTime()}, ${dayAt(5, 13).getTime()}); true`);
+const p16Moved = await notifyCalendar();
+check('Moving the lunch that fell through lets go of the link rather than moving the lunch',
+  p16Moved.pulled[0]?.detached === 1 && p16Moved.pulled[0]?.changed === 0, p16Moved);
+const p16LunchAfterMove = await stored(p16Lunch);
+const p16Ahead = await call('get_scheduled_occurrences', { start_at: new Date().toISOString(), end_at: new Date(Date.now() + 30 * 86400000).toISOString() });
+check('It keeps the day it was meant for, still did not happen, and is not an upcoming plan',
+  JSON.stringify(p16LunchAfterMove) === JSON.stringify(p16LunchAnswered) && p16LunchAfterMove.outcome === 'did_not_happen'
+  && !(p16Ahead?.value?.occurrences || []).some(one => one.id === p16Lunch || one.occurrenceId === p16Lunch), { p16LunchAfterMove, ahead: p16Ahead?.value });
+check('The moved event is still on the calendar, where the user put it — theirs now, not Hearth’s',
+  await evaluate(`__phase16Calendar.get(${JSON.stringify(p16Events[p16Lunch])})?.startDate`) === dayAt(5, 12).getTime()
+  && await evaluate(`HearthCalendarStack.links.byExternalId(${JSON.stringify(p16Events[p16Lunch])})`) === null, null);
+const p16Outcomes = await outcomeRows();
+check('Neither answered evening is asked about again', !p16Outcomes.some(row => row.id === p16Dinner || row.id === p16Lunch), p16Outcomes);
+
+// Correcting both answers from her page: Change, then the other answer.
+const historyRow = name => `[...document.querySelectorAll('#personPlanHistory .plan-history-row')].find(row => (row.querySelector('.plan-history-name')?.innerText || '').trim() === ${JSON.stringify(name)})`;
+const correctOnPage = async (name, occurrenceId) => {
+  await evaluate(`window.go('circle')`); await sleep(400);
+  await evaluate(`window.openPerson(PEOPLE.find(p => p.name === 'Carly').id)`); await sleep(900);
+  const before = await stored(occurrenceId);
+  const opened = await evaluate(`(() => {
+    const row = ${historyRow(name)};
+    const change = row && row.querySelector('[data-outcome-change]');
+    if (!change) return null;
+    const hiddenBefore = row.querySelector('.plan-history-correct').hidden;
+    change.click();
+    return { hiddenBefore, expanded: change.getAttribute('aria-expanded') };
+  })()`);
+  await sleep(300);
+  const afterOneTap = await stored(occurrenceId);
+  const pressed = await evaluate(`(() => {
+    const row = ${historyRow(name)};
+    const panel = row && row.querySelector('.plan-history-correct');
+    const button = panel && !panel.hidden && panel.querySelector('[data-outcome-correct]');
+    if (!button) return null;
+    const focused = document.activeElement === panel.querySelector('.plan-history-correct-line');
+    const question = (panel.querySelector('.plan-history-correct-line')?.innerText || '').trim();
+    const label = button.innerText.trim();
+    button.click();
+    return { focused, question, label };
+  })()`);
+  await sleep(800);
+  const after = await evaluate(`({
+    toast: (document.getElementById('toast')?.innerText || '').trim(),
+    focus: document.activeElement?.dataset?.outcomeChange || null,
+    status: (${historyRow(name)}?.querySelector('.plan-history-status')?.innerText || '').trim()
+  })`);
+  await evaluate(`typeof closeSheet === 'function' && closeSheet()`); await sleep(300);
+  return { opened, oneTapWroteNothing: JSON.stringify(before) === JSON.stringify(afterOneTap), pressed, after };
+};
+const p16Unmeet = await correctOnPage('Dinner', p16Dinner);
+check('Change opens the question — focus lands on the question itself, and that one press writes nothing',
+  p16Unmeet.opened?.hiddenBefore === true && p16Unmeet.opened.expanded === 'true' && p16Unmeet.oneTapWroteNothing
+  && p16Unmeet.pressed?.focused === true, p16Unmeet);
+check('"Didn’t happen after all?" → It didn’t happen: the dinner is corrected, said plainly, and focus comes back to its row',
+  p16Unmeet.pressed?.question === 'Didn’t happen after all?' && p16Unmeet.pressed.label === 'It didn’t happen'
+  && /Now marked as didn’t happen\./.test(p16Unmeet.after.toast) && p16Unmeet.after.status === 'Didn’t happen'
+  && p16Unmeet.after.focus === p16Dinner, p16Unmeet);
+const p16Unmet = await stored(p16Dinner);
+const p16RecentAfterUnmeet = await call('get_recent_interactions', { person_id: p16Id });
+check('The contact the dinner made is gone, and only that — the call six days ago is untouched',
+  p16Unmet?.occurredAt === null && p16Unmet.outcome === 'did_not_happen'
+  && p16RecentAfterUnmeet?.value?.found === 1 && /Called Carly/.test(JSON.stringify(p16RecentAfterUnmeet.value.interactions)),
+  { p16Unmet, recent: p16RecentAfterUnmeet?.value });
+check('And the outreach clock is back exactly where it was before the dinner moved it', await p16Clock() === p16ClockBefore,
+  { before: p16ClockBefore, now: await p16Clock() });
+
+const p16Remeet = await correctOnPage('Lunch', p16Lunch);
+check('"Happened after all?" → It happened: the lunch becomes contact at the hour it was held',
+  p16Remeet.oneTapWroteNothing && p16Remeet.pressed?.question === 'Happened after all?' && p16Remeet.pressed.label === 'It happened'
+  && /Now kept as time together\./.test(p16Remeet.after.toast) && p16Remeet.after.status === 'Happened', p16Remeet);
+const p16Met = await stored(p16Lunch);
+const p16RecentAfterRemeet = await call('get_recent_interactions', { person_id: p16Id });
+check('One lunch, one contact, dated when it was held — and the clock moved to it',
+  p16Met?.occurredAt === dayAt(-2, 12).getTime() && p16Met.startDate === dayAt(-2, 12).getTime()
+  && p16RecentAfterRemeet?.value?.found === 2 && await p16Clock() === dayAt(-2, 12).getTime()
+  && await evaluate(`HearthCalendarStack.occurrences.forPerson(${JSON.stringify(String(p16Id))}).length`) === 4
+  && await evaluate('PLANS.length') === 0, { p16Met, found: p16RecentAfterRemeet?.value?.found });
+const p16Again = await evaluate(`HearthCalendarStack.commands.correct_occurrence_outcome(${JSON.stringify(p16Lunch)}, 'happened').then(r => ({ ok: r.ok, changed: r.changed }))`);
+check('The same correction again changes nothing', p16Again.ok === true && p16Again.changed === false && JSON.stringify(await stored(p16Lunch)) === JSON.stringify(p16Met), p16Again);
+
+// Reload: both corrections, the detached links and the clock come back as themselves.
+await send('Page.navigate', { url: appURL });
+await sleep(1200);
+await ready();
+const p16Reloaded = { dinner: await stored(p16Dinner), lunch: await stored(p16Lunch), clock: await p16Clock() };
+check('After a reload the corrected dinner and lunch read exactly as corrected',
+  JSON.stringify(p16Reloaded.dinner) === JSON.stringify(p16Unmet) && JSON.stringify(p16Reloaded.lunch) === JSON.stringify(p16Met)
+  && p16Reloaded.clock === dayAt(-2, 12).getTime(), p16Reloaded);
+const p16ReloadedPage = await shared('Carly');
+check('And her page holds every state once, without a contradiction',
+  p16ReloadedPage.rows.length === 3
+  && p16ReloadedPage.rows.find(row => row.name === 'Dinner')?.status === 'Didn’t happen'
+  && p16ReloadedPage.rows.find(row => row.name === 'Lunch')?.status === 'Happened'
+  && p16ReloadedPage.rows.find(row => row.name === 'Walk')?.status === 'Went by', p16ReloadedPage.rows);
+
+// Every control that answers or changes an answer, at three phone widths.
+const p16Sizes = {};
+for (const width of [320, 390, 430]) {
+  await send('Emulation.setDeviceMetricsOverride', { width, height: width === 320 ? 568 : 844, deviceScaleFactor: 1, mobile: true, screenWidth: width, screenHeight: width === 320 ? 568 : 844 });
+  await sleep(300);
+  await tendingText();
+  const tending = await evaluate(`(() => {
+    const buttons = [...document.querySelectorAll('#screen-home [data-outcome-occurrence-id] [data-outcome-answer]')];
+    const rows = [...document.querySelectorAll('#screen-home [data-outcome-occurrence-id]')];
+    return { count: buttons.length, heights: buttons.map(b => b.offsetHeight),
+      rowOverflow: rows.some(r => r.scrollWidth > r.clientWidth + 1 || r.getBoundingClientRect().right > document.documentElement.clientWidth + 1),
+      pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 };
+  })()`);
+  await evaluate(`window.go('circle')`); await sleep(300);
+  await evaluate(`window.openPerson(PEOPLE.find(p => p.name === 'Carly').id)`); await sleep(800);
+  const page = await evaluate(`(() => {
+    const row = ${historyRow('Dinner')};
+    row?.querySelector('[data-outcome-change]')?.click();
+    return true;
+  })()`).then(() => sleep(250)).then(() => evaluate(`(() => {
+    const row = ${historyRow('Dinner')};
+    const buttons = row ? [...row.querySelectorAll('.plan-history-change, .plan-history-correct button')] : [];
+    const sheet = document.getElementById('sheet');
+    return { count: buttons.length, heights: buttons.map(b => b.offsetHeight),
+      rowOverflow: !!row && (row.scrollWidth > row.clientWidth + 1 || row.getBoundingClientRect().right > document.documentElement.clientWidth + 1),
+      sheetOverflow: !!sheet && sheet.scrollWidth > sheet.clientWidth + 1 };
+  })()`));
+  await evaluate(`typeof closeSheet === 'function' && closeSheet()`); await sleep(300);
+  p16Sizes[width] = { tending, page };
+}
+check('Tending’s answers are at least 44pt tall at 320, 390 and 430px, with nothing pushed off the edge',
+  [320, 390, 430].every(width => p16Sizes[width].tending.count === 2 && p16Sizes[width].tending.heights.every(h => h >= 44)
+    && !p16Sizes[width].tending.rowOverflow && !p16Sizes[width].tending.pageOverflow), p16Sizes);
+check('And so are Change and the answers beneath it on her page',
+  [320, 390, 430].every(width => p16Sizes[width].page.count === 3 && p16Sizes[width].page.heights.every(h => h >= 44)
+    && !p16Sizes[width].page.rowOverflow && !p16Sizes[width].page.sheetOverflow), p16Sizes);
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844 });
+await sleep(300);
+
+const p16Places = {};
+for (const root of ['home', 'circle', 'tales', 'plan']) {
+  await evaluate(`document.querySelector('.navitem[data-screen="${root}"]').click()`);
+  await sleep(450);
+  p16Places[root] = await evaluate(`({ shown: document.getElementById('screen-${root}').style.display !== 'none', title: (document.getElementById('appTitle')?.textContent || '').trim() })`);
+}
+check('With a calendar connected, Tending, My Folks, Tales and Plan all still render',
+  Object.values(p16Places).every(place => place.shown)
+  && p16Places.home.title === 'Tending' && p16Places.circle.title === 'My Folks' && p16Places.tales.title === 'Tales' && p16Places.plan.title === 'Plan', p16Places);
+await evaluate(`window.go('home')`);
+await sleep(300);
+await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: fakeCalendar.identifier });
+
+/* ── 6. What a conversation can and cannot settle ───────────────────────────────────────
    "Dinner with Ryan was great." The one typed path that sentence reaches is
    record_interaction, and nothing it accepts names an occurrence. So the contact is kept as
    its own record and the dinner stays unanswered: with no identifier linking the two, Hearth

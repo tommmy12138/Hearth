@@ -332,7 +332,9 @@ test('a plan that did not happen is never counted as having seen someone', () =>
 
   const interactions = s.occurrences.interactions('3');
   assert.equal(interactions.length, 1, 'only the evening that actually happened counts');
-  assert.equal(interactions[0].occurredAt, 2000500, 'and it happened when the user said it did');
+  /* Phase 16: this read 2000500 — the moment the card was answered — which dated the evening by
+     the tap. It happened when it was held; `happenedAt` stays on the plan as when it was said. */
+  assert.equal(interactions[0].occurredAt, 2000000, 'and it happened when it was held, not when the card was answered');
   assert.equal(interactions[0].channel, null, 'Hearth has never known how, so it does not say');
 });
 
@@ -1504,7 +1506,9 @@ test('a week of real persisted plans migrates to exactly one record each', () =>
   assert.equal(group.gatheringId, 'friends');
   assert.equal(s.occurrences.byLegacyPlanId('p-vague').startDate, null, 'a free-text "when" stayed a free-text when');
   assert.equal(s.occurrences.byLegacyPlanId('p-done').lifecycleStatus, 'completed');
-  assert.equal(s.occurrences.byLegacyPlanId('p-done').occurredAt, 1500, 'completion time survived');
+  // Phase 16: was 1500, the plan's `happenedAt` — the answer's time standing in for the lunch's.
+  assert.equal(s.occurrences.byLegacyPlanId('p-done').occurredAt, 1000, 'it happened at the time it was held');
+  assert.equal(s.planList.find(plan => plan.id === 'p-done').happenedAt, 1500, 'and when it was answered is still on the plan');
   assert.equal(s.occurrences.byLegacyPlanId('p-gone').lifecycleStatus, 'cancelled');
   assert.equal(s.occurrences.byLegacyPlanId('he-1').createdAt, 1000, 'timestamps survived');
 

@@ -274,7 +274,7 @@ communication, screenless authorization, realtime voice.
 
 ### Apple Calendar
 
-- Hearth and Apple Calendar are one shared layer, not an export. A reviewed plan becomes a real calendar event; editing it in Hearth edits the event; deleting the event in Apple Calendar lets go of the plan here. First names and the intention are written into the event notes and travel wherever the calendar syncs, and the permission copy says so.
+- Hearth and Apple Calendar are one shared layer, not an export. A reviewed plan becomes a real calendar event; editing it in Hearth edits the event; deleting the event in Apple Calendar lets go of the plan here, unless the user has already told Hearth whether it happened, which stays in their shared history. First names and the intention are written into the event notes and travel wherever the calendar syncs, and the permission copy says so.
 - Hearth never adds attendees and never sends invitations.
 - The agent reaches the same command layer a tap reaches. Calendar reads are free, proposals are local and reversible, and every external write is `confirmation_required` and answered by the user, never by spoken assent. `HearthCommands` refuses outright when no confirmer is wired, so a missing gate fails closed.
 - The local calendar-file export remains alongside the write path (2026-07-22), for plans holding an exact time.

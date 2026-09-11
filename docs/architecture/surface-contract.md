@@ -142,6 +142,13 @@ Written by
     occurredAt to the plan's start; "it didn't happen" cancels it with outcome
     'did_not_happen'. Neither touches a calendar. A plan-owned occurrence is refused: its card
     asks, and the bridge carries that answer (including outcome) from the plan
+  · the user correcting that answer from the person's shared history — Change, then the other
+    answer — through correct_occurrence_outcome into correctOutcome: one record, moved between
+    the two answers only, idempotent, local, never an agent tool (DECISIONS, Phase 16)
+
+Once answered — happened or didn't — an occurrence's start, end and all-day are history. The
+store refuses to change them for every writer above and the sync coordinator; an external move
+or deletion of its event unlinks the event instead. Title, place and people stay editable.
 
 Read by
   · agent tools — get_occurrence, get_recent_interactions, list_calendar_attention
@@ -163,7 +170,9 @@ Visible at
                       writers above made it, plus any plan whose occurrence is gone.
                       One row per underlying record: a plan and its occurrence are joined by
                       plan.occurrenceId and occurrence.legacyPlanId and drawn once. A plan-free
-                      occurrence reads Coming up · Went by · Happened · Didn't happen · Let rest
+                      occurrence reads Coming up · Went by · Happened · Didn't happen · Let rest,
+                      and an answered one carries a quiet Change beneath its status. This is
+                      where historical truth is shown; Plan draws only what is standing
   · Person → Interactions  up to 3 contacts that needed no plan, newest first; an emailed reply
                            reads as "Email", from the same channel vocabulary as the rest. A
                            planned evening that happened is drawn under Plans instead, once
@@ -174,9 +183,11 @@ Backup
 Correction
   · Editing a plan in Tending, or in the calendar sheet where it has an event.
   · Occurrences are cancelled, never removed. The one exception is the sync coordinator
-    confirming an event was deleted in Apple Calendar, which is the user letting the plan go.
-  · An answered "did it happen?" has no correction path yet: a second, different answer is
-    refused rather than applied (DECISIONS, Phase 15).
+    confirming an event was deleted in Apple Calendar, which is the user letting the plan go —
+    and only for a plan nobody has answered for. An answered plan's event is unlinked instead.
+  · An answered "did it happen?" is changed from the person's shared history, in two presses.
+    A second, different answer through the question itself is still refused. A plan card's
+    answer is not yet correctable (DECISIONS, Phase 16).
 ```
 
 ---

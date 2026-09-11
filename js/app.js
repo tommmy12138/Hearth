@@ -10217,7 +10217,7 @@ saveMemory = function(){
         '',
         'Plans you approve become real events in your calendar. They carry first names and what you meant to do, in the notes, and those travel wherever your calendar syncs.',
         '',
-        'No one is invited, and no invitations are sent. Deleting the event in your calendar lets go of the plan here.'
+        'No one is invited, and no invitations are sent. Deleting the event in your calendar lets go of the plan here — unless you have already told Hearth how it went, which stays in your shared history.'
       ].join('\n'));
       if(!agreed) return;
       window.hearthCalendar.requestAccess().then(granted=>finish(granted, granted));
@@ -12635,9 +12635,11 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const stack=window.HearthCalendarStack;
     if(!stack || !stack.sync) return;
     stack.sync.pullAll({}).then(result=>{
-      if(!result || (!result.changed && !result.conflicts && !result.missing && !result.deleted)) return;
+      if(!result || (!result.changed && !result.conflicts && !result.missing && !result.deleted && !result.detached)) return;
       if(typeof renderPeople==='function') renderPeople();
       if(window.HearthCalendarSurface && window.HearthCalendarSurface.isOpen()) window.HearthCalendarSurface.render();
+      /* An answered plan whose event moved or went is redrawn and not announced: nothing in
+         Hearth changed, and the event is simply the user's own now. */
       /* Deletion is said first and plainly. It is the only one of these that removed
          something, so it is the one the user most needs to hear about — and hearing it
          is what makes an accidental deletion in Apple Calendar recoverable while they
@@ -13420,6 +13422,87 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     renderLifecyclePlans();renderProfileHistory(openPersonId);if(typeof renderTalesLibrary==='function')renderTalesLibrary();
     announce('Factual memory saved. You can add details or finish for now.');openMemoryFollowUp(plan,memory);
   }
+  /* The outreach clock, moved by an evening the user said happened — and put back if they
+     later say it didn't.
+
+     `lastTended` is set from many places and none of them say why, so taking one of its moves
+     back would otherwise be a guess about which. The answer records the move it made, on the
+     person beside the clock: which occurrence, what it set, and what was there before. That
+     record is the whole causal link, and it is only ever read to undo the move it describes.
+
+     It moves to when the evening was held — the same time the occurrence records — never to
+     the moment of the tap, and never backwards: a dinner confirmed a week late is not contact
+     today, and an older evening does not undo a newer call.
+
+     Putting it back is exact or it does not happen. If anything else has moved the clock since,
+     that later move is real and stays. If a later evening holds the clock, it stays; and when
+     that one is taken back too, the clock drops past every evening beneath it that no longer
+     happened — but never past an evening that still did. An answer that found the clock already
+     ahead moved nothing and so recorded nothing, and answering the newest evening first is the
+     order Tending asks in, so the floor is read from the records themselves rather than from
+     the moves: the newest evening this person still says happened, at or before where the clock
+     stands. It can only hold the clock up, never carry it forward. */
+  const OUTREACH_ANSWER_LIMIT=8;
+  function moveOutreachClockForOutcome(person,occurrence){
+    const at=Number(occurrence?.occurredAt);
+    if(!person||occurrence?.occurredAt==null||!Number.isFinite(at))return false;
+    const before=person.lastTended==null?null:Number(person.lastTended);
+    if(before!==null&&before>=at)return false;
+    let moves=Array.isArray(person.lastTendedByOutcome)?person.lastTendedByOutcome:[];
+    // Something else set the clock after the last recorded move, so none of those moves hold it now.
+    if(moves.length&&moves[moves.length-1].set!==before)moves=[];
+    person.lastTended=at;
+    person.lastTendedByOutcome=[...moves,{occurrenceId:String(occurrence.id),set:at,previous:before}].slice(-OUTREACH_ANSWER_LIMIT);
+    return true;
+  }
+  function restoreOutreachClockForOutcome(person,occurrenceId,stillHappened,floorFor){
+    const moves=Array.isArray(person?.lastTendedByOutcome)?person.lastTendedByOutcome.slice():[];
+    const top=moves[moves.length-1];
+    if(!top||top.set!==person.lastTended||top.occurrenceId!==String(occurrenceId))return false;
+    moves.pop();
+    let value=top.previous;
+    while(moves.length&&!stillHappened(moves[moves.length-1].occurrenceId))value=moves.pop().previous;
+    const floor=typeof floorFor==='function'?floorFor(person,occurrenceId,top.set):null;
+    if(floor!==null&&floor!==undefined&&(value===null||floor>value))value=floor;
+    if(value===null)delete person.lastTended;else person.lastTended=value;
+    if(moves.length)person.lastTendedByOutcome=moves;else delete person.lastTendedByOutcome;
+    return true;
+  }
+  /* The newest evening this person still says happened, at or before where the clock stands —
+     read from the canonical records, and only from the answers that move it: a plan with a time
+     that no card in Tending holds. A call the user logged never moved the clock, so it may not
+     move it now. */
+  function answeredContactBefore(person,exceptId,ceiling){
+    const store=window.HearthCalendarStack?.occurrences;
+    if(!person||typeof store?.forPerson!=='function')return null;
+    let newest=null;
+    try{
+      store.forPerson(String(person.id)).forEach(one=>{
+        if(!one||String(one.id)===String(exceptId))return;
+        if(one.legacyPlanId!==null||one.startDate===null||one.occurredAt===null)return;
+        if(ceiling!==null&&ceiling!==undefined&&one.occurredAt>ceiling)return;
+        if(newest===null||one.occurredAt>newest)newest=one.occurredAt;
+      });
+    }catch(e){ return null; }
+    return newest;
+  }
+  function outcomePeople(occurrence){
+    return (occurrence?.participantIds||[]).map(personById).filter(person=>person&&!person.archived);
+  }
+  function applyOutcomeToOutreachClock(receipt){
+    if(!receipt?.ok||!receipt.changed||!receipt.occurrence)return;
+    const people=outcomePeople(receipt.occurrence);
+    let moved=false;
+    if(receipt.outcome==='happened'){
+      people.forEach(person=>{moved=moveOutreachClockForOutcome(person,receipt.occurrence)||moved;});
+    }else if(receipt.previous==='happened'){
+      const store=window.HearthCalendarStack?.occurrences;
+      const stillHappened=id=>{const one=store?.find?.(id);return !!one&&one.occurredAt!==null&&one.occurredAt!==undefined;};
+      people.forEach(person=>{moved=restoreOutreachClockForOutcome(person,receipt.occurrence.id,stillHappened,answeredContactBefore)||moved;});
+    }
+    if(moved&&typeof save==='function')save();
+  }
+
   /* Answering a plan no card in Tending holds — an evening agreed in conversation, or one
      accepted from an email. The store's settlement decides; this only reports what it did.
 
@@ -13441,18 +13524,39 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
           : await commands.mark_occurrence_did_not_happen(occurrenceId);
       }catch(error){ receipt={ok:false,reason:'failed'}; }
     }
-    if(receipt.ok&&receipt.changed&&receipt.outcome==='happened'){
-      const seen=(receipt.occurrence?.participantIds||[]).map(personById).filter(person=>person&&!person.archived);
-      if(seen.length&&typeof tend==='function'){seen.forEach(person=>tend(person));if(typeof save==='function')save();}
-    }
+    if(receipt.ok&&receipt.changed&&receipt.outcome==='happened')applyOutcomeToOutreachClock(receipt);
     renderLifecyclePlans();
     if(openPersonId!==null&&openPersonId!==undefined){renderProfileHistory(openPersonId);renderPersonKnowledge(openPersonId);}
     requestAnimationFrame(()=>document.querySelector('#screen-home [data-outcome-answer],.lifecycle-plan-card,#hearthEveningLegend')?.focus({preventScroll:true}));
     const message=!receipt.ok
-      ? (receipt.reason==='already_settled'?'Hearth already has a different answer for this one. Nothing changed.':'Hearth couldn’t save that. Nothing changed.')
+      ? (receipt.reason==='already_settled'?'Hearth already has a different answer for this one, so nothing changed. You can change it on their page, in Shared history.':'Hearth couldn’t save that. Nothing changed.')
       : !receipt.changed ? 'Hearth already has this.'
         : receipt.outcome==='happened' ? 'Kept as time together.'
           : 'Marked as didn’t happen. It stays in your shared history.';
+    announce(message);if(typeof showToast==='function')showToast(message);
+    return receipt;
+  }
+  /* The user changing an answer from the person's shared history: it happened after all, or
+     it didn't. Reached only after the row's Change control has been opened and the other
+     answer pressed, so no single tap anywhere can flip what Hearth holds.
+
+     Everything that reads the evening reads the one record the command corrects, so
+     interactions, "when did we last connect" and the page all follow it. The one consequence
+     that lives elsewhere is the outreach clock, and it moves by the same rule as the first
+     answer — forward to the evening when it happened, back to exactly where it was when it
+     didn't, and only where this evening is what moved it. */
+  async function correctOccurrenceOutcome(occurrenceId,answer){
+    const commands=calendarCommands();
+    let receipt={ok:false,reason:'unavailable'};
+    if(commands&&typeof commands.correct_occurrence_outcome==='function'){
+      try{ receipt=await commands.correct_occurrence_outcome(occurrenceId,answer); }
+      catch(error){ receipt={ok:false,reason:'failed'}; }
+    }
+    applyOutcomeToOutreachClock(receipt);
+    if(openPersonId!==null&&openPersonId!==undefined){renderProfileHistory(openPersonId);renderPersonKnowledge(openPersonId);}
+    renderLifecyclePlans();
+    requestAnimationFrame(()=>document.querySelector(`#personPlanHistory [data-outcome-change="${CSS.escape(String(occurrenceId))}"]`)?.focus({preventScroll:true}));
+    const message=receipt.ok?receipt.message:(receipt.message||'Hearth couldn’t change that just now, so your answer is as it was. You can try again.');
     announce(message);if(typeof showToast==='function')showToast(message);
     return receipt;
   }
@@ -13591,6 +13695,30 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       void answerOccurrenceOutcome(outcomeAnswer.dataset.occurrenceId,outcomeAnswer.dataset.outcomeAnswer);
       return;
     }
+    /* Changing an answer is two presses on purpose: Change opens the row's question, and only
+       the other answer inside it writes anything. Never mind closes it and writes nothing. */
+    const outcomeChange=event.target.closest('[data-outcome-change],[data-outcome-change-cancel]');
+    if(outcomeChange){
+      event.preventDefault();event.stopPropagation();
+      const row=outcomeChange.closest('.plan-history-row');
+      const opener=row?.querySelector('[data-outcome-change]'),panel=row?.querySelector('.plan-history-correct');
+      if(!opener||!panel)return;
+      const open=outcomeChange.hasAttribute('data-outcome-change')&&panel.hidden;
+      // One question at a time: opening this one closes any other left open on the page.
+      if(open)document.querySelectorAll('#personPlanHistory .plan-history-correct:not([hidden])').forEach(other=>{
+        other.hidden=true;other.closest('.plan-history-row')?.querySelector('[data-outcome-change]')?.setAttribute('aria-expanded','false');
+      });
+      panel.hidden=!open;opener.setAttribute('aria-expanded',String(open));
+      requestAnimationFrame(()=>(open?panel.querySelector('.plan-history-correct-line'):opener)?.focus({preventScroll:true}));
+      return;
+    }
+    const outcomeCorrect=event.target.closest('[data-outcome-correct]');
+    if(outcomeCorrect){
+      event.preventDefault();event.stopPropagation();
+      outcomeCorrect.closest('.plan-history-correct')?.querySelectorAll('button').forEach(button=>{button.disabled=true;});
+      void correctOccurrenceOutcome(outcomeCorrect.dataset.occurrenceId,outcomeCorrect.dataset.outcomeCorrect);
+      return;
+    }
     /* Answering the message itself. This opens a draft and nothing more: the reply is
        inert until the user approves it in the sheet, and Hearth cannot send from here. */
     const replyTo=event.target.closest('[data-attention-reply]');
@@ -13693,7 +13821,45 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     if(entry.at===null)return 'No exact date';
     const date=new Date(entry.at);
     if(!Number.isFinite(date.getTime()))return 'Date not recorded';
+    // An all-day plan was held on a day, not at midnight; saying an hour would invent one.
+    if(entry.allDay===true)return date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
     return date.toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+  }
+  /* Which answer this row could be changed to, or null.
+
+     Only an evening the user answered on a "did it happen?" question — a plan no card in
+     Tending holds — can be changed here, read from the canonical record rather than the
+     entry, because that record is what the correction will be refused or accepted by. A
+     plan card keeps its answer on its plan, and a plan nobody has answered has nothing to
+     change; both are left as they are. */
+  function entryCorrection(entry){
+    if(!entry||entry.planId||!entry.occurrenceId)return null;
+    const store=window.HearthCalendarStack?.occurrences;
+    const record=store?.find?.(entry.occurrenceId);
+    if(!record||record.legacyPlanId!==null||record.startDate===null||!store.isAnswered?.(record))return null;
+    return record.occurredAt!==null?'did_not_happen':'happened';
+  }
+  function historyRowMarkup(entry){
+    const name=entryLabel(entry),date=entryDate(entry),status=entryStatus(entry);
+    const main=`<div><div class="plan-history-name">${esc(name)}</div><div class="plan-history-date">${esc(date)}</div></div>`;
+    const correction=entryCorrection(entry);
+    if(!correction)return `<div class="plan-history-row" data-person-history-key="${esc(entry.key)}">${main}<span class="plan-history-status">${esc(status)}</span></div>`;
+    const id=esc(String(entry.occurrenceId)),panel=`plan-history-correct-${id}`;
+    const what=`${name}${entry.at!==null?`, ${date}`:''}`;
+    const [question,answer]=correction==='happened'?['Happened after all?','It happened']:['Didn’t happen after all?','It didn’t happen'];
+    /* Opening lands on the question, not on the answer beneath it, so a keyboard, Switch Control
+       or VoiceOver user hears what is being asked and a repeated press cannot write. */
+    return `<div class="plan-history-row plan-history-correctable" data-person-history-key="${esc(entry.key)}">${main}
+      <div class="plan-history-side"><span class="plan-history-status">${esc(status)}</span>
+        <button type="button" class="plan-history-change" data-outcome-change="${id}" aria-expanded="false" aria-controls="${panel}" aria-label="${esc(`Change “${status}” for ${what}`)}">Change</button></div>
+      <div class="plan-history-correct" id="${panel}" role="group" aria-labelledby="${panel}-question" hidden>
+        <p class="plan-history-correct-line" id="${panel}-question" tabindex="-1">${esc(question)}</p>
+        <div class="plan-history-correct-actions">
+          <button type="button" class="tc-open" data-outcome-correct="${correction}" data-occurrence-id="${id}" aria-label="${esc(`${answer}: ${what}`)}">${esc(answer)}</button>
+          <button type="button" class="tc-open tc-quiet" data-outcome-change-cancel="${id}">Never mind</button>
+        </div>
+      </div>
+    </div>`;
   }
   /* Where it stands. A plan says so itself, in the words Tending has always used. Without
      one, the occurrence's own lifecycle is the honest answer — and "In Tending" is not
@@ -13726,7 +13892,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     let section=document.getElementById('personPlanHistory');
     if(!section){section=document.createElement('section');section.id='personPlanHistory';section.className='plan-history-nest ui';memoryNest.parentNode.insertBefore(section,memoryNest);}
     const entries=personHistoryEntries(personId);
-    section.innerHTML=`<div class="plan-history-head"><div><div class="history-kicker">Plans</div><div class="history-title">Shared history</div></div></div>${entries.length?`<div class="plan-history-list">${entries.map(entry=>`<div class="plan-history-row" data-person-history-key="${esc(entry.key)}"><div><div class="plan-history-name">${esc(entryLabel(entry))}</div><div class="plan-history-date">${esc(entryDate(entry))}</div></div><span class="plan-history-status">${esc(entryStatus(entry))}</span></div>`).join('')}</div>`:'<div class="plan-history-empty">Plans you make together will stay here after they leave Tending.</div>'}`;
+    section.innerHTML=`<div class="plan-history-head"><div><div class="history-kicker">Plans</div><div class="history-title">Shared history</div></div></div>${entries.length?`<div class="plan-history-list">${entries.map(historyRowMarkup).join('')}</div>`:'<div class="plan-history-empty">Plans you make together will stay here after they leave Tending.</div>'}`;
   }
   window.hearthRenderPlanHistory=renderProfileHistory;
   const priorOpenPerson=window.openPerson;
