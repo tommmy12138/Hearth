@@ -931,6 +931,7 @@
     const scroller = q('hearthCalendarScroll');
     const element = q('hearthCalendarTimeline');
     if (!scroller || !element || !session) return;
+    if (showFocus(scroller)) return;
     if (keepTop != null) { scroller.scrollTop = keepTop; return; }
     let hour1 = hourPx();
     try { const height = element.getBoundingClientRect().height; if (height > 0) hour1 = height / 24; } catch (e) {}
@@ -951,6 +952,44 @@
     const top = Math.max(0, (hour - 0.75) * hour1);
     const behavior = arriving || reduceMotion() ? 'auto' : 'smooth';
     try { scroller.scrollTo({ top, behavior }); } catch (e) { scroller.scrollTop = top; }
+  }
+
+  /* Arriving to look at one plan — "View plan" on a Tending card.
+
+     The day opens on that plan rather than on now, and the plan is marked and focused, so
+     the evening the user tapped is the thing in front of them and the thing a screen reader
+     lands on. Once, and only on the day it was asked for: moving to another day, or the
+     next repaint after it has been shown, is the user looking at their week again. The plan
+     may be drawn as Hearth's own block or as the calendar event it is linked to, and both
+     are looked for, because which one appears depends on whether the calendar is on. */
+  function focusFor(options, day) {
+    const occurrenceId = options && options.focusOccurrenceId != null ? String(options.focusOccurrenceId) : null;
+    return occurrenceId && day != null ? { occurrenceId, day } : null;
+  }
+  function focusedBlock() {
+    const focus = session && session.focus;
+    if (!focus) return null;
+    const ids = [HEARTH_ONLY + focus.occurrenceId];
+    try {
+      const link = build()?.links?.forOccurrence?.(focus.occurrenceId);
+      if (link && link.externalEventIdentifier) ids.push(String(link.externalEventIdentifier));
+    } catch (e) { /* no link table: Hearth's own block is still looked for */ }
+    const lane = q('hearthCalendarTimeline');
+    if (!lane) return null;
+    return [...lane.querySelectorAll('[data-hcal-event]')].find(block => ids.includes(block.getAttribute('data-hcal-event'))) || null;
+  }
+  function showFocus(scroller) {
+    const focus = session && session.focus;
+    if (!focus) return false;
+    if (focus.day !== session.selectedDay) { session.focus = null; return false; }
+    const block = focusedBlock();
+    if (!block) return false;
+    session.focus = null;
+    block.classList.add('hcal-focus');
+    const top = Math.max(0, block.offsetTop - scroller.clientHeight / 3);
+    try { scroller.scrollTo({ top, behavior: 'auto' }); } catch (e) { scroller.scrollTop = top; }
+    try { block.focus({ preventScroll: true }); } catch (e) { /* focus is a courtesy here */ }
+    return true;
   }
 
   /* The time Hearth would choose, already sitting on the day when the calendar opens.
@@ -1199,6 +1238,7 @@
     // handed left the caller looking at whichever day happened to be open.
     if (session && session.mode === 'root') {
       const wanted = options.day != null ? startOfDay(options.day) : null;
+      session.focus = focusFor(options, wanted);
       if (wanted != null && wanted !== session.selectedDay) goToDay(wanted); else render();
       return true;
     }
@@ -1226,6 +1266,7 @@
       lifted: null,
       // An event the user was half-way through writing when they stepped away from Plan.
       editor: (remembered && remembered.editor) || null,
+      focus: focusFor(options, day),
       dayArriving: false,
       notice: null,
       staleWhileEditing: false,

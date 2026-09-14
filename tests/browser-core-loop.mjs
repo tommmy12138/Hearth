@@ -33,9 +33,15 @@
 
    7. What Apple Calendar says is evidence about a plan, not a rewrite of what happened. A plan
       deleted or moved there is followed on Tending at once, and a calendar that leaves the
-      device for a while deletes nothing and comes back to the same plans. */
+      device for a while deletes nothing and comes back to the same plans.
+
+   The eighth is Phase 18's, and it is the loop as a person meets it on a morning:
+
+   8. Open Hearth → see what matters today → understand why → act → Hearth updates. One small
+      life (tests/support/daily-life.mjs), and every step a tap on what Tending actually drew. */
 import fs from 'node:fs';
 import { acquireBrowserLock } from './support/browser-lock.mjs';
+import { seedDailyLife, dayAt as lifeDayAt } from './support/daily-life.mjs';
 
 const chromeEndpoint = process.env.HEARTH_CDP || 'http://127.0.0.1:9223';
 const appURL = process.env.HEARTH_URL || new URL('../index.html', import.meta.url).href;
@@ -900,6 +906,217 @@ check('Her page holds each evening once, in the right words',
 await evaluate(`window.go('home')`);
 await sleep(300);
 await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: realityCalendar.identifier });
+
+/* ── 8. The day Hearth opens on ──────────────────────────────────────────────────────────
+   Phase 18. Before it, Tending drew plans first and everything else second, so the least
+   pressing thing on a morning could be the largest, a promise due in an hour sat under "Also
+   this week", and nothing on the screen said why it was there. Every check below reads what a
+   person would see and presses what a person would press. */
+scenario('The day Hearth opens on: see it, understand it, act, and watch it update');
+await boot();
+await evaluate(`(() => {
+  /* A conversation Hearth can actually hold, so "Ask Hearth" is honestly offered. The model
+     behind it is a script at the endpoint, and it answers only from what the page sent it. */
+  localStorage.setItem('hearth_intelligence_endpoint_v1', 'https://hearth.test/intelligence');
+  localStorage.setItem('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v1', grantedAt: Date.now() }));
+  return true;
+})()`);
+await send('Page.navigate', { url: appURL });
+await sleep(900);
+await ready();
+await evaluate(`(() => {
+  const kernel = window.HearthAgentKernelInstance;
+  window.__loopDrive = (name, args) => kernel.tools.execute(
+    { name, arguments: args || {}, contextRevision: kernel.context.getRevision(), id: 'loop-' + Math.random().toString(36).slice(2) },
+    { sessionId: 'browser-core-loop' });
+  window.confirm = () => true;
+  return true;
+})()`);
+const life = await seedDailyLife({ call, evaluate, mutation, sleep });
+check('A small, believable morning is held through the tool boundary',
+  Object.values(life.people).every(Boolean) && life.dinner.occurrenceId && life.commitments.promise && life.commitments.intention
+  && life.commitments.reminder && life.rested?.ok === true, life);
+
+const dayView = () => evaluate(`(() => {
+  const text = el => (el?.innerText || '').replace(/\\s+/g, ' ').trim();
+  const today = [...document.querySelectorAll('#people > .today-card, #people > .lifecycle-plan-card')].map(card => ({
+    kind: card.classList.contains('lifecycle-plan-card') ? 'plan' : 'item',
+    commitment: card.dataset.commitmentId || null, plan: card.dataset.lifecyclePlanId || null,
+    kicker: text(card.querySelector('.today-kicker, .lifecycle-plan-kicker')),
+    line: text(card.querySelector('.today-line, .lifecycle-plan-copy')),
+    when: text(card.querySelector('.lifecycle-plan-when')),
+    why: (card.querySelector('.today-why p')?.textContent || '').trim(),
+    person: card.querySelector('[data-today-action="person"], [data-lifecycle-action="profile"]') ? true : false,
+    actions: [...card.querySelectorAll('.today-actions button, .lifecycle-plan-actions button, .today-foot button')].map(b => b.textContent.trim())
+  }));
+  const later = text(document.getElementById('peopleRest'));
+  const sectionShown = document.querySelector('#screen-home .section-row')?.style.display !== 'none';
+  return {
+    today, later, sectionShown,
+    quiet: text(document.querySelector('#people .today-quiet')),
+    quietButtons: document.querySelectorAll('#people .today-quiet button').length,
+    followUp: text(document.getElementById('tendingFollowUp')),
+    screen: text(document.getElementById('screen-home'))
+  };
+})()`);
+const home = async () => { await evaluate(`window.go('home')`); await sleep(500); return dayView(); };
+
+let day = await home();
+check('Opening Tending shows three things for today, in the order that matters: the promise due, tonight’s dinner, then James',
+  day.today.length === 3 && day.today[0].commitment === life.commitments.promise && day.today[1].plan === life.dinner.planId
+  && day.today[2].commitment === life.commitments.intention, day.today);
+check('What is only ahead waits under Coming up, and what was already let rest is nowhere',
+  day.sectionShown && /Mom — her birthday/.test(day.later) && !/ladder/.test(day.screen), { later: day.later });
+check('Every card says why it is here, in plain words, one tap away',
+  day.today.every(card => card.kicker && card.why) && /^due today$/i.test(day.today[0].kicker) && /You told Hearth/.test(day.today[0].why)
+  && /^happening today$/i.test(day.today[1].kicker) && /^you meant to$/i.test(day.today[2].kicker) && /nothing is late/.test(day.today[2].why), day.today);
+check('No question is asked twice: nothing is raised above the day, and each underlying thing is on the screen once',
+  day.followUp === '' && (day.screen.match(/catch up with James/g) || []).length === 1
+  && (day.screen.match(/internship information/g) || []).length === 1, { followUp: day.followUp, screen: day.screen.slice(0, 600) });
+const dinnerRows = await evaluate(`document.querySelectorAll('#screen-home [data-occurrence-id="${life.dinner.occurrenceId}"]:not(button), #screen-home [data-outcome-occurrence-id="${life.dinner.occurrenceId}"]').length`);
+check('Tonight’s dinner is one card, never also a row', dinnerRows === 0, { dinnerRows });
+check('Every card has a next step', day.today.every(card => card.actions.length > 0)
+  && day.today[0].actions.includes('Done') && day.today[0].actions.includes('Let it rest')
+  && day.today[1].actions.includes('View plan') && day.today[2].actions.includes('Reach out'), day.today.map(card => card.actions));
+await send('Page.captureScreenshot', { format: 'png' })
+  .then(result => fs.writeFileSync(screenshotPath.replace(/\.png$/, '-daily.png'), Buffer.from(result.data, 'base64')))
+  .catch(() => {});
+
+// Story A — someone the user meant to reach: see them, then let it rest.
+await evaluate(`document.querySelector('#people [data-commitment-id="${life.commitments.intention}"] [data-today-action="person"]').click()`);
+await sleep(900);
+const jamesPage = await evaluate(`({ open: document.getElementById('sheet').classList.contains('show'), person: String(openPersonId),
+  name: (document.getElementById('sheet').innerText || '').includes('James Ortiz'),
+  intention: [...document.querySelectorAll('#personKnowledge [data-person-intention-id]')].map(row => row.dataset.personIntentionId) })`);
+check('Story A: the card leads to James himself, and his page holds what the user meant to do',
+  jamesPage.open && jamesPage.person === String(life.people['James Ortiz']) && jamesPage.name && jamesPage.intention.includes(life.commitments.intention), jamesPage);
+await evaluate(`closeSheet()`); await sleep(400);
+await evaluate(`document.querySelector('#people [data-commitment-id="${life.commitments.intention}"] [data-today-action="rest"]').click()`);
+await sleep(300);
+day = await dayView();
+const restedState = await evaluate(`({ status: COMMITMENTS.find(c => c.id === '${life.commitments.intention}')?.status,
+  dismissed: hearthAttention().store.dismissed().some(d => d.id === 'commitment:${life.commitments.intention}'), toast: (document.getElementById('toast')?.innerText || '').trim() })`);
+check('Story A: letting it rest takes it off the day at once, without closing it or losing it',
+  !day.today.some(card => card.commitment === life.commitments.intention) && restedState.status === 'open' && restedState.dismissed
+  && /let this rest/i.test(restedState.toast), { today: day.today.map(card => card.line), restedState });
+day = await home();
+check('Story A: and it does not come back the next time Tending is drawn', !/catch up with James/.test(day.screen), day.today.map(card => card.line));
+
+// Story B — tonight's plan: the right time, the plan itself in Plan, and a move followed everywhere.
+const dinnerTime = await evaluate(`new Date(${life.dinner.at}).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })`);
+check('Story B: tonight’s dinner shows tonight’s time', day.today.find(card => card.plan === life.dinner.planId)?.when === dinnerTime,
+  { card: day.today.find(card => card.plan === life.dinner.planId), dinnerTime });
+await evaluate(`document.querySelector('#people [data-lifecycle-plan-id="${life.dinner.planId}"] [data-today-action="plan"]').click()`);
+await sleep(1500);
+const planView = await evaluate(`(() => {
+  const block = document.querySelector('#screen-plan [data-hcal-event="hearth:${life.dinner.occurrenceId}"]');
+  return { root: document.getElementById('screen-plan').style.display !== 'none', day: HearthCalendarSurface.selectedDay(),
+    block: !!block, focused: !!block && block.classList.contains('hcal-focus') && document.activeElement === block,
+    label: block?.getAttribute('aria-label') || '' };
+})()`);
+const todayInput = await evaluate(`(() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })()`);
+check('Story B: View plan lands on that evening in Plan, marked and focused, not on now',
+  planView.root && planView.day === todayInput && planView.block && planView.focused && planView.label.includes(dinnerTime), planView);
+
+const movedTo = lifeDayAt(1, 20);
+const moved = await call('propose_occurrence_change', { occurrence_id: life.dinner.occurrenceId, start_at: movedTo.toISOString() });
+day = await home();
+const movedLabel = await evaluate(`'Tomorrow, ' + new Date(${movedTo.getTime()}).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })`);
+const movedCard = await evaluate(`(() => { const card = document.querySelector('#peopleRest [data-lifecycle-plan-id="${life.dinner.planId}"]');
+  return card && { kicker: card.querySelector('.lifecycle-plan-kicker').innerText.trim(), when: card.querySelector('.lifecycle-plan-when').innerText.trim() }; })()`);
+const movedState = await evaluate(`({ plan: PLANS.find(p => p.id === '${life.dinner.planId}')?.whenTimestamp, occurrences: HearthCalendarStack.occurrences.all().filter(o => (o.participantIds || []).map(String).includes(String(${JSON.stringify(life.people['Carly Chen'])}))).length })`);
+check('Story B: moved to tomorrow, the same plan leaves today and waits under Coming up at its new time — no reload, no second plan',
+  moved?.ok === true && !day.today.some(card => card.plan === life.dinner.planId) && movedCard?.kicker?.toUpperCase() === 'COMING UP'
+  && movedCard.when === movedLabel && movedState.plan === movedTo.getTime() && movedState.occurrences === 1, { moved: moved?.value, movedCard, movedLabel, movedState });
+await evaluate(`hearthOpenPlanAt({ planId: '${life.dinner.planId}' })`);
+await sleep(1500);
+const movedPlanView = await evaluate(`(() => { const block = document.querySelector('#screen-plan [data-hcal-event="hearth:${life.dinner.occurrenceId}"]');
+  return { day: HearthCalendarSurface.selectedDay(), focused: !!block && block.classList.contains('hcal-focus'), label: block?.getAttribute('aria-label') || '' }; })()`);
+const tomorrowInput = await evaluate(`(() => { const d = new Date(${movedTo.getTime()}); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })()`);
+check('Story B: and Plan finds it where it is now', movedPlanView.day === tomorrowInput && movedPlanView.focused
+  && movedPlanView.label.includes(movedLabel.replace('Tomorrow, ', '')), movedPlanView);
+
+// Story E — asking Hearth about what is on the screen, answered from the Life Model.
+await evaluate(`(() => {
+  const realFetch = window.fetch.bind(window);
+  window.__askRequests = [];
+  const reply = output => ({ ok: true, status: 200, json: async () => ({ id: 'resp', status: 'completed', output, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }) });
+  window.fetch = async (url, options) => {
+    if (!String(url).startsWith('https://hearth.test/')) return realFetch(url, options);
+    const body = JSON.parse(options.body);
+    window.__askRequests.push(body);
+    if (window.__askRequests.length === 1) {
+      const situation = JSON.stringify(body.input);
+      const person = (situation.match(/Sarah Park is person id (\\w+)/) || [])[1] || 'nobody';
+      return reply([{ id: 'fc_1', call_id: 'call_1', type: 'function_call', name: 'get_person_context', arguments: JSON.stringify({ person_id: person }) }]);
+    }
+    return reply([{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'From what Hearth holds.' }] }]);
+  };
+  return true;
+})()`);
+day = await home();
+await evaluate(`document.querySelector('#people [data-commitment-id="${life.commitments.promise}"] [data-today-action="ask"]').click()`);
+await sleep(600);
+const askSheet = await evaluate(`({ open: document.getElementById('conversationSheet').classList.contains('show'),
+  about: (document.getElementById('conversationAbout')?.innerText || '').trim() })`);
+check('Story E: Ask Hearth opens the conversation already knowing which card it is about',
+  askSheet.open && /You told Sarah you’d send her the internship information/.test(askSheet.about), askSheet);
+await evaluate(`(async () => { document.getElementById('conversationInput').value = 'Why are you showing me this?'; await hearthConversationSend(); return true; })()`);
+await sleep(800);
+const asked = await evaluate(`(() => {
+  const first = JSON.stringify(window.__askRequests[0]?.input || []);
+  const second = JSON.stringify(window.__askRequests[1]?.input || []);
+  const actions = HearthIntelligence.getStatus().actions || [];
+  return { requests: window.__askRequests.length,
+    situationNamesCard: first.includes('asking about this from Tending') && first.includes('You told Sarah you’d send her the internship information'),
+    situationIds: first.includes('Sarah Park is person id ${life.people['Sarah Park']}') && first.includes('commitment id ${life.commitments.promise}'),
+    retrieval: actions.find(action => action.tool === 'get_person_context')?.status || null,
+    retrievedTheRecord: second.includes('send her the internship information'),
+    pending: HearthIntelligence.getPendingActions().length,
+    log: (document.getElementById('conversationLog')?.innerText || '').trim() };
+})()`);
+check('Story E: the model is told the card and the ids behind it, and retrieves the promise from the store to answer',
+  asked.requests === 2 && asked.situationNamesCard && asked.situationIds && asked.retrieval === 'executed' && asked.retrievedTheRecord
+  && asked.pending === 0 && /From what Hearth holds/.test(asked.log), asked);
+await evaluate(`closeHearthConversation()`); await sleep(300);
+check('Story E: closing the conversation ends the question about that card',
+  await evaluate(`hearthConversationFocus() === null`), {});
+
+// Story C — the promise to Sarah: where it came from, then done, with the record kept.
+day = await home();
+await evaluate(`document.querySelector('#people [data-commitment-id="${life.commitments.promise}"] [data-today-action="done"]').click()`);
+await sleep(500);
+day = await dayView();
+const kept = await evaluate(`({ record: COMMITMENTS.find(c => c.id === '${life.commitments.promise}') || null })`);
+const stillOpen = await call('get_open_commitments', {});
+check('Story C: Done takes the promise off the day at once and says so warmly',
+  !day.today.some(card => card.commitment === life.commitments.promise) && /off your mind/.test(day.followUp), { today: day.today, followUp: day.followUp });
+check('Story C: the promise is kept as kept — closed, still in the record, and no longer owed',
+  kept.record?.status === 'closed' && kept.record?.outcome === 'kept'
+  && !(stillOpen?.value?.commitments || stillOpen?.value?.items || []).some(c => String(c.id || c.commitmentId) === life.commitments.promise)
+  && JSON.stringify(stillOpen?.value || {}).includes('internship') === false, { kept: kept.record, open: stillOpen?.value });
+
+// Story D — the plan is let go, and the day is quiet.
+await evaluate(`document.querySelector('#peopleRest [data-lifecycle-plan-id="${life.dinner.planId}"] [data-lifecycle-action="cancel"]').click()`);
+await sleep(700);
+day = await home();
+const released = await call('get_scheduled_occurrences', { start_at: new Date().toISOString(), end_at: new Date(Date.now() + 3 * 86400000).toISOString() });
+check('A released plan is gone from Tending, from the rows, and from what is scheduled',
+  !/Dinner at Lucia’s/.test(day.screen) && released?.value?.found === 0, { screen: day.screen.slice(0, 400), found: released?.value?.found });
+check('Story D: with nothing for today, Tending says so calmly and offers nothing to do',
+  day.today.length === 0 && /Nothing needs you right now/.test(day.quiet) && day.quietButtons === 0 && /Mom — her birthday/.test(day.later)
+  && !/Due today|Happening today/.test(day.screen), { quiet: day.quiet, later: day.later, today: day.today });
+await send('Page.captureScreenshot', { format: 'png' })
+  .then(result => fs.writeFileSync(screenshotPath.replace(/\.png$/, '-quiet.png'), Buffer.from(result.data, 'base64')))
+  .catch(() => {});
+
+await send('Page.navigate', { url: appURL });
+await sleep(1200);
+await ready();
+day = await home();
+check('After a reload the day is the same day: still quiet, nothing let rest returned, nothing kept undone',
+  day.today.length === 0 && /Nothing needs you right now/.test(day.quiet) && !/catch up with James|ladder|internship/.test(day.screen), day);
+await evaluate(`(() => { localStorage.removeItem('hearth_intelligence_endpoint_v1'); localStorage.removeItem('hearth_conversation_consent_v1'); return true; })()`);
 
 /* ── The page still behaves like a page ─────────────────────────────────────────────── */
 scenario('Nothing broke around it');

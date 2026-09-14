@@ -124,6 +124,59 @@
     return visible?.id?.replace(/^screen-/, '') || 'home';
   }
 
+  /* What the user asked Hearth about, when they asked from a card.
+
+     "Why are you showing me this?" is unanswerable without knowing what "this" was, and on
+     Tending nothing else says: no sheet is open and no person is selected. So the card hands
+     over what it showed — its own sentence and reason — and the ids of the records behind it,
+     and the conversation retrieves everything else through its tools, exactly as it would for
+     any other question. Held until the user goes somewhere else or asks about something else;
+     it is never persisted, because it is a fact about this moment and not about their life. */
+  let conversationFocus = null;
+  const FOCUS_TEXT_MAX = 200;
+  function normalizeFocus(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const clip = value => (value == null ? null : String(value).slice(0, FOCUS_TEXT_MAX));
+    const focus = {
+      kind: clip(raw.kind),
+      headline: clip(raw.headline),
+      reason: clip(raw.reason),
+      personIds: uniqueIds(raw.personIds).slice(0, 4),
+      planId: id(raw.planId),
+      occurrenceId: id(raw.occurrenceId),
+      commitmentId: id(raw.commitmentId),
+      attentionId: clip(raw.attentionId)
+    };
+    return focus.headline || focus.personIds.length || focus.planId || focus.occurrenceId ? focus : null;
+  }
+  globalObject.hearthSetConversationFocus = raw => {
+    conversationFocus = normalizeFocus(raw);
+    if (conversationFocus) {
+      if (conversationFocus.personIds.length) selection.personIds = conversationFocus.personIds.slice();
+      selection.planIds = conversationFocus.planId ? [conversationFocus.planId] : [];
+    }
+    requestContextRefresh('conversation-focus');
+    return conversationFocus ? { ...conversationFocus } : null;
+  };
+  globalObject.hearthConversationFocus = () => (conversationFocus ? { ...conversationFocus, personIds: conversationFocus.personIds.slice() } : null);
+
+  /* Who is on Tending. The people the day's cards and rows are about, so "her" and "him"
+     resolve against what is in front of the user rather than against nobody. Read from the
+     same attention list the screen draws. */
+  function visibleTendingPersonIds(root) {
+    if (root !== 'home') return [];
+    const ids = visiblePlanIds(root).map(byPlanId).filter(Boolean).map(plan => plan.personId);
+    try {
+      /* The projection Tending already built, never one built from here. `hearthAttention()`
+         memoizes the first projection it makes, and the screen context is read while the page
+         is still installing — so building it here captured a projection made before the email
+         runtime existed, and every proposal row vanished from Tending for the whole session. */
+      const attention = globalObject.HearthAttention || null;
+      (attention ? attention.surfaced({ limit: 6 }) : []).forEach(item => { if (item.personId) ids.push(item.personId); });
+    } catch (e) { /* no attention yet: the plans alone say who is on the screen */ }
+    return uniqueIds(ids).slice(0, 8);
+  }
+
   function visiblePlanIds(root) {
     if (root !== 'home') return [];
     const list = typeof tendingOpenPlans === 'function' ? tendingOpenPlans() : plans().filter(plan => !plan.done);
@@ -229,7 +282,7 @@
     let presentation = null;
     let section = null;
     const visible = {
-      personIds: [],
+      personIds: visibleTendingPersonIds(root),
       planIds: visiblePlanIds(root),
       memoryIds: []
     };
@@ -310,7 +363,8 @@
       unsavedChanges: !!draft?.dirty,
       dateRange: calendarDate ? { start: calendarDate, end: calendarDate }
         : planDay ? { start: planDay, end: planDay } : null,
-      availableActions: availableActions(screen, presentation, !!draft?.dirty)
+      availableActions: availableActions(screen, presentation, !!draft?.dirty),
+      ...(conversationFocus ? { focus: { ...conversationFocus, personIds: conversationFocus.personIds.slice() } } : {})
     };
   }
 
@@ -340,6 +394,8 @@
        the destination underneath keeps its place, so it keeps what was selected on it too.
        Clearing here would mean glancing at Settings from a person's page lost the person. */
     if (screen === 'profile' || screen === 'you' || screen === 'settings') return;
+    // Going somewhere is no longer asking about the card that was in front of the user.
+    conversationFocus = null;
     if (screen !== 'circle' && screen !== 'tales') selection.personIds = [];
     selection.planIds = [];
     selection.memoryIds = [];
@@ -3146,6 +3202,20 @@
       screen: context.route.presentation || context.route.screen,
       visiblePeople: named(context.visible.personIds),
       recentlyDiscussed: named(conversation ? conversation.getFocusPersonIds() : []),
+      /* The card the user asked from, with the ids its records can be retrieved by. Ids,
+         because a name is what `resolve_person` exists to turn into one, and the card
+         already knows which person it meant. */
+      ...(context.focus ? {
+        focus: {
+          headline: context.focus.headline,
+          reason: context.focus.reason,
+          people: context.focus.personIds.map(byPersonId).filter(Boolean)
+            .map(person => ({ id: id(person.id), name: String(person.name || '') })),
+          planId: context.focus.planId,
+          occurrenceId: context.focus.occurrenceId,
+          commitmentId: context.focus.commitmentId
+        }
+      } : {}),
       /* Read fresh each turn rather than baked into the instruction, so renaming Hearth or
          changing how it should be takes effect on the next sentence rather than the next
          launch. Absent entirely on a build without a persona store. */

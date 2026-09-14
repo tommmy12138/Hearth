@@ -523,3 +523,50 @@ phases:
       the first 11 new browser checks fail; the three later Plan checks fail only the outage check
       without the Plan change. Not verified: a real EventKit calendar, a real account signing out,
       or a device.
+
+  - id: phase-18
+    name: Daily Hearth Experience
+    objective: >
+      Make Tending the place the user opens in the morning and understands at a glance: at most
+      three things for today, drawn in the order the attention model already computes, each saying
+      why it is there and offering the smallest useful next step, with what is only ahead under
+      Coming up and a day with nothing for today shown as a calm, successful state — and let the
+      user move from any card to the person, to the exact plan in Plan, or to a conversation that
+      already knows which card it is about.
+    status: "completed"
+    depends_on:
+      - phase-17
+    acceptance_criteria:
+      - Tending shows at most three Today items, composed from attention's surfaced output in attention's order, with at most one undated intention, and nothing dated after today among them
+      - Tending shows anything worth attention that is not for today under Coming up, and hides the Coming up heading when nothing is there
+      - Every Today card shows a reason in plain words and a "Why this is here" disclosure built from record dates and source, with no scores, ids or system terms
+      - Every Today card offers a next step through an existing door — Reach out, Done, Let it rest, View plan, the outcome answers, or the email answers — and nothing contacts anyone or writes to a calendar without the existing confirmation
+      - A person chip opens that person's page; View plan opens Plan on that plan's current day with that plan marked and focused
+      - Done, Let it rest, a reschedule and a released plan are reflected on Tending without a reload, a let-rest item does not return on the next render or after a reload, and no underlying issue is drawn twice
+      - A day with nothing for today shows "Nothing needs you right now." with no button and invents nothing
+      - Ask Hearth is offered only when the typed conversation is available, and the model's situation block names the card and the ids of its person, plan, occurrence or commitment, which get_person_context accepts
+      - The on-screen morning brief and the arrival-raised follow-up card no longer duplicate the day; the brief still composes the morning notification
+      - Relationship attention is surfaced only from what the user stated or dated, per the 2026-08-24 decision; no cadence or elapsed-time copy is introduced
+      - The full node suite, browser navigation, browser smoke and browser core loop pass with zero console errors, and roadmap lint passes
+    non_goals:
+      - A second recommendation engine, a priority table outside attention.js, or surfacing people from silence or cadence
+      - New root navigation, a dashboard, an inbox or an assistant tab
+      - Changes to calendar synchronisation, the agent kernel, storage, email sending or realtime voice
+      - A redesign of Tales, My Folks beyond continuity, or the visual system
+    verification:
+      - node --test tests/tending-day.mjs tests/tending-ask-hearth.mjs tests/attention-surface.mjs tests/attention.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-navigation.mjs, tests/browser-smoke.mjs and tests/browser-core-loop.mjs
+      - npm run autopilot:lint
+    notes: >
+      Owner-directed and carried out by hand, like phase-11 and phase-17, so `completed_at` is
+      deliberately absent. The durable rules are docs/DECISIONS.md › "Phase 18: Tending opens on the
+      day". The morning used to evaluate the screen by eye and in the browser suite is
+      tests/support/daily-life.mjs.
+
+      Verified 2026-09-14 on the finished tree. Full node suite 1415 tests, 1391 pass, 0 fail, 24
+      skipped (the live-model evaluations, which skip without a credential); the baseline at d39b576
+      was 1400 / 1376 / 0 / 24. Browser navigation 42/42, browser smoke 185/185, browser core loop
+      111/111 (was 89/89; scenario 8 adds 22), each run on its own against real Chrome over CDP after
+      the full suite with zero console errors. Roadmap lint 0 errors, 0 warnings. Not verified: a
+      device, VoiceOver, a real EventKit calendar, or a live model behind Ask Hearth.

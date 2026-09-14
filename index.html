@@ -72,14 +72,14 @@
            way through to a calendar. Phase 11 made Plan a destination in the bar, four
            centimetres below where the pill sat, and a button that goes where the navigation
            already goes is the app asking to be operated. It is gone; the bar is the route. -->
-      <!-- A bounded look at the day, composed from the same attention model the rows below
-           are. Empty and hidden unless the morning actually has something in it, and unless
-           it is genuinely shorter than what it is summarising. -->
-      <div id="tendingBrief" class="tending-brief ui" role="status" aria-live="polite" style="display:none"></div>
-      <!-- One open intention, asked as a warm question. Empty unless something is waiting. -->
+      <!-- The on-screen morning brief was retired in Phase 18: the day below is the glance,
+           and a summary above it could only say the same things twice. -->
+      <!-- An answer being given: "Good. That's off your mind", or a question a reminder
+           asked for by name. Empty unless something is being answered. -->
       <div id="tendingFollowUp" class="tending-followup" role="status" aria-live="polite"></div>
+      <!-- Today: at most three things, or a quiet day that says so. -->
       <div id="people"></div>
-      <div class="section-row ui"><h3>Also this week</h3><div class="section-row-actions"><button onclick="openHearthEvening('forward')">Plan someone else</button></div></div>
+      <div class="section-row ui"><h3>Coming up</h3><div class="section-row-actions"><button onclick="openHearthEvening('forward')">Plan someone else</button></div></div>
       <div id="peopleRest" class="t-rest-list"></div>
       <!-- The Gathering, after the day rather than over it.
 
@@ -760,6 +760,9 @@
   <div class="grab"></div>
   <div class="sheet-name" id="conversationTitle" tabindex="-1" style="margin-bottom:4px">Writing to Hearth</div>
   <div class="sheet-meta ui" id="conversationNotice" role="status" aria-live="polite"></div>
+  <!-- What the user tapped Ask Hearth on, said back so they can see Hearth knows. Empty and
+       hidden when the conversation was opened from anywhere else. -->
+  <p class="conv-about ui" id="conversationAbout" hidden></p>
   <section class="conv-log ui" id="conversationLog" aria-label="What you and Hearth have said" aria-live="polite"></section>
   <section class="conv-pending ui" id="conversationPending" aria-label="Waiting for your approval"></section>
   <div class="field ui">
@@ -845,6 +848,7 @@
 <script src="js/domain/email-reply.js"></script>
 <script src="js/domain/opportunity.js"></script>
 <script src="js/domain/attention.js"></script>
+<script src="js/domain/tending-day.js"></script>
 <script src="js/domain/commitment.js"></script>
 <script src="js/domain/people-query.js"></script>
 <script src="js/domain/person-history.js"></script>

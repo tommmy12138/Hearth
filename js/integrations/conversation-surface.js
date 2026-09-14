@@ -146,6 +146,9 @@
     sheet.setAttribute('aria-hidden', 'true');
     sheet.inert = true;
     q('overlay')?.classList.remove('show');
+    /* A question asked about a card ends with the sheet. Opened again from anywhere else, the
+       conversation should not still claim to be about that card. */
+    if (typeof root.hearthSetConversationFocus === 'function') root.hearthSetConversationFocus(null);
     const target = returnFocus;
     returnFocus = null;
     if (target && doc.contains(target)) requestAnimationFrame(() => target.focus({ preventScroll: true }));
@@ -184,6 +187,15 @@
           : status.calendarWrites
             ? 'Hearth can answer, remember, and change your calendar with your approval.'
             : 'Hearth can answer and remember. It cannot change your calendar yet.';
+    }
+
+    const about = q('conversationAbout');
+    if (about) {
+      const focus = typeof root.hearthConversationFocus === 'function' ? root.hearthConversationFocus() : null;
+      about.hidden = !focus?.headline;
+      about.textContent = focus?.headline ? `Asking about: ${focus.headline}` : '';
+      const input = q('conversationInput');
+      if (input) input.placeholder = focus?.headline ? 'Ask about this, or anything else' : 'Tell Hearth something, or ask';
     }
 
     const log = q('conversationLog');

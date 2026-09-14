@@ -263,6 +263,22 @@
       lines.push(`Today is ${today.toDateString()} (${today.toISOString().slice(0, 10)}), local time ${today.toTimeString().slice(0, 5)}.`);
       if (context.screen) lines.push(`The user is looking at: ${context.screen}.`);
       if (context.visiblePeople?.length) lines.push(`On screen: ${context.visiblePeople.join(', ')}.`);
+      /* What the user tapped Ask Hearth on. The sentence the card showed and the ids behind
+         it — enough to retrieve the rest, never the rest itself. */
+      if (context.focus) {
+        const focus = context.focus;
+        const about = [
+          focus.headline ? `"${focus.headline}"` : null,
+          focus.reason ? `(shown because: ${focus.reason})` : null
+        ].filter(Boolean).join(' ');
+        const refs = [
+          ...(focus.people || []).map(person => `${person.name} is person id ${person.id}`),
+          focus.occurrenceId ? `plan occurrence id ${focus.occurrenceId}` : null,
+          focus.planId ? `Tending plan id ${focus.planId}` : null,
+          focus.commitmentId ? `commitment id ${focus.commitmentId}` : null
+        ].filter(Boolean);
+        lines.push(`The user is asking about this from Tending: ${about || 'a card'}.${refs.length ? ` ${refs.join('; ')}.` : ''}`);
+      }
       if (lastTurnPersonIds.length && context.recentlyDiscussed?.length) {
         lines.push(`Just discussed: ${context.recentlyDiscussed.join(', ')}.`);
       }

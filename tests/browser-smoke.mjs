@@ -525,6 +525,10 @@ const noticed = await evaluate(`(async () => {
 
   const line = rows()[0]?.querySelector('.tc-line')?.textContent || '';
   const label = rows()[0]?.querySelector('.tc-label')?.textContent || '';
+  /* Since Phase 18 "Coming up" is the heading of the section the row sits in, and the row's
+     own label is only when — "Next week" — rather than saying "Coming up" a second time. */
+  const heading = document.querySelector('#screen-home .section-row');
+  const underComingUp = !!rows()[0]?.closest('#peopleRest') && heading?.style.display !== 'none' && /Coming up/i.test(heading?.innerText || '');
 
   /* Tending is the loudest it may get. The notification queue is built from the same live
      state and must not have grown an entry for any of this. */
@@ -538,10 +542,10 @@ const noticed = await evaluate(`(async () => {
   await new Promise(resolve => requestAnimationFrame(resolve));
   const afterSupersede = rows().length;
 
-  return { personId, firstPass, secondPass, line, label, queueMentionsIt, afterSupersede, noteWritten: !!written.ok };
+  return { personId, firstPass, secondPass, line, label, underComingUp, queueMentionsIt, afterSupersede, noteWritten: !!written.ok };
 })()`);
 check('A dated fact Hearth was told once reaches Tending on its own', noticed.noteWritten
-  && noticed.firstPass.length === 1 && /Moving to Seattle/.test(noticed.line) && /Coming up/.test(noticed.label), noticed);
+  && noticed.firstPass.length === 1 && /Moving to Seattle/.test(noticed.line) && noticed.underComingUp && /Next week|This week/.test(noticed.label), noticed);
 check('Rendering Tending again does not duplicate what Hearth noticed', noticed.secondPass.length === 1
   && noticed.secondPass[0] === noticed.firstPass[0], noticed);
 check('Nothing Hearth noticed becomes a notification', !noticed.queueMentionsIt, noticed);
@@ -2848,8 +2852,9 @@ const proposalOnTending = await evaluate(`(async () => {
   const rowFor = () => [...document.querySelectorAll('[data-proposal-id]')]
     .find(node => /Supper is on/.test(node.innerText));
   const row = rowFor();
-  const label = row ? row.querySelector('.tc-label').textContent : '';
-  const line = row ? row.querySelector('.tc-line').textContent : '';
+  // A question waiting for an answer is a Today card since Phase 18, or a row when Today is full.
+  const label = row ? row.querySelector('.today-kicker, .tc-label').textContent : '';
+  const line = row ? row.querySelector('.today-line, .tc-line').textContent : '';
   const addBtn = row ? row.querySelector('[data-proposal-accept]') : null;
   const usesJargon = /proposal|candidate|canonical|attention item|mutation/i.test(document.getElementById('screen-home').innerText);
   const occurrencesBefore = window.HearthCalendarStack.occurrences.all().length;
@@ -2901,9 +2906,11 @@ check(
 
 /* Scenario 2 — a promise coming due, answered through the flow that already existed.
 
-   Nothing new resolves a commitment here. The row leads to the same question Tending has
-   always asked, and "I did" is the same mutation it has always been; what Phase 09 changed
-   is only that the row was chosen by one model rather than by whichever loop ran first. */
+   Nothing new resolves a commitment here. "Done" is the same mutation "I did" has always
+   been; what Phase 09 changed is that the promise was chosen by one model rather than by
+   whichever loop ran first, and what Phase 18 changed is that a promise due today is a card
+   for today with its answer on it, rather than a row that opened a question at the top of
+   the page. The on-screen brief it used to be checked against was retired in Phase 18. */
 const commitmentOnTending = await evaluate(`(async () => {
   const person = PEOPLE.find(p => !p.archived);
   COMMITMENTS.push({
@@ -2916,36 +2923,37 @@ const commitmentOnTending = await evaluate(`(async () => {
   renderPeople();
   await new Promise(r => requestAnimationFrame(r));
 
-  const rowFor = () => document.querySelector('[data-commitment-id="phase09-due"]');
+  const rowFor = () => document.querySelector('#screen-home [data-commitment-id="phase09-due"]');
   const row = rowFor();
-  const line = row ? row.querySelector('.tc-line').textContent : '';
-  row.querySelector('[data-commitment-open]').click();
-  await new Promise(r => setTimeout(r, 140));
-  const question = document.getElementById('tendingFollowUp').innerText;
-
-  answerCommitment('phase09-due', 'did');
+  const line = row ? (row.querySelector('.today-line, .tc-line')?.textContent || '') : '';
+  const kicker = row ? (row.querySelector('.today-kicker, .tc-label')?.textContent || '') : '';
+  // Read before answering: the answer redraws Tending, and the card it replaces is detached.
+  const today = !!row?.closest('#people');
+  row.querySelector('[data-today-action="done"]').click();
   await new Promise(r => setTimeout(r, 160));
+  const answered = document.getElementById('tendingFollowUp').innerText;
   renderPeople();
   await new Promise(r => requestAnimationFrame(r));
 
   const record = COMMITMENTS.find(c => c.id === 'phase09-due');
   return {
-    surfaced: !!row, line, question,
+    surfaced: !!row, today, line, kicker, answered,
     status: record ? record.status : null,
     gone: !rowFor(),
-    briefMentions: /drop off the book/.test(document.getElementById('tendingBrief').innerText)
+    stillOnScreen: /drop off the book/.test(document.getElementById('screen-home').innerText)
   };
 })()`);
 check(
-  'A promise coming due reaches Tending, and answering it is the flow that already existed',
-  commitmentOnTending.surfaced
+  'A promise coming due reaches Today on Tending, says why, and answering it is the flow that already existed',
+  commitmentOnTending.surfaced && commitmentOnTending.today
     && /You told .* you’d drop off the book/.test(commitmentOnTending.line)
-    && /you’d drop off the book/.test(commitmentOnTending.question),
+    && /Due today/i.test(commitmentOnTending.kicker)
+    && /off your mind/.test(commitmentOnTending.answered),
   commitmentOnTending
 );
 check(
-  'Resolving the promise removes it from Tending and from the brief',
-  commitmentOnTending.status === 'closed' && commitmentOnTending.gone && !commitmentOnTending.briefMentions,
+  'Resolving the promise removes it from Tending entirely',
+  commitmentOnTending.status === 'closed' && commitmentOnTending.gone && !commitmentOnTending.stillOnScreen,
   commitmentOnTending
 );
 

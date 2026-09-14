@@ -4069,3 +4069,89 @@ reconciliation could leave stale.
 
 Accepted. Refines the 2026-08-05 deletion evidence rule and extends Phase 16; supersedes nothing
 else.
+
+---
+
+## 2026-09-14 — Phase 18: Tending opens on the day
+
+### Context
+
+Phase 17 closed the integrity work. The question this phase answered is a product one: when the
+user opens Hearth in the morning, can they tell what matters within a few seconds, why, and what
+to do about it?
+
+Seeded with one ordinary morning — a promise to Sarah due today, dinner with Carly tonight, an
+undated "I should catch up with James", Mom's birthday on Saturday — Tending at `d39b576` showed:
+
+- **The least pressing thing first.** The follow-up card raised itself on arrival for the soonest
+  ripe commitment, which on that morning was the undated intention, so "You wanted to catch up
+  with James" was the largest thing on the screen, above a promise due in hours and a dinner that
+  evening. Attention had ordered them correctly (145, 120, 105); the page drew plans first and
+  everything else second, and threw the order away.
+- **Everything twice.** The morning brief printed the promise and the dinner, then the list printed
+  them again. The intention was on the follow-up card and, a few lines lower, as a row — the guard
+  meant to stop that ran before the card existed.
+- **No reason and no clear step.** "Monday, Sep 14, 7:00 PM" on the morning of Monday the 14th,
+  "Up next" and "In Tending" as the only kickers, and "Open" as the only answer on every row.
+
+### Decision
+
+**Today, Coming up, or a quiet day.** `js/domain/tending-day.js` sorts what `attention.js` already
+ranked into two sections. It holds no priority table and cannot promote or suppress anything; a
+source test fails if it grows one. Its rules are about capacity, not importance:
+
+- Today holds **at most three** things: anything dated today or overdue, a plan whose time has come,
+  and a question waiting for an answer (an evening that went by, an email). A fourth leads Coming up.
+- An **undated intention of the user's own** may take one of those places, never more than one.
+- Nothing dated after today is for today, however highly it ranked. A plan on Friday is under
+  Coming up, drawn quietly, asking for nothing.
+- A day with nothing for today says **"Nothing needs you right now."** as two lines of type, not a
+  box, with no button. "Coming up" appears only when something is.
+
+**Every card explains itself.** A kicker in the words attention already uses ("Due today",
+"Happening today", "You meant to"), the user's own sentence, the person as a tappable chip, and a
+"Why this is here" disclosure built only from the record's dates and source ("You told Hearth on
+Saturday. There's no date on it, so nothing is late."). Hearth says when it was told and where
+from; it never says what the thing means.
+
+**Every card leads somewhere, through a door that already existed.** A promise or intention: Reach
+out (the show-up sheet, only when doing it *is* contact), Done (`answerCommitment`, which closes it
+and keeps the record), Let it rest (attention's own dismissal, which holds until the commitment
+materially changes; the commitment stays open and stays on the person's page). A plan: View plan,
+which opens Plan on that day, scrolled to that evening, marked and focused (`mount({ focusOccurrenceId })`,
+looked for as Hearth's own block or as its linked event). Nothing here contacts anyone or writes to
+a calendar; Cancel plan still asks, and confirmation-required tools are still held for a person.
+
+**Ask Hearth hands over the card, not a description of a life.** Offered only where the typed
+conversation is actually available. The bridge holds a transient `focus` — the card's sentence and
+reason, and the ids of its person, plan, occurrence or commitment — in the screen context (so a voice
+session reads it too) and in the model's situation block. The model retrieves everything else
+through `get_person_context` and the other reads, exactly as for any question. The focus is cleared
+by navigating, never persisted, and widens no permission.
+
+**Retired from Tending.** The on-screen morning brief (the Today section is the glance; the brief
+still composes the morning notification) and the follow-up card raising itself on arrival (it now
+appears when an answer is being given, or when a reminder names someone).
+
+**Relationship attention stays on stated ground.** The brief for this phase offered "You haven't
+talked with James in three weeks" as an example. It was not built: the 2026-08-24 decision and
+`docs/COPY.md` hold that Hearth may surface what the user said or dated, and may not infer that a
+relationship is due from silence, nor put elapsed time in front of the user as a measure of their
+attention. Story A is met by a person the user said they meant to reach, with the user's own words.
+Surfacing people from quiet alone is an owner decision that would amend 2026-08-24, not a layout
+change.
+
+### Consequences
+
+- `#tendingBrief` and its styles are gone; `tests/attention-surface.mjs` asserts the brief no longer
+  repeats the day and still composes the notification.
+- `tests/browser-smoke.mjs` scenario 2 answers the promise from its Today card instead of from a row
+  that opened the follow-up card.
+- New: `tests/tending-day.mjs` (the layout), `tests/tending-ask-hearth.mjs` (the focus through the
+  real kernel and runtime), scenario 8 of `tests/browser-core-loop.mjs` (the loop in Chrome), and
+  `tests/support/daily-life.mjs` (the morning, reusable for evaluation by eye).
+
+### Status
+
+Accepted. Amends the Phase 12 entry's "the morning brief appears only when it is genuinely shorter"
+(it no longer appears on Tending at all) and the 2026-09-09 arrival behaviour of the follow-up card.

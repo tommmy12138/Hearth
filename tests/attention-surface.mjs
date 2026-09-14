@@ -41,12 +41,21 @@ test('Tending builds one attention projection and renders from it', () => {
   assert.match(APP, /if\(window\.HearthAttention\) return window\.HearthAttention;/,
     'memoized, so two projections never hold two copies of the same ledger');
 
+  /* Phase 18 split one list into today and coming up. The split is `tending-day.js`, which
+     sorts what attention already ordered and scores nothing; the items themselves still come
+     from the model, and a later row is still drawn by the renderer that owns its shape. */
+  const compose = APP.match(/function composeTendingDay\(open\)\{[\s\S]*?\n  \}/);
+  assert.ok(compose, 'composeTendingDay is missing');
+  assert.match(compose[0], /rows=tendingAttention\(\);/, 'the rows come from the model');
+  assert.match(compose[0], /attention\.surfaced\(\{limit:25,presentation:'card'\}\)/,
+    'and so do the evenings a plan card already draws, so a card and a row can be told apart');
+  assert.match(compose[0], /Day\.composeDay\(\{plans,items,/);
+
   const render = APP.match(/function renderLifecyclePlans\(\)\{[\s\S]*?\n  \}/);
   assert.ok(render, 'renderLifecyclePlans is missing');
-  assert.match(render[0], /const attentionItems=tendingAttention\(\);/,
-    'the rows come from the model');
-  assert.match(render[0], /attentionItems\.map\(attentionRowMarkup\)/);
-  assert.match(render[0], /renderTendingBrief\(\);/, 'and the brief is rendered from the same pass');
+  assert.match(render[0], /const day=composeTendingDay\(open\);/);
+  assert.match(render[0], /todayItemMarkup\(entry\.item\)/);
+  assert.match(render[0], /attentionRowMarkup\(entry\.item\)/);
 });
 
 test('every attention source has a way to be drawn', () => {
@@ -71,30 +80,15 @@ test('the rows Tending already had are drawn by the code that already drew them'
 
 /* ── Reaching a container that is actually shown ───────────────────────────────────────── */
 
-test('the brief has a host on Tending, and it is not hidden by the page', () => {
-  assert.match(HTML, /<div id="tendingBrief"[^>]*class="tending-brief ui"/);
-  const host = HTML.match(/<div id="tendingBrief"[^>]*>/)[0];
-  assert.match(host, /role="status"/, 'a composed summary appearing on its own has to be announced');
-  assert.match(host, /aria-live="polite"/);
-  /* It starts hidden and is shown by the render, which is the opposite of the failure this
-     file exists for: hidden by default and never revealed by anything. */
-  assert.match(host, /style="display:none"/);
-  assert.match(APP, /host\.style\.display='block';/);
-
-  const brief = HTML.indexOf('id="tendingBrief"');
-  const list = HTML.indexOf('<div id="people">');
-  assert.ok(brief !== -1 && list !== -1 && brief < list, 'the brief sits above the list it summarises');
-  assert.ok(HTML.slice(HTML.indexOf('id="screen-home"'), list).includes('id="tendingBrief"'),
-    'and it is inside Tending rather than floating in the document');
-});
-
-test('the brief is styled, and nothing about it is a card', () => {
-  assert.match(CSS, /\.tending-brief\{/);
-  assert.match(CSS, /\.tb-kicker\{/);
-  assert.match(CSS, /\.tb-what\{/);
-  const block = CSS.slice(CSS.indexOf('.tending-brief{'), CSS.indexOf('.tb-what{') + 200);
-  assert.equal(/box-shadow|border-radius/.test(block), false,
-    'a sentence about the day is not a thing to act on, so it is not drawn as one');
+/* The on-screen brief was retired in Phase 18 (docs/DECISIONS.md, 2026-09-14). Today is now
+   the first thing on Tending and holds the same pressing items in the same order, so a brief
+   above it could only print them twice. What survives is the brief's real job: composing the
+   morning notification, where a summary is genuinely shorter than what it summarises. */
+test('the brief no longer repeats the day on Tending, and still composes the morning notification', () => {
+  assert.equal(HTML.includes('id="tendingBrief"'), false, 'no second copy of the day above the day');
+  assert.equal(/function renderTendingBrief\(/.test(APP), false);
+  assert.equal(/\.tending-brief\{/.test(CSS), false, 'and no styles left behind for it');
+  assert.match(MODEL, /const composed = brief\(\);/, 'the notification is still composed from the brief');
 });
 
 test('the new rows reuse the existing row shape rather than inventing one', () => {

@@ -1271,8 +1271,11 @@ function go(screen){
     if(on) n.setAttribute('aria-current','page'); else n.removeAttribute('aria-current');
   });
   hearthWriteAppTitle(screen);
-  // refresh dynamic screens on entry
-  if(screen==='home') renderFollowUp();
+  /* Arriving at Tending used to raise the soonest commitment as a large question card above
+     the day, once per session. With Today holding that same commitment in its own place, with
+     its own answers, the card said it twice and put the least pressing thing first. Tending
+     now asks only when an answer is being given, or when a reminder names someone. */
+  if(screen==='home' && typeof renderPeople==='function') renderPeople();
   if(screen==='tales'){ renderHearth(); renderTalesLibrary(); renderHearthEvening(); renderHearthPlanner(); }
   /* Plan is the calendar surface, painted into a root instead of a sheet. Mounting reads
      the month it is showing; it writes nothing, and opening Plan has never created a
@@ -12844,13 +12847,25 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
      that say something the row does not, "This moment has arrived" and "Held without an
      exact time", are kept, and the full phrase stays in the aria-label on every card so
      nothing is lost to a screen reader. */
-  function cardMarkup(plan,index){
+  /* A card is "next" when it is for today and "rest" when it is only ahead — Phase 18 moved
+     that decision from list position to the day, so the second of two plans tonight is as
+     loud as the first, and a plan on Friday is quiet however early it is in the list.
+
+     The kicker says why the card is on the screen, in the same words a row would use for the
+     same evening ("Happening today"), and the time beside it is only a time when the day is
+     already said. "Monday, Sep 14, 7:00 PM" on the morning of Monday the 14th made the user
+     work out that it meant tonight. */
+  function cardMarkup(plan,section){
     const phase=phaseFor(plan),id=String(plan.id),title=planTitle(plan);
     const phaseCopy=phase==='after'?'This moment has arrived':(exactStart(plan)===null?'Held without an exact time':`Held for ${displayWhen(plan)}`);
     const repeatsTheWhen=phase!=='after' && exactStart(plan)!==null;
-    return `<article class="lifecycle-plan-card${index===0?' is-next':' is-rest'}${plan.groupActivity?' group-plan':''}" data-lifecycle-plan-id="${esc(id)}" data-lifecycle-phase="${phase}" tabindex="0" role="group" aria-keyshortcuts="Enter Shift+F10" aria-label="${esc(`${activityLabel(plan)} with ${title}. ${phaseCopy}. Press Enter to edit this plan.`)}">
+    const today=section==='today';
+    const start=exactStart(plan),day=start===null?null:dayOffset(start);
+    const kicker=phase==='after'?(day===0?'Earlier today':'Went by'):day===0?'Happening today':today?'Up next':'Coming up';
+    const when=start===null?displayWhen(plan):day===0?timeOf(start):day===1?`Tomorrow, ${timeOf(start)}`:displayWhen(plan);
+    return `<article class="lifecycle-plan-card${today?' is-next':' is-rest'}${plan.groupActivity?' group-plan':''}" data-lifecycle-plan-id="${esc(id)}" data-lifecycle-phase="${phase}" tabindex="0" role="group" aria-keyshortcuts="Enter Shift+F10" aria-label="${esc(`${activityLabel(plan)} with ${title}. ${phaseCopy}. Press Enter to edit this plan.`)}">
       <button type="button" class="sr-only lifecycle-edit-action" data-lifecycle-action="edit" data-plan-id="${esc(id)}" aria-label="Edit ${esc(activityLabel(plan))} with ${esc(title)}">Edit plan</button>
-      <div class="lifecycle-plan-top"><span class="lifecycle-plan-kicker">${index===0?'Up next':'In Tending'}</span><span class="lifecycle-plan-when">${esc(displayWhen(plan))}</span></div>
+      <div class="lifecycle-plan-top"><span class="lifecycle-plan-kicker">${esc(kicker)}</span><span class="lifecycle-plan-when">${esc(when)}</span></div>
       ${personHead(plan,title,repeatsTheWhen?'':phaseCopy)}
       <div class="lifecycle-plan-copy">${esc(plan.what||activityLabel(plan))}</div>
       <div class="lifecycle-plan-actions">
@@ -12858,6 +12873,149 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
           ? `<button type="button" class="btn primary" data-lifecycle-action="reach" data-plan-id="${esc(id)}">Reach out</button><button type="button" class="btn lifecycle-secondary" data-lifecycle-action="cancel" data-plan-id="${esc(id)}">Cancel plan</button>`
           : `<button type="button" class="btn primary" data-lifecycle-action="happened" data-plan-id="${esc(id)}">How’d it go?</button><button type="button" class="btn lifecycle-secondary" data-lifecycle-action="missed" data-plan-id="${esc(id)}">It didn’t happen</button>`}
       </div>
+      ${today?planLinksMarkup(plan):''}
+    </article>`;
+  }
+
+  /* ── Phase 18: the day, told plainly ─────────────────────────────────────────────────── */
+
+  /* Whole local days from today to a moment: 0 today, 1 tomorrow, negative behind. */
+  function dayOffset(ts){
+    const start=new Date();start.setHours(0,0,0,0);
+    const day=new Date(ts);day.setHours(0,0,0,0);
+    return Math.round((day-start)/86400000);
+  }
+  function timeOf(ts){return new Date(ts).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});}
+  function shortDay(ts){
+    const offset=dayOffset(ts);
+    if(offset===0)return 'today';
+    if(offset===-1)return 'yesterday';
+    return new Date(ts).toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});
+  }
+
+  /* Whether "Ask Hearth" can honestly be offered. The typed conversation is the only one a
+     button can open; with no endpoint or no consent there is nothing behind the button, and a
+     button with nothing behind it is the one kind Hearth does not draw. */
+  function canAskHearth(){
+    try{return !!window.HearthIntelligence?.isAvailable?.();}catch(e){return false;}
+  }
+
+  /* Why a card is on the screen, from the record's own dates and nothing else. Hearth says
+     when it was told and where the thing came from; it does not say what the thing means. */
+  function planWhy(plan){
+    const lines=[];
+    const made=Number(plan?.planned);
+    lines.push(Number.isFinite(made)&&made>0?`You made this plan ${shortDay(made)==='today'?'today':shortDay(made)==='yesterday'?'yesterday':`on ${shortDay(made)}`}.`:'You made this plan in Hearth.');
+    lines.push(hasCalendarEvent(plan)?'It’s on your calendar too.':'Hearth is keeping it; it isn’t on your calendar.');
+    return lines.join(' ');
+  }
+  function commitmentWhy(commitment){
+    if(!commitment)return '';
+    const lines=[];
+    const made=Number(commitment.made);
+    const said=Number.isFinite(made)&&made>0?shortDay(made):'';
+    const from=commitment.provenance?.sourceType==='external'?'Hearth read this in an email':'You told Hearth';
+    lines.push(said?`${from} ${said==='today'||said==='yesterday'?said:`on ${said}`}.`:`${from}.`);
+    const due=Number(commitment.dueAt);
+    if(Number.isFinite(due)&&due>0){
+      const offset=dayOffset(due);
+      lines.push(offset===0?`You said by ${timeOf(due)}.`:offset<0?`You’d said ${shortDay(due)}. It’s still here in case it’s still on your mind.`:`You said ${shortDay(due)}.`);
+    }else{
+      lines.push('There’s no date on it, so nothing is late.');
+    }
+    return lines.join(' ');
+  }
+  function itemWhy(item){
+    if(!item)return '';
+    if(item.source==='commitment')return commitmentWhy((COMMITMENTS||[]).find(c=>c&&String(c.id)===String(item.sourceId)));
+    if(item.source==='occurrence_outcome')return 'This was planned, and Hearth doesn’t know yet whether it happened. Your answer is kept either way.';
+    if(item.source==='occurrence')return item.reason&&/email/.test(item.reason)?'From an email you accepted into Hearth.':'A plan Hearth is keeping for you.';
+    if(item.source==='opportunity')return 'You told Hearth about this, and its date is close.';
+    if(item.source==='proposal')return 'Hearth read this in an email and hasn’t kept anything from it yet.';
+    return '';
+  }
+  function whyMarkup(text){
+    if(!text)return '';
+    return `<details class="today-why"><summary>Why this is here</summary><p>${esc(text)}</p></details>`;
+  }
+
+  /* The quiet ways further in from a plan: where it sits in the week, and asking about it. */
+  function planLinksMarkup(plan){
+    const id=esc(String(plan.id));
+    const occurrenceId=linkedOccurrenceId(plan);
+    const links=[
+      occurrenceId&&exactStart(plan)!==null?`<button type="button" class="today-link" data-today-action="plan" data-plan-id="${id}" aria-label="${esc(`See ${activityLabel(plan)} with ${planTitle(plan)} in Plan`)}">View plan</button>`:'',
+      canAskHearth()?`<button type="button" class="today-link" data-today-action="ask" data-plan-id="${id}" aria-label="${esc(`Ask Hearth about ${activityLabel(plan)} with ${planTitle(plan)}`)}">Ask Hearth</button>`:''
+    ].filter(Boolean).join('');
+    return `<div class="today-foot">${links}${whyMarkup(planWhy(plan))}</div>`;
+  }
+
+  function personChipMarkup(personId){
+    const person=personId==null?null:personById(personId);
+    if(!person||person.archived)return '';
+    const colors=typeof catColors==='function'?catColors(person):CAT_COLORS._default;
+    return `<button type="button" class="today-person" data-today-action="person" data-person-id="${esc(String(person.id))}" aria-label="${esc(`Open ${person.name}’s page`)}">
+      <span class="avatar sm today-avatar" style="${avatarBG(person,colors)}" aria-hidden="true">${avatarInner(person)}</span><span class="today-person-name">${esc(person.name)}</span>
+    </button>`;
+  }
+
+  /* Something for today that is not a plan card: a promise due, the user's own intention, an
+     email waiting on an answer, an evening nobody has said happened.
+
+     One shape for all of them — why, what, who, and the smallest next step — so the screen
+     reads as a day rather than as four kinds of notification. The answers are the ones each
+     source already had; nothing here decides anything a row did not already decide. */
+  function todayItemMarkup(item){
+    const attentionId=esc(item.id);
+    const ask=canAskHearth()?`<button type="button" class="today-link" data-today-action="ask" data-attention-id="${attentionId}" aria-label="${esc(`Ask Hearth about: ${item.headline}`)}">Ask Hearth</button>`:'';
+    let data='',line=item.headline,kicker=item.reason,actions='';
+    if(item.source==='commitment'){
+      const commitment=(COMMITMENTS||[]).find(c=>c&&String(c.id)===String(item.sourceId));
+      if(!commitment)return '';
+      const id=esc(String(commitment.id));
+      data=` data-commitment-id="${id}"`;
+      const kind=typeof commitmentKind==='function'?commitmentKind(commitment):item.kind;
+      if(kind==='intention'&&item.band==='open')kicker='You meant to';
+      if(kind==='follow_up'){
+        actions=`<button type="button" class="btn primary" data-commitment-open="${id}" aria-label="${esc(`Answer: ${line}`)}">How did it go?</button>`;
+      }else{
+        /* Reaching out comes first only when reaching out is the thing: a promise to call Dad
+           is done by calling him, and a promise to post Sarah a form is done by posting it. */
+        const reach=item.personId&&commitmentIsContact(commitment)
+          ?`<button type="button" class="btn primary" data-today-action="reach" data-person-id="${esc(String(item.personId))}" aria-label="${esc(`Reach out to ${item.personName||'them'}`)}">Reach out</button>`:'';
+        actions=`${reach}<button type="button" class="btn ${reach?'lifecycle-secondary':'primary'}" data-today-action="done" data-commitment-id="${id}" aria-label="${esc(`Done: ${line}`)}">Done</button>
+          <button type="button" class="today-rest" data-today-action="rest" data-attention-id="${attentionId}" aria-label="${esc(`Let this rest: ${line}`)}">Let it rest</button>`;
+      }
+    }else if(item.source==='occurrence_outcome'){
+      const id=esc(String(item.sourceId));
+      const dayText=Number.isFinite(item.when)?new Date(item.when).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'}):'';
+      const what=`${item.headline}${dayText?`, ${dayText}`:''}`;
+      data=` data-outcome-occurrence-id="${id}"`;
+      kicker=`${item.reason}${dayText?` · ${dayText}`:''}`;
+      line=`${item.headline} — did it happen?`;
+      actions=`<button type="button" class="btn primary" data-outcome-answer="happened" data-occurrence-id="${id}" aria-label="${esc(`It happened: ${what}`)}">It happened</button>
+        <button type="button" class="btn lifecycle-secondary" data-outcome-answer="did_not_happen" data-occurrence-id="${id}" aria-label="${esc(`It didn’t happen: ${what}`)}">It didn’t happen</button>`;
+    }else if(item.source==='proposal'){
+      const id=esc(String(item.sourceId));
+      data=` data-proposal-id="${id}"`;
+      actions=`${item.acceptable?`<button type="button" class="btn primary" data-proposal-accept="${id}" aria-label="${esc(`Add this to Hearth: ${item.headline}`)}">Add this</button>`:''}
+        ${item.replyable?`<button type="button" class="btn ${item.acceptable?'lifecycle-secondary':'primary'}" data-attention-reply="${attentionId}" aria-label="${esc(`Write back: ${item.headline}`)}">Reply</button>`:''}
+        <button type="button" class="today-rest" data-proposal-reject="${id}" aria-label="${esc(`Leave this out: ${item.headline}`)}">Not this</button>`;
+    }else if(item.source==='occurrence'){
+      data=` data-occurrence-id="${esc(String(item.sourceId))}"`;
+      actions=`<button type="button" class="btn primary" data-today-action="plan" data-occurrence-id="${esc(String(item.sourceId))}" aria-label="${esc(`See ${item.headline} in Plan`)}">View plan</button>`;
+    }else if(item.source==='opportunity'){
+      data=` data-opportunity-id="${esc(String(item.sourceId))}"`;
+      kicker=item.band==='today'?'Today':kicker;
+    }else{
+      return '';
+    }
+    return `<article class="today-card tending-asking" data-attention-id="${attentionId}"${data}>
+      <div class="today-kicker">${esc(kicker||'')}</div>
+      <p class="today-line">${esc(line)}</p>
+      ${personChipMarkup(item.personId)}
+      ${actions?`<div class="today-actions">${actions}</div>`:''}
+      <div class="today-foot">${ask}${whyMarkup(itemWhy(item))}</div>
     </article>`;
   }
   /* Something the user said they would do, shown beside the plans rather than only as the
@@ -13101,36 +13259,12 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     return '';
   }
 
-  /* A bounded look at the morning, from the same list the rows below come from — never a
-     second reasoning engine, which is how a brief and a screen end up disagreeing about the
-     same promise. Shown only in the morning, and only when the morning has something in it:
-     a quiet day is allowed to stay quiet rather than being padded into a paragraph. */
-  function renderTendingBrief(){
-    const host=document.getElementById('tendingBrief');
-    if(!host) return;
-    const attention=hearthAttention();
-    let composed=null;
-    try{ composed=attention?attention.brief():null; }catch(e){ composed=null; }
-    if(!composed || composed.quiet || composed.daypart!=='morning'){
-      host.style.display='none'; host.innerHTML=''; return;
-    }
-    /* A precis is only a precis when there is more than it to take in.
-
-       The brief is `surfaced()` with a floor and a cap, so on a morning with three rows it
-       prints those same three rows, in the same order, immediately above themselves - the
-       screen saying everything twice and the user reading it twice to be sure the two halves
-       agreed. It appears when it is genuinely shorter than the list below it, and otherwise
-       the list is already the glance. */
-    const rows=(typeof tendingAttention==='function'?tendingAttention():[]).length;
-    if(rows<=composed.items.length){
-      host.style.display='none'; host.innerHTML=''; return;
-    }
-    host.style.display='block';
-    host.innerHTML=`<div class="tb-kicker">This morning</div>
-      <ul class="tb-list">${composed.items.map(item=>
-        `<li class="tb-item"><span class="tb-why">${esc(item.reason)}</span><span class="tb-what">${esc(item.headline)}</span></li>`
-      ).join('')}</ul>`;
-  }
+  /* The on-screen morning brief stood here. Phase 18 retired it from Tending: the Today
+     section is now the first thing on the screen and holds the same pressing items, from the
+     same attention list, in the same order — so a brief above it could only ever print those
+     items a second time. `attention.brief()` is untouched and still composes the morning
+     notification, which is the one place a summary is genuinely shorter than what it
+     summarises. */
 
   /* Hearth hands the fact back with its date and stops there. It does not say what the user
      should do about someone moving away, because it does not know — and a suggestion built
@@ -13142,7 +13276,7 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const line=`${first} — ${String(o.text||'').trim()}`;
     return `<div class="tending-commitment" data-opportunity-id="${esc(String(o.id))}">
       <div class="tc-main">
-        <div class="tc-label">Coming up${when?` · ${esc(when)}`:''}</div>
+        <div class="tc-label">${esc(when||'Coming up')}</div>
         <div class="tc-line">${esc(line)}</div>
       </div>
       <button type="button" class="tc-open" data-opportunity-open="${esc(String(o.subject?.personId||''))}" aria-label="${esc(`Open ${first}`)}">Open</button>
@@ -13162,32 +13296,58 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       .slice(0, TENDING_COMMITMENT_LIMIT);
   }
 
+  /* The day, composed: what is for today, what is coming up, or that nothing needs the user.
+
+     `attention.js` still decides what deserves attention and in what order, and
+     `js/domain/tending-day.js` only sorts that answer into today and later. Both lists are
+     read fresh on every render, so an answer given anywhere — a tap here, a sentence to the
+     hearth, a calendar moving an evening — is on this screen the next time it draws. */
+  function composeTendingDay(open){
+    const attention=hearthAttention();
+    let cards=[],rows=[];
+    try{ cards=attention?attention.surfaced({limit:25,presentation:'card'}):[]; }catch(e){ cards=[]; }
+    try{ rows=tendingAttention(); }catch(e){ rows=[]; }
+    const items=[...cards,...rows];
+    const plans=open.map(plan=>({id:String(plan.id),occurrenceId:linkedOccurrenceId(plan),start:exactStart(plan),phase:phaseFor(plan)}));
+    const Day=window.HearthTendingDay;
+    const questionPriority=window.HearthAttentionModel?.BASE_PRIORITY?.occurrence_outcome;
+    if(!Day){
+      // Without the layout module Tending draws what it drew before Phase 18: plans, then rows.
+      return {today:plans.slice(0,1).map(p=>({key:`plan:${p.id}`,type:'plan',planId:p.id})),
+        later:[...plans.slice(1).map(p=>({key:`plan:${p.id}`,type:'plan',planId:p.id})),...rows.map(item=>({key:`item:${item.id}`,type:'item',item}))],
+        quiet:!plans.length&&!rows.length,items:rows};
+    }
+    return {...Day.composeDay({plans,items,questionPriority:Number.isFinite(questionPriority)?questionPriority:undefined}),items:rows};
+  }
+
   function renderLifecyclePlans(){
     const peopleHost=document.getElementById('people'),restHost=document.getElementById('peopleRest');
     if(!peopleHost)return;
     const open=(typeof tendingOpenPlans==='function'?tendingOpenPlans():[]).slice().sort((a,b)=>planSortValue(a)-planSortValue(b));
-    /* One ordered list, already scored and already stripped of anything dismissed. Rows
-       render in the order attention returned them rather than in per-source blocks, which
-       is the whole of what Phase 09 changed about this function. */
-    const attentionItems=tendingAttention();
-    const rows=attentionItems.map(attentionRowMarkup).filter(Boolean);
+    const day=composeTendingDay(open);
+    const attentionItems=day.items;
+    const planFor=id=>open.find(plan=>String(plan.id)===String(id));
+    const todayMarkup=day.today.map(entry=>entry.type==='plan'
+      ? (planFor(entry.planId)?cardMarkup(planFor(entry.planId),'today'):'')
+      : todayItemMarkup(entry.item)).filter(Boolean);
+    const laterMarkup=day.later.map(entry=>entry.type==='plan'
+      ? (planFor(entry.planId)?cardMarkup(planFor(entry.planId),'later'):'')
+      : attentionRowMarkup(entry.item)).filter(Boolean);
     peopleHost.innerHTML='';if(restHost)restHost.innerHTML='';
     const sectionRow=document.querySelector('#screen-home .section-row');
-    /* "Also this week" heads the rest of the list, so it appears once there is a rest of
-       the list — whether that is a second plan, a commitment, or something Hearth noticed
-       sitting under the first. */
-    if(sectionRow)sectionRow.style.display=(open.length+rows.length)>1?'flex':'none';
-    if(!open.length && !rows.length){
-      const hasPeople=(PEOPLE||[]).some(person=>!person.archived);
-      peopleHost.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">${hasPeople?'Nothing needs you right now.':'This is where what deserves your attention lives.'}</div><div class="today-empty-sub">${hasPeople?'That is a good week, not an empty one. Hearth is still holding everything you told it.':'Add someone who matters, or just tell Hearth what’s on your mind.'}</div>${hasPeople?'':'<button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button>'}</div>`;
-    }else if(!open.length){
-      peopleHost.innerHTML=rows.join('');
+    /* "Coming up" heads what is ahead, so it appears only when something is. */
+    if(sectionRow)sectionRow.style.display=laterMarkup.length?'flex':'none';
+    const hasPeople=(PEOPLE||[]).some(person=>!person.archived);
+    if(!todayMarkup.length && !laterMarkup.length && !hasPeople){
+      peopleHost.innerHTML=`<div class="today-empty ui"><div class="today-empty-title">This is where what deserves your attention lives.</div><div class="today-empty-sub">Add someone who matters, or just tell Hearth what’s on your mind.</div><button class="btn primary" style="margin-top:18px" onclick="openAddPerson()">Add someone</button></div>`;
+    }else if(!todayMarkup.length){
+      /* A day with nothing for today is the product working. It says so, and says what
+         Hearth is doing instead, and it offers nothing to do — no button here is the point. */
+      peopleHost.innerHTML=`<div class="today-empty today-quiet ui" role="status"><div class="today-empty-title">Nothing needs you right now.</div><div class="today-empty-sub">${laterMarkup.length?'Hearth is holding what’s coming up, so today is yours.':'That is a good week, not an empty one. Hearth is still holding everything you told it.'}</div></div>`;
     }else{
-      peopleHost.innerHTML=cardMarkup(open[0],0);
-      const rest=[...open.slice(1).map((plan,index)=>cardMarkup(plan,index+1)),...rows];
-      if(restHost)restHost.innerHTML=rest.join('');
+      peopleHost.innerHTML=todayMarkup.join('');
     }
-    renderTendingBrief();
+    if(restHost)restHost.innerHTML=laterMarkup.join('');
     /* Recorded only when the user is actually looking at Tending. A background refresh
        marking things seen would quietly retire the one nudge they never got. */
     const home=document.getElementById('screen-home');
@@ -13769,9 +13929,100 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
       if(personId && typeof window.openPerson==='function')window.openPerson(personId);
       return;
     }
+    const today=event.target.closest('[data-today-action]');
+    if(today){
+      event.preventDefault();event.stopPropagation();
+      handleTodayAction(today.dataset.todayAction,today.dataset);
+      return;
+    }
     const button=event.target.closest('[data-lifecycle-action]');if(!button)return;
     event.preventDefault();event.stopPropagation();handleAction(button.dataset.lifecycleAction,button.dataset.planId);
   }
+
+  /* The next steps a Today card offers. Each is a door that already existed — the person's
+     page, the show-up sheet, the commitment's own answer, attention's own dismissal, Plan —
+     reached from where the user is looking rather than from wherever it used to live. None
+     of them contacts anyone or writes to a calendar: Reach out opens the sheet in which the
+     user chooses how, and anything beyond Hearth is still answered there. */
+  function handleTodayAction(action,data){
+    /* The person's own id, not the attribute's string: the page and the show-up sheet find
+       people by it, and a numeric id handed over as text finds nobody. */
+    const person=data.personId!=null?personById(data.personId):null;
+    if(action==='person'){
+      if(person&&typeof window.openPerson==='function')window.openPerson(person.id);
+      return;
+    }
+    if(action==='reach'){
+      if(person&&typeof window.openShowUpSheet==='function')window.openShowUpSheet(person.id);
+      return;
+    }
+    if(action==='done'){
+      const commitment=(COMMITMENTS||[]).find(c=>c&&String(c.id)===String(data.commitmentId));
+      if(!commitment||typeof window.answerCommitment!=='function')return;
+      window.answerCommitment(commitment.id,'did');
+      renderLifecyclePlans();
+      announce('Done. Hearth closed it and kept the record.');
+      requestAnimationFrame(()=>document.querySelector('#tendingFollowUp .tf-btn,#people .today-card,#people .lifecycle-plan-card')?.focus({preventScroll:true}));
+      return;
+    }
+    if(action==='rest'){
+      const attention=hearthAttention();
+      const item=attention?attention.find(data.attentionId):null;
+      const result=attention?attention.dismiss(data.attentionId):{ok:false};
+      renderLifecyclePlans();
+      const whose=item&&item.personName?` It’s still on ${String(item.personName).split(' ')[0]}’s page.`:'';
+      const message=result&&result.ok?`Hearth will let this rest.${whose}`:'Hearth couldn’t set that aside just now. Nothing changed.';
+      announce(message);if(typeof showToast==='function')showToast(message);
+      return;
+    }
+    if(action==='plan'){
+      window.hearthOpenPlanAt({planId:data.planId,occurrenceId:data.occurrenceId});
+      return;
+    }
+    if(action==='ask'){
+      window.hearthAskAboutTending({planId:data.planId,attentionId:data.attentionId});
+    }
+  }
+
+  /* A plan, found where it sits in the week. Plan opens on that day, on that evening, so
+     "View plan" from tonight's dinner lands on seven o'clock rather than on now. The
+     occurrence is read at the moment of the tap, so a plan moved a minute ago is found at
+     the time it has now. */
+  window.hearthOpenPlanAt=function({planId=null,occurrenceId=null}={}){
+    const plan=planId!=null?planById(planId):null;
+    const id=occurrenceId||linkedOccurrenceId(plan);
+    let occurrence=null;
+    try{occurrence=id?window.HearthCalendarStack?.occurrences?.find?.(id)||null:null;}catch(e){occurrence=null;}
+    const start=Number.isFinite(occurrence?.startDate)?occurrence.startDate:(plan?exactStart(plan):null);
+    if(typeof window.go==='function')window.go('plan');
+    if(start!==null&&window.HearthCalendarSurface&&typeof window.HearthCalendarSurface.mount==='function'){
+      window.HearthCalendarSurface.mount({day:start,focusOccurrenceId:id?String(id):null});
+    }
+    return {ok:start!==null,occurrenceId:id?String(id):null,day:start};
+  };
+
+  /* Asking Hearth about the thing in front of the user.
+
+     The conversation is told what they were looking at — the card's own sentence and reason,
+     and the ids of the person and plan behind it — and retrieves everything else itself,
+     through the same tools as any other turn. Nothing about the person is composed here and
+     handed over as prose: that would be a second, drifting description of their life. */
+  window.hearthAskAboutTending=function({planId=null,attentionId=null}={}){
+    const plan=planId!=null?planById(planId):null;
+    const attention=hearthAttention();
+    let item=null;
+    try{item=attentionId&&attention?attention.find(attentionId):null;}catch(e){item=null;}
+    if(!plan&&!item)return {ok:false,reason:'not_found'};
+    const occurrenceId=plan?linkedOccurrenceId(plan):(item.source==='occurrence'||item.source==='occurrence_outcome'?item.sourceId:null);
+    const focus=plan
+      ? {kind:'plan',headline:`${activityLabel(plan)} with ${planTitle(plan)}`,reason:phaseFor(plan)==='after'?'This plan’s time has come':(exactStart(plan)!==null&&dayOffset(exactStart(plan))===0?'Happening today':'Coming up'),
+        personIds:plan.groupActivity?planPersonIds(plan).map(String):[String(plan.personId)],planId:String(plan.id),occurrenceId:occurrenceId?String(occurrenceId):null,attentionId:null}
+      : {kind:item.source,headline:item.headline,reason:item.reason,personIds:item.personId?[String(item.personId)]:[],
+        planId:null,occurrenceId:occurrenceId?String(occurrenceId):null,commitmentId:item.source==='commitment'?String(item.sourceId):null,attentionId:item.id};
+    if(typeof window.hearthSetConversationFocus==='function')window.hearthSetConversationFocus(focus);
+    if(typeof window.openHearthConversation==='function')window.openHearthConversation();
+    return {ok:true,focus};
+  };
   function clearPress(){
     if(!press)return;clearTimeout(press.timer);press.card?.classList.remove('is-holding');press=null;
   }
