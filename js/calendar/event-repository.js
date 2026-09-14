@@ -19,6 +19,8 @@
     PERMISSION_DENIED: 'permissionDenied',
     READ_ONLY_CALENDAR: 'readOnlyCalendar',
     MISSING_EXTERNAL_EVENT: 'missingExternalEvent',
+    // The calendar that held an event is not on the device right now, so nothing in it can be read.
+    CALENDAR_UNAVAILABLE: 'calendarUnavailable',
     INVALID_INPUT: 'invalidInput',
     FAILED: 'failed'
   });
@@ -100,8 +102,16 @@
        window and present in the calendar; treating that as a deletion would destroy a plan
        the user had just rescheduled. So this sweeps a year either side in slices, and any
        read failure anywhere in the sweep returns `ok:false` rather than a confident
-       "gone" — an unreadable calendar must never look like an empty one. */
-    async function verifyExists(externalEventIdentifier, { aroundMs } = {}) {
+       "gone" — an unreadable calendar must never look like an empty one.
+
+       Nor may a missing calendar. An account signed out, a subscription switched off, a
+       calendar still coming back after a restore: each takes every event in that calendar
+       out of every read without a single read failing, and every plan in it would look
+       deleted at once — and stay deleted when the calendar came back. So where Hearth knows
+       which calendar held the event, a clean sweep proves a deletion only while that calendar
+       is still on the device; otherwise it is an outage, `CALENDAR_UNAVAILABLE`. A link that
+       never learned its calendar has only the sweep to go on, as it always did. */
+    async function verifyExists(externalEventIdentifier, { aroundMs, calendarId = null } = {}) {
       const id = String(externalEventIdentifier || '');
       if (!id) return { ok: false, reason: REASON.INVALID_INPUT };
       const centre = num(aroundMs) ?? Date.now();
@@ -112,6 +122,13 @@
         if (!result.ok) return { ok: false, reason: result.reason };
         const hit = result.events.find(e => e.id && e.id === id);
         if (hit) return { ok: true, exists: true, event: hit };
+      }
+      if (calendarId) {
+        const listed = await listCalendars();
+        if (!listed.ok) return { ok: false, reason: listed.reason };
+        if (!listed.calendars.some(calendar => calendar.id === String(calendarId))) {
+          return { ok: false, reason: REASON.CALENDAR_UNAVAILABLE };
+        }
       }
       return { ok: true, exists: false };
     }

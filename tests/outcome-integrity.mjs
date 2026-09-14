@@ -70,26 +70,37 @@ function memoryStorage() {
   return { map, read: key => (map.has(key) ? map.get(key) : null), write: (key, value) => { map.set(key, value); return true; } };
 }
 
-/* Apple Calendar, as far as Hearth can see it: events by id, and every call that reached it.
-   `deleteInCalendar` and `moveInCalendar` are the user acting in Apple Calendar itself. */
+/* Apple Calendar, as far as Hearth can see it: calendars, events by id, and every call that
+   reached it. `deleteInCalendar` and `moveInCalendar` are the user acting in Apple Calendar
+   itself. `takeAway` is a calendar leaving the device — an account signed out, a subscription
+   switched off — which EventKit reports by leaving its events out of every read, not by failing
+   one; `bringBack` is it returning with its events intact. */
 function calendar() {
   let nextId = 1, modified = 1000;
   const events = new Map();
+  const calendars = ['CAL-1', 'CAL-2'];
+  const away = new Set();
+  const present = event => !away.has(event.calendarId);
   return {
     calls: [],
+    failListing: false,
+    listCalendars() {
+      if (this.failListing) return Promise.reject(new Error('calendar database unavailable'));
+      return Promise.resolve({ result: calendars.filter(id => !away.has(id)).map(id => ({ id, title: id })) });
+    },
     listEventsInRange({ from, to }) {
-      return Promise.resolve({ result: [...events.values()].filter(e => e.startDate < to && e.endDate > from) });
+      return Promise.resolve({ result: [...events.values()].filter(e => present(e) && e.startDate < to && e.endDate > from) });
     },
     createEvent(payload) {
       this.calls.push('create');
       const id = `EK-${nextId++}`;
-      events.set(id, { id, calendarId: 'CAL-1', lastModifiedDate: modified += 10, isAllDay: false, ...payload });
+      events.set(id, { id, lastModifiedDate: modified += 10, isAllDay: false, ...payload, calendarId: payload.calendarId || 'CAL-1' });
       return Promise.resolve({ id });
     },
     modifyEvent(payload) {
       this.calls.push('modify');
       const existing = events.get(payload.id);
-      if (!existing) return Promise.reject(new Error('not found'));
+      if (!existing || !present(existing)) return Promise.reject(new Error('not found'));
       events.set(payload.id, { ...existing, ...payload, lastModifiedDate: modified += 10 });
       return Promise.resolve({});
     },
@@ -102,6 +113,11 @@ function calendar() {
     moveInCalendar(id, startDate, endDate = startDate + 2 * HOUR) {
       events.set(id, { ...events.get(id), startDate, endDate, lastModifiedDate: modified += 100 });
     },
+    moveToCalendar(id, calendarId) {
+      events.set(id, { ...events.get(id), calendarId, lastModifiedDate: modified += 100 });
+    },
+    takeAway: calendarId => away.add(calendarId),
+    bringBack: calendarId => away.delete(calendarId),
     get: id => events.get(id) || null,
     size: () => events.size
   };
@@ -957,4 +973,273 @@ test('the calendar sheet sends a time only when the time changed', () => {
   assert.match(save, /!ed\.allDay && \(start !== ed\.wasStart \|\| end !== ed\.wasEnd\)/,
     'so renaming an answered evening’s event is not refused as a move it never made');
   assert.match(CALENDAR, /wasStart: found\.startDate, wasEnd: found\.endDate/);
+});
+
+// ── Phase 17 — what a calendar says is evidence, not history ─────────────────
+/* Phase 16 stopped a calendar rewriting an answer. Three things were still reproducible in the
+   running app: a calendar that left the device for a while took every unanswered plan in it
+   with it for good, because its events were absent without a single read failing; and a plan
+   Tending holds went on drawing a card, and queueing a reminder, for an evening deleted in
+   Apple Calendar — or at the time it used to be, when the event was moved — until something
+   else happened to save a plan. */
+
+const WINDOW = { fromMs: at(-7, 0), toMs: at(30, 0) };
+const cardPlan = (id, title, whenTimestamp) => ({
+  id, personId: 11, personIds: [CARLY], activity: title, what: title, whenTimestamp, planned: NOW - DAY, done: false, state: 'confirmed'
+});
+const upcoming = h => Attention.createAttentionProjection({
+  getPeople: () => PEOPLE, getOccurrences: () => h.occurrences, now: h.clock
+}).surfaced().filter(item => item.source === 'occurrence');
+const linkIdentity = (h, ids) => ids.map(id => {
+  const link = h.links.forOccurrence(id);
+  return link && { event: link.externalEventIdentifier, calendar: link.externalCalendarIdentifier, status: link.syncStatus };
+});
+
+test('a calendar that leaves the device is an outage, not a deletion — nothing is let go, unlinked or rewritten', async () => {
+  const plans = [cardPlan('plan-supper', 'Supper', at(4, 19))];
+  const h = hearth({ plans });
+  h.reconcile();
+  const supper = plans[0].occurrenceId;
+  assert.equal((await h.commands.commit_occurrence(supper)).externalWritten, true);
+  const call = h.occurrences.recordInteraction({ title: 'Called Carly', participantIds: [CARLY], channel: 'phone', occurredAt: at(-6, 9) }).occurrence;
+  const brunch = await onCalendar(h, { title: 'Brunch', participantIds: [CARLY], startDate: at(2, 11) });
+  const walk = await onCalendar(h, { title: 'Walk', participantIds: [CARLY], startDate: at(-1, 9) });
+  const dinner = await onCalendar(h, { title: 'Dinner', participantIds: [CARLY], startDate: at(-2, 18) });
+  const lunch = await onCalendar(h, { title: 'Lunch', participantIds: [MOM], startDate: at(-3, 12) });
+  await h.commands.mark_occurrence_happened(dinner.id);
+  await h.commands.mark_occurrence_did_not_happen(lunch.id);
+  const ids = [supper, brunch.id, walk.id, dinner.id, lunch.id];
+  assert.ok(ids.every(id => h.links.forOccurrence(id).externalCalendarIdentifier === 'CAL-1'),
+    'every link knows which calendar its event lives in');
+  const before = { records: bytes(h), events: linkIdentity(h, ids).map(link => link.event) };
+
+  // The account holding that calendar is signed out. Every read still succeeds; the events are simply in none of them.
+  h.plugin.takeAway('CAL-1');
+  const pulled = await h.sync.pullAll(WINDOW);
+  assert.equal(pulled.checked, 5);
+  assert.deepEqual([pulled.deleted, pulled.detached, pulled.changed, pulled.missing], [0, 0, 0, 0],
+    'before Phase 17 the two unanswered plans were removed here and the two answered ones unlinked — and nothing in Hearth changed, so nothing is said');
+  assert.equal(bytes(h), before.records, 'every record is exactly as it was');
+  assert.deepEqual(linkIdentity(h, ids).map(link => link.event), before.events, 'and each still knows its own event');
+  assert.ok(ids.every(id => h.links.forOccurrence(id).lastError === 'calendarUnavailable'), 'the link says why it could not look');
+
+  assert.equal(h.reconcile().released, 0, 'the plan card is not let go');
+  assert.equal(plans[0].state, 'confirmed');
+  assert.deepEqual(h.occurrences.scheduled({ from: NOW, to: at(14, 0) }).map(one => one.title), ['Brunch', 'Supper'], 'what was ahead is still ahead');
+  assert.equal(h.occurrences.lastInteraction(CARLY).id, dinner.id, '"when did I last see Carly" did not move');
+  assert.deepEqual(h.occurrences.interactions(CARLY).map(one => one.id), [dinner.id, call.id]);
+  assert.equal(outcome(h, lunch.id), 'did_not_happen');
+  assert.deepEqual(h.plugin.calls.filter(one => one !== 'create'), [], 'and nothing was asked of the calendar but to be read');
+});
+
+test('when the calendar comes back, each plan finds its own event again — nothing is made twice, and the next pass writes nothing', async () => {
+  const plans = [cardPlan('plan-supper', 'Supper', at(4, 19))];
+  const h = hearth({ plans });
+  h.reconcile();
+  const supper = plans[0].occurrenceId;
+  await h.commands.commit_occurrence(supper);
+  const brunch = await onCalendar(h, { title: 'Brunch', participantIds: [CARLY], startDate: at(2, 11) });
+  const dinner = await onCalendar(h, { title: 'Dinner', participantIds: [CARLY], startDate: at(-2, 18) });
+  await h.commands.mark_occurrence_happened(dinner.id);
+  const ids = [supper, brunch.id, dinner.id];
+  const linked = linkIdentity(h, ids);
+
+  h.plugin.takeAway('CAL-1');
+  await h.sync.pullAll(WINDOW);
+  h.advance(HOUR);
+  await h.sync.pullAll(WINDOW);
+  h.plugin.bringBack('CAL-1');
+  h.advance(HOUR);
+  const back = await h.sync.pullAll(WINDOW);
+
+  assert.deepEqual([back.deleted, back.detached, back.changed, back.conflicts], [0, 0, 0, 0]);
+  assert.deepEqual(linkIdentity(h, ids), linked, 'each plan is linked to the same event in the same calendar, in step again');
+  assert.ok(ids.every(id => h.links.forOccurrence(id).lastError === null));
+  assert.equal(h.plugin.size(), 3, 'three events, as there always were');
+  assert.equal(h.plugin.calls.filter(one => one === 'create').length, 3, 'none written a second time');
+  assert.equal(h.occurrences.all().length, 3, 'and no plan made twice');
+  assert.equal(h.reconcile().released, 0);
+  assert.equal(h.occurrences.lastInteraction(CARLY).id, dinner.id);
+
+  const settled = () => ({ records: bytes(h), plans: JSON.stringify(plans), links: JSON.stringify(linkIdentity(h, ids)) });
+  const once = settled();
+  h.advance(HOUR);
+  const again = await h.sync.pullAll(WINDOW);
+  const summary = h.reconcile();
+  assert.deepEqual([again.deleted, again.detached, again.changed, again.conflicts, again.missing], [0, 0, 0, 0, 0]);
+  assert.deepEqual([summary.created, summary.changed, summary.released], [0, 0, 0]);
+  assert.deepEqual(settled(), once, 'the same calendar read again is the same Hearth');
+});
+
+test('a calendar list that cannot be read is not evidence either — and a deletion from a calendar that is there is still a deletion', async () => {
+  const h = hearth();
+  const brunch = await onCalendar(h, { title: 'Brunch', participantIds: [CARLY], startDate: at(2, 11) });
+  h.plugin.deleteInCalendar(eventOf(h, brunch.id));
+  h.plugin.failListing = true;
+  const unsure = await h.sync.pullOccurrence(brunch.id);
+  assert.equal(unsure.ok, false);
+  assert.equal(unsure.occurrenceKept, true);
+  assert.ok(h.occurrences.find(brunch.id), 'Hearth could not see whether the calendar is there, so it cannot say the event left it');
+  assert.equal(h.links.forOccurrence(brunch.id).syncStatus, 'failed');
+
+  h.plugin.failListing = false;
+  const confirmed = await h.sync.pullOccurrence(brunch.id);
+  assert.equal(confirmed.deleted, true, 'the 2026-08-05 rule, unchanged, once the calendar is there to be read');
+  assert.equal(h.occurrences.find(brunch.id), null);
+});
+
+test('a link from an older build learns its calendar at the first read, and follows its event to another one', async () => {
+  const h = hearth();
+  const brunch = await onCalendar(h, { title: 'Brunch', participantIds: [CARLY], startDate: at(2, 11) });
+  const eventId = eventOf(h, brunch.id);
+  // Written before Hearth kept the calendar: the event, and nothing about where it lives.
+  h.links.upsert({ ...h.links.forOccurrence(brunch.id), externalCalendarIdentifier: null });
+  assert.equal(h.links.forOccurrence(brunch.id).externalCalendarIdentifier, null);
+
+  await h.sync.pullOccurrence(brunch.id);
+  assert.equal(h.links.forOccurrence(brunch.id).externalCalendarIdentifier, 'CAL-1', 'learned from the first read that found it');
+
+  h.plugin.moveToCalendar(eventId, 'CAL-2');
+  await h.sync.pullOccurrence(brunch.id);
+  assert.equal(h.links.forOccurrence(brunch.id).externalCalendarIdentifier, 'CAL-2', 'and followed to where it lives now');
+  assert.equal(h.occurrences.find(brunch.id).startDate, at(2, 11), 'a different calendar is not a different time');
+
+  h.plugin.takeAway('CAL-2');
+  const away = await h.sync.pullOccurrence(brunch.id);
+  assert.equal(away.reason, 'calendarUnavailable');
+  assert.ok(h.occurrences.find(brunch.id), 'so its own calendar going away is an outage');
+
+  h.plugin.bringBack('CAL-2');
+  h.plugin.takeAway('CAL-1');
+  h.plugin.deleteInCalendar(eventId);
+  const gone = await h.sync.pullOccurrence(brunch.id);
+  assert.equal(gone.deleted, true, 'and its deletion from the calendar it lives in is a deletion, whatever became of the one it left');
+});
+
+test('a plan deleted in Apple Calendar before its evening leaves everything that looks ahead, and nothing that looks back', async () => {
+  const plans = [cardPlan('plan-picnic', 'Picnic', at(3, 12))];
+  const h = hearth({ plans });
+  const call = h.occurrences.recordInteraction({ title: 'Called Carly', participantIds: [CARLY], channel: 'phone', occurredAt: at(-6, 9) }).occurrence;
+  h.reconcile();
+  const picnic = plans[0].occurrenceId;
+  await h.commands.commit_occurrence(picnic);
+  const film = await onCalendar(h, { title: 'Film', participantIds: [CARLY], startDate: at(1, 20) });
+  assert.deepEqual(upcoming(h).map(item => item.sourceId).sort(), [picnic, film.id].sort(), 'both are ahead before anything is deleted');
+
+  h.plugin.deleteInCalendar(eventOf(h, picnic));
+  h.plugin.deleteInCalendar(eventOf(h, film.id));
+  const pulled = await h.sync.pullAll(WINDOW);
+  assert.equal(pulled.deleted, 2);
+  assert.equal(h.reconcile().released, 1);
+  assert.deepEqual({ state: plans[0].state, done: plans[0].done, outcome: plans[0].outcome },
+    { state: 'released', done: true, outcome: 'calendar_deleted' }, 'the card leaves Tending, and the reminder built from it goes with it');
+
+  assert.deepEqual(h.occurrences.scheduled({ from: NOW, to: at(30, 0) }), [], 'nothing that looks ahead holds either one');
+  assert.deepEqual(upcoming(h), []);
+  assert.deepEqual(h.occurrences.interactions(CARLY).map(one => one.id), [call.id], 'no contact was made up for an evening that never came');
+  assert.equal(h.occurrences.lastInteraction(CARLY).id, call.id);
+  assert.equal(quietest(h, CARLY)?.lastInteractionAt, at(-6, 9));
+  const entries = historyOf(h, CARLY).entries;
+  assert.equal(entries.length, 1, 'the card stays in her history, once; the plan-free evening went with its event');
+  assert.deepEqual({ planId: entries[0].planId, occurredAt: entries[0].occurredAt, inTending: entries[0].inTending },
+    { planId: 'plan-picnic', occurredAt: null, inTending: false });
+  assert.equal(statusOf(h, CARLY, 'Picnic'), 'Let rest', 'as a plan let go, never as something that happened');
+
+  const settled = { records: bytes(h), plans: JSON.stringify(plans) };
+  const again = await h.sync.pullAll(WINDOW);
+  assert.equal(again.checked, 0, 'nothing is left linked to look for');
+  assert.equal(h.reconcile().released, 0, 'and nothing is let go twice');
+  assert.deepEqual({ records: bytes(h), plans: JSON.stringify(plans) }, settled);
+  h.advance(4 * DAY);
+  assert.deepEqual(questions(h), [], 'nor does either become a question once its evening would have gone by');
+});
+
+test('a plan moved in Apple Calendar before its evening is the same plan at its new time — on Tending, ahead, and on her page, once', async () => {
+  const plans = [cardPlan('plan-picnic', 'Picnic', at(3, 12))];
+  const h = hearth({ plans });
+  h.reconcile();
+  const picnic = plans[0].occurrenceId;
+  await h.commands.commit_occurrence(picnic);
+  const film = await onCalendar(h, { title: 'Film', participantIds: [CARLY], startDate: at(1, 20) });
+  const events = [eventOf(h, picnic), eventOf(h, film.id)];
+  const writes = h.plugin.calls.length;
+
+  h.plugin.moveInCalendar(events[0], at(5, 13));
+  h.plugin.moveInCalendar(events[1], at(6, 19));
+  const pulled = await h.sync.pullAll(WINDOW);
+  assert.equal(pulled.changed, 2);
+  h.reconcile();
+
+  assert.equal(h.occurrences.all().length, 2, 'the same two plans — nothing made from the moved events');
+  assert.deepEqual([h.occurrences.find(picnic).startDate, h.occurrences.find(film.id).startDate], [at(5, 13), at(6, 19)]);
+  assert.deepEqual({ occurrenceId: plans[0].occurrenceId, whenTimestamp: plans[0].whenTimestamp, state: plans[0].state },
+    { occurrenceId: picnic, whenTimestamp: at(5, 13), state: 'confirmed' }, 'the card Tending draws is the same card, at the new time');
+  assert.deepEqual(h.occurrences.scheduled({ from: NOW, to: at(30, 0) }).map(one => [one.id, one.startDate]),
+    [[picnic, at(5, 13)], [film.id, at(6, 19)]], 'each ahead once, at its new time');
+  assert.deepEqual(upcoming(h).map(item => `${item.sourceId}@${item.when}`).sort(), [`${picnic}@${at(5, 13)}`, `${film.id}@${at(6, 19)}`].sort());
+  const entries = historyOf(h, CARLY).entries;
+  assert.deepEqual(entries.map(entry => entry.startDate).sort(), [at(5, 13), at(6, 19)].sort(), 'one row each on her page, at the new times');
+  assert.deepEqual(h.occurrences.interactions(CARLY), [], 'and a move is not contact');
+  assert.deepEqual(linkIdentity(h, [picnic, film.id]).map(link => [link.event, link.status]), [[events[0], 'synced'], [events[1], 'synced']]);
+  assert.equal(h.plugin.calls.length, writes, 'nothing was written back to the calendar the move came from');
+
+  const settled = { records: bytes(h), plans: JSON.stringify(plans) };
+  const again = await h.sync.pullAll(WINDOW);
+  assert.equal(again.changed, 0);
+  assert.equal(h.reconcile().changed, 0);
+  assert.deepEqual({ records: bytes(h), plans: JSON.stringify(plans) }, settled, 'reading the same move twice moves nothing twice');
+});
+
+test('the same calendar, read again and again, is the same Hearth — whatever it did to each plan', async () => {
+  const plans = [cardPlan('plan-picnic', 'Picnic', at(3, 12)), cardPlan('plan-supper', 'Supper', at(4, 19))];
+  const h = hearth({ plans });
+  h.reconcile();
+  const [picnic, supper] = plans.map(plan => plan.occurrenceId);
+  for (const id of [picnic, supper]) await h.commands.commit_occurrence(id);
+  const dinner = await onCalendar(h, { title: 'Dinner', participantIds: [CARLY], startDate: at(-2, 18) });
+  const lunch = await onCalendar(h, { title: 'Lunch', participantIds: [MOM], startDate: at(-3, 12) });
+  const film = await onCalendar(h, { title: 'Film', participantIds: [NADIA], startDate: at(1, 20) });
+  await h.commands.mark_occurrence_happened(dinner.id);
+  await h.commands.mark_occurrence_did_not_happen(lunch.id);
+  h.plugin.moveToCalendar(eventOf(h, film.id), 'CAL-2');
+  await h.sync.pullOccurrence(film.id);
+
+  // Everything a calendar can do to a plan, at once.
+  h.plugin.deleteInCalendar(eventOf(h, picnic));
+  h.plugin.moveInCalendar(eventOf(h, supper), at(5, 20));
+  h.plugin.deleteInCalendar(eventOf(h, dinner.id));
+  h.plugin.moveInCalendar(eventOf(h, lunch.id), at(8, 12));
+  h.plugin.takeAway('CAL-2');
+  const first = await h.sync.pullAll(WINDOW);
+  h.reconcile();
+  assert.deepEqual([first.deleted, first.changed, first.detached], [1, 1, 2]);
+
+  const ids = [picnic, supper, dinner.id, lunch.id, film.id];
+  const state = () => ({
+    records: bytes(h), plans: JSON.stringify(plans), links: JSON.stringify(linkIdentity(h, ids)),
+    events: h.plugin.size(), writes: h.plugin.calls.length,
+    last: [CARLY, MOM, NADIA].map(id => h.occurrences.lastInteraction(id)?.id ?? null)
+  });
+  const settled = state();
+  assert.deepEqual(settled.last, [dinner.id, null, null], 'only what happened counts as contact');
+  for (const pass of [2, 3, 4]) {
+    h.advance(HOUR);
+    const again = await h.sync.pullAll(WINDOW);
+    const summary = h.reconcile();
+    assert.deepEqual([again.deleted, again.changed, again.detached, again.conflicts], [0, 0, 0, 0], `pass ${pass} finds nothing new`);
+    assert.deepEqual([summary.created, summary.changed, summary.released], [0, 0, 0]);
+    assert.deepEqual(state(), settled, `and after pass ${pass} every store reads exactly as it did after the first`);
+  }
+});
+
+test('the running app brings a plan into step the moment the calendar moves or deletes what it is', () => {
+  const start = APP.indexOf('(function installPlanReconciliation(){');
+  const block = APP.slice(start, APP.indexOf('window.hearthReconcilePlans=reconcile;', start));
+  assert.match(block, /'calendar:occurrence-updated',event=>\{ if\(event\?\.detail\?\.source==='external'\) reconcile\(/,
+    'a move made in Apple Calendar — and only one made there — reaches the plan Tending draws');
+  assert.match(block, /'calendar:external-deleted',\(\)=>reconcile\(/, 'and so does a confirmed deletion');
+  const SYNC = readFileSync('js/calendar/sync-coordinator.js', 'utf8');
+  assert.equal((SYNC.match(/announce\('calendar:occurrence-updated', \{ occurrenceId, source: 'external' \}\)/g) || []).length, 2,
+    'which are exactly the two places the coordinator takes a time from the calendar');
+  assert.equal((SYNC.match(/announce\('calendar:external-deleted'/g) || []).length, 1, 'and the one place it lets a plan go');
 });

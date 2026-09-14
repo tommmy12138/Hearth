@@ -27,7 +27,13 @@
    The fifth is Phase 16's:
 
    5. An answer outlives its calendar event — deleted or moved in Apple Calendar — and can be
-      changed on purpose from the person's page, in two presses, surviving a reload. */
+      changed on purpose from the person's page, in two presses, surviving a reload.
+
+   The seventh is Phase 17's:
+
+   7. What Apple Calendar says is evidence about a plan, not a rewrite of what happened. A plan
+      deleted or moved there is followed on Tending at once, and a calendar that leaves the
+      device for a while deletes nothing and comes back to the same plans. */
 import fs from 'node:fs';
 import { acquireBrowserLock } from './support/browser-lock.mjs';
 
@@ -706,6 +712,194 @@ const smuggled = await call('record_interaction', {
 });
 check('An occurrence link a tool does not define is refused, not quietly honoured',
   smuggled?.ok === false && (await stored(ryanDinner))?.occurredAt === null, smuggled);
+
+/* ── 7. What Apple Calendar says is evidence about a plan, not a rewrite of what happened ──
+   Three things were still reproducible here against `0237f18`. A Tending plan whose event was
+   deleted in Apple Calendar stayed on Tending, reminder and all, beside a toast saying Hearth had
+   let it go. One whose event was moved went on showing the old time. And a calendar that left the
+   device for a while took every plan in it with it for good, saying they had been deleted. This
+   calendar lists its calendars and can lose one without a single read failing — which is how
+   EventKit reports an account signed out. */
+scenario('What Apple Calendar says is evidence about a plan, not a rewrite of what happened');
+const REALITY_CALENDAR = `(() => {
+  const KEY = '__phase17_calendar';
+  const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null') || { events: {}, away: [], next: 0 }; } catch (e) { return { events: {}, away: [], next: 0 }; } };
+  const write = state => localStorage.setItem(KEY, JSON.stringify(state));
+  const shown = state => Object.values(state.events).filter(e => !state.away.includes(e.calendarId));
+  const listeners = [];
+  window.__phase17Calendar = {
+    remove: id => { const s = read(); delete s.events[id]; write(s); },
+    move: (id, startDate, endDate) => { const s = read(); s.events[id] = { ...s.events[id], startDate, endDate, lastModifiedDate: Date.now() + 1000 }; write(s); },
+    takeAway: id => { const s = read(); s.away = [...new Set([...s.away, id])]; write(s); },
+    bringBack: id => { const s = read(); s.away = s.away.filter(one => one !== id); write(s); },
+    count: () => Object.keys(read().events).length,
+    notify: () => listeners.forEach(fn => { try { fn({}); } catch (e) {} })
+  };
+  window.Capacitor = { Plugins: {
+    CapacitorCalendar: {
+      checkPermission: async () => ({ result: 'granted' }),
+      listCalendars: async () => ({ result: ['CAL-HOME'].filter(id => !read().away.includes(id)).map(id => ({ id, title: 'Home' })) }),
+      listEventsInRange: async ({ from, to }) => ({ result: shown(read()).filter(e => e.startDate < to && e.endDate > from) }),
+      createEvent: async payload => { const s = read(); s.next += 1; const id = 'EK-p17-' + s.next; s.events[id] = { id, isAllDay: false, lastModifiedDate: Date.now(), ...payload, calendarId: payload.calendarId || 'CAL-HOME' }; write(s); return { id }; },
+      modifyEvent: async payload => { const s = read(); const e = s.events[payload.id]; if (!e || s.away.includes(e.calendarId)) throw new Error('Event not found'); s.events[payload.id] = { ...e, ...payload, lastModifiedDate: Date.now() }; write(s); return {}; },
+      deleteEvent: async ({ id }) => { const s = read(); delete s.events[id]; write(s); return {}; }
+    },
+    HearthCalendarObserver: { addListener: (name, fn) => { if (name === 'calendarChanged') listeners.push(fn); return { remove() {} }; }, start() {} }
+  } };
+})();`;
+const realityCalendar = await send('Page.addScriptToEvaluateOnNewDocument', { source: REALITY_CALENDAR });
+await boot();
+await evaluate(`(() => {
+  localStorage.setItem('hearth_calendar_context', 'on');
+  window.confirm = () => true;
+  window.__p17Pulled = [];
+  HearthEvents.on('calendar:pulled', event => window.__p17Pulled.push(event.detail));
+  return true;
+})()`);
+const priya = await call('add_hearth_person', { name: 'Priya', reason: 'The user has picnics and suppers with her' });
+const priyaId = priya?.value?.personId;
+await call('record_interaction', { mutation_id: mutation(), person_refs: ['Priya'], channel: 'phone', title: 'Called Priya', occurred_at: dayAt(-6, 9).toISOString() });
+const p17Dinner = await planned('Dinner', -2, 18, 120, priyaId);
+const p17Label = ms => `new Date(${ms}).toLocaleString(undefined,{weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})`;
+const p17Setup = await evaluate(`(async () => {
+  const person = ${JSON.stringify(priyaId)};
+  const card = (id, what, when) => ({ id, personId: person, personIds: [String(person)], activity: what, what, whenTimestamp: when,
+    whenLabel: ${p17Label('when')}, planned: Date.now() - 86400000, done: false, state: 'confirmed', everConfirmed: true });
+  PLANS.push(card('plan-p17-picnic', 'Picnic', ${dayAt(3, 12).getTime()}), card('plan-p17-supper', 'Supper', ${dayAt(5, 19).getTime()}));
+  savePlans();
+  hearthReconcilePlans('phase-17');
+  const ids = { picnic: PLANS.find(p => p.id === 'plan-p17-picnic').occurrenceId, supper: PLANS.find(p => p.id === 'plan-p17-supper').occurrenceId, dinner: ${JSON.stringify(p17Dinner)} };
+  const out = {};
+  for (const [name, id] of Object.entries(ids)) {
+    const receipt = await HearthCalendarStack.commands.commit_occurrence(id);
+    const link = HearthCalendarStack.links.forOccurrence(id);
+    out[name] = { id, written: receipt.externalWritten === true, event: link?.externalEventIdentifier || null, calendar: link?.externalCalendarIdentifier || null };
+  }
+  out.answered = (await HearthCalendarStack.commands.mark_occurrence_happened(ids.dinner)).ok === true;
+  return out;
+})()`);
+check('Two Tending plans ahead and a dinner that happened are events in her calendar, and each link knows which calendar holds it',
+  !!priyaId && p17Setup.answered && ['picnic', 'supper', 'dinner'].every(name => p17Setup[name]?.written && p17Setup[name].event && p17Setup[name].calendar === 'CAL-HOME'), p17Setup);
+const p17Tending = () => evaluate(`(() => {
+  const cardFor = id => document.querySelector('.lifecycle-plan-card[data-lifecycle-plan-id="' + id + '"]');
+  const reminders = window.buildGentleNotificationQueue();
+  const plan = id => { const p = PLANS.find(one => one.id === id); return p && { state: p.state, done: p.done === true, outcome: p.outcome || null, whenTimestamp: p.whenTimestamp, occurrenceId: p.occurrenceId || null }; };
+  return {
+    picnic: { card: !!cardFor('plan-p17-picnic'), reminders: reminders.filter(n => n.relatedId === 'plan-p17-picnic').length, plan: plan('plan-p17-picnic') },
+    supper: { card: !!cardFor('plan-p17-supper'), when: (cardFor('plan-p17-supper')?.querySelector('.lifecycle-plan-when')?.innerText || '').trim(),
+      reminder: reminders.find(n => n.relatedId === 'plan-p17-supper')?.scheduledFor ?? null, plan: plan('plan-p17-supper') },
+    occurrences: HearthCalendarStack.occurrences.all().length
+  };
+})()`);
+const p17Notify = async () => {
+  await evaluate(`(() => { window.__p17Pulled.length = 0; const toast = document.getElementById('toast'); if (toast) toast.innerHTML = ''; __phase17Calendar.notify(); return true; })()`);
+  await sleep(1200);
+  return { pulled: await evaluate(`window.__p17Pulled.slice()`), toast: await evaluate(`(document.getElementById('toast')?.innerText || '').trim()`) };
+};
+await evaluate(`window.go('home')`);
+await sleep(500);
+const p17Before = await p17Tending();
+check('Before the calendar changes anything, both plans are on Tending with a reminder queued',
+  p17Before.picnic.card && p17Before.picnic.reminders === 1 && p17Before.supper.card && p17Before.supper.reminder !== null
+  && p17Before.supper.when === await evaluate(p17Label(dayAt(5, 19).getTime())), p17Before);
+
+// The picnic's event is deleted in Apple Calendar, days before the picnic.
+await evaluate(`__phase17Calendar.remove(${JSON.stringify(p17Setup.picnic.event)}); true`);
+const p17Deleted = await p17Notify();
+const p17AfterDelete = await p17Tending();
+check('Deleting the picnic’s event lets the picnic go in Hearth at once — its card and its reminder leave Tending with no reload, and the toast is true',
+  p17Deleted.pulled[0]?.deleted === 1 && /deleted in Apple Calendar, so Hearth let it go too/.test(p17Deleted.toast)
+  && !p17AfterDelete.picnic.card && p17AfterDelete.picnic.reminders === 0
+  && p17AfterDelete.picnic.plan?.state === 'released' && p17AfterDelete.picnic.plan.outcome === 'calendar_deleted', { p17Deleted, p17AfterDelete });
+const p17Ahead = await call('get_scheduled_occurrences', { start_at: new Date().toISOString(), end_at: new Date(Date.now() + 30 * 86400000).toISOString() });
+const p17ContextAfterDelete = await call('get_person_context', { person_id: priyaId });
+check('Nothing that looks ahead holds the picnic, and nothing that looks back was given it',
+  !(p17Ahead?.value?.occurrences || []).some(one => one.id === p17Setup.picnic.id || one.occurrenceId === p17Setup.picnic.id)
+  && !(p17ContextAfterDelete?.value?.plans || []).some(one => one.occurrenceId === p17Setup.picnic.id)
+  && (p17ContextAfterDelete?.value?.recentInteractions || []).map(one => one.id)[0] === p17Setup.dinner.id,
+  { ahead: p17Ahead?.value, plans: p17ContextAfterDelete?.value?.plans, recent: p17ContextAfterDelete?.value?.recentInteractions });
+
+// The supper's event is dragged a day later in Apple Calendar.
+await evaluate(`__phase17Calendar.move(${JSON.stringify(p17Setup.supper.event)}, ${dayAt(6, 20).getTime()}, ${dayAt(6, 22).getTime()}); true`);
+const p17Moved = await p17Notify();
+const p17AfterMove = await p17Tending();
+check('Moving the supper’s event moves the same supper on Tending at once — same plan, same record, the new time on its card, and its reminder with it',
+  p17Moved.pulled[0]?.changed === 1 && p17AfterMove.supper.card
+  && p17AfterMove.supper.plan?.whenTimestamp === dayAt(6, 20).getTime() && p17AfterMove.supper.plan.occurrenceId === p17Setup.supper.id
+  && p17AfterMove.supper.when === await evaluate(p17Label(dayAt(6, 20).getTime()))
+  && p17AfterMove.supper.reminder > p17Before.supper.reminder
+  && p17AfterMove.occurrences === p17AfterDelete.occurrences, { p17Moved, p17AfterMove, before: p17Before.supper });
+
+/* The supper as Plan draws it on its own day, read fresh: arriving at Plan again starts a new
+   session, which reads the calendar again rather than drawing from what it read before. */
+const p17OnPlan = async () => {
+  await evaluate(`window.go('circle')`); await sleep(300);
+  await evaluate(`window.go('plan')`); await sleep(800);
+  await evaluate(`HearthCalendarSurface.mount({ day: ${dayAt(6, 20).getTime()} })`); await sleep(700);
+  const drawn = await evaluate(`[...document.querySelectorAll('#hearthPlanBody [data-hcal-event]')].filter(el => /Supper/.test(el.innerText || '')).map(el => el.dataset.hcalEvent)`);
+  await evaluate(`window.go('home')`); await sleep(400);
+  return drawn;
+};
+const p17PlanBefore = await p17OnPlan();
+check('Plan draws the moved supper once, as the calendar event it is', p17PlanBefore.length === 1 && p17PlanBefore[0] === p17Setup.supper.event, p17PlanBefore);
+
+// The account holding the calendar is signed out: nothing fails, the events are simply not there.
+const p17Stores = () => evaluate(`JSON.stringify({ occurrences: HearthCalendarStack.occurrences.all(), plans: PLANS,
+  links: HearthCalendarStack.links.all().map(link => [link.occurrenceId, link.externalEventIdentifier, link.externalCalendarIdentifier]) })`);
+const p17BeforeOutage = await p17Stores();
+await evaluate(`__phase17Calendar.takeAway('CAL-HOME'); true`);
+const p17Outage = await p17Notify();
+const p17DuringOutage = await p17Tending();
+check('A calendar that leaves the device deletes nothing, unlinks nothing, and says nothing — the supper stays on Tending',
+  !p17Outage.pulled.some(one => one.deleted || one.detached || one.changed) && !/deleted in Apple Calendar/.test(p17Outage.toast)
+  && await p17Stores() === p17BeforeOutage && p17DuringOutage.supper.card && p17DuringOutage.supper.reminder !== null,
+  { p17Outage, p17DuringOutage });
+const p17ContextOutage = await call('get_person_context', { person_id: priyaId });
+const p17RecentOutage = await call('get_recent_interactions', { person_id: priyaId });
+check('And the dinner that happened is still the last time they saw each other',
+  (p17ContextOutage?.value?.recentInteractions || [])[0]?.id === p17Setup.dinner.id && p17RecentOutage?.value?.found === 2,
+  { recent: p17ContextOutage?.value?.recentInteractions, found: p17RecentOutage?.value?.found });
+const p17PlanOutage = await p17OnPlan();
+check('While the calendar is away, Plan still draws the supper — once, as the plan Hearth is keeping',
+  p17PlanOutage.length === 1 && p17PlanOutage[0] === `hearth:${p17Setup.supper.id}`, p17PlanOutage);
+
+// The account comes back, with its events intact.
+await evaluate(`__phase17Calendar.bringBack('CAL-HOME'); true`);
+const p17Return = await p17Notify();
+const p17Linked = await evaluate(`[${JSON.stringify(p17Setup.supper.id)}, ${JSON.stringify(p17Setup.dinner.id)}].map(id => { const link = HearthCalendarStack.links.forOccurrence(id); return { event: link?.externalEventIdentifier, status: link?.syncStatus, error: link?.lastError ?? null }; })`);
+check('When it comes back, the supper and the dinner are each linked to their own event again — nothing re-created, nothing doubled',
+  !p17Return.pulled.some(one => one.deleted || one.detached || one.changed)
+  && p17Linked[0].event === p17Setup.supper.event && p17Linked[1].event === p17Setup.dinner.event
+  && p17Linked.every(link => link.status === 'synced' && link.error === null)
+  && await evaluate(`__phase17Calendar.count()`) === 2 && await p17Stores() === p17BeforeOutage, { p17Return, p17Linked });
+const p17Again = await p17Notify();
+check('And hearing from the calendar again changes nothing at all', p17Again.pulled.length === 0 && await p17Stores() === p17BeforeOutage, p17Again);
+const p17PlanBack = await p17OnPlan();
+check('And Plan draws the supper once again as its calendar event, never twice', p17PlanBack.length === 1 && p17PlanBack[0] === p17Setup.supper.event, p17PlanBack);
+
+// Reload: the let-go picnic, the moved supper and the dinner that happened come back as themselves.
+await send('Page.navigate', { url: appURL });
+await sleep(1200);
+await ready();
+const p17Reloaded = await evaluate(`(() => {
+  const picnic = PLANS.find(p => p.id === 'plan-p17-picnic'), supper = PLANS.find(p => p.id === 'plan-p17-supper');
+  const dinner = HearthCalendarStack.occurrences.find(${JSON.stringify(p17Setup.dinner.id)});
+  return { picnic: picnic && { state: picnic.state, occurrenceId: picnic.occurrenceId || null }, supper: supper && supper.whenTimestamp,
+    dinner: dinner && { occurredAt: dinner.occurredAt, event: HearthCalendarStack.links.forOccurrence(dinner.id)?.externalEventIdentifier || null },
+    occurrences: HearthCalendarStack.occurrences.all().length };
+})()`);
+check('After a reload the picnic is still let go and was not rebuilt, the supper keeps its new time, and the dinner still happened',
+  p17Reloaded.picnic?.state === 'released' && p17Reloaded.picnic.occurrenceId === null && p17Reloaded.supper === dayAt(6, 20).getTime()
+  && p17Reloaded.dinner?.occurredAt === dayAt(-2, 18).getTime() && p17Reloaded.dinner.event === p17Setup.dinner.event
+  && p17Reloaded.occurrences === p17AfterDelete.occurrences, p17Reloaded);
+const p17Page = await shared('Priya');
+check('Her page holds each evening once, in the right words',
+  p17Page.rows.filter(row => row.name === 'Picnic').length === 1 && p17Page.rows.find(row => row.name === 'Picnic')?.status === 'Let rest'
+  && p17Page.rows.filter(row => row.name === 'Supper').length === 1 && p17Page.rows.find(row => row.name === 'Supper')?.status === 'In Tending'
+  && p17Page.rows.filter(row => row.name === 'Dinner').length === 1 && p17Page.rows.find(row => row.name === 'Dinner')?.status === 'Happened', p17Page.rows);
+await evaluate(`window.go('home')`);
+await sleep(300);
+await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: realityCalendar.identifier });
 
 /* ── The page still behaves like a page ─────────────────────────────────────────────── */
 scenario('Nothing broke around it');

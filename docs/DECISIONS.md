@@ -1398,7 +1398,8 @@ An accidental deletion in Apple Calendar now loses a Hearth plan. The mitigation
 Accepted, except that neither the deletion rule nor the external move rule applies to a plan the
 user has already answered for — superseded in part by 2026-09-11 ("Phase 16: what happened
 belongs to Hearth, and a calendar cannot take it back"). Its event's deletion or move now unlinks
-it and leaves the record as it was.
+it and leaves the record as it was. Refined by 2026-09-14 ("Phase 17"): a deletion counts only
+while the calendar that held the event is still on the device, and the plan row follows at once.
 
 ---
 
@@ -3931,4 +3932,140 @@ user's own. History is the person's page.
 
 ### Status
 
-Accepted. Supersedes in part the 2026-08-05 entry and the Phase 15 entry, as listed above.
+Accepted. Supersedes in part the 2026-08-05 entry and the Phase 15 entry, as listed above. Refined
+by 2026-09-14 ("Phase 17"), which adds what counts as evidence that an event was deleted.
+
+## 2026-09-14 — Phase 17: what a calendar says is evidence, not history
+
+### Context
+
+Phase 16 made an answer outlast its calendar event. This phase was asked to make the life model
+hold whenever an external source changes. Three failures were still reproducible against `0237f18`
+— in the running app, through the app's own calendar observer, over the real stores — before
+anything changed:
+
+- **An outage read as a deletion.** A calendar that leaves the device — an account signed out, a
+  subscription switched off, a calendar still coming back after a restore — takes its events out
+  of every EventKit read without any read failing. The year-wide sweep came back clean, so every
+  unanswered plan in that calendar was removed, every answered one was unlinked, and the user was
+  told "2 plans were deleted in Apple Calendar, so Hearth let them go too." When the calendar came
+  back its events were intact, and the plans were gone for good.
+- **A plan Tending holds did not follow the calendar.** The sync coordinator removed or moved the
+  occurrence, but the plan row reconciled only at boot and on `state:plans`. A picnic deleted in
+  Apple Calendar stayed on Tending with its reminder queued, and `get_person_context` still returned
+  it as a confirmed upcoming plan, beside a toast saying Hearth had let it go. A supper moved there
+  kept its old time on its card and in its reminder.
+- **Reconciliation wrote twice after a deletion.** `releaseDeleted` clears the plan's pointer, so the
+  next reconciliation found nothing to refuse and built the released plan a fresh, cancelled
+  occurrence — against "a plan whose occurrence has been removed is never rebuilt".
+
+### Decision
+
+**One order of precedence, held by the fields that already exist.**
+
+| | What Hearth holds | What an external source may do to it |
+|---|---|---|
+| 1 | **Established history** — an answered plan (`occurredAt`, `outcome: 'did_not_happen'`), recorded contact | Nothing. A moved or deleted event is unlinked and the record stays exactly as it was (Phase 16) |
+| 2 | **What the user did in Hearth** — a plan or link let go, a plan released after its event was deleted, an edit made while the calendar also changed, a corrected answer | Nothing silently. A let-go link is not adopted back, a released plan is not rebuilt, and an edit on both sides is a conflict rather than an overwrite |
+| 3 | **What the source currently shows** — an event's time, place and existence | Moves a plan nobody has answered for, and lets one go — on confirmed evidence only |
+
+**Absence is evidence only where the source is present.** A deletion is confirmed by a clean
+year-wide sweep and — where Hearth knows which calendar held the event — by that calendar still
+being on the device (`event-repository.js` › `verifyExists`, new reason `calendarUnavailable`). A
+calendar that is away, a calendar list that cannot be read, and any failed read are not evidence:
+the occurrence, its answer and its link are left as they are, the link records why (`failed`,
+`lastError`), and nothing is said, because nothing in Hearth changed. When the calendar returns, the
+same link finds the same event and is in step again, and nothing is created twice. Every successful
+read records the calendar the event was seen in, so a link from an older build learns it and an
+event moved to another calendar is followed there. A link that has never learned its calendar has
+only the sweep to go on, as before.
+
+**A plan Tending holds follows what the calendar did, at once.** The app's one plan reconciliation
+also runs when the sync coordinator announces that the calendar moved an occurrence
+(`calendar:occurrence-updated` with `source: 'external'`) or confirmed its deletion
+(`calendar:external-deleted`). A deleted plan leaves Tending, its reminder, and every read that
+looks ahead in the same moment as the toast that says so; a moved one shows its new time on its
+card and in its reminder. Every path that pulls is covered: the observer, a return to the app, and a
+conflict resolved by keeping the calendar's version.
+
+**A plan released because its event was deleted is never rebuilt — at the next pass or any after.**
+The bridge recognises that release by what `releaseDeleted` itself writes (`state: 'released'` with
+`outcome: 'calendar_deleted'`, or its `source: 'calendar_deleted'` log entry). A plan opened again is
+no longer released, and is joined like any other.
+
+**Unchanged:** every 2026-08-05 rule for a plan nobody has answered for, given confirmed evidence;
+every Phase 16 rule for an answered one; and `lastInteraction`, interaction history, shared history
+and people-query, which were already derived from occurrences on every read and are stored nowhere a
+reconciliation could leave stale.
+
+### Rationale
+
+- A deletion is the one sync outcome that destroys something, so it is the one that has to be
+  paranoid about its evidence. EventKit reports an unavailable account by omission, not by error.
+  The one signal that separates "this event was deleted" from "this calendar is not here" is whether
+  the calendar is listed, and the plugin already exposes it.
+- Waiting out an outage fails safe. The worst case, a calendar deleted on purpose, leaves plans the
+  user can let go by tap; the alternative loses plans nobody let go of, silently and for good.
+- The plan row is what the user sees and what the reminder queue reads. A canonical record that
+  changed while its projection did not is Hearth disagreeing with itself, and the toast made the
+  disagreement visible.
+- One reconciliation subscribed to the one announcement for each change, rather than each path
+  remembering to project — the same reason it already runs on `state:plans`.
+
+### Alternatives considered
+
+- **Read a calendar missing from the list as its events deleted.** Indistinguishable from an account
+  signed out, so it destroys plans on an outage.
+- **Unlink during an outage.** Leaves nothing to find the event by when the calendar returns, so the
+  plan and its event drift apart and a later commit writes a second event.
+- **Record the calendar's account, and treat a calendar deleted within a present account as a
+  deletion.** Closer, but a new link field and a guess about intent, with no failing case that needs
+  it; the fail-safe direction already holds.
+- **Announce the outage.** A toast on every return to the app while an account is away says nothing
+  actionable, and every plan it would be about is intact.
+- **Reconcile once per `calendar:pulled`.** Covers the observer but not a conflict resolved by
+  keeping the calendar, which pulls one occurrence without that announcement.
+- **Keep the plan's pointer on release.** Makes `plan.occurrenceId` point at nothing, which every
+  reader of it would have to learn.
+
+### Consequences
+
+- New repository reason `calendarUnavailable`; `verifyExists` takes the link's calendar id. No new
+  store, key or field: `externalCalendarIdentifier` already existed and is now kept current.
+- `js/app.js` › `installPlanReconciliation` subscribes to the two coordinator announcements.
+- `js/domain/plan-bridge.js` › `ensureOccurrence` refuses to rebuild a plan released with its event
+  (`occurrence_deleted`), which `reconcile` already answers by doing nothing further. The calendar
+  export sheet therefore cannot re-export such a plan.
+- Plan draws a plan kept through an outage. `calendar-surface.js` › `hearthOwnedInRange` used to
+  leave every linked occurrence to the calendar's read whenever that read succeeded; it now leaves
+  only one whose event actually came back, so a successful read without the event cannot take the
+  plan off Plan's day. One assertion in `tests/navigation-shell.mjs` changed to pin the stricter rule.
+- `tests/outcome-integrity.mjs` gains eight stories over a stand-in calendar that now behaves like
+  EventKit — events keep their calendar, and calendars can be listed, lost and regained;
+  `tests/browser-core-loop.mjs` gains scenario 7. Against `0237f18`, 7 of the 8 stories and 8 of the
+  11 browser checks fail.
+
+### Superseded by this entry
+
+- **2026-08-05, "only a clean year-wide sweep that finds nothing removes a plan"** — refined: where
+  Hearth knows the event's calendar, that calendar must also still be on the device.
+
+### Still deferred
+
+- **A Hearth edit whose push failed is not remembered as unsynced.** A failed write replaces
+  `locallyModified` with its failure status, and a pull adopts the calendar's schedule whenever the
+  two differ without a conflict. So a plan moved in Hearth while its calendar is away goes back to
+  the calendar's older time when the calendar returns. Reproduced, pre-existing, and about a plan
+  still ahead rather than about history. Fixing it means deciding whether and how an
+  already-confirmed external write is retried or surfaced, which the coordinator deliberately never
+  does on its own.
+- **A calendar deleted on purpose** reads as an outage; its plans stay in Hearth until they are let
+  go by tap or their day passes.
+- **Identifiers that change across a full re-sync.** EventKit can give a calendar or an event a new
+  identifier when an account is removed and added back; Hearth then keeps the plan, and its link
+  cannot find the event again. Not reproducible without a device.
+
+### Status
+
+Accepted. Refines the 2026-08-05 deletion evidence rule and extends Phase 16; supersedes nothing
+else.

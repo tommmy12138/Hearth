@@ -294,18 +294,20 @@
      Strictly a read, through the store the rest of Hearth writes through. Nothing here
      creates, links, or modifies anything, and selecting Plan has never written a record.
 
-     An occurrence that already owns a calendar event is left out when the read succeeded,
-     because it came back from that read wearing `hearth: true` and is already on the day.
-     When the read failed it is not on the day at all, so Hearth draws its own copy — the
-     one case where hiding it would mean an integration failure had erased a plan. */
-  function hearthOwnedInRange(fromMs, toMs, externalReadOk) {
+     An occurrence that already owns a calendar event is left out when that event came back
+     from the read, because it is already on the day wearing `hearth: true`. When the read
+     failed, or succeeded without it — its calendar off the device, which EventKit reports by
+     leaving the events out rather than by failing — it is not on the day at all, so Hearth
+     draws its own copy: hiding it would mean an integration failure had erased a plan. */
+  function hearthOwnedInRange(fromMs, toMs, externalRead) {
     const stack = build();
     if (!stack) return [];
     let alreadyDrawn = new Set();
-    if (externalReadOk) {
+    if (externalRead && externalRead.ok) {
       try {
+        const returned = new Set((externalRead.events || []).map(e => String(e.id)));
         alreadyDrawn = new Set(stack.links.all()
-          .filter(l => l && l.externalEventIdentifier)
+          .filter(l => l && l.externalEventIdentifier && returned.has(String(l.externalEventIdentifier)))
           .map(l => String(l.occurrenceId)));
       } catch (e) { /* an unreadable link table is not a reason to hide a plan */ }
     }
@@ -351,7 +353,7 @@
     const result = (session && session.mode === 'root' && !calendarConnected())
       ? { ok: false, reason: 'disconnected', events: [] }
       : await loadRange(from, to);
-    const owned = hearthOwnedInRange(from, to, result.ok);
+    const owned = hearthOwnedInRange(from, to, result);
     ownedInSpan = owned.length;
     /* A failed read with nothing of Hearth's own behind it leaves the cache empty and
        unclaimed, exactly as before: a day Hearth has not read must never be able to say it

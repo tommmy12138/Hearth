@@ -476,3 +476,50 @@ phases:
       canonical store so that a disconnected calendar hides nothing Hearth itself is holding —
       the previous surface read only EventKit, so with the calendar off it showed nothing at
       all, which would have made Plan a screen that lies.
+
+  - id: phase-17
+    name: Reality and history integrity
+    objective: >
+      Make Hearth's life model keep its historical record when an external calendar changes
+      underneath it, so that what a calendar currently shows can move or let go of a plan nobody
+      has answered for, on confirmed evidence only, while established history and what the user
+      did in Hearth survive every external deletion, move, outage and repeated sync, with no
+      duplicate, resurrected or stale record anywhere a person or the agent reads.
+    status: "completed"
+    depends_on: []
+    acceptance_criteria:
+      - An occurrence answered as happened keeps completed, occurredAt, interaction history, shared history and lastInteraction exactly as they were when its calendar event is deleted, and only its link records the event as gone
+      - A plan nobody has answered for whose event is confirmed deleted before its evening creates no interaction, leaves lastInteraction unchanged, and leaves get_scheduled_occurrences, attention, get_person_context plans, its Tending card and its reminder without a reload
+      - A plan whose event is moved before its evening keeps the same occurrence id and plan row, shows the new time on the occurrence, the plan card, the reminder and the person's shared history, and gains no second occurrence or interaction
+      - A calendar that leaves the device, and a calendar list that cannot be read, delete nothing, unlink nothing, rewrite nothing and announce nothing, and when the calendar returns each plan is linked to the same event with no event created twice
+      - Every successful read records the calendar the event lives in, so a link from an older build learns it and an event moved to another calendar is followed there
+      - A plan released because its calendar event was deleted is never given a new occurrence by any later reconciliation, including after a reload
+      - Running the sync and the plan reconciliation again over an unchanged calendar leaves the occurrence store, the plan rows and the link identities unchanged, asserted over deleted, moved, answered and unavailable plans in one world
+      - Every new story is run against 0237f18 and the phase report states which fail there and why any does not
+      - The order of precedence — established history, then what the user did in Hearth, then what an external source shows — is recorded in docs/DECISIONS.md and docs/architecture/life-model.md
+      - The full node suite, browser navigation, browser smoke and browser core loop pass, with zero console errors in every browser suite
+    non_goals:
+      - Redesigning the occurrence model, the calendar link record, the agent kernel, Tending or navigation
+      - Retrying or surfacing a confirmed calendar write that failed, which this phase records as deferred
+      - Telling a calendar deleted on purpose apart from one that is temporarily away
+      - Any new store, persistent key, record field, provider, or change to email or external context
+    verification:
+      - node --test tests/outcome-integrity.mjs tests/calendar-sync.mjs tests/occurrence-outcome.mjs tests/person-history.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-navigation.mjs, tests/browser-smoke.mjs and tests/browser-core-loop.mjs
+      - npm run autopilot:lint
+    notes: >
+      Owner-directed and carried out by hand, like phase-11, so `completed_at` is deliberately
+      absent. Phases 12 to 16 were also carried out by hand and are recorded in docs/DECISIONS.md
+      and docs/audits/ rather than here; this entry continues the repository's own numbering.
+      The durable rules are docs/DECISIONS.md › "Phase 17"; the reproductions, changes and
+      evidence are docs/audits/phase-17-reality-integrity.md.
+
+      Verified 2026-09-14 on the finished tree. Full node suite 1400 tests, 1376 pass, 0 fail,
+      24 skipped (the live-model evaluations, which skip without a credential); the baseline at
+      0237f18 was 1392 / 1368 / 0 / 24. Browser navigation 42/42, browser smoke 185/185, browser
+      core loop 89/89 (was 75/75), each against real Chrome over CDP with zero console errors.
+      Roadmap lint 0 errors, 0 warnings. Against 0237f18, 7 of the 8 new domain stories and 8 of
+      the first 11 new browser checks fail; the three later Plan checks fail only the outage check
+      without the Plan change. Not verified: a real EventKit calendar, a real account signing out,
+      or a device.

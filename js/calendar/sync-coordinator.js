@@ -9,7 +9,9 @@
    proof — an event dragged eight months out is still an event — and a read that failed is
    not proof of anything at all. Only a clean year-wide sweep that finds nothing removes a
    plan, and a revoked permission short-circuits the whole pass rather than making every
-   linked event look deleted at once.
+   linked event look deleted at once. The same goes for the calendar the event lived in:
+   while it is not on the device, its events are absent from every read without any read
+   failing, and that is an outage to wait out — nothing is removed and nothing is let go.
 
    Both rules stop at a plan the user has already answered for. The calendar owns when a
    plan is meant to be; once somebody has said it happened, or that it didn't, that answer
@@ -178,6 +180,10 @@
       const occurrence = occurrences.find(occurrenceId);
       if (!occurrence) return { ok: false, reason: 'not_found' };
       const found = await events.findById(link.externalEventIdentifier, { aroundMs: occurrence.startDate ?? now() });
+      /* What a successful read saw, recorded as the new baseline. The event's calendar goes with
+         it: a link adopted from an older build learns which calendar to look for, and an event
+         moved to another calendar is followed there, so an outage can be told from a deletion. */
+      const seen = event => ({ externalModificationDate: event.lastModifiedDate, externalCalendarIdentifier: event.calendarId });
       if (!found.ok) {
         if (found.reason === 'missingExternalEvent') {
           /* Absent from the usual window is not the same as deleted. Before removing a
@@ -186,8 +192,12 @@
              a clean sweep that finds nothing is a deletion. */
           /* Centred on now, not on the plan's own start. An event the user dragged far
              forward is near today; a plan whose stored start is stale would otherwise put
-             the search window in the wrong year and read a live event as deleted. */
-          const verified = await events.verifyExists(link.externalEventIdentifier, { aroundMs: now() });
+             the search window in the wrong year and read a live event as deleted. The
+             calendar the event was last seen in has to still be there for "gone" to mean
+             deleted; while it is away the plan, its answer and its link all wait for it. */
+          const verified = await events.verifyExists(link.externalEventIdentifier, {
+            aroundMs: now(), calendarId: link.externalCalendarIdentifier
+          });
           if (!verified.ok) {
             links.setStatus(occurrenceId, SYNC.FAILED, { lastError: verified.reason });
             return { ok: false, reason: verified.reason, occurrenceKept: true };
@@ -202,7 +212,7 @@
               location: moved.location, allDay: moved.allDay,
               timeZone: moved.timeZone || occurrence.timeZone
             });
-            links.markSynced(occurrenceId, { externalModificationDate: moved.lastModifiedDate });
+            links.markSynced(occurrenceId, seen(moved));
             announce('calendar:occurrence-updated', { occurrenceId, source: 'external' });
             return { ok: true, changed: true };
           }
@@ -230,7 +240,7 @@
          than asking the user to choose between two times for an evening already over. */
       if (answered(occurrence)) {
         if (changed) return detach(occurrenceId, 'movedExternally');
-        links.markSynced(occurrenceId, { externalModificationDate: event.lastModifiedDate });
+        links.markSynced(occurrenceId, seen(event));
         return { ok: true, changed: false };
       }
       const classified = links.classifyExternalChange(occurrenceId, event.lastModifiedDate);
@@ -244,7 +254,7 @@
         };
       }
       if (!changed) {
-        links.markSynced(occurrenceId, { externalModificationDate: event.lastModifiedDate });
+        links.markSynced(occurrenceId, seen(event));
         return { ok: true, changed: false };
       }
       occurrences.update(occurrenceId, {
@@ -252,7 +262,7 @@
         location: event.location, allDay: event.allDay,
         timeZone: event.timeZone || occurrence.timeZone
       });
-      links.markSynced(occurrenceId, { externalModificationDate: event.lastModifiedDate });
+      links.markSynced(occurrenceId, seen(event));
       announce('calendar:occurrence-updated', { occurrenceId, source: 'external' });
       return { ok: true, changed: true };
     }

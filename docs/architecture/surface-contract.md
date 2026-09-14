@@ -185,6 +185,9 @@ Correction
   · Occurrences are cancelled, never removed. The one exception is the sync coordinator
     confirming an event was deleted in Apple Calendar, which is the user letting the plan go —
     and only for a plan nobody has answered for. An answered plan's event is unlinked instead.
+    Confirming needs the calendar that held the event to still be on the device; while it is
+    away nothing is removed or unlinked. A plan Tending holds is released or moved in the same
+    moment, and is never rebuilt afterwards (DECISIONS, Phase 17).
   · An answered "did it happen?" is changed from the person's shared history, in two presses.
     A second, different answer through the question itself is still refused. A plan card's
     answer is not yet correctable (DECISIONS, Phase 16).
@@ -442,7 +445,10 @@ The external identity of a Hearth plan and its sync state. Ten states.
 `js/domain/calendar-link.js`.
 
 ```text
-Written by  · js/calendar/sync-coordinator.js, only through the command layer
+Written by  · js/calendar/sync-coordinator.js, only through the command layer — and its pulls,
+              which record the event's calendar on every read and why a read could not
+              confirm anything (`failed`, lastError `calendarUnavailable` while that calendar
+              is off the device)
 Read by     · the calendar surface, list_calendar_attention, plan-bridge
 Visible at  · Calendar sheet — as the event itself, and as a conflict where one exists
               Tending — indirectly, as whether a plan has a calendar affordance

@@ -432,15 +432,18 @@ test('Tending does not carry a second route to Plan', () => {
 });
 
 test('Plan reads canonical occurrences, so a switched-off calendar hides nothing', () => {
-  assert.match(SURFACE, /function hearthOwnedInRange\(fromMs, toMs, externalReadOk\) \{/);
+  assert.match(SURFACE, /function hearthOwnedInRange\(fromMs, toMs, externalRead\) \{/);
   assert.match(SURFACE, /stack\.occurrences\.scheduled\(\{ from: fromMs, to: toMs, limit: 50 \}\)/);
   // Read only: nothing in the Plan path creates, links or modifies a record.
   const owned = SURFACE.slice(SURFACE.indexOf('function hearthOwnedInRange'), SURFACE.indexOf('async function loadMonth'));
   for (const write of ['.create(', '.update(', '.remove(', '.cancel(', 'linkAndCreate', 'pushUpdate', 'recordInteraction']) {
     assert.equal(owned.includes(write), false, `hearthOwnedInRange must not ${write}`);
   }
-  // A plan already on the calendar is not drawn twice — but only when the calendar was read.
-  assert.match(SURFACE, /if \(externalReadOk\) \{[\s\S]*?alreadyDrawn = new Set\(stack\.links\.all\(\)/);
+  // A plan already on the calendar is not drawn twice — but only when its event came back from
+  // the read. A read that succeeded without it (its calendar off the device) hides nothing.
+  assert.match(SURFACE, /if \(externalRead && externalRead\.ok\) \{[\s\S]*?alreadyDrawn = new Set\(stack\.links\.all\(\)/);
+  assert.match(SURFACE, /\.filter\(l => l && l\.externalEventIdentifier && returned\.has\(String\(l\.externalEventIdentifier\)\)\)/);
+  assert.match(SURFACE, /const owned = hearthOwnedInRange\(from, to, result\);/);
   assert.match(SURFACE, /\.filter\(o => o && o\.startDate !== null && !alreadyDrawn\.has\(String\(o\.id\)\)\)/);
 });
 

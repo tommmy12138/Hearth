@@ -230,8 +230,9 @@ plan exported to Apple Calendar held its event id on the plan and created no lin
 committing the same dinner through the command path wrote a **second** calendar event.
 
 There is one canonical record now. `js/domain/plan-bridge.js` joins every plan to one
-occurrence, adopts the calendar events the old export path created, and runs at boot and on
-every plan change; it is idempotent and writes nothing when nothing differs. The export
+occurrence, adopts the calendar events the old export path created, and runs at boot, on
+every plan change, and whenever Apple Calendar moves or deletes the occurrence under a plan; it
+is idempotent and writes nothing when nothing differs. The export
 sheet's submit handler goes through `HearthCommands` rather than calling
 `hearthCalendar.createEvent` directly, so every event the product creates has a link, a
 conflict baseline, and external-deletion tracking. A plan whose occurrence was removed by a

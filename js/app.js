@@ -12621,6 +12621,13 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     if(!window.HearthCalendarStack) window.HearthCalendarSurface?.stack?.();
     reconcile('boot');
     window.HearthEvents?.on?.(window.HearthEvent?.STATE_PLANS||'state:plans',()=>reconcile('plans-changed'));
+    /* Apple Calendar can change the occurrence under a plan without any plan being saved: an
+       event moved there moves the occurrence, and one confirmed deleted there removes it. Until
+       the plan follows, Tending keeps drawing the old time — or a card, and a reminder, for a
+       dinner that is gone, beside a toast saying Hearth let it go. So the plan is brought into
+       step the moment the calendar says so, by this same reconciliation. */
+    window.HearthEvents?.on?.('calendar:occurrence-updated',event=>{ if(event?.detail?.source==='external') reconcile('calendar-moved'); });
+    window.HearthEvents?.on?.('calendar:external-deleted',()=>reconcile('calendar-deleted'));
   }
   window.hearthReconcilePlans=reconcile;
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);

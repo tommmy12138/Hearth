@@ -53,6 +53,12 @@
   const sameIds = (left, right) => left.length === right.length
     && left.every((value, index) => value === right[index]);
 
+  /* A plan `releaseDeleted` let go because its calendar event was deleted, and still let go. It
+     says so in the two places that release writes and nothing else does; a plan opened again is
+     no longer released, and is a plan like any other. */
+  const releasedWithItsEvent = plan => plan?.state === 'released' && (plan.outcome === 'calendar_deleted'
+    || (Array.isArray(plan.stateLog) && plan.stateLog.some(entry => entry && entry.source === 'calendar_deleted')));
+
   function createPlanBridge({ occurrences, links, plans, persistPlans, lifecycleOf, now = Date.now } = {}) {
     if (!occurrences || !links) throw new Error('createPlanBridge requires occurrences and links');
     if (typeof plans !== 'function' || typeof persistPlans !== 'function') {
@@ -99,6 +105,12 @@
          dinner they cancelled in Calendar, which is the worst possible reading of "keep
          them in step". */
       if (stated) return { ok: false, reason: 'occurrence_deleted', occurrenceId: String(stated) };
+
+      /* Nor rebuilt on the pass after. Releasing clears the pointer so nothing follows it, which
+         left the guard above nothing to find next time — and the next reconciliation built the
+         plan a fresh, cancelled occurrence it never had, writing on its second run what its first
+         had just settled. */
+      if (releasedWithItsEvent(plan)) return { ok: false, reason: 'occurrence_deleted', occurrenceId: null };
 
       const adopted = occurrences.byLegacyPlanId(plan.id);
       if (adopted) {

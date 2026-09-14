@@ -102,15 +102,17 @@ There is now one canonical record for a planned life activity, and the division 
 | **CalendarLink** | The external identity and its sync state | Anything Hearth means by the plan |
 | **Apple Calendar event** | Schedule facts, once linked | Meaning, participants, intention |
 
-`js/domain/plan-bridge.js` keeps them in step. It is idempotent by `legacyPlanId`, writes nothing when nothing differs, and runs at boot and on every `state:plans` event. Its three rules:
+`js/domain/plan-bridge.js` keeps them in step. It is idempotent by `legacyPlanId`, writes nothing when nothing differs, and runs at boot, on every `state:plans` event, and the moment the sync coordinator reports that Apple Calendar moved an occurrence or confirmed its deletion. Its three rules:
 
 - While a plan has no calendar event, the plan is where the user edits and the occurrence follows it.
 - Once it has one, the calendar owns schedule facts, so the occurrence's time is projected onto the plan rather than overwritten by it.
 - The workflow state always follows the plan, because Tending is where the user says what happened.
 
-Two consequences worth stating plainly. A plan whose occurrence has been removed is **never rebuilt** — occurrences are cancelled rather than removed, and the single exception is the sync coordinator confirming an event was deleted in Apple Calendar, which is the user letting the plan go. And `plan.occurrenceId` now means "has a canonical record", not "is on the calendar"; the second question is `links.forOccurrence(id).externalEventIdentifier`.
+Two consequences worth stating plainly. A plan whose occurrence has been removed is **never rebuilt**, at the next reconciliation or any after it — occurrences are cancelled rather than removed, and the single exception is the sync coordinator confirming an event was deleted in Apple Calendar, which is the user letting the plan go. And `plan.occurrenceId` now means "has a canonical record", not "is on the calendar"; the second question is `links.forOccurrence(id).externalEventIdentifier`.
 
 **The calendar's authority ends at an answer.** It owns when a plan is meant to be — start, end, all-day, place, which event. Hearth owns whether it happened — `occurredAt`, `outcome` — and everything that follows from that. Once the user has said a plan happened or didn't (`isAnswered`), its time is history: the store refuses to move it, whoever asks, and an external move or deletion of its event unlinks the event and leaves the record exactly as it was. The deletion exception above therefore applies only to plans nobody has answered for. Hearth never reads a moved event as a second attempt; a new evening is a new plan. See DECISIONS, Phase 16.
+
+**What a source says is evidence; what happened is history.** Hearth weighs what it holds in one order: established history first (an answered plan, recorded contact), then what the user did in Hearth (a plan or link let go, a released plan, an edit made while the calendar also changed), then what an external source currently shows. A source may move or let go of a plan nobody has answered for; it may not erase or rewrite history, or silently undo what the user did. And absence is evidence only where the source is present: a calendar that has left the device hides every event in it without a read failing, so a deletion is confirmed only while the calendar that held the event is still listed. While it is away, every plan, answer and link waits for it. See DECISIONS, Phase 17, which also records the one known gap: a time edited in Hearth whose push to the calendar failed is not yet remembered as unsynced.
 
 ### Interaction
 
