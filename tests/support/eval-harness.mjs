@@ -103,7 +103,9 @@ export const READ_TOOL_NAMES = new Set([
   'get_scheduled_occurrences', 'get_current_opportunities', 'get_plan', 'get_occurrence',
   'check_calendar_availability', 'get_calendar_authorization_status', 'list_calendar_attention',
   // The Journal's day-scoped read. It composes four stores and writes to none of them.
-  'get_day'
+  'get_day',
+  // The user's groups: which there are, who is in one, and which one a person is in.
+  'list_person_groups', 'get_group_members', 'get_person_groups'
 ]);
 
 /* Retrieval that actually went looking for something about the user's life. `resolve_person`
@@ -120,7 +122,10 @@ export const CONTEXT_READ_NAMES = new Set([
   'list_people', 'get_self_context', 'get_scheduled_occurrences', 'get_current_opportunities',
   /* Reading a day is reading about the user's life — the same category as reading a week,
      and for the same reason: it goes and looks rather than establishing who is meant. */
-  'get_day'
+  'get_day',
+  /* Who is in a group, and which groups someone is in, are facts about the user's life the
+     same way a person's context is. */
+  'list_person_groups', 'get_group_members', 'get_person_groups'
 ]);
 
 /* ── Phase 4: one conversation, as comparable data ──────────────────────── */
@@ -206,7 +211,10 @@ export function captureInvariants(world, results) {
       resultChars: action.resultChars ?? null,
       attempts: action.attempts ?? null,
       externalWritten: action.externalWritten === true,
-      error: action.error ?? null
+      error: action.error ?? null,
+      /* What the receipt itself said — `ambiguous_person`, `similar_group` — which is how a
+         question asked through a write is told apart from a write that failed. */
+      receiptStatus: action.value?.status ?? null
     })),
 
     // What was reached, in order, and whether anything was looked up at all.
@@ -234,6 +242,12 @@ export function captureInvariants(world, results) {
       startsAt: record.startsAt ?? null
     })),
     peopleCount: (state.people || []).length,
+    // Each current group, by name, with who is in it.
+    groups: (state.groups || []).filter(group => group.state === 'active').map(group => ({
+      name: group.name,
+      memberIds: (group.memberships || []).filter(membership => membership.removedAt === null)
+        .map(membership => String(membership.personId)).sort()
+    })),
 
     /* What the kernel said, which is the only evidence an action happened. `externalWritten`
        is separated from `executed` because a tool can succeed while writing nothing outside

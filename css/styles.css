@@ -7032,9 +7032,11 @@ html{ font-size:16px; }
 .hearth-groups-heading small{font-size:0.71875rem;color:var(--muted);}
 .hearth-group-card{width:100%;min-height:76px;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:3px;padding:14px 15px;border-radius:20px;border:1px solid rgba(255,243,227,.10);background:rgba(255,243,227,.035);color:var(--cream);font-family:'Figtree',system-ui,sans-serif;}
 .hearth-group-card:active{transform:scale(.99);}
-.hearth-group-card-name{font-family:'EB Garamond',Georgia,serif;font-size:1.1875rem;font-weight:650;line-height:1.15;}
-.hearth-group-card-members{font-size:0.8125rem;line-height:1.4;color:var(--cream);}
-.hearth-group-card-private{font-size:0.71875rem;line-height:1.35;color:var(--muted);}
+.hearth-group-card-top{width:100%;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0;}
+.hearth-group-card-name{font-family:'EB Garamond',Georgia,serif;font-size:1.1875rem;font-weight:650;line-height:1.15;min-width:0;overflow-wrap:anywhere;}
+/* The count, drawn the way a category header draws its own. */
+.hearth-group-card-count{flex:0 0 auto;padding:3px 9px;border-radius:999px;font-size:0.6875rem;font-weight:720;line-height:1.3;color:color-mix(in srgb, var(--brass) 76%, var(--cream));background:color-mix(in srgb, var(--brass) 12%, transparent);border:1px solid color-mix(in srgb, var(--brass) 18%, transparent);}
+.hearth-group-card-members{font-size:0.8125rem;line-height:1.4;color:var(--cream);overflow-wrap:anywhere;}
 #hearthGroupEditorOverlay{z-index:10002;}
 #hearthGroupEditor{z-index:10003;}
 .hearth-group-editor{font-family:'Figtree',system-ui,sans-serif;}
@@ -7052,14 +7054,34 @@ html{ font-size:16px; }
 .hearth-group-editor-actions{display:grid;gap:9px;}
 .hearth-group-editor-actions .save,.hearth-group-editor-actions .story-save{min-height:46px;margin:0;width:100%;}
 .hearth-group-archive{min-height:44px;border:0;background:transparent;color:var(--muted);font:700 0.8125rem 'Figtree',system-ui,sans-serif;}
+/* Viewing a group: its name with Edit beside it, the way a person's cover carries its own, and
+   the people in it as rows that open their page. */
+.hearth-group-view-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0;}
+.hearth-group-view-head .showup-title{min-width:0;overflow-wrap:anywhere;}
+.hearth-group-view-edit{flex:0 0 auto;min-height:44px;min-width:44px;padding:6px 4px;border:0;background:transparent;color:var(--ember-soft);font:800 0.8125rem 'Figtree',system-ui,sans-serif;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+.hearth-group-view-edit:focus-visible,.hearth-group-view-person:focus-visible{outline:2px solid var(--ember);outline-offset:2px;}
+.hearth-group-view-edit[hidden],.hearth-group-view-members[hidden],.hearth-group-name-field[hidden],.hearth-group-members[hidden],.hearth-group-editor-actions[hidden],.hearth-group-delete-confirm[hidden]{display:none;}
+.hearth-group-editor-saved{margin:0 0 8px;font-size:0.8125rem;line-height:1.4;color:var(--muted);}
+.hearth-group-editor-saved:empty{display:none;}
+.hearth-group-delete-confirm{display:grid;gap:10px;}
+.hearth-group-delete-question{margin:2px 0 0;font-size:0.9375rem;font-weight:750;line-height:1.35;color:var(--cream);overflow-wrap:anywhere;}
+.hearth-group-delete-question:focus-visible{outline:2px solid var(--ember);outline-offset:3px;border-radius:6px;}
+.hearth-group-view-members{display:grid;gap:7px;margin:0 0 14px;}
+.hearth-group-view-person{width:100%;min-height:46px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:var(--tint-4);color:var(--cream);text-align:left;font-family:'Figtree',system-ui,sans-serif;cursor:pointer;}
+.hearth-group-view-person:active{transform:scale(.99);}
+.hearth-group-view-person-name{font-size:0.875rem;font-weight:700;line-height:1.35;min-width:0;overflow-wrap:anywhere;}
+.hearth-group-view-person-meta{flex:0 1 auto;max-width:45%;text-align:right;overflow-wrap:anywhere;font-size:0.71875rem;line-height:1.35;color:var(--muted);}
 .ob-create-group{width:100%;min-height:64px;margin-top:2px;}
 .ob-groups-list{display:grid;gap:8px;margin-top:2px;}
 .ob-group-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 13px;border-radius:14px;border:1px solid rgba(255,243,227,.10);background:rgba(255,243,227,.04);}
 .ob-group-private{font-size:0.71875rem;line-height:1.35;color:var(--muted);margin-top:3px;}
 .ob-group-edit{min-height:44px;flex:0 0 auto;border:0;background:transparent;color:var(--ember-soft);font:750 0.8125rem 'Figtree',system-ui,sans-serif;padding:8px;}
 .ob-group-status{color:var(--brass);font-size:0.8125rem;line-height:1.5;padding:9px 2px;}
-body[data-theme="day"] .hearth-group-card,body[data-theme="day"] .ob-group-row,body[data-theme="day"] .hearth-group-member-choice{background:rgba(255,255,255,.48);border-color:rgba(70,51,36,.11);}
-body[data-theme="day"] .hearth-group-card,body[data-theme="day"] .hearth-group-card-members,body[data-theme="day"] .hearth-group-members legend{color:#2a1a11;}
+body[data-theme="day"] .hearth-group-card,body[data-theme="day"] .ob-group-row,body[data-theme="day"] .hearth-group-member-choice,body[data-theme="day"] .hearth-group-view-person{background:rgba(255,255,255,.48);border-color:rgba(70,51,36,.11);}
+body[data-theme="day"] .hearth-group-card,body[data-theme="day"] .hearth-group-card-members,body[data-theme="day"] .hearth-group-members legend,body[data-theme="day"] .hearth-group-view-person{color:#2a1a11;}
+body[data-theme="day"] .hearth-group-card-count{color:#6f4b2d;}
+/* Ember-soft is 2.9:1 on the day sheet; this is the day theme's own warm label colour, 4.7:1. */
+body[data-theme="day"] .hearth-group-view-edit{color:#a8542a;}
 body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 @media(max-width:350px){
   #screen-circle .circle-actions{grid-template-columns:1fr !important;}
@@ -7634,6 +7656,10 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .person-knowledge-text{margin-top:3px;font-family:"Figtree",sans-serif;font-size:.84375rem;font-weight:700;line-height:1.45;color:var(--cream);overflow-wrap:anywhere}
 .person-knowledge-main>.person-knowledge-text:first-child{margin-top:0}
 .person-knowledge-date{flex:0 0 auto;font-family:"Figtree",sans-serif;font-size:.71875rem;line-height:1.4;color:var(--muted);white-space:nowrap}
+/* A row that opens something — a group — keeps the row's look and gains a touch target. */
+.person-knowledge-link{width:100%;min-height:44px;align-items:center;margin:0;border:0;border-top:1px solid var(--line);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.person-knowledge-link:first-child{border-top:0}
+.person-knowledge-link:focus-visible{outline:2px solid var(--ember);outline-offset:2px;border-radius:10px}
 
 .lifecycle-overlay{position:fixed;inset:0;z-index:970;background:rgba(15,9,6,.58);opacity:0;visibility:hidden;transition:opacity .22s ease,visibility .22s ease}
 .lifecycle-overlay.show{opacity:1;visibility:visible}

@@ -47,6 +47,10 @@
        12th" are different questions; get_scheduled_occurrences answers the first and this
        answers the second, over what Hearth actually holds for that day. */
     'get_day',
+    /* The user's groups: which there are, who is in one, which one somebody is in. */
+    'list_person_groups',
+    'get_group_members',
+    'get_person_groups',
     'get_plan',
     'get_occurrence',
     'check_calendar_availability',
@@ -84,6 +88,18 @@
     'complete_commitment',
     'cancel_commitment',
     'forget_moment'
+  ]);
+
+  /* The user's groups — who belongs in "Startup Network". Local, and none of them tells
+     anyone or grants access. Four are undone by the opposite sentence. Deleting a group is
+     held by the kernel until the user approves it in Hearth, because anything that deletes is
+     answered by a person; its people are never touched. */
+  const GROUP_TOOLS = Object.freeze([
+    'create_person_group',
+    'add_person_to_group',
+    'remove_person_from_group',
+    'rename_person_group',
+    'delete_person_group'
   ]);
 
   /* Planning inside Hearth. These write nothing to any calendar — that is the next tier,
@@ -135,7 +151,7 @@
      on deliberately — see docs/AI.md and the EventKit gate. */
   function conversationTools({ calendarWrites = false } = {}) {
     return [
-      ...READ_TOOLS, ...PERSON_TOOLS, ...CAPTURE_TOOLS, ...CORRECTION_TOOLS, ...PLANNING_TOOLS,
+      ...READ_TOOLS, ...PERSON_TOOLS, ...CAPTURE_TOOLS, ...CORRECTION_TOOLS, ...GROUP_TOOLS, ...PLANNING_TOOLS,
       ...(calendarWrites ? CALENDAR_WRITE_TOOLS : [])
     ];
   }
@@ -161,7 +177,7 @@
     '## People Hearth knows of, and people Hearth holds',
     'Hearth holds a small number of relationships. The user\'s contacts are a much larger list of names Hearth can merely recognise. Finding someone in contacts does not mean Hearth is helping with them.',
     'When resolve_person finds nobody, it may report identities of that name. That is an identity, not a relationship — say who you think they mean, and do not treat them as someone Hearth already holds.',
-    'Start holding someone only when the conversation gives a reason to: the user misses them, wants to see or contact them, promised them something, is planning something with them, or told you something about them worth keeping. Then call promote_identity_to_person with the identity_key, or add_hearth_person if Hearth could not recognise them at all.',
+    'Start holding someone only when the conversation gives a reason to: the user misses them, wants to see or contact them, promised them something, is planning something with them, wants them in one of their groups, or told you something about them worth keeping. Then call promote_identity_to_person with the identity_key, or add_hearth_person if Hearth could not recognise them at all.',
     'search_identities answering "empty" is not the same as "unavailable". Empty means Hearth is allowed to look and there is nobody stored to find — never ask the user for access they have already given. Unavailable means Hearth cannot look, so say that rather than telling them someone is not in their contacts.',
     'Do not start holding someone who was simply mentioned. A dentist, a colleague named in passing, someone in an anecdote — resolve them if it helps you answer, and leave it there. Most people who come up in conversation should stay where they are.',
     'When identity is uncertain, ask before starting to hold anyone. Two contacts sharing a name is a question, never a guess — name what tells them apart, like where they work. When identity is clear, do not ask permission to help: someone saying they miss a person and want to reach out has already answered that.',
@@ -194,6 +210,17 @@
     'Before creating a plan, look for the one that already exists. "Move dinner with Jamie to Sunday" changes the existing dinner; it does not make a second one.',
     'What the user has on comes from get_scheduled_occurrences. Work the period out yourself from today\'s date and local time in your context — "this week", "tonight", "the next few days" — and ask for that range. It is the only way to find a plan without already knowing whose it is.',
     'A broad question about the days ahead usually needs more than one of these: what they have on, what they owe, and what Hearth noticed. Ask for them together in one go rather than one at a time, and leave out the ones the question does not need.',
+    '',
+    '## Groups',
+    'Groups are the user\'s own named sets of people — "Startup Network", "Technical Cofounder Prospects". One person can be in many. They are private: nobody in them is told anything.',
+    '"Add Jake to my Startup Network" is add_person_to_group with the person and every group they named, in one call. A group that does not exist yet is started for them; do not ask first. Several people means one call each.',
+    'If it says the person could be several people, ask which one, naming them. Hearth holds the request: when your situation says a group change is waiting on the user\'s answer and they have now given it, make that call again with the person or group they chose. If they have moved on, let it go.',
+    'If it says the name is close to a group they already have, ask whether they meant that one. Pass confirm_new_group only when they say it is a new group.',
+    'If the person is not in Hearth, start holding them first — being put in one of their groups is reason enough — then add them by person_id.',
+    'Someone put in a group often arrives with more: "I met Daniel tonight, he\'s a CS student at BYU, add him to Technical Cofounder Prospects." Keep what is worth keeping about them the way you keep anything, and something the user promised them is a commitment. A group holds people, not notes.',
+    '"Who is in X" is get_group_members, "what groups is X in" is get_person_groups, and "what groups do I have" is list_person_groups. When the user\'s words do not match a group\'s name, look at their groups before saying there is no such group.',
+    'A group is how the user sorts their people, never a verdict on them: do not rank, score, or grade anyone in one.',
+    'Deleting a group needs the user\'s approval in Hearth. Its people stay; only the group goes.',
     '',
     '## Corrections',
     'When the user corrects something, correct it — do not add a contradicting note beside the old one, or Hearth will go on repeating what they just fixed.',
@@ -249,7 +276,7 @@
   }
 
   return Object.freeze({
-    READ_TOOLS, PERSON_TOOLS, CAPTURE_TOOLS, CORRECTION_TOOLS, PLANNING_TOOLS, CALENDAR_WRITE_TOOLS,
+    READ_TOOLS, PERSON_TOOLS, CAPTURE_TOOLS, CORRECTION_TOOLS, GROUP_TOOLS, PLANNING_TOOLS, CALENDAR_WRITE_TOOLS,
     WITHHELD_TOOLS,
     conversationTools, withPersona,
     CONVERSATION_INSTRUCTIONS, REALTIME_INSTRUCTIONS

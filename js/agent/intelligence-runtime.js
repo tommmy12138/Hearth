@@ -282,6 +282,12 @@
       if (lastTurnPersonIds.length && context.recentlyDiscussed?.length) {
         lines.push(`Just discussed: ${context.recentlyDiscussed.join(', ')}.`);
       }
+      /* A change Hearth asked the user about and is still holding — "which Alex?" — so their
+         answer can finish it on a later turn even though that turn's tool results are gone.
+         The lines are the caller's own sentences; this file only carries them. */
+      if (Array.isArray(context.awaiting) && context.awaiting.length) {
+        lines.push(`Waiting on the user's answer: ${context.awaiting.map(line => clean(line, 400)).join(' ')}`);
+      }
       const waiting = pendingActions();
       if (waiting.length) {
         lines.push(`Waiting for the user to approve: ${waiting.map(item => `${item.summary || item.tool} (${item.actionId})`).join('; ')}.`);
@@ -396,7 +402,11 @@
         record.status = ACTION_STATUS.PENDING_CONFIRMATION;
         record.confirmationToken = raw.confirmationToken || null;
         record.expiresAt = raw.expiresAt || null;
-        record.summary = describeAction(record.tool, call.arguments);
+        /* The capability's own sentence when it wrote one — the thing actually being approved,
+           resolved by Hearth — and otherwise a plain rendering of the call. */
+        record.summary = typeof raw.summary === 'string' && raw.summary.trim()
+          ? clean(raw.summary, 200)
+          : describeAction(record.tool, call.arguments);
       } else if (raw?.ok && operationFailed(raw)) {
         /* The tool ran and the thing it was asked to do did not happen. Two different
            layers, two different answers, and only the inner one is what the user cares
@@ -526,7 +536,12 @@
           turnRecord.roundTrips = pass + 1;
           const modelStart = now();
           const instructionText = resolveInstructions();
-          const built = buildInput(pass === 0 ? text : null);
+          /* What the user said this turn, on every pass. It is not in `turns` until the turn
+             ends, and the provider keeps nothing between requests, so a pass that left it out
+             asked the model to finish a request it could no longer see: "add him to Technical
+             Cofounder Prospects" reached the third pass of that turn as a person just created
+             and no instruction about what to do with them. */
+          const built = buildInput(text);
           const offered = availableTools();
           /* The semantic decomposition of this request, by Hearth's own three layers rather
              than by the provider's item types. Measured before the call so it is recorded

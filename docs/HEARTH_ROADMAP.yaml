@@ -570,3 +570,51 @@ phases:
       111/111 (was 89/89; scenario 8 adds 22), each run on its own against real Chrome over CDP after
       the full suite with zero console errors. Roadmap lint 0 errors, 0 warnings. Not verified: a
       device, VoiceOver, a real EventKit calendar, or a live model behind Ask Hearth.
+
+  - id: phase-19
+    name: Conversational people groups
+    objective: >
+      Let the user organize the people in their life into their own named groups by saying so —
+      add, remove, create, rename, delete, and ask who is in a group or which groups someone is
+      in — with one group per name, persistent explicit membership over the one canonical person
+      layer, a question rather than a guess whenever a person or group is unclear, and My Folks
+      showing each group, its people, and a person's groups.
+    status: "completed"
+    depends_on:
+      - phase-18
+    acceptance_criteria:
+      - A group needs only a name, and any spelling of a name — case, spacing, a leading "my", a trailing plural — reaches the one group of that name and never starts a second
+      - add_person_to_group resolves the person through the entity resolver, writes nothing and returns the candidates when the name is several people, and starts a group that does not exist unless a close name already does
+      - A name Hearth does not hold is never created by a group tool; the receipt names add_hearth_person or promote_identity_to_person, and the person added that way can then be grouped
+      - A group change waiting on the user's answer is carried into the next turn's situation block and completes from the answer alone; it is let go after one unanswered turn
+      - Adding someone already in a group writes nothing; removing closes the membership and keeps its record; deleting removes the group and touches no person
+      - delete_person_group is confirmation_required, bound to the group's id when proposed, shown on the approval card in Hearth's own sentence, and not offered to voice
+      - get_person_context carries a person's groups as names and ids, list_people takes a group filter that never widens to everybody, and every group read writes nothing
+      - My Folks shows each group with a count and a preview, a group opens on its people, Edit renames, chooses members and deletes after asking once, and a person's page lists their groups
+      - Memberships survive a reload, and a failed write changes nothing in memory or storage
+      - Every model pass of a turn carries the user's sentence before that turn's tool results
+      - The full node suite, browser navigation, browser smoke, browser core loop and browser groups pass with zero console errors, and roadmap lint passes
+    non_goals:
+      - A second people database, a category property, or notes stored on a group
+      - Integrations with LinkedIn, Instagram, Facebook or WhatsApp, networking analytics, relationship scoring, or cloud sync
+      - A My Folks redesign, group-backed planning, or restoring deleted groups
+      - Replacing the model's words when a reply contradicts a failed receipt
+    verification:
+      - node --test tests/person-groups.mjs tests/person-groups-conversation.mjs tests/intelligence-runtime.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-navigation.mjs, tests/browser-smoke.mjs, tests/browser-core-loop.mjs and tests/browser-groups.mjs, with Node and Chrome in one timezone
+      - npm run autopilot:lint
+    notes: >
+      Owner-directed and carried out by hand, like phase-11, phase-17 and phase-18, so
+      `completed_at` is deliberately absent. The durable rules are docs/DECISIONS.md › "Groups are
+      said, not only edited". The dogfood scenarios A–F are tests/browser-groups.mjs, run in Chrome
+      against a scripted model at the configured endpoint; no live model has run them, and
+      tests/live-intelligence-evals.mjs P22a–d grade one as soon as a key or endpoint exists.
+
+      Verified 2026-09-23 on the finished tree, with Node and Chrome in one timezone. Full node
+      suite 1465 tests, 1437 pass, 0 fail, 28 skipped (the live-model evaluations, which skip without
+      a credential, now including P22a–d); at 0df0d43 it was 1415 tests. Browser navigation 42/42,
+      browser smoke 186/186 (was 185/185), browser core loop 111/111, browser groups 41/41 (new),
+      each against real Chrome over CDP with zero console errors. The new runtime test fails against
+      0df0d43. Roadmap lint 0 errors, 0 warnings. Not verified: a live model, a device, VoiceOver,
+      or the iOS WebView.

@@ -32,7 +32,10 @@
     'list_people', 'get_self_context',
     /* One day, across kinds. "What happened on the 12th" is a question about the user's
        life on a date, not about the screen they asked it from, and it writes nothing. */
-    'get_day'
+    'get_day',
+    /* The user's groups. "Who is in my Startup Network" is about their life, not about
+       whatever screen they asked from. */
+    'list_person_groups', 'get_group_members', 'get_person_groups'
   ]);
   /* True wherever the user is standing, because what they are standing on has nothing to do
      with it. See the life-context tools below for why these are not screen-scoped: each
@@ -52,7 +55,12 @@
     /* The user's own words about a day, for the same reason as the rest of this list: they
        may be telling Hearth about their day from anywhere, and scoping it to a screen would
        mean Hearth kept a journal only while Tales happened to be open. */
-    'write_journal_entry'
+    'write_journal_entry',
+    /* Putting someone in a group, taking them out, starting or renaming one. "I met Kevin
+       tonight, add him to Technical Cofounder Prospects" is said walking out of an event, not
+       standing in My Folks. Each writes one local record, tells no one, and is undone by the
+       opposite sentence. Deleting a group is not here: see GROUP_DELETE. */
+    'create_person_group', 'add_person_to_group', 'remove_person_from_group', 'rename_person_group'
   ]);
   /* The four roots, and nothing else.
 
@@ -113,6 +121,9 @@
   const plans = () => (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) ? PLANS : (Array.isArray(globalObject.PLANS) ? globalObject.PLANS : []);
   const commitments = () => (typeof COMMITMENTS !== 'undefined' && Array.isArray(COMMITMENTS)) ? COMMITMENTS : (Array.isArray(globalObject.COMMITMENTS) ? globalObject.COMMITMENTS : []);
   const memories = () => globalObject.HearthMemories?.all?.() || [];
+  /* The one group store js/app.js built over its live array. Never a second one here: two
+     stores over one key would each hold a copy and overwrite the other's writes. */
+  const personGroups = () => globalObject.HearthGroups || null;
   const byPersonId = personId => people().find(person => id(person.id) === id(personId)) || null;
   const byPlanId = planId => plans().find(plan => id(plan.id) === id(planId)) || null;
   const byMemoryId = memoryId => memories().find(memory => id(memory.id) === id(memoryId)) || null;
@@ -241,9 +252,15 @@
      to see the words they are approving. */
   const EMAIL_REPLY_DRAFT = Object.freeze(['draft_email_reply']);
   const EMAIL_REPLY_SEND = Object.freeze(['send_email_reply']);
+  /* Deleting a group is a deletion, and anything that deletes is answered by a person in
+     Hearth — so the kernel holds it until the approval card, which names the group, is
+     pressed. Offered wherever the user is, because that card is what puts the object in front
+     of them; the group's people are never touched either way. */
+  const GROUP_DELETE = Object.freeze(['delete_person_group']);
   function availableActions(screen, presentation, hasUnsavedChanges = false) {
-    const common = [...READ_ACTIONS, ...CALENDAR_READS, ...AMBIENT_ACTIONS];
-    if (hasUnsavedChanges) return common;
+    const ambient = [...READ_ACTIONS, ...CALENDAR_READS, ...AMBIENT_ACTIONS];
+    if (hasUnsavedChanges) return ambient;
+    const common = [...ambient, ...GROUP_DELETE];
     if (presentation === 'email_reply') return [...common, ...EMAIL_REPLY_DRAFT, ...EMAIL_REPLY_SEND];
     if (presentation === 'completed_plan_followup') return [...common, 'enrich_completed_memory', 'navigate_to_existing_screen'];
     if (presentation === 'calendar_event_review') return [...common];
@@ -596,6 +613,10 @@
       return {
         person: compactPerson(person),
         aliases: (Array.isArray(person.aliases) ? person.aliases : []).slice(0, 8),
+        /* The groups the user has put them in, by name and id and nothing more. A group is the
+           user's way of looking at people rather than a fact about this one, so it travels as
+           a label; who else is in it is get_group_members, asked for when it is wanted. */
+        groups: (personGroups()?.groupsFor(person_id) || []).slice(0, 8).map(group => ({ id: group.id, name: group.name })),
         /* Current only, and the store decides what current means: a corrected claim is
            gone, a claim past its `validUntil` is gone, and an observation from three
            months ago is gone. Handing back an expired claim is how Hearth ends up
@@ -681,7 +702,7 @@
      `get_current_opportunities`, which owns the attention policy; asking both and reading them
      together is composition, and re-deriving that judgment here would be a second attention
      engine quietly disagreeing with the first. */
-  registerTool('list_people', 'Find people by what is true of them rather than by name — the answer to "who haven\'t I seen in a while", "who am I forgetting to get back to", "who have I got something coming up with". Use it when the user\'s question is about people in general and you do not already know which person they mean; use get_person_context when you do. Dates are local ISO times. People Hearth has no record of contact for come back separately in never_recorded, and saying so plainly is the honest answer — it means Hearth was never told, not that the user has not seen them.', POLICIES.READ,
+  registerTool('list_people', 'Find people by what is true of them rather than by name — the answer to "who haven\'t I seen in a while", "who am I forgetting to get back to", "who have I got something coming up with". Use it when the user\'s question is about people in general and you do not already know which person they mean; use get_person_context when you do. Give group to ask the same question about only the people in one of the user\'s groups. Dates are local ISO times. People Hearth has no record of contact for come back separately in never_recorded, and saying so plainly is the honest answer — it means Hearth was never told, not that the user has not seen them.', POLICIES.READ,
     {
       type: 'object',
       properties: {
@@ -691,6 +712,7 @@
         has_upcoming_occurrence: { type: 'boolean' },
         upcoming_within: { type: 'string', minLength: 10, maxLength: 40 },
         category: { type: 'string', minLength: 1, maxLength: 40 },
+        group: { type: 'string', minLength: 1, maxLength: 120 },
         sort: { type: 'string', enum: ['least_recent_contact', 'most_interactions', 'needs_attention', 'name'] },
         limit: { type: 'integer', minimum: 1, maximum: 25 }
       },
@@ -703,6 +725,33 @@
       const store = occurrenceStore();
       if (!store) throw new Error('Hearth cannot read interactions in this build');
 
+      /* "Who in my Startup Network haven't I talked to since June" is this same question over
+         fewer people. The group narrows the roster before the query sees it, so every rule
+         below — the silence rule above all — applies inside a group exactly as it does across
+         everyone. A group that does not exist is said so, never widened to everybody. */
+      let roster = people();
+      let scopedTo = null;
+      if (args.group !== undefined) {
+        const groups = personGroups();
+        if (!groups) throw new Error('Hearth cannot read groups in this build');
+        const found = groups.find(args.group);
+        if (found.status !== 'found') {
+          return {
+            people: [], neverRecorded: [], found: 0, totalMatched: 0,
+            group: {
+              status: found.status === 'ambiguous' ? 'ambiguous_group' : 'no_such_group',
+              requested: found.requested,
+              candidates: (found.status === 'ambiguous' ? found.candidates : found.similar || [])
+                .map(group => groups.summary(group.id)).filter(Boolean).slice(0, 6)
+                .map(group => ({ id: group.id, name: group.name, memberCount: group.memberCount }))
+            }
+          };
+        }
+        const members = new Set(groups.memberIds(found.group.id).map(String));
+        roster = roster.filter(person => members.has(id(person.id)));
+        scopedTo = { id: found.group.id, name: found.group.name };
+      }
+
       /* An unparseable date must not become `null` and quietly widen the query to everybody.
          The model is told today's date every turn; a date it cannot form is a bug worth
          surfacing, not one worth answering around. */
@@ -714,7 +763,7 @@
       };
 
       const result = factory.createPeopleQuery({
-        people: people(),
+        people: roster,
         occurrences: store.all(),
         commitments: commitmentStore ? commitmentStore.all() : commitments(),
         now: Date.now
@@ -750,7 +799,8 @@
         found: result.found,
         /* So a model can say "and a few others" honestly rather than implying the capped list
            was the whole of it. */
-        totalMatched: result.totalMatched
+        totalMatched: result.totalMatched,
+        ...(scopedTo ? { group: scopedTo } : {})
       };
     });
 
@@ -1487,6 +1537,7 @@
 
   const closeSession = sessionId => {
     const key = sessionId == null ? null : String(sessionId);
+    if (key) groupQuestions.delete(key);
     return key ? workingSets.delete(key) : false;
   };
 
@@ -1818,6 +1869,480 @@
       if (!result.ok) return { ok: false, status: result.reason };
       refreshRelationshipSurfaces();
       return { ok: true, status: result.status, created: true, personId: result.personId, name: result.name };
+    });
+
+  /* ── Groups ─────────────────────────────────────────────────────────────────────────
+     The named sets of people the user keeps — "Startup Network", "Technical Cofounder
+     Prospects" — held in `hearth_groups_v1` by js/domain/person-groups.js. The model says what
+     a sentence means: which person, which groups, whether "Cofounder Prospects" was the group
+     they already have. Everything after that is here and in the store: whether the person is
+     someone Hearth holds, whether the group exists, whether the membership already does, and
+     whether the write landed. A receipt says what happened, never what was attempted.
+
+     Person resolution is the same resolver every other write uses, so two Alexes are a question
+     here exactly as they are anywhere else. Nobody is created by a group tool — a name Hearth
+     does not hold is answered with how to start holding them, through the one road that does. */
+  const groupRefSchema = () => ({ type: 'string', minLength: 1, maxLength: 120 });
+  const groupRefsSchema = () => ({ type: 'array', items: groupRefSchema(), minItems: 1, maxItems: 6 });
+  const requireGroups = () => {
+    const store = personGroups();
+    if (!store) throw new Error('Hearth cannot keep groups in this build');
+    return store;
+  };
+  const compactGroup = summary => summary && ({ id: summary.id, name: summary.name, memberCount: summary.memberCount });
+  const groupSummaries = groups => (groups || []).map(group => personGroups()?.summary(group.id)).filter(Boolean).map(compactGroup);
+  const cleanGroupRefs = refs => [...new Set((Array.isArray(refs) ? refs : []).map(ref => String(ref || '').trim()).filter(Boolean))];
+  /* A group started from a sentence is named without the user's "my". See spokenGroupName. */
+  const spokenGroupName = value => globalObject.HearthPersonGroups?.spokenGroupName?.(value) ?? String(value || '').trim();
+  /* An id is a reference to a group that exists, never a name for a new one: an id for a group
+     since deleted must not come back as a group called "group-1790…". */
+  const looksLikeGroupId = value => /^group-\d{6,}-[0-9a-z]+$/i.test(String(value || '').trim());
+  const groupNamesText = names => names.map(name => `"${name}"`).join(' and ');
+
+  /* A group change is visible wherever groups are drawn — My Folks, the group sheet, the
+     person's page — the moment it lands, whichever of them happens to be open. */
+  const refreshGroupSurfaces = () => {
+    try { globalObject.hearthRefreshGroupViews?.(); } catch (e) { /* a render is not the write */ }
+    requestContextRefresh('groups:changed');
+  };
+
+  /* Enough to tell two people with one name apart when asking which — never more than a
+     label. The groups they are already in are often the best clue there is. */
+  function groupCandidate(personId) {
+    const person = byPersonId(personId);
+    if (!person) return null;
+    const organization = person.contactOrganization?.company;
+    return {
+      personId: id(person.id),
+      name: String(person.name || ''),
+      category: person.cat || null,
+      organization: organization ? String(organization).slice(0, 80) : null,
+      groups: (personGroups()?.groupsFor(person.id) || []).slice(0, 4).map(group => group.name)
+    };
+  }
+
+  /* Who a group change is about. An id the model holds is checked rather than believed; a name
+     goes through the resolver. One narrowing is added, for removal only: "take Jake out of
+     Cofounder Prospects" means the Jake who is in it — context doing the work, the same way
+     the person on screen breaks a tie — and it never reaches past the group's own members. */
+  function resolveGroupSubject({ person_id, person_ref }, { preferIds = [] } = {}) {
+    if (person_id !== undefined && person_id !== null && String(person_id).trim() !== '') {
+      const person = byPersonId(person_id);
+      if (!person || person.archived) return { status: 'unresolved', reference: String(person_id), reason: 'unknown_person_id' };
+      return { status: 'resolved', personId: id(person.id), name: String(person.name || ''), via: 'person_id' };
+    }
+    const reference = String(person_ref || '').trim();
+    if (!reference) return { status: 'unresolved', reference: '', reason: 'empty_reference' };
+    if (!resolver) throw new Error('Hearth cannot identify people in this build');
+    const result = resolver.resolve(reference, { focusPersonIds: focusPersonIds() });
+    if (result.status === 'ambiguous' && preferIds.length) {
+      const members = new Set(preferIds.map(String));
+      const narrowed = (result.candidates || []).filter(candidate => members.has(String(candidate.personId)));
+      if (narrowed.length === 1) return { status: 'resolved', ...narrowed[0], via: 'group_member' };
+    }
+    if (result.status === 'resolved') workingSet?.rememberEntity(reference, { personId: result.personId, name: result.name });
+    return result;
+  }
+
+  /* A name Hearth does not hold. Said plainly, with the way forward and — when the user's
+     contacts know the name — who it might be, so the model starts holding the right one. */
+  function unknownPersonReceipt(reference) {
+    const receipt = {
+      ok: false,
+      status: 'unknown_person',
+      reference,
+      message: `Nobody Hearth holds is called "${reference}". Nothing was changed. If the user wants them in this group, start holding them — being put in one of their groups is reason enough — with promote_identity_to_person when they are among the identities here, or add_hearth_person when they are not, then call again with their person_id.`
+    };
+    const registry = identityServices()?.registry;
+    if (registry && reference) {
+      const found = registry.search(reference);
+      if (found.status === 'resolved' || found.status === 'ambiguous') {
+        receipt.identities = { status: found.status, candidates: (found.candidates || []).map(compactIdentity) };
+      }
+    }
+    return receipt;
+  }
+
+  /* ── A group change waiting on the user's answer ──────────────────────────────────────
+     "Add Alex to Investors" with two Alexes writes nothing and asks which. The answer comes as
+     its own turn — "Alex Rivera." — and by then the tool result that carried the question is
+     gone: the runtime deliberately carries no tool results across turns. So Hearth holds the
+     unfinished request itself, for the conversation that asked it, and hands it back to the
+     model in the situation of every later turn until it is answered, replaced, or let go. The
+     request is recoverable because Hearth kept it, not because a model remembered it.
+
+     Never canonical and never written. At most three per conversation, gone with the
+     conversation, and gone after a quarter of an hour — an answer that arrives much later is
+     more likely a new sentence than the end of an old one. */
+  const GROUP_QUESTION_TTL_MS = 15 * 60 * 1000;
+  const GROUP_QUESTIONS_PER_SESSION = 3;
+  const groupQuestions = new Map();   // sessionId -> [{ key, tool, kind, reference, personId, candidates, groups, askedAt }]
+
+  function openGroupQuestions(sessionId) {
+    const key = sessionId == null ? null : String(sessionId);
+    if (!key) return [];
+    const held = (groupQuestions.get(key) || []).filter(question => Date.now() - question.askedAt <= GROUP_QUESTION_TTL_MS);
+    if (held.length) groupQuestions.set(key, held); else groupQuestions.delete(key);
+    return held;
+  }
+
+  function holdGroupQuestion(question) {
+    const sessionId = executingSessionId;
+    if (!sessionId) return;
+    /* A conversation that ended without closing — a voice transport that failed — leaves its
+       questions behind; they are swept here rather than kept until something reads them. */
+    for (const key of [...groupQuestions.keys()]) openGroupQuestions(key);
+    const entry = { ...question, askedAt: Date.now() };
+    const others = openGroupQuestions(sessionId).filter(existing => existing.key !== entry.key);
+    groupQuestions.set(String(sessionId), [...others, entry].slice(-GROUP_QUESTIONS_PER_SESSION));
+  }
+
+  /* A completed change answers whichever held question it was the answer to: the person asked
+     about was chosen, or the group asked about was settled for that person. Answering "which
+     Alex" also teaches this conversation who "Alex" is, so it is not asked twice in one breath
+     — the same session memory the resolver already keeps. */
+  function settleGroupQuestions(tool, personId) {
+    const sessionId = executingSessionId;
+    if (!sessionId) return;
+    const remaining = openGroupQuestions(sessionId).filter(question => {
+      if (question.tool !== tool) return true;
+      if (question.kind === 'person') {
+        const chosen = (question.candidates || []).find(candidate => String(candidate.personId) === String(personId));
+        if (!chosen) return true;
+        workingSet?.rememberEntity(question.reference, { personId: chosen.personId, name: chosen.name });
+        return false;
+      }
+      return String(question.personId) !== String(personId);
+    });
+    if (remaining.length) groupQuestions.set(String(sessionId), remaining);
+    else groupQuestions.delete(String(sessionId));
+  }
+
+  /* A question gets one turn. It is put in front of the model on the turn after it was asked;
+     if that turn ends without answering it, the user has moved on, and a later "Alex Rivera
+     called me" must not quietly finish an old "add Alex to Investors". */
+  function letGoOfUnansweredGroupQuestions(sessionId, turnBeganAt) {
+    const key = sessionId == null ? null : String(sessionId);
+    if (!key) return;
+    const remaining = openGroupQuestions(key).filter(question => question.askedAt >= turnBeganAt);
+    if (remaining.length) groupQuestions.set(key, remaining);
+    else groupQuestions.delete(key);
+  }
+
+  /* One line per held question, for the situation block. Facts only — what was asked and
+     between what — with the ids a call needs; what to do with it is in the instructions. */
+  function describeGroupQuestion(question) {
+    const action = question.tool === 'remove_person_from_group' ? 'take out of' : 'add to';
+    const groups = groupNamesText(question.groups || []);
+    if (question.kind === 'person') {
+      const choices = (question.candidates || []).map(candidate => {
+        const clue = candidate.organization || (candidate.groups || [])[0] || null;
+        return `${candidate.name} (person id ${candidate.personId}${clue ? `, ${clue}` : ''})`;
+      }).join(' or ');
+      return `${question.tool}: which "${question.reference}" to ${action} ${groups} — ${choices}.`;
+    }
+    const options = (question.candidates || []).map(group => `"${group.name}" (group id ${group.id})`).join(' or ');
+    if (question.kind === 'similar_group') {
+      return `${question.tool}: ${question.personName} (person id ${question.personId}) to ${action} "${question.requested}" — the user already has ${options}; the same group, or a new one?`;
+    }
+    return `${question.tool}: ${question.personName} (person id ${question.personId}) to ${action} "${question.requested}" — more than one group has that name: ${options}.`;
+  }
+
+  registerTool('list_person_groups', 'The user\'s groups — the named sets of people they keep, like "Startup Network" — with how many people are in each. Use it for "what groups do I have", or to find the group they mean when their words do not match a name exactly ("which investors do I know" when the group is called Potential Investors).', POLICIES.READ,
+    {
+      type: 'object',
+      properties: { limit: { type: 'integer', minimum: 1, maximum: 50 } },
+      required: [],
+      additionalProperties: false
+    },
+    ({ limit }) => {
+      const all = requireGroups().summaries();
+      const cap = limit || 25;
+      return { groups: all.slice(0, cap).map(compactGroup), found: Math.min(all.length, cap), totalGroups: all.length };
+    });
+
+  registerTool('get_group_members', 'Who is in one of the user\'s groups — "who is in my Startup Network". Give the group\'s name as the user said it (case, spacing and "my" do not matter) or its id. If no group has that name, the closest names come back instead so you can ask or try the one they plainly meant. Members come back with person ids, so you can go on to get_person_context for any of them.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: { group: groupRefSchema(), limit: { type: 'integer', minimum: 1, maximum: 50 } },
+      required: ['group'],
+      additionalProperties: false
+    },
+    ({ group, limit }) => {
+      const store = requireGroups();
+      const found = store.find(group);
+      if (found.status === 'ambiguous') {
+        return { found: false, status: 'ambiguous_group', requested: found.requested, candidates: groupSummaries(found.candidates) };
+      }
+      if (found.status !== 'found') {
+        return { found: false, status: 'no_such_group', requested: found.requested, similar: groupSummaries(found.similar).slice(0, 6) };
+      }
+      const members = store.memberIds(found.group.id)
+        .map(byPersonId).filter(Boolean)
+        .sort((left, right) => String(left.name || '').localeCompare(String(right.name || ''), undefined, { sensitivity: 'base' }));
+      const cap = limit || 25;
+      return {
+        found: true,
+        group: { ...compactGroup(store.summary(found.group.id)), createdAt: new Date(found.group.createdAt).toISOString() },
+        members: members.slice(0, cap).map(person => ({ personId: id(person.id), name: String(person.name || ''), category: person.cat || null })),
+        totalMembers: members.length
+      };
+    });
+
+  registerTool('get_person_groups', 'Which of the user\'s groups one person is in — "what groups is Daniel in". Give person_id if you have it, otherwise person_ref as the user said the name; a name that could be several people comes back as them, to ask about.', POLICIES.READ,
+    {
+      type: 'object',
+      properties: { person_id: idField(), person_ref: personRefSchema() },
+      required: [],
+      additionalProperties: false
+    },
+    ({ person_id, person_ref }) => {
+      const store = requireGroups();
+      if (!person_id && !person_ref) return { found: false, status: 'person_required' };
+      const subject = resolveGroupSubject({ person_id, person_ref });
+      if (subject.status === 'ambiguous') {
+        return { found: false, status: 'ambiguous_person', reference: subject.reference, candidates: subject.candidates.map(candidate => groupCandidate(candidate.personId)).filter(Boolean) };
+      }
+      if (subject.status !== 'resolved') return { found: false, status: 'unknown_person', reference: subject.reference };
+      const groups = store.groupsFor(subject.personId).map(compactGroup);
+      return { found: true, person: { personId: subject.personId, name: subject.name }, groups };
+    });
+
+  registerTool('create_person_group', 'Start a new group with the name the user gave — "create a group called BYU Strategy People". Needs only a name; people can be put in it now or later. If a group with that name already exists, nothing new is made and you are told which one it is. Private to the user\'s Hearth: nobody is told or given access.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: { name: groupRefSchema() },
+      required: ['name'],
+      additionalProperties: false
+    },
+    ({ name }) => {
+      const store = requireGroups();
+      if (looksLikeGroupId(name)) return { ok: false, status: 'name_required', message: 'That is a group id, not a name. Nothing was changed.' };
+      const result = store.create(spokenGroupName(name));
+      if (!result.ok && result.reason === 'duplicate') {
+        return { ok: true, created: false, status: 'already_exists', group: compactGroup(store.summary(result.duplicateId)) };
+      }
+      if (!result.ok) return { ok: false, status: result.reason, message: 'Nothing was changed.' };
+      const similar = store.find(name).status === 'found'
+        ? store.summaries().filter(group => group.id !== result.group.id
+          && globalObject.HearthPersonGroups?.similarKeys?.(result.group.normalizedName, globalObject.HearthPersonGroups.matchKey(group.name)))
+        : [];
+      trace?.record('groups:create', { created: true });
+      refreshGroupSurfaces();
+      return {
+        ok: true, created: true, status: 'created',
+        group: compactGroup(store.summary(result.group.id)),
+        ...(similar.length ? { alsoHas: similar.slice(0, 4).map(compactGroup) } : {})
+      };
+    });
+
+  registerTool('add_person_to_group', 'Put one person into one or more of the user\'s groups — "add Jake to my Startup Network", "put Sarah in Investors and Startup Network". Give person_id if you have it, otherwise person_ref as the user said it, and every group they named, in one call; for several people, one call each. A group that does not exist yet is started for them — do not ask first — unless its name is close to one they already have, in which case nothing changes and you should ask whether they meant that one; pass confirm_new_group only once they say it is new. If the name matches several people, nothing changes: ask which one, naming them, and Hearth keeps the request until they answer. If it matches nobody Hearth holds, start holding them first (promote_identity_to_person if they are in the user\'s contacts, add_hearth_person if not), then call again with their person_id.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: {
+        person_id: idField(),
+        person_ref: personRefSchema(),
+        groups: groupRefsSchema(),
+        confirm_new_group: { type: 'boolean' }
+      },
+      required: ['groups'],
+      additionalProperties: false
+    },
+    ({ person_id, person_ref, groups, confirm_new_group }) => {
+      const store = requireGroups();
+      const requested = cleanGroupRefs(groups);
+      if (!requested.length) return { ok: false, status: 'group_required', message: 'Name at least one group. Nothing was changed.' };
+      if (!person_id && !person_ref) return { ok: false, status: 'person_required', message: 'Say who to add. Nothing was changed.' };
+
+      const subject = resolveGroupSubject({ person_id, person_ref });
+      if (subject.status === 'ambiguous') {
+        const candidates = subject.candidates.map(candidate => groupCandidate(candidate.personId)).filter(Boolean);
+        holdGroupQuestion({ key: `add:person:${subject.reference.toLowerCase()}`, tool: 'add_person_to_group', kind: 'person', reference: subject.reference, candidates, groups: requested });
+        trace?.record('groups:add', { status: 'ambiguous_person', candidates: candidates.length });
+        return {
+          ok: false, status: 'ambiguous_person', reference: subject.reference, candidates, groups: requested,
+          message: `More than one person Hearth holds could be "${subject.reference}". Nothing was changed. Ask which one, naming them; Hearth is holding this request until they answer.`
+        };
+      }
+      if (subject.status !== 'resolved') {
+        trace?.record('groups:add', { status: 'unknown_person' });
+        return unknownPersonReceipt(subject.reference || String(person_ref || person_id || ''));
+      }
+
+      /* Every group settled before anything is written, so a question about one of them leaves
+         the others unwritten too: the request lands whole once it is answered. */
+      const targets = [];
+      for (const reference of requested) {
+        const found = store.find(reference);
+        if (found.status === 'found') { targets.push({ groupId: found.group.id }); continue; }
+        if (looksLikeGroupId(reference)) {
+          return {
+            ok: false, status: 'no_such_group', requested: reference,
+            message: 'No current group has that id — it may have been deleted. Nothing was changed. Use the group\'s name, or list_person_groups.'
+          };
+        }
+        if (found.status === 'ambiguous' || (found.similar.length && confirm_new_group !== true)) {
+          const kind = found.status === 'ambiguous' ? 'ambiguous_group' : 'similar_group';
+          const candidates = groupSummaries(found.status === 'ambiguous' ? found.candidates : found.similar).slice(0, 4);
+          holdGroupQuestion({
+            key: `add:group:${subject.personId}:${found.requested.toLowerCase()}`, tool: 'add_person_to_group', kind,
+            personId: subject.personId, personName: subject.name, requested: found.requested, candidates, groups: requested
+          });
+          trace?.record('groups:add', { status: kind });
+          return kind === 'ambiguous_group'
+            ? {
+              ok: false, status: kind, requested: found.requested, candidates,
+              person: { personId: subject.personId, name: subject.name },
+              message: `More than one group is called "${found.requested}". Nothing was changed. Ask which one.`
+            }
+            : {
+              ok: false, status: kind, requested: found.requested, similar: candidates,
+              person: { personId: subject.personId, name: subject.name },
+              message: `The user has no group called "${found.requested}", but has ${candidates.map(group => `"${group.name}"`).join(' and ')}. Nothing was changed. Ask whether they meant that; call again with its name, or with confirm_new_group if they want a new group.`
+            };
+        }
+        targets.push({ name: spokenGroupName(reference) });
+      }
+
+      const result = store.addPersonToGroups(subject.personId, targets);
+      trace?.record('groups:add', { status: result.ok ? (result.changed ? 'added' : 'already_member') : result.reason });
+      if (!result.ok) {
+        return {
+          ok: false, status: result.reason,
+          message: result.reason === 'persistence_failed' ? 'Hearth could not save this. Nothing was changed.' : 'Nothing was changed.'
+        };
+      }
+      settleGroupQuestions('add_person_to_group', subject.personId);
+      if (result.changed) refreshGroupSurfaces();
+      return {
+        ok: true,
+        changed: result.changed,
+        person: { personId: subject.personId, name: subject.name },
+        added: result.added.map(group => ({ ...compactGroup(group), created: group.created })),
+        alreadyMember: result.alreadyMember.map(compactGroup)
+      };
+    });
+
+  registerTool('remove_person_from_group', 'Take one person out of one or more of the user\'s groups — "remove Jake from Cofounder Prospects". They stay in Hearth and in every other group; only this membership ends, and Hearth keeps that they were once in it. A name that could be several people is narrowed to whoever is actually in that group.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: { person_id: idField(), person_ref: personRefSchema(), groups: groupRefsSchema() },
+      required: ['groups'],
+      additionalProperties: false
+    },
+    ({ person_id, person_ref, groups }) => {
+      const store = requireGroups();
+      const requested = cleanGroupRefs(groups);
+      if (!requested.length) return { ok: false, status: 'group_required', message: 'Name at least one group. Nothing was changed.' };
+      if (!person_id && !person_ref) return { ok: false, status: 'person_required', message: 'Say who to take out. Nothing was changed.' };
+
+      const found = requested.map(reference => ({ reference, result: store.find(reference) }));
+      const ambiguousGroup = found.find(entry => entry.result.status === 'ambiguous');
+      const existing = found.filter(entry => entry.result.status === 'found');
+      const missing = found.filter(entry => entry.result.status === 'not_found')
+        .map(entry => ({ requested: entry.result.requested, similar: groupSummaries(entry.result.similar).slice(0, 4) }));
+      const members = [...new Set(existing.flatMap(entry => store.memberIds(entry.result.group.id)))];
+
+      const subject = resolveGroupSubject({ person_id, person_ref }, { preferIds: members });
+      if (subject.status === 'ambiguous') {
+        const candidates = subject.candidates.map(candidate => groupCandidate(candidate.personId)).filter(Boolean);
+        holdGroupQuestion({ key: `remove:person:${subject.reference.toLowerCase()}`, tool: 'remove_person_from_group', kind: 'person', reference: subject.reference, candidates, groups: requested });
+        return {
+          ok: false, status: 'ambiguous_person', reference: subject.reference, candidates, groups: requested,
+          message: `More than one person Hearth holds could be "${subject.reference}". Nothing was changed. Ask which one; Hearth is holding this request until they answer.`
+        };
+      }
+      if (subject.status !== 'resolved') return { ...unknownPersonReceipt(subject.reference || String(person_ref || person_id || '')), message: `Nobody Hearth holds is called "${subject.reference || person_ref || person_id}". Nothing was changed.` };
+      if (ambiguousGroup) {
+        const candidates = groupSummaries(ambiguousGroup.result.candidates).slice(0, 4);
+        holdGroupQuestion({
+          key: `remove:group:${subject.personId}:${ambiguousGroup.result.requested.toLowerCase()}`, tool: 'remove_person_from_group', kind: 'ambiguous_group',
+          personId: subject.personId, personName: subject.name, requested: ambiguousGroup.result.requested, candidates, groups: requested
+        });
+        return { ok: false, status: 'ambiguous_group', requested: ambiguousGroup.result.requested, candidates, message: `More than one group is called "${ambiguousGroup.result.requested}". Nothing was changed. Ask which one.` };
+      }
+      if (!existing.length) {
+        return { ok: false, status: 'no_such_group', missing, message: `The user has no group called ${groupNamesText(missing.map(entry => entry.requested))}. Nothing was changed.` };
+      }
+
+      const result = store.removePersonFromGroups(subject.personId, existing.map(entry => entry.result.group.id));
+      trace?.record('groups:remove', { status: result.ok ? (result.changed ? 'removed' : 'not_member') : result.reason });
+      if (!result.ok) {
+        return { ok: false, status: result.reason, message: result.reason === 'persistence_failed' ? 'Hearth could not save this. Nothing was changed.' : 'Nothing was changed.' };
+      }
+      settleGroupQuestions('remove_person_from_group', subject.personId);
+      if (result.changed) refreshGroupSurfaces();
+      return {
+        ok: true,
+        changed: result.changed,
+        person: { personId: subject.personId, name: subject.name },
+        removed: result.removed.map(compactGroup),
+        notMember: result.notMember.map(compactGroup),
+        ...(missing.length ? { noSuchGroup: missing } : {})
+      };
+    });
+
+  registerTool('rename_person_group', 'Rename one of the user\'s groups. Refused, with nothing changed, if another group already has the new name.', POLICIES.LOCAL_REVERSIBLE,
+    {
+      type: 'object',
+      properties: { group: groupRefSchema(), new_name: groupRefSchema() },
+      required: ['group', 'new_name'],
+      additionalProperties: false
+    },
+    ({ group, new_name }) => {
+      const store = requireGroups();
+      const found = store.find(group);
+      if (found.status === 'ambiguous') return { ok: false, status: 'ambiguous_group', requested: found.requested, candidates: groupSummaries(found.candidates), message: 'More than one group has that name. Nothing was changed.' };
+      if (found.status !== 'found') return { ok: false, status: 'no_such_group', requested: found.requested, similar: groupSummaries(found.similar).slice(0, 4), message: 'Nothing was changed.' };
+      if (looksLikeGroupId(new_name)) return { ok: false, status: 'name_required', message: 'That is a group id, not a name. Nothing was changed.' };
+      const result = store.rename(found.group.id, new_name);
+      if (!result.ok && result.reason === 'duplicate') {
+        return { ok: false, status: 'name_taken', existing: compactGroup(store.summary(result.duplicateId)), message: 'Another group already has that name. Nothing was changed.' };
+      }
+      if (!result.ok) return { ok: false, status: result.reason, message: 'Nothing was changed.' };
+      if (result.changed) refreshGroupSurfaces();
+      return { ok: true, changed: result.changed, previousName: result.previousName, group: compactGroup(store.summary(result.group.id)) };
+    });
+
+  /* A delete, settled before it is held: which group, by id, and the sentence the approval card
+     shows. Called from sessionActions.execute before the kernel parks the call, so the thing a
+     person approves is the group Hearth will delete. */
+  function prepareGroupDeletion(args) {
+    const store = personGroups();
+    const reference = typeof args?.group === 'string' ? args.group : null;
+    if (!store || !reference) return {};   // the kernel refuses what it must: the schema, the session
+    const found = store.find(reference);
+    if (found.status === 'found') {
+      const summary = store.summary(found.group.id);
+      const count = summary?.memberCount || 0;
+      const people = count === 0 ? 'No one is in it.'
+        : count === 1 ? 'The person in it stays in your Hearth.'
+          : `The ${count} people in it stay in your Hearth.`;
+      return { args: { group: String(found.group.id) }, summary: `Delete the group ${found.group.name}. ${people}` };
+    }
+    const value = found.status === 'ambiguous'
+      ? { ok: false, status: 'ambiguous_group', requested: found.requested, candidates: groupSummaries(found.candidates), message: 'More than one group has that name. Nothing is waiting to be deleted — ask which one.' }
+      : { ok: false, status: 'no_such_group', requested: found.requested, similar: groupSummaries(found.similar).slice(0, 4), message: 'The user has no group by that name. Nothing is waiting to be deleted.' };
+    return { refusal: { ok: true, status: 'completed', value } };
+  }
+
+  registerTool('delete_person_group', 'Delete one of the user\'s groups. Everyone in it stays in Hearth and in their other groups — only the group goes, and it cannot be brought back. The user has to approve this in Hearth; tell them it is waiting for them.', POLICIES.CONFIRMATION_REQUIRED,
+    {
+      type: 'object',
+      properties: { group: groupRefSchema() },
+      required: ['group'],
+      additionalProperties: false
+    },
+    ({ group }) => {
+      const store = requireGroups();
+      const found = store.find(group);
+      if (found.status === 'ambiguous') return { ok: false, status: 'ambiguous_group', requested: found.requested, candidates: groupSummaries(found.candidates), message: 'More than one group has that name. Nothing was deleted.' };
+      if (found.status !== 'found') return { ok: false, status: 'no_such_group', requested: found.requested, message: 'That group is no longer there. Nothing was deleted.' };
+      const result = store.remove(found.group.id);
+      trace?.record('groups:delete', { status: result.ok ? 'deleted' : result.reason });
+      if (!result.ok) return { ok: false, status: result.reason, message: 'Hearth could not save this. Nothing was deleted.' };
+      refreshGroupSurfaces();
+      return { ok: true, deleted: { id: String(result.group.id), name: result.group.name }, peopleKept: result.peopleKept };
     });
 
   registerTool('search_hearth_context', 'Search what Hearth has been told, by words. Give person ids to search about particular people, or leave them out to search across everyone — which is how a question that names nobody ("is there anyone I said I\'d get back to?") gets an answer. since and until bound it by when Hearth was told, which is how "what was I talking about this summer" is asked. Prefer get_person_context when you already know who you mean, and get_self_context for what the user said about themselves. Returns nothing when Hearth knows nothing, which is a real answer.', POLICIES.READ,
@@ -2770,8 +3295,32 @@
       }
       const allowed = new Set(context.availableActions);
       if (!allowed.has(String(call?.name || ''))) return Promise.resolve({ ok: false, status: 'unavailable_in_current_context' });
+      /* What a person approves must be what Hearth will do. The model names a group in its own
+         words — or by an id — so the group is found now, the held call carries its id, and the
+         card says the group's name in Hearth's sentence rather than repeating the model's. A
+         name that finds no single group is answered at once instead of leaving an approval
+         waiting for something that cannot happen. */
+      if (name === 'delete_person_group' && execution?.sessionId) {
+        const prepared = prepareGroupDeletion(call?.arguments);
+        if (prepared.refusal) return Promise.resolve(prepared.refusal);
+        if (prepared.args) {
+          return kernel.tools.execute({ ...call, arguments: prepared.args }, execution)
+            .then(result => (result?.status === 'confirmation_required' ? { ...result, summary: prepared.summary } : result));
+        }
+      }
       return kernel.tools.execute(call, execution);
     }
+  });
+
+  /* Voice has no way yet to answer a held action — only the typed conversation draws the card —
+     so it is not offered one it could never finish. Calendar edits share that gap where they are
+     offered; this does not widen it. */
+  const VOICE_WITHHELD = Object.freeze(['delete_person_group']);
+  const voiceActions = Object.freeze({
+    listTools: () => sessionActions.listTools().filter(tool => !VOICE_WITHHELD.includes(tool.name)),
+    execute: (call, execution) => (VOICE_WITHHELD.includes(String(call?.name || ''))
+      ? Promise.resolve({ ok: false, status: 'unavailable_in_current_context' })
+      : sessionActions.execute(call, execution))
   });
 
   function configuredTransport() {
@@ -2924,7 +3473,7 @@
 
   const coordinator = realtimeFactory.createRealtimeSessionCoordinator({
     context: kernel.context,
-    actions: sessionActions,
+    actions: voiceActions,
     getTransport: configuredTransport,
     presentation,
     instructions,
@@ -2993,7 +3542,7 @@
     isActive,
     getStatus: agentStatus,
     getContext: kernel.context.getSnapshot,
-    getTools: sessionActions.listTools,
+    getTools: voiceActions.listTools,
     async rollback(rollbackToken) {
       const status = coordinator.getStatus();
       if (!status.sessionId) return { ok: false, status: 'invalid_session' };
@@ -3220,7 +3769,9 @@
          changing how it should be takes effect on the next sentence rather than the next
          launch. Absent entirely on a build without a persona store. */
       ...(persona.userName ? { user: { name: persona.userName } } : {}),
-      ...(persona.hearthName || persona.style ? { hearth: { name: persona.hearthName || undefined, style: persona.style || undefined } } : {})
+      ...(persona.hearthName || persona.style ? { hearth: { name: persona.hearthName || undefined, style: persona.style || undefined } } : {}),
+      /* A group change this conversation asked the user about and is still holding. */
+      ...(openGroupQuestions(typedSessionId).length ? { awaiting: openGroupQuestions(typedSessionId).map(describeGroupQuestion) } : {})
     };
   }
 
@@ -3299,7 +3850,9 @@
          the status that explains why. The three refusals above are deliberately not traced:
          nothing ran, and a trace of a turn that never reached the model would only dilute
          the record with configuration state that `describePolicy` already reports. */
+      const turnBeganAt = Date.now();
       const result = await conversation.send(text);
+      if (result?.ok) letGoOfUnansweredGroupQuestions(typedSessionId, turnBeganAt);
       recordDevTrace(text, result);
       return result;
     },

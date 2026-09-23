@@ -224,17 +224,22 @@ test('reading an opportunity does not let the model act on it', async () => {
 
 test('no policy tier was widened to make room for this', async () => {
   const world = createWorld({ provider: scriptedProvider([{ text: 'ok' }]) });
-  const tiers = JSON.parse(world.evaluate('JSON.stringify(HearthAgent.getTools().map(t => ({ name: t.name, policy: t.policy })))'));
+  const tiers = JSON.parse(world.evaluate('JSON.stringify(HearthAgentKernelInstance.tools.listTools().map(t => ({ name: t.name, policy: t.policy })))'));
   const mine = tiers.find(tool => tool.name === TOOL);
   assert.equal(mine.policy, 'read');
 
   /* The shape of the whole surface, asserted rather than eyeballed: conversation may reach
      reads and local reversible writes, and every confirmation-required tool stays withheld
-     until the EventKit gate opens. Adding a read must not have disturbed that. */
+     until the EventKit gate opens — with one named exception. Deleting a group is held by the
+     kernel for a person to approve in Hearth, and is offered because Hearth can always carry
+     out what it asks about; the EventKit gate exists for writes it might not be able to make.
+     Adding a read must not have disturbed any of that, and nothing else may join the list. */
+  const HELD_FOR_APPROVAL_IN_CONVERSATION = new Set(['delete_person_group']);
   const offered = new Set(world.intelligence.getAvailableToolNames());
   for (const tool of tiers) {
     if (tool.policy === 'confirmation_required') {
-      assert.equal(offered.has(tool.name), false, `${tool.name} is still withheld`);
+      assert.equal(offered.has(tool.name), HELD_FOR_APPROVAL_IN_CONVERSATION.has(tool.name),
+        HELD_FOR_APPROVAL_IN_CONVERSATION.has(tool.name) ? `${tool.name} is offered, and held for approval` : `${tool.name} is still withheld`);
     }
   }
 });

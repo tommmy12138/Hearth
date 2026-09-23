@@ -138,6 +138,35 @@ test('a turn that retrieves before answering runs the tool then answers from its
   assert.equal(toolEntry.output.hearthStatus, 'executed');
 });
 
+/* The provider keeps nothing between requests, so every pass is the whole conversation. A pass
+   that left out what the user just said asked the model to finish a request it could no longer
+   see — the third step of "I met Kevin tonight, add him to Technical Cofounder Prospects" is the
+   one that groups him, and it arrived with no sentence in front of it. */
+test('every pass of a turn carries what the user said, before that turn’s tool results', async () => {
+  const h = harness({
+    script: [
+      { toolCalls: [{ name: 'get_person_context', arguments: { person_id: '1' } }] },
+      { toolCalls: [{ name: 'record_interaction', arguments: { person_id: '1' } }] },
+      { text: 'Kept.' }
+    ]
+  });
+  await h.runtime.send('I saw Jamie tonight.');
+
+  assert.equal(h.model.calls.length, 3);
+  for (const [pass, request] of h.model.calls.entries()) {
+    const said = request.input.filter(item => item.role === 'user' && item.content === 'I saw Jamie tonight.');
+    assert.equal(said.length, 1, `pass ${pass + 1} carries the sentence exactly once`);
+    const sentenceAt = request.input.indexOf(said[0]);
+    const firstWorking = request.input.findIndex(item => item.role === 'tool' || Array.isArray(item.toolCalls));
+    assert.ok(firstWorking === -1 || sentenceAt < firstWorking, `pass ${pass + 1} puts the sentence before the results it led to`);
+  }
+
+  await h.runtime.send('Thanks.');
+  const next = h.model.calls[3];
+  assert.equal(next.input.filter(item => item.role === 'user' && item.content === 'I saw Jamie tonight.').length, 1,
+    'and the next turn remembers it once, from the transcript');
+});
+
 test('text said before a tool call is not mistaken for the answer', async () => {
   const h = harness({
     script: [

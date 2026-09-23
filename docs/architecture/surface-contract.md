@@ -507,6 +507,40 @@ Correction  · Edit their profile. Archive (demote) and restore keep the record 
 
 ---
 
+## Groups — `hearth_groups_v1`
+
+The user's own named sets of people — "Startup Network", "Book club". One versioned record per
+group with explicit membership (`personId`, `addedAt`, `removedAt`) and a derived
+`normalizedName`. Rules in `js/domain/person-groups.js`; the live array and its one write in
+`js/app.js` (`window.HearthGroups`). A group holds people; it holds no notes about them.
+
+```text
+Written by  · My Folks — Create group, and the group sheet's Edit (rename, choose who is in it,
+              Delete group)
+            · agent tools — create_person_group, add_person_to_group, remove_person_from_group,
+              rename_person_group (local_reversible), delete_person_group (confirmation_required:
+              bound to the group's id when proposed, held until the user approves it in Hearth;
+              typed conversation only)
+            · the person delete cascade — closes that person's memberships, keeps the groups
+Read by     · My Folks — the group shelf and the group sheet
+            · the person sheet — personGroups() in renderPersonKnowledge
+            · agent retrieval — list_person_groups, get_group_members, get_person_groups,
+              get_person_context (groups, names and ids only), list_people (group filter)
+Visible at  · My Folks → Your groups           every current group, a count, three names
+            · My Folks → a group                who is in it, each opening their page
+            · Person → Groups                   the groups they are in, each opening the group
+Backup      · canonical, person-scoped. Strictly validated on restore; an older file without
+              normalizedName is accepted and the key derived.
+Correction  · Edit on the group sheet, or the opposite sentence. Removing someone closes their
+              membership and keeps the record. Deleting asks once, then removes the group's record
+              — its name and who was in it — and touches nobody in it.
+```
+
+Groups the editor archived before 2026-09-22 stay hidden and are never rewritten or reached by
+name; nothing new is archived.
+
+---
+
 ## The contacts index — `hearth_contact_directory_v1`
 
 Names and normalized phone/email keys, so Hearth can work out who a mentioned name means.

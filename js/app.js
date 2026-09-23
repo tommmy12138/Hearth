@@ -438,45 +438,24 @@ loadState();
 
 /* ── Private Groups: one versioned local source of truth, distinct from categories,
    gathering plans, and Group Memories. Membership removals remain in the record so
-   an edit never rewrites the fact that someone once belonged. ── */
+   an edit never rewrites the fact that someone once belonged.
+
+   What a group is — one name per group, membership with history, delete as archive — lives in
+   `js/domain/person-groups.js`, where it can be tested without a browser and reached by the
+   conversation. index.html loads that file ahead of this one for this block alone, because the
+   groups are read while this file is still being parsed. What stays here is the wiring: the
+   live array every surface renders from, the one write to storage, and the store built over
+   both. Without the rules file the app still opens, and the groups are carried exactly as they
+   were stored: nothing can edit them, and a write that passes through — deleting a person closes
+   their memberships — puts back what was there rather than an empty list. ── */
 const HEARTH_GROUPS_KEY='hearth_groups_v1';
+const HEARTH_GROUP_RULES=window.HearthPersonGroups||null;
 let GROUPS=[];
-function hearthNormalizeGroupName(value){ return String(value||'').trim().replace(/\s+/g,' ').slice(0,60); }
-function hearthNormalizeGroupMembership(raw,index=0,strict=false){
-  if(!raw||typeof raw!=='object'||Array.isArray(raw)) return null;
-  const personId=raw.personId;
-  if(personId===null||personId===undefined||String(personId).trim()==='') return null;
-  const addedAt=Number(raw.addedAt);
-  const removedAt=raw.removedAt===null||raw.removedAt===undefined ? null : Number(raw.removedAt);
-  if(strict&&(!Number.isFinite(addedAt)||(removedAt!==null&&!Number.isFinite(removedAt)))) return null;
-  return {personId,addedAt:Number.isFinite(addedAt)?addedAt:Date.now()+index,removedAt:Number.isFinite(removedAt)?removedAt:null};
-}
-function hearthNormalizeGroup(raw,index=0,strict=false){
-  if(!raw||typeof raw!=='object'||Array.isArray(raw)) return null;
-  const name=hearthNormalizeGroupName(raw.name); if(!name) return null;
-  const id=String(raw.id||'').trim(); if(!id) return null;
-  const createdAt=Number(raw.createdAt),updatedAt=Number(raw.updatedAt);
-  if(strict&&((raw.state!=='active'&&raw.state!=='archived')||!Number.isFinite(createdAt)||!Number.isFinite(updatedAt)||!Array.isArray(raw.memberships))) return null;
-  const memberships=(Array.isArray(raw.memberships)?raw.memberships:[]).map((membership,membershipIndex)=>hearthNormalizeGroupMembership(membership,membershipIndex,strict)).filter(Boolean);
-  if(strict&&memberships.length!==raw.memberships.length) return null;
-  const activeSeen=new Set();
-  for(const membership of memberships){
-    if(membership.removedAt!==null) continue;
-    const key=String(membership.personId);
-    if(activeSeen.has(key)){
-      if(strict) return null;
-      membership.removedAt=Number.isFinite(updatedAt)?updatedAt:Date.now();
-    }
-    else activeSeen.add(key);
-  }
-  return {id,name,state:raw.state==='archived'?'archived':'active',createdAt:Number.isFinite(createdAt)?createdAt:Date.now()+index,updatedAt:Number.isFinite(updatedAt)?updatedAt:(Number.isFinite(createdAt)?createdAt:Date.now()+index),memberships};
-}
+function hearthNormalizeGroupName(value){ return HEARTH_GROUP_RULES?HEARTH_GROUP_RULES.normalizeName(value):String(value||'').trim().replace(/\s+/g,' ').slice(0,60); }
 function hearthNormalizeGroupStore(value,strict=false){
-  if(!value||typeof value!=='object'||Array.isArray(value)||Number(value.version)!==1||!Array.isArray(value.groups)) return strict?null:{version:1,groups:[]};
-  const ids=new Set();
-  const groups=value.groups.map((group,index)=>hearthNormalizeGroup(group,index,strict)).filter(group=>group&&!ids.has(group.id)&&ids.add(group.id));
-  if(strict&&groups.length!==value.groups.length) return null;
-  return {version:1,groups};
+  if(HEARTH_GROUP_RULES) return HEARTH_GROUP_RULES.normalizeStore(value,strict);
+  if(strict) return null;
+  return {version:1,groups:Array.isArray(value?.groups)?value.groups.filter(group=>group&&typeof group==='object'):[]};
 }
 function loadGroups(){
   try{ GROUPS=hearthNormalizeGroupStore(JSON.parse(localStorage.getItem(HEARTH_GROUPS_KEY)||'{"version":1,"groups":[]}')).groups; }
@@ -487,85 +466,18 @@ function saveGroups(){
   const serialized=hearthGroupStoreJSON();
   return hearthSafeSet(HEARTH_GROUPS_KEY,serialized)!==false && localStorage.getItem(HEARTH_GROUPS_KEY)===serialized;
 }
-function hearthCommitGroups(mutator){
-  const snapshot=JSON.stringify(GROUPS);
-  try{
-    const result=mutator();
-    if(!saveGroups()) throw new Error('Group persistence failed');
-    return {ok:true,group:result||null};
-  }catch(error){
-    try{ GROUPS=JSON.parse(snapshot); }catch(e){ GROUPS=[]; }
-    return {ok:false,error};
-  }
-}
 function hearthGroupActiveMemberIds(group){
   return (group?.memberships||[]).filter(membership=>membership.removedAt===null).map(membership=>membership.personId);
 }
-function hearthValidActivePersonIds(personIds){
-  const requested=new Set((personIds||[]).map(String));
-  return (PEOPLE||[]).filter(person=>!person.archived&&requested.has(String(person.id))).map(person=>String(person.id));
-}
-function hearthEquivalentGroup(name,personIds,excludingId=null){
-  const normalizedName=hearthNormalizeGroupName(name).toLocaleLowerCase();
-  const wanted=hearthValidActivePersonIds(personIds).sort().join('|');
-  return GROUPS.find(group=>group.state==='active'&&String(group.id)!==String(excludingId||'')&&group.name.toLocaleLowerCase()===normalizedName&&hearthGroupActiveMemberIds(group).map(String).sort().join('|')===wanted)||null;
-}
-function hearthCreateGroup(name,personIds){
-  const normalizedName=hearthNormalizeGroupName(name);
-  const ids=hearthValidActivePersonIds(personIds);
-  if(!normalizedName||ids.length<2) return {ok:false,error:new Error('A Group needs a name and two people.')};
-  const duplicate=hearthEquivalentGroup(normalizedName,ids);
-  if(duplicate) return {ok:false,error:new Error('This Group is already in your Hearth.'),duplicateId:duplicate.id};
-  const now=Date.now();
-  return hearthCommitGroups(()=>{
-    const group={id:`group-${now}-${Math.random().toString(16).slice(2)}`,name:normalizedName,state:'active',createdAt:now,updatedAt:now,memberships:ids.map(personId=>({personId,addedAt:now,removedAt:null}))};
-    GROUPS.push(group); return group;
-  });
-}
-function hearthUpdateGroup(id,name,personIds){
-  const normalizedName=hearthNormalizeGroupName(name);
-  const validIds=hearthValidActivePersonIds(personIds);
-  const selected=new Set(validIds);
-  const group=GROUPS.find(item=>String(item.id)===String(id)&&item.state==='active');
-  if(!group||!normalizedName||validIds.length<2) return {ok:false,error:new Error('A Group needs a name and two people.')};
-  const duplicate=hearthEquivalentGroup(normalizedName,validIds,id);
-  if(duplicate) return {ok:false,error:new Error('This Group is already in your Hearth.'),duplicateId:duplicate.id};
-  const now=Date.now();
-  return hearthCommitGroups(()=>{
-    group.name=normalizedName;
-    (group.memberships||[]).forEach(membership=>{ if(membership.removedAt===null&&!selected.has(String(membership.personId))) membership.removedAt=now; });
-    const active=new Set(hearthGroupActiveMemberIds(group).map(String));
-    selected.forEach(personId=>{ if(!active.has(personId)) group.memberships.push({personId,addedAt:now,removedAt:null}); });
-    group.updatedAt=now; return group;
-  });
-}
-function hearthArchiveGroup(id){
-  const group=GROUPS.find(item=>String(item.id)===String(id)&&item.state==='active');
-  if(!group) return {ok:false,error:new Error('This Group could not be archived.')};
-  return hearthCommitGroups(()=>{ group.state='archived'; group.updatedAt=Date.now(); return group; });
-}
-function hearthDeactivatePersonFromGroups(personId){
-  const affected=GROUPS.some(group=>group.state==='active'&&hearthGroupActiveMemberIds(group).some(id=>String(id)===String(personId)));
-  if(!affected) return {ok:true,group:null};
-  const now=Date.now();
-  return hearthCommitGroups(()=>{
-    GROUPS.forEach(group=>{
-      let changed=false;
-      (group.memberships||[]).forEach(membership=>{ if(membership.removedAt===null&&String(membership.personId)===String(personId)){ membership.removedAt=now; changed=true; } });
-      if(changed) group.updatedAt=now;
-    });
-    return null;
-  });
-}
 loadGroups();
-window.HearthGroups={
-  all:()=>GROUPS.map(group=>JSON.parse(JSON.stringify(group))),
-  active:()=>GROUPS.filter(group=>group.state==='active').map(group=>JSON.parse(JSON.stringify(group))),
-  get:id=>{const group=GROUPS.find(item=>String(item.id)===String(id));return group?JSON.parse(JSON.stringify(group)):null;},
-  activeMemberIds:group=>hearthGroupActiveMemberIds(group),
-  create:hearthCreateGroup,update:hearthUpdateGroup,archive:hearthArchiveGroup,deactivatePerson:hearthDeactivatePersonFromGroups,
-  normalizeStore:hearthNormalizeGroupStore
-};
+/* One store over the one array. The agent bridge reaches groups through this object and
+   never builds its own, because two stores over one key would each hold a copy and quietly
+   overwrite the other's writes. */
+window.HearthGroups=HEARTH_GROUP_RULES?HEARTH_GROUP_RULES.createPersonGroupStore({
+  list:()=>GROUPS,
+  persist:saveGroups,
+  getPeople:()=>PEOPLE
+}):null;
 
 
 // Stories (hearth journal) + Events + Commitments (the action loop)
@@ -970,24 +882,31 @@ function filterFolks(value){
 }
 window.filterFolks=filterFolks;
 
+/* The people in a group, as anyone looking at it sees them: those Hearth still holds, by name. */
 function hearthGroupMemberPeople(group){
   const activeIds=new Set(hearthGroupActiveMemberIds(group).map(String));
-  return (PEOPLE||[]).filter(person=>!person.archived&&activeIds.has(String(person.id)));
+  return (PEOPLE||[]).filter(person=>!person.archived&&activeIds.has(String(person.id)))
+    .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),undefined,{sensitivity:'base'}));
 }
+/* Three names and how many more. A group of fourteen is a list to open, not a sentence to read
+   on the shelf. */
 function hearthGroupMemberNames(group){
   const names=hearthGroupMemberPeople(group).map(person=>person.name);
-  if(!names.length) return 'No one is in this group right now';
+  if(!names.length) return 'No one in it yet';
   if(names.length===1) return names[0];
   if(names.length===2) return `${names[0]} and ${names[1]}`;
-  return `${names.slice(0,-1).join(', ')}, and ${names[names.length-1]}`;
+  if(names.length===3) return `${names[0]}, ${names[1]}, and ${names[2]}`;
+  const rest=names.length-3;
+  return `${names.slice(0,3).join(', ')}, and ${rest} ${rest===1?'other':'others'}`;
 }
+function hearthPeopleCount(count){ return `${count} ${count===1?'person':'people'}`; }
 function hearthAppendGroupShelf(container,query=''){
   const normalized=String(query||'').trim().toLocaleLowerCase();
   const groups=(GROUPS||[]).filter(group=>group.state==='active').filter(group=>{
     if(!normalized) return true;
     const people=hearthGroupMemberPeople(group).map(person=>person.name).join(' ');
     return `${group.name} ${people}`.toLocaleLowerCase().includes(normalized);
-  });
+  }).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),undefined,{sensitivity:'base'}));
   if(!groups.length) return 0;
   const section=document.createElement('section');
   section.className='hearth-groups-shelf ui';
@@ -1000,12 +919,18 @@ function hearthAppendGroupShelf(container,query=''){
     const button=document.createElement('button');
     button.type='button'; button.className='hearth-group-card';
     button.dataset.hearthGroupId=String(group.id);
-    button.setAttribute('aria-label',`Edit group ${group.name}`);
+    button.setAttribute('aria-label',`${group.name}, ${hearthPeopleCount(memberCount)}${memberCount?`: ${hearthGroupMemberNames(group)}`:''}`);
+    const top=document.createElement('span'); top.className='hearth-group-card-top';
     const title=document.createElement('span'); title.className='hearth-group-card-name'; title.textContent=group.name;
+    top.append(title);
+    /* No pill beside "No one in it yet": a zero says the same thing twice. */
+    if(memberCount){
+      const count=document.createElement('span'); count.className='hearth-group-card-count'; count.textContent=String(memberCount); count.setAttribute('aria-hidden','true');
+      top.append(count);
+    }
     const members=document.createElement('span'); members.className='hearth-group-card-members'; members.textContent=hearthGroupMemberNames(group);
-    const privacy=document.createElement('span'); privacy.className='hearth-group-card-private'; privacy.textContent=memberCount<2?'Add someone when it feels right':'Private in your Hearth';
-    button.append(title,members,privacy);
-    button.addEventListener('click',()=>window.openHearthGroupEditor?.(group.id));
+    button.append(top,members);
+    button.addEventListener('click',()=>window.openHearthGroup?.(group.id));
     section.appendChild(button);
   });
   container.appendChild(section);
@@ -6628,9 +6553,15 @@ saveMemory = function(){
   ['PEOPLE','nextId','GROUPS','STORIES','EVENTS','COMMITMENTS','PLANS','HEARTH_EVENING','CATEGORIES'].forEach(bridge);
 })();
 
-/* One private Group editor, reached from My Folks. The caller supplies the people
-   the user may choose; a caller may intentionally supply only some people
-   deliberately added there, never a whole Contacts import. */
+/* One private Group sheet, reached from My Folks and from a person's page.
+
+   It opens on the people in the group, because that is what opening a group is for: who is in
+   Startup Network, and a tap through to any of them. Edit turns the same sheet into the editor —
+   rename, choose who is in it, delete it — which is the fallback for everything a sentence to
+   Hearth can also do. The caller supplies the people the user may choose; a caller may
+   intentionally supply only some people deliberately added there, never a whole Contacts
+   import. A group needs only a name: people can come later, one at a time, the way they are
+   met. */
 (function(){
   const q=id=>document.getElementById(id);
   let editorState=null;
@@ -6643,24 +6574,96 @@ saveMemory = function(){
   }
   function syncSave(){
     const save=q('hearthGroupEditorSave'); if(!save) return;
-    const enough=selectedIds().length>=2;
-    save.disabled=!hearthNormalizeGroupName(q('hearthGroupEditorName')?.value)||!enough;
+    save.disabled=!hearthNormalizeGroupName(q('hearthGroupEditorName')?.value);
     save.textContent=editorState?.groupId?'Save changes':'Create group';
   }
+  /* Who is in it first, then everyone else, each by name — so editing a group of fourteen
+     starts on the fourteen rather than somewhere in a list of everybody. */
   function renderPeopleChoices(chosen){
     const mount=q('hearthGroupEditorPeople'); if(!mount) return;
     const checked=new Set((chosen||[]).map(String));
+    const byName=(a,b)=>String(a.name||'').localeCompare(String(b.name||''),undefined,{sensitivity:'base'});
     const people=candidatePeople();
+    const ordered=[...people.filter(person=>checked.has(String(person.id))).sort(byName),...people.filter(person=>!checked.has(String(person.id))).sort(byName)];
     mount.innerHTML='';
-    people.forEach(person=>{
+    ordered.forEach(person=>{
       const label=document.createElement('label'); label.className='hearth-group-member-choice';
       const input=document.createElement('input'); input.type='checkbox'; input.value=String(person.id); input.checked=checked.has(String(person.id));
       const text=document.createElement('span'); text.textContent=person.name;
       input.addEventListener('change',syncSave); label.append(input,text); mount.appendChild(label);
     });
-    if(!people.length){
-      const empty=document.createElement('p'); empty.className='hearth-group-editor-empty'; empty.textContent='Add people to My Folks before creating a group.'; mount.appendChild(empty);
+    if(!ordered.length){
+      const empty=document.createElement('p'); empty.className='hearth-group-editor-empty'; empty.textContent='No one is in My Folks yet. You can name the group now and add people later.'; mount.appendChild(empty);
     }
+  }
+  /* The group as it is now: its people, each a way through to their page. Read fresh every
+     time, so a change made in conversation while the sheet is open is what it shows. */
+  function renderView(){
+    const group=editorState?.groupId?window.HearthGroups?.get(editorState.groupId):null;
+    if(!group||group.state!=='active'){ window.closeHearthGroupEditor(); return; }
+    const people=hearthGroupMemberPeople(group);
+    q('hearthGroupEditorTitle').textContent=group.name;
+    q('hearthGroupViewEdit').setAttribute('aria-label',`Edit ${group.name}`);
+    q('hearthGroupEditorCopy').textContent=people.length?`${hearthPeopleCount(people.length)} · Private to your Hearth`:'Private to your Hearth';
+    const mount=q('hearthGroupViewMembers'); mount.innerHTML='';
+    people.forEach(person=>{
+      const row=document.createElement('button'); row.type='button'; row.className='hearth-group-view-person';
+      row.dataset.personId=String(person.id);
+      const name=document.createElement('span'); name.className='hearth-group-view-person-name'; name.textContent=person.name;
+      const meta=document.createElement('span'); meta.className='hearth-group-view-person-meta'; meta.textContent=CATEGORIES[person.cat]||person.meta||'';
+      row.append(name,meta);
+      /* Their page opens, and focus goes with it: the row that was pressed is inside a sheet
+         that is closing, and a focus left there lands nowhere a screen reader can use. */
+      row.addEventListener('click',()=>{
+        window.closeHearthGroupEditor({restoreFocus:false});
+        if(typeof window.openPerson!=='function') return;
+        window.openPerson(person.id);
+        requestAnimationFrame(()=>document.querySelector('#sheet .sheet-close')?.focus({preventScroll:true}));
+      });
+      mount.appendChild(row);
+    });
+    if(!people.length){
+      const talking=!!window.HearthIntelligence?.isAvailable?.();
+      const empty=document.createElement('p'); empty.className='hearth-group-editor-empty';
+      empty.textContent=`No one is in this group yet. Choose Edit to add someone${talking?', or just tell Hearth':''}.`;
+      mount.appendChild(empty);
+    }
+  }
+  /* One sheet, two ways of being open. Viewing shows who is in the group; editing shows the
+     name and the people to choose from. Nothing is written by switching. */
+  function setMode(mode){
+    const viewing=mode==='view';
+    editorState.mode=mode;
+    const sheet=q('hearthGroupEditor');
+    sheet.dataset.mode=mode;
+    q('hearthGroupViewMembers').hidden=!viewing;
+    q('hearthGroupViewEdit').hidden=!viewing;
+    sheet.querySelector('.hearth-group-name-field').hidden=viewing;
+    sheet.querySelector('.hearth-group-members').hidden=viewing;
+    q('hearthGroupEditorSave').hidden=viewing;
+    q('hearthGroupEditorArchive').hidden=viewing||!editorState.groupId;
+    showDeleteConfirm(false);
+    setStatus(''); setSaved('');
+    const group=editorState.groupId?window.HearthGroups?.get(editorState.groupId):null;
+    q('hearthGroupEditorKicker').textContent=viewing||group?'Group':'A group, if it helps';
+    if(viewing){ renderView(); return; }
+    q('hearthGroupEditorTitle').textContent=group?group.name:'Who belongs together?';
+    q('hearthGroupEditorCopy').textContent='Groups are private to your Hearth. No one is notified or given access.';
+    q('hearthGroupEditorName').value=group?.name||editorState.draftName||'';
+    /* Who was in it as editing began: a save may take out only people it showed as members. */
+    editorState.openedWith=group?window.HearthGroups.activeMemberIds(group).map(String):null;
+    renderPeopleChoices(group?editorState.openedWith:(editorState.draftMemberIds||[]));
+    syncSave();
+  }
+  /* Deleting asks once, in place: the actions give way to the question and its two answers. */
+  function showDeleteConfirm(asking){
+    const confirm=q('hearthGroupDeleteConfirm'),actions=q('hearthGroupEditor')?.querySelector('.hearth-group-editor-actions');
+    if(!confirm||!actions) return;
+    confirm.hidden=!asking; actions.hidden=asking;
+    if(!asking) return;
+    const group=editorState?.groupId?window.HearthGroups?.get(editorState.groupId):null;
+    q('hearthGroupDeleteQuestion').textContent=`Delete ${group?.name||'this group'}?`;
+    requestAnimationFrame(()=>q('hearthGroupDeleteQuestion')?.focus({preventScroll:true}));
   }
   function toggleBackground(open){
     const onboarding=q('hearthOnboarding');
@@ -6684,40 +6687,65 @@ saveMemory = function(){
     else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
   }
   function setStatus(message){const status=q('hearthGroupEditorStatus');if(status)status.textContent=message||'';}
+  /* A save that keeps the sheet open says so inside it, politely. A toast would sit under the
+     sheet, unseen and unheard. */
+  function setSaved(message){const saved=q('hearthGroupEditorSaved');if(saved)saved.textContent=message||'';}
   function loadExisting(groupId){
     const group=groupId?window.HearthGroups?.get(groupId):null;
     if(!group) return null;
     editorState.groupId=group.id;
+    editorState.openedWith=window.HearthGroups.activeMemberIds(group).map(String);
+    q('hearthGroupEditorKicker').textContent='Group';
+    q('hearthGroupEditorTitle').textContent=group.name;
     q('hearthGroupEditorName').value=group.name;
-    renderPeopleChoices(window.HearthGroups.activeMemberIds(group));
+    renderPeopleChoices(editorState.openedWith);
     q('hearthGroupEditorArchive').hidden=false;
     syncSave();
     return group;
   }
-  window.openHearthGroupEditor=function(groupId=null,options={}){
-    const sheet=q('hearthGroupEditor'),overlay=q('hearthGroupEditorOverlay'); if(!sheet||!overlay) return;
+  function present({mode,groupId,options}){
+    const sheet=q('hearthGroupEditor'),overlay=q('hearthGroupEditorOverlay'); if(!sheet||!overlay||!window.HearthGroups) return;
     const source=options.source||'folks';
-    const group=groupId?window.HearthGroups?.get(groupId):null;
+    const group=groupId?window.HearthGroups.get(groupId):null;
+    if(mode==='view'&&(!group||group.state!=='active')) return;
     const defaultCandidates=(window.PEOPLE||[]).filter(person=>!person.archived).map(person=>String(person.id));
     const candidateIds=[...new Set((options.personIds||defaultCandidates).map(String))];
     const draft=options.draft&&typeof options.draft==='object'?options.draft:null;
-    editorState={source,groupId:group?.id||draft?.groupId||null,candidateIds,returnFocus:document.activeElement,priorPhoneInert:document.querySelector('.phone')?.inert===true,priorOnboardingInert:q('hearthOnboarding')?.inert===true};
-    const name=q('hearthGroupEditorName');
-    name.value=group?.name||String(draft?.name||'');
-    const chosen=group?window.HearthGroups.activeMemberIds(group):(Array.isArray(draft?.memberIds)?draft.memberIds:[]);
-    renderPeopleChoices(chosen);
-    q('hearthGroupEditorArchive').hidden=!group;
-    setStatus(''); syncSave();
+    editorState={source,mode,openedToView:mode==='view',groupId:group?.id||draft?.groupId||null,
+      draftName:String(draft?.name||''),draftMemberIds:Array.isArray(draft?.memberIds)?draft.memberIds:[],
+      candidateIds,returnFocus:document.activeElement,priorPhoneInert:document.querySelector('.phone')?.inert===true,priorOnboardingInert:q('hearthOnboarding')?.inert===true};
+    setMode(mode);
     overlay.classList.add('show'); sheet.classList.add('show'); sheet.removeAttribute('aria-hidden'); sheet.inert=false;
     toggleBackground(true);
     document.addEventListener('keydown',keydown,true);
     overlay.onclick=()=>window.closeHearthGroupEditor();
-    q('hearthGroupEditorBack').onclick=()=>window.closeHearthGroupEditor();
+    q('hearthGroupEditorBack').onclick=goBack;
+    q('hearthGroupViewEdit').onclick=()=>{ setMode('edit'); requestAnimationFrame(()=>q('hearthGroupEditorName')?.focus({preventScroll:true})); };
     q('hearthGroupEditorSave').onclick=saveEditor;
-    q('hearthGroupEditorArchive').onclick=archiveEditor;
-    name.oninput=syncSave;
+    q('hearthGroupEditorArchive').onclick=()=>showDeleteConfirm(true);
+    q('hearthGroupDeleteYes').onclick=deleteGroup;
+    q('hearthGroupDeleteNo').onclick=()=>{ showDeleteConfirm(false); requestAnimationFrame(()=>q('hearthGroupEditorArchive')?.focus({preventScroll:true})); };
+    q('hearthGroupEditorName').oninput=syncSave;
     requestAnimationFrame(()=>q('hearthGroupEditorTitle')?.focus({preventScroll:true}));
-  };
+  }
+  /* Opening a group: who is in it. */
+  window.openHearthGroup=function(groupId,options={}){ present({mode:'view',groupId,options}); };
+  /* Straight to the editor: a new group, or a caller that already knows it wants to edit. */
+  window.openHearthGroupEditor=function(groupId=null,options={}){ present({mode:'edit',groupId,options}); };
+  /* Back steps out of editing into the group it was opened on, and out of the sheet otherwise. */
+  function goBack(){
+    if(editorState?.mode==='edit'&&editorState.openedToView&&editorState.groupId){ setMode('view'); requestAnimationFrame(()=>q('hearthGroupEditorTitle')?.focus({preventScroll:true})); return; }
+    window.closeHearthGroupEditor();
+  }
+  /* Where focus goes back to when the sheet closes on a group: the control that opened it if it
+     is still there, and otherwise that group's own row — on the person's page when that is
+     open, on My Folks when it is not — because a save redraws both and detaches the original. */
+  function groupReturnTarget(groupId){
+    if(!groupId) return null;
+    const onPerson=q('sheet')?.classList.contains('show');
+    const rows=onPerson?document.querySelectorAll('#personKnowledge [data-person-group-id]'):document.querySelectorAll('.hearth-group-card');
+    return Array.from(rows).find(element=>(onPerson?element.dataset.personGroupId:element.dataset.hearthGroupId)===String(groupId))||null;
+  }
   window.closeHearthGroupEditor=function(options={}){
     const state=editorState;
     const sheet=q('hearthGroupEditor'),overlay=q('hearthGroupEditorOverlay');
@@ -6725,14 +6753,23 @@ saveMemory = function(){
     if(sheet){sheet.classList.remove('show');sheet.setAttribute('aria-hidden','true');sheet.inert=true;}
     document.removeEventListener('keydown',keydown,true); toggleBackground(false); editorState=null;
     if(options.restoreFocus===false) return;
-    const target=state?.returnFocus&&document.contains(state.returnFocus)?state.returnFocus:null;
-    requestAnimationFrame(()=>target?.focus?.({preventScroll:true}));
+    const opener=state?.returnFocus&&state.returnFocus!==document.body&&document.contains(state.returnFocus)?state.returnFocus:null;
+    requestAnimationFrame(()=>(opener||groupReturnTarget(state?.groupId))?.focus?.({preventScroll:true}));
+  };
+  /* Whatever shows a group redraws from the store: My Folks, the person whose page is open, and
+     this sheet when it is showing a group rather than an edit in progress. Called after any
+     change, including one made in conversation while the user is looking at it. */
+  window.hearthRefreshGroupViews=function(){
+    if(typeof renderCircle==='function') renderCircle();
+    if(q('sheet')?.classList.contains('show')&&typeof openPersonId!=='undefined'&&openPersonId!==null) window.hearthRenderPersonKnowledge?.(openPersonId);
+    if(editorState?.mode==='view') renderView();
   };
   function saveEditor(){
     if(!editorState) return;
     const name=hearthNormalizeGroupName(q('hearthGroupEditorName')?.value);
     const members=selectedIds();
-    const result=editorState.groupId?window.HearthGroups.update(editorState.groupId,name,members):window.HearthGroups.create(name,members);
+    const editing=!!editorState.groupId;
+    const result=editing?window.HearthGroups.update(editorState.groupId,name,members,editorState.openedWith):window.HearthGroups.create(name,members);
     if(!result.ok&&result.duplicateId){
       loadExisting(result.duplicateId);
       setStatus('This group is already in your Hearth. You can edit it here.');
@@ -6744,20 +6781,37 @@ saveMemory = function(){
       q('hearthGroupEditorStatus')?.focus({preventScroll:true});
       return;
     }
+    window.hearthRefreshGroupViews();
+    if(editing&&editorState.openedToView){
+      setMode('view');
+      setSaved('Saved.');
+      requestAnimationFrame(()=>q('hearthGroupEditorTitle')?.focus({preventScroll:true}));
+      return;
+    }
     window.closeHearthGroupEditor({restoreFocus:false});
-    if(typeof renderCircle==='function') renderCircle();
     if(typeof showToast==='function') showToast(`${result.group.name} is now in your Hearth.`);
     requestAnimationFrame(()=>Array.from(document.querySelectorAll('.hearth-group-card')).find(button=>button.dataset.hearthGroupId===String(result.group.id))?.focus({preventScroll:true}));
   }
-  function archiveEditor(){
+  /* Deleting a group takes the group away and leaves every person in it exactly where they
+     were: in My Folks, in their other groups, with everything Hearth holds about them. Focus
+     lands where the user now is — the person's page if the group was opened from it, where
+     their remaining groups are, and My Folks otherwise. */
+  function deleteGroup(){
     if(!editorState?.groupId) return;
-    const id=editorState.groupId;
-    const result=window.HearthGroups.archive(id);
-    if(!result.ok){setStatus('Hearth couldn’t archive this group. Nothing was changed.');q('hearthGroupEditorStatus')?.focus({preventScroll:true});return;}
+    const result=window.HearthGroups.remove(editorState.groupId);
+    if(!result.ok){
+      showDeleteConfirm(false);
+      setStatus('Hearth couldn’t delete this group. Nothing was changed.');
+      q('hearthGroupEditorStatus')?.focus({preventScroll:true});
+      return;
+    }
     window.closeHearthGroupEditor({restoreFocus:false});
-    if(typeof renderCircle==='function') renderCircle();
-    if(typeof showToast==='function') showToast('The group is archived. Its people and memories are still safe.');
-    requestAnimationFrame(()=>q('myFolksCreateGroup')?.focus({preventScroll:true}));
+    window.hearthRefreshGroupViews();
+    if(typeof showToast==='function') showToast(`${result.group.name} is deleted. Its people are still in your Hearth.`);
+    const onPerson=q('sheet')?.classList.contains('show');
+    requestAnimationFrame(()=>(onPerson
+      ?(document.querySelector('#personKnowledge [data-person-group-id]')||document.querySelector('#sheet .sheet-close'))
+      :q('myFolksCreateGroup'))?.focus({preventScroll:true}));
   }
 })();
 
@@ -14261,6 +14315,20 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     </div>`;
   }
 
+  /* The groups the user has put them in, from the one store the conversation writes to, each a
+     way into that group. Nothing is drawn when there are none. */
+  function personGroups(personId){
+    if(personId===null||personId===undefined) return [];
+    try{ return window.HearthGroups?.groupsFor(personId)||[]; }catch(e){ return []; }
+  }
+  function personGroupRowMarkup(group){
+    const count=hearthPeopleCount(group.memberCount);
+    return `<button type="button" class="person-knowledge-row person-knowledge-link" data-person-group-id="${escapeHtml(String(group.id))}" aria-label="${escapeHtml(`${group.name}, ${count}`)}">
+      <span class="person-knowledge-main"><span class="person-knowledge-text">${escapeHtml(group.name)}</span></span>
+      <span class="person-knowledge-date">${escapeHtml(count)}</span>
+    </button>`;
+  }
+
   function personKnowledgeGroup(domain,heading,rows){
     if(!rows.length) return '';
     const headingId=`personKnowledge${domain[0].toUpperCase()}${domain.slice(1)}Heading`;
@@ -14277,13 +14345,21 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const intentions=personIntentions(personId);
     const interactions=personInteractions(personId);
     const opportunities=personOpportunities(personId);
+    const groups=personGroups(personId);
     host.innerHTML=[
       personKnowledgeGroup('intentions','Intentions',intentions.map(personIntentionRowMarkup)),
       personKnowledgeGroup('interactions','Interactions',interactions.map(personInteractionRowMarkup)),
-      personKnowledgeGroup('opportunities','What Hearth noticed',opportunities.map(personOpportunityRowMarkup))
+      personKnowledgeGroup('opportunities','What Hearth noticed',opportunities.map(personOpportunityRowMarkup)),
+      personKnowledgeGroup('groups','Groups',groups.map(personGroupRowMarkup))
     ].filter(Boolean).join('');
   }
   window.hearthRenderPersonKnowledge=renderPersonKnowledge;
+  document.addEventListener('click',event=>{
+    const row=event.target.closest?.('#personKnowledge [data-person-group-id]');
+    if(!row) return;
+    event.preventDefault();
+    window.openHearthGroup?.(row.dataset.personGroupId);
+  });
   const personKnowledgePriorOpenPerson=window.openPerson;
   if(typeof personKnowledgePriorOpenPerson==='function')window.openPerson=function openPersonWithKnowledge(id){
     const result=personKnowledgePriorOpenPerson.apply(this,arguments);

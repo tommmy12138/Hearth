@@ -4155,3 +4155,170 @@ change.
 
 Accepted. Amends the Phase 12 entry's "the morning brief appears only when it is genuinely shorter"
 (it no longer appears on Tending at all) and the 2026-09-09 arrival behaviour of the follow-up card.
+
+---
+
+## 2026-09-22 — Groups are said, not only edited
+
+### Context
+
+The owner is networking and needs to organize people by talking: "Add Jake to my Startup
+Network", "Put Daniel in Technical Cofounder Prospects", "Who is in my Startup Network?",
+"What groups is Daniel in?", "Remove Jake from Cofounder Prospects". The request required
+persistent storage, conversational actions, retrieval, and a basic My Folks surface, and forbade
+a second people database.
+
+Hearth already had the record this needs. The 2026-08-03 decision made `hearth_groups_v1` one
+versioned store with explicit membership — `{personId, addedAt, removedAt}` inside each group —
+which is the Person ↔ Membership ↔ Group shape the request described, and it already travelled
+through backup, reset, restore and the native mirror. What it could not do was be reached by
+anything but the My Folks editor. Its rules lived inline in `js/app.js`, where no conversation
+tool and no test could touch them, and three of those rules made the sentences above impossible:
+a group needed two people, two groups could share a name, and nothing could add or remove one
+person.
+
+### Decision
+
+**One store, moved to where it can be reached.** `js/domain/person-groups.js` holds the rules;
+`js/app.js` keeps the live `GROUPS` array, the one write to storage, and builds the one store over
+both (`window.HearthGroups`). Same key, same version, same records. The file is loaded ahead of
+`js/app.js` — the only domain file that is — because the groups are read while `app.js` is still
+being parsed. Without it the app still opens and carries the stored groups exactly as they were:
+nothing can edit them, and a write that passes through — deleting a person closes their
+memberships — puts back what was stored rather than an empty list.
+
+**A group needs only a name.** Empty and one-person groups are groups. The two-person minimum was a
+rule about when the editor offered a group, and "Add Ben to AI Founders" makes a group of one.
+
+**A name is one group.** Matching ignores case, spacing, punctuation, a leading "my", "our" or
+"the", and a trailing plural: "Startup Network", "startup network", "my Startup Network" and
+"Startup Networks" reach the same group, and none of them can start a second one. The comparison
+key is written on the record as `normalizedName` so the file says what it matched on; it is
+recomputed on every load and never read back as authority. Groups that already share a name from
+before this rule are left exactly as they are and are a question, never merged.
+
+**A near name is a question before a new group exists.** Adding someone to a group that does not
+exist starts it — "no unnecessary confirmation" for the obvious case — unless the name is close to
+one the user already has (one is the other with words added, or a typo away): "Cofounder
+Prospects" beside "Technical Cofounder Prospects". Then nothing is written, the model asks, and
+`confirm_new_group` is the answer that it is new.
+
+**Membership keeps its history; adding someone twice writes nothing.** Removing closes a membership
+with `removedAt` and keeps the record. A person let go keeps their memberships and is not drawn or
+counted while archived. The editor may only take out people it showed as members, so someone added
+in conversation while it was open is not removed by a save that never saw them.
+
+**Eight tools, at the tier their consequences justify.**
+
+| Tool | Policy | Offered |
+|---|---|---|
+| `list_person_groups`, `get_group_members`, `get_person_groups` | `read` | everywhere |
+| `create_person_group`, `add_person_to_group`, `remove_person_from_group`, `rename_person_group` | `local_reversible` | everywhere (ambient) |
+| `delete_person_group` | `confirmation_required` | typed conversation, everywhere; held for the approval card; not offered to voice |
+
+The ambient writes follow the life-context reasoning: they change nothing in front of the user,
+write nothing off the device, and each can be reversed in conversation or in My Folks. Deleting is
+a deletion, and anything that deletes is answered by a person in Hearth (AGENTS.md), so the kernel
+holds it and the conversation's approval card is the only thing that can carry it out. What that
+card approves is settled before it is held: the group is found when the call is made, the held call
+carries its id rather than the model's words for it, and the card is Hearth's sentence — "Delete the
+group Startup Network. The 3 people in it stay in your Hearth." A name that finds no single group is
+answered at once and leaves nothing waiting. Voice is not offered the tool at all, because nothing
+yet lets a spoken session answer a held action; calendar edits share that gap where they are
+offered, and this does not widen it.
+
+This is the first confirmation-required tool offered to the typed conversation before the EventKit
+gate opens. `tests/conversational-opportunity.mjs` asserted that none was; it now names this one
+exception. The gate exists because a confirmation for a write Hearth may not be able to make teaches
+people to dismiss confirmations unread. A local group archive is always within Hearth's power, so
+that reasoning does not reach it. Calendar writes stay withheld exactly as before.
+
+**Person resolution is the resolver every write uses.** A unique name executes. Several matches write
+nothing and return the candidates with what tells them apart (a company, the groups they are
+already in). Removal narrows a shared name to whoever is actually in the group named — context doing
+the work, like the person on screen. A name Hearth does not hold is answered with how to start
+holding them: `add_hearth_person`, or `promote_identity_to_person` when the user's contacts know the
+name. No group tool creates a person, so there is still exactly one road into the roster. Being put
+in one of the user's groups is now named, in the instructions, as a reason to start holding someone.
+
+**The unfinished request is Hearth's to hold.** "Which Alex?" is answered on a later turn, and the
+runtime carries no tool results across turns. So the bridge holds the pending group change for the
+conversation that asked it — the tool, the reference, the candidates with their ids, the groups — and
+the runtime puts it in the model's situation block ("Waiting on the user's answer: …"). It gets one
+turn: answered, it is settled and teaches that conversation who "Alex" is; not answered, the user has
+moved on and it is let go, so a later "Alex Rivera called me" cannot quietly finish an old request.
+Fifteen minutes and the end of the session are backstops. Never written, never canonical.
+
+**Retrieval.** `get_person_context` carries a person's groups as names and ids, at most eight.
+`list_people` takes a `group` filter that narrows the roster before the query runs, so every rule in
+`people-query.js` — the silence rule above all — applies inside a group unchanged, and a group that
+does not exist is said so rather than widened to everybody.
+
+**Delete deletes, after asking once.** The group's record goes — its name and who was in it — and
+nobody in it is touched. In My Folks, Delete group gives way to one question in place, "Delete
+{name}?", with the same destructive choice and the same Never mind as deleting a profile. Nothing
+holds a group's id (plans and Group Memories carry their own participants), so nothing is left
+pointing at it. Groups the editor archived before today stay as they were: hidden, never rewritten
+on load, and never reachable by name.
+
+**My Folks.** The group shelf keeps its place under the people and gains a count and a three-name
+preview (no count on an empty group — "No one in it yet" says it). A card opens the group on its
+people — each a way through to their page, which takes focus with it — with Edit beside the name,
+the way a person's cover carries its own; Edit is the existing editor, now members-first, needing
+only a name, keeping the group's own heading while it is edited, and with "Delete group" in place of
+"Archive group". A save that returns to the group says "Saved." inside the sheet, politely, because
+a toast would sit under it unseen and unheard. A person's page lists their groups under what Hearth
+knows about them. "Create group" is unchanged.
+
+**One runtime defect fixed on the way.** Since `cf22ab3` the runtime sent the user's sentence only
+on a turn's first model pass; `store: false` means the provider keeps nothing between requests, so
+every later pass asked the model to finish a request it could no longer see. Invisible to scripted
+tests, fatal to "I met Kevin tonight… add him to Technical Cofounder Prospects", whose third pass is
+the one that groups him. The sentence now travels on every pass.
+
+### Rationale
+
+The request was a vertical slice through layers that already existed: an owned record, a resolver
+that asks rather than guesses, a kernel with tiers, a runtime that grounds replies in receipts, and
+a My Folks shelf. Building it as a new "networking" store would have been the second people database
+the owner ruled out; building it as screen buttons would have failed the VISION test that a
+capability must be reachable without the screen.
+
+### Alternatives considered
+
+- **A `category` property, or a many-to-many on the person record.** Rejected by the owner and by
+  2026-08-03: a category is what one person is to the user, a group is several people who belong
+  together, and membership history lives with the group.
+- **Merging same-named legacy groups on load.** Rejected: joining two sets of people is the user's
+  decision, and a merge nobody asked for cannot be seen or undone.
+- **Relying on the transcript to finish an ambiguous request.** A competent model usually would. The
+  request being recoverable because a model remembered it is not the same claim as Hearth holding it.
+- **Deleting as archiving.** Built first, and reversed after review: the archived record had no reader
+  and no way back, so it kept only a name — perhaps a sensitive one — in storage and in every backup,
+  under a button that said Delete. A deletion the user confirmed is the honest version of what they
+  asked for.
+- **A model-level guarantee that a failure is never described as success.** The receipt is
+  authoritative, the model is handed the failure, and the runtime flags a reply that reads as
+  completion over a failed action. Replacing the model's words when that flag fires is a runtime-wide
+  change and was left for its own decision.
+
+### Consequences
+
+- New: `js/domain/person-groups.js`, `tests/person-groups.mjs`, `tests/person-groups-conversation.mjs`,
+  `tests/browser-groups.mjs` (dogfood A–F in Chrome, against a scripted model at the endpoint), and
+  live-model scenarios P22a–d in `tests/live-intelligence-evals.mjs`, which skip without a key.
+- `tests/browser-smoke.mjs` follows the new sheet: a card opens the group's people, Edit reaches the
+  editor, a name alone enables Create, saving an edit returns to the group, and deleting asks once
+  and removes the record.
+- `tests/intelligence-runtime.mjs` pins the runtime fix: every pass carries the user's sentence,
+  before that turn's tool results. It fails against `0df0d43`.
+- `tests/support/hearth-world.mjs` reads people and groups back from storage, so a world built on an
+  earlier world's storage is a relaunch; its `save()` had been writing an empty people list, which
+  nothing noticed until something read people back.
+- No live model has driven any of this. `tests/live-intelligence-evals.mjs` grades it the moment an
+  endpoint or key exists.
+
+### Status
+
+Accepted — owner-directed, 2026-09-22. Amends 2026-08-03: a group needs only a name, a name is one
+group, and deleting a group removes it after the user confirms. Supersedes nothing else.

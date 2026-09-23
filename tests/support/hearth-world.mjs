@@ -35,6 +35,7 @@ const MODULES = [
   '../../js/domain/identity-registry.js',
   '../../js/integrations/apple-contacts-provider.js',
   '../../js/domain/person-lifecycle.js',
+  '../../js/domain/person-groups.js',
   '../../js/calendar/event-repository.js',
   '../../js/calendar/sync-coordinator.js',
   '../../js/commands/hearth-commands.js',
@@ -271,7 +272,6 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
       }
     },
     hearthSafeSet(key, value) { localStorage.setItem(key, value); return true; },
-    save() { localStorage.setItem('fireside_people', JSON.stringify(globalObject.PEOPLE || [])); return true; },
     savePlans() { localStorage.setItem('fireside_plans', JSON.stringify(globalObject.PLANS || [])); return true; },
     showToast() {},
     /* The four roots, and the names Settings still answers to. `profile` and `you` open the
@@ -300,10 +300,34 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
   /* App-level state and the calendar stack, in the shape `js/app.js` and
      `js/calendar/calendar-surface.js` build them. Constructed here rather than by loading the
      surface, which needs far more of a DOM than an evaluation does. */
+  /* People and groups are read back from storage, the way js/app.js reads them at boot, so a
+     world built over an earlier world's storage is that device relaunched — including anyone
+     the earlier conversation started holding. A fresh world's storage was seeded with `people`
+     just above, so it reads back exactly what it was given. */
   vm.runInContext(`
-    let PEOPLE = ${JSON.stringify(people)};
+    let PEOPLE = (() => {
+      try { const stored = JSON.parse(localStorage.getItem('fireside_people') || 'null'); if (Array.isArray(stored)) return stored; }
+      catch (e) {}
+      return ${JSON.stringify(people)};
+    })();
+    /* Written here rather than on the global object outside, because PEOPLE is a script-scope
+       binding and not a property of that object: the outer save() wrote an empty array every
+       time, which nothing noticed until a relaunch read people back. */
+    save = function save() { localStorage.setItem('fireside_people', JSON.stringify(PEOPLE)); return true; };
     let PLANS = [];
     let COMMITMENTS = [];
+    let GROUPS = HearthPersonGroups.normalizeStore((() => {
+      try { return JSON.parse(localStorage.getItem('hearth_groups_v1') || 'null'); } catch (e) { return null; }
+    })()).groups;
+    /* The one group store, over the live array, as js/app.js builds it. */
+    HearthGroups = HearthPersonGroups.createPersonGroupStore({
+      list: () => GROUPS,
+      persist: () => {
+        const serialized = JSON.stringify({ version: 1, groups: GROUPS });
+        return hearthSafeSet('hearth_groups_v1', serialized) !== false && localStorage.getItem('hearth_groups_v1') === serialized;
+      },
+      getPeople: () => PEOPLE
+    });
     let openPersonId = null;
     function tendingOpenPlans(){ return PLANS.filter(plan => !plan.done); }
     function planSortValue(plan){ return plan.planned || 0; }
@@ -347,7 +371,7 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
       getPlugin: () => null, storage: __storage
     });
     const __registry = HearthIdentityRegistry.createIdentityRegistry({ providers: [__appleContacts] });
-    let __nextPersonId = ${JSON.stringify(people)}.reduce((max, p) => Math.max(max, Number(p.id) || 0), 0) + 1;
+    let __nextPersonId = PEOPLE.reduce((max, p) => Math.max(max, Number(p.id) || 0), 0) + 1;
     const __people = HearthPersonLifecycle.createPersonLifecycle({
       registry: __registry,
       list: () => PEOPLE,
@@ -383,7 +407,8 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
     notes: HearthLifeContext ? HearthLifeContext.all() : [],
     current: HearthLifeContext ? HearthLifeContext.current() : [],
     occurrences: HearthCalendarStack.occurrences.all(),
-    links: HearthCalendarStack.links.all()
+    links: HearthCalendarStack.links.all(),
+    groups: GROUPS
   })`);
 
   return {

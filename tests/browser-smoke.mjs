@@ -563,8 +563,9 @@ const onboardingGroupCreate = await evaluate(`(async () => {
   const initial = {title:title?.textContent||'',titleFocused:document.activeElement===title,count:boxes.length,selected:boxes.filter(box=>box.checked).length,disabled:document.getElementById('hearthGroupEditorSave')?.disabled===true,phoneInert:document.querySelector('.phone')?.inert===true};
   const name = document.getElementById('hearthGroupEditorName');
   name.value='Book club'; name.dispatchEvent(new Event('input',{bubbles:true}));
+  /* A group needs only a name: people can be added now or later, one at a time. */
+  const nameOnlyReady = !document.getElementById('hearthGroupEditorSave').disabled;
   boxes[0].click();
-  const oneSelectedDisabled = document.getElementById('hearthGroupEditorSave').disabled;
   boxes[1].click();
   const ready = !document.getElementById('hearthGroupEditorSave').disabled;
   const originalSafeSet = window.hearthSafeSet;
@@ -577,11 +578,11 @@ const onboardingGroupCreate = await evaluate(`(async () => {
   const stored = JSON.parse(localStorage.getItem('hearth_groups_v1')||'{}');
   const group = window.HearthGroups.active()[0];
   return {
-    firstPersonId, initial, oneSelectedDisabled, ready, failure,
+    firstPersonId, initial, nameOnlyReady, ready, failure,
     success:{card:document.querySelector('.hearth-group-card')?.textContent.replace(/\\s+/g,' ').trim()||'',version:stored.version,groups:stored.groups?.length||0,members:window.HearthGroups.activeMemberIds(group).length,categories:Object.keys(window.CATEGORIES||{}).length},
   };
 })()`);
-check('Group membership starts explicit and accessible', onboardingGroupCreate.initial.title==='Who belongs together?' && onboardingGroupCreate.initial.titleFocused && onboardingGroupCreate.initial.count===2 && onboardingGroupCreate.initial.selected===0 && onboardingGroupCreate.initial.disabled && onboardingGroupCreate.initial.phoneInert && onboardingGroupCreate.oneSelectedDisabled && onboardingGroupCreate.ready, onboardingGroupCreate.initial);
+check('Group membership starts explicit and accessible, and a name is enough to begin', onboardingGroupCreate.initial.title==='Who belongs together?' && onboardingGroupCreate.initial.titleFocused && onboardingGroupCreate.initial.count===2 && onboardingGroupCreate.initial.selected===0 && onboardingGroupCreate.initial.disabled && onboardingGroupCreate.initial.phoneInert && onboardingGroupCreate.nameOnlyReady && onboardingGroupCreate.ready, onboardingGroupCreate);
 check('A failed Group write changes nothing and preserves the editor draft', onboardingGroupCreate.failure.open && /Nothing was changed/.test(onboardingGroupCreate.failure.status) && onboardingGroupCreate.failure.preservedName==='Book club' && onboardingGroupCreate.failure.groups===0, onboardingGroupCreate.failure);
 check('My Folks creates one durable Group without changing categories', onboardingGroupCreate.success.version===1 && onboardingGroupCreate.success.groups===1 && onboardingGroupCreate.success.members===2 && onboardingGroupCreate.success.categories===5 && /Book club/.test(onboardingGroupCreate.success.card), onboardingGroupCreate.success);
 
@@ -635,7 +636,16 @@ const onboardingRealPeople = await evaluate(`(async () => {
     peopleUnchanged:(window.PEOPLE||[]).length===peopleBeforeAccess,
     recognisable:window.HearthIdentity.registry.search('Imported Person').status,
   };
+  /* A group card opens on the people in it; Edit is where people are chosen. */
   document.querySelector('.hearth-group-card').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const groupView={
+    mode:document.getElementById('hearthGroupEditor').dataset.mode,
+    title:document.getElementById('hearthGroupEditorTitle').textContent,
+    members:[...document.querySelectorAll('#hearthGroupViewMembers .hearth-group-view-person-name')].map(element=>element.textContent),
+    editorHidden:document.querySelector('#hearthGroupEditor .hearth-group-name-field').hidden===true
+  };
+  document.getElementById('hearthGroupViewEdit').click();
   await new Promise(resolve => requestAnimationFrame(resolve));
   const onboardingGroupCandidates=[...document.querySelectorAll('#hearthGroupEditorPeople .hearth-group-member-choice span')].map(element=>element.textContent);
   closeHearthGroupEditor();
@@ -657,18 +667,38 @@ const onboardingRealPeople = await evaluate(`(async () => {
   const myFolksBefore={card:groupCard?.textContent.replace(/\\s+/g,' ').trim()||'',actions:[...document.querySelectorAll('#screen-circle .circle-action .ca-label')].map(element=>element.textContent)};
   groupCard.click();
   await new Promise(resolve => requestAnimationFrame(resolve));
+  document.getElementById('hearthGroupViewEdit').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
   const myFolksCandidates=document.querySelectorAll('#hearthGroupEditorPeople input[type="checkbox"]').length;
   const groupName=document.getElementById('hearthGroupEditorName');
   groupName.value='Sunday book club'; groupName.dispatchEvent(new Event('input',{bubbles:true}));
   document.getElementById('hearthGroupEditorSave').click();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  const myFolksAfter={card:document.querySelector('.hearth-group-card')?.textContent.replace(/\\s+/g,' ').trim()||'',stored:window.HearthGroups.active()[0]?.name||'',editorClosed:!document.getElementById('hearthGroupEditor').classList.contains('show'),focusedCard:document.activeElement===document.querySelector('.hearth-group-card')};
+  /* Saving an edit returns to the group it was opened on, showing what it holds now; Back
+     leaves the sheet and lands on the card. */
+  const savedView={mode:document.getElementById('hearthGroupEditor').dataset.mode,title:document.getElementById('hearthGroupEditorTitle').textContent,open:document.getElementById('hearthGroupEditor').classList.contains('show')};
+  document.getElementById('hearthGroupEditorBack').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const myFolksAfter={card:document.querySelector('.hearth-group-card')?.textContent.replace(/\\s+/g,' ').trim()||'',stored:window.HearthGroups.active()[0]?.name||'',savedView,editorClosed:!document.getElementById('hearthGroupEditor').classList.contains('show'),focusedCard:document.activeElement===document.querySelector('.hearth-group-card')};
   document.querySelector('.hearth-group-card').click();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  const archiveVisible=document.getElementById('hearthGroupEditorArchive').hidden===false;
+  const deleteHiddenWhileViewing=document.getElementById('hearthGroupEditorArchive').hidden===true;
+  document.getElementById('hearthGroupViewEdit').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const archiveVisible=deleteHiddenWhileViewing&&document.getElementById('hearthGroupEditorArchive').hidden===false;
+  /* Deleting asks once, in place; Never mind puts the actions back and deletes nothing. */
   document.getElementById('hearthGroupEditorArchive').click();
   await new Promise(resolve => requestAnimationFrame(resolve));
-  const myFolksArchive={visible:archiveVisible,active:window.HearthGroups.active().length,archived:window.HearthGroups.all().filter(group=>group.state==='archived').length,cardGone:!document.querySelector('.hearth-group-card')};
+  const asked={shown:document.getElementById('hearthGroupDeleteConfirm').hidden===false,question:document.getElementById('hearthGroupDeleteQuestion').textContent,actionsHidden:document.querySelector('#hearthGroupEditor .hearth-group-editor-actions').hidden===true};
+  document.getElementById('hearthGroupDeleteNo').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const keptOnNeverMind=window.HearthGroups.active().length===1&&document.getElementById('hearthGroupDeleteConfirm').hidden===true;
+  document.getElementById('hearthGroupEditorArchive').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  document.getElementById('hearthGroupDeleteYes').click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const myFolksArchive={visible:archiveVisible,asked,keptOnNeverMind,active:window.HearthGroups.active().length,records:window.HearthGroups.all().length,peopleKept:(window.PEOPLE||[]).filter(person=>!person.archived).length,cardGone:!document.querySelector('.hearth-group-card')};
   go('home'); openHearthEvening('forward');
   await new Promise(resolve => setTimeout(resolve, 400));
   return {
@@ -678,7 +708,7 @@ const onboardingRealPeople = await evaluate(`(async () => {
     onboarded: localStorage.getItem('hearth_has_onboarded'),
     firstGathering: localStorage.getItem('hearth_first_gathering_v1'),
     stage: document.querySelector('#talesEvening')?.dataset.stage || '',
-    groupAfterReload, onboardingGroupCandidates, myFolksBefore, myFolksCandidates, myFolksAfter, myFolksArchive,
+    groupAfterReload, groupView, onboardingGroupCandidates, myFolksBefore, myFolksCandidates, myFolksAfter, myFolksArchive,
     importPresentation, deniedExit, importResult, chosenId, firstGatheringPerson,
   };
 })()`);
@@ -687,9 +717,10 @@ check('A saved Group survives relaunch without duplication', onboardingRealPeopl
 check('The contact-access sheet presents above the app and inerts it', onboardingRealPeople.importPresentation.title === 'Let Hearth recognise your contacts?' && onboardingRealPeople.importPresentation.phoneInert && onboardingRealPeople.importPresentation.stacked, onboardingRealPeople.importPresentation);
 check('Denied Contacts access names itself and adds nobody', onboardingRealPeople.deniedExit.title === 'Hearth doesn’t have access to Contacts' && onboardingRealPeople.deniedExit.titleFocused && onboardingRealPeople.deniedExit.people===2, onboardingRealPeople.deniedExit);
 check('Granting contact access adds nobody and only makes a name recognisable', onboardingRealPeople.importResult.closed && onboardingRealPeople.importResult.importedCount===0 && onboardingRealPeople.importResult.peopleUnchanged && onboardingRealPeople.importResult.recognisable==='resolved', onboardingRealPeople.importResult);
+check('Opening a group shows the people in it before anything can be edited', onboardingRealPeople.groupView.mode==='view' && onboardingRealPeople.groupView.title==='Book club' && onboardingRealPeople.groupView.members.length===2 && onboardingRealPeople.groupView.editorHidden, onboardingRealPeople.groupView);
 check('Contacts Hearth may recognise are not offered as Group members', onboardingRealPeople.onboardingGroupCandidates.length===2 && !onboardingRealPeople.onboardingGroupCandidates.includes('Imported Person'), onboardingRealPeople.onboardingGroupCandidates);
-check('My Folks offers Groups only, with the confusable category action gone', /Book club/.test(onboardingRealPeople.myFolksBefore.card) && !onboardingRealPeople.myFolksBefore.actions.includes('Add a category') && onboardingRealPeople.myFolksBefore.actions.includes('Create group') && onboardingRealPeople.myFolksCandidates===2 && onboardingRealPeople.myFolksAfter.editorClosed && onboardingRealPeople.myFolksAfter.focusedCard && onboardingRealPeople.myFolksAfter.stored==='Sunday book club' && /Sunday book club/.test(onboardingRealPeople.myFolksAfter.card), onboardingRealPeople);
-check('My Folks archives a Group without deleting its record or people', onboardingRealPeople.myFolksArchive.visible && onboardingRealPeople.myFolksArchive.active===0 && onboardingRealPeople.myFolksArchive.archived===1 && onboardingRealPeople.myFolksArchive.cardGone, onboardingRealPeople.myFolksArchive);
+check('My Folks offers Groups only, with the confusable category action gone', /Book club/.test(onboardingRealPeople.myFolksBefore.card) && !onboardingRealPeople.myFolksBefore.actions.includes('Add a category') && onboardingRealPeople.myFolksBefore.actions.includes('Create group') && onboardingRealPeople.myFolksCandidates===2 && onboardingRealPeople.myFolksAfter.savedView.open && onboardingRealPeople.myFolksAfter.savedView.mode==='view' && onboardingRealPeople.myFolksAfter.savedView.title==='Sunday book club' && onboardingRealPeople.myFolksAfter.editorClosed && onboardingRealPeople.myFolksAfter.focusedCard && onboardingRealPeople.myFolksAfter.stored==='Sunday book club' && /Sunday book club/.test(onboardingRealPeople.myFolksAfter.card), onboardingRealPeople);
+check('My Folks deletes a Group after asking once, and keeps its people', onboardingRealPeople.myFolksArchive.visible && onboardingRealPeople.myFolksArchive.asked.shown && onboardingRealPeople.myFolksArchive.asked.actionsHidden && onboardingRealPeople.myFolksArchive.asked.question==='Delete Sunday book club?' && onboardingRealPeople.myFolksArchive.keptOnNeverMind && onboardingRealPeople.myFolksArchive.active===0 && onboardingRealPeople.myFolksArchive.records===0 && onboardingRealPeople.myFolksArchive.peopleKept===2 && onboardingRealPeople.myFolksArchive.cardGone, onboardingRealPeople.myFolksArchive);
 check('Adding people preserves adjacent saved state', onboardingRealPeople.commitmentsKept === 1, onboardingRealPeople);
 check('The first Hearth Gathering still opens on the person it was given', onboardingRealPeople.onboarded === 'true' && onboardingRealPeople.firstGathering === 'pending' && onboardingRealPeople.stage === 'forward' && onboardingRealPeople.firstGatheringPerson.seededAsKept && !!onboardingRealPeople.firstGatheringPerson.triagePersonId && String(onboardingRealPeople.firstGatheringPerson.triagePersonId)!==String(onboardingRealPeople.chosenId), onboardingRealPeople.firstGatheringPerson);
 

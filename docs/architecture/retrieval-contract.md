@@ -50,6 +50,10 @@ filter. "When have I talked about starting a company?" is layer 4, because no fi
 | What is owed | "What do I still need to do?" | `get_open_commitments` | Commitments, `unresolved()` |
 | What is owed, by when | "What's due this week?" / "What am I late on?" | `get_open_commitments` + `due_before`/`overdue` | Commitments, `unresolved({dueBefore})` |
 | **Which person** | "Who haven't I seen in a while?" | **`list_people`** | people + Occurrences + Commitments |
+| **Who is in a group** | "Who is in my Startup Network?" | **`get_group_members`** | Groups (`hearth_groups_v1`) + people |
+| **Which groups a person is in** | "What groups is Daniel in?" | **`get_person_groups`**, or `get_person_context.groups` | Groups |
+| **Which groups there are** | "What groups do I have?" / "Which investors do I know?" | **`list_person_groups`**, then `get_group_members` | Groups |
+| **Which person, inside a group** | "Who in my Startup Network haven't I talked to since June?" | **`list_people`** + `group` | Groups narrow the roster; then as `list_people` |
 | **The user themselves** | "What do you know about me?" | **`get_self_context`** | `HearthSelf` (self model) |
 | What Hearth noticed | "What might I be forgetting?" | `get_current_opportunities` | Opportunity projection, `tending` only |
 | Something said, by words | "What did Josh say about moving?" | `search_hearth_context` | life context + memories + commitments |
@@ -149,7 +153,12 @@ Added 2026-08-26, reversing `life-model.md` §15. The reversal is recorded there
 `docs/DECISIONS.md`.
 
 Filters: `no_interaction_since`, `interaction_since`, `has_open_commitment`,
-`has_upcoming_occurrence` (+ `upcoming_within`), `category`.
+`has_upcoming_occurrence` (+ `upcoming_within`), `category`, `group`.
+
+`group` narrows the roster to the people in one of the user's groups *before* the query runs, so
+every rule below holds inside a group exactly as it does across everyone. A group name that matches
+nothing returns an empty answer that says so — `group.status: 'no_such_group'` with the near names —
+and is never widened to everybody. Added 2026-09-22.
 Sorts: `least_recent_contact`, `most_interactions`, `needs_attention`, `name` (default).
 Limit: 10 by default, 25 ceiling. Ties always break alphabetically then by id, so the same
 question asked twice names the same person.
@@ -241,3 +250,4 @@ Listed so a later reader can tell a decision from an oversight.
 | `tests/journal.mjs` | The Journal record, and the day composition: provenance, correction, bounds, and the day boundary |
 | `tests/journal-surface.mjs` | That the Journal reaches a screen the user can correct it from, and stays out of the memory library |
 | `tests/session-context.mjs` | Session-scoped caching: what one conversation may keep, what a write drops, and what neither transport may take from the other |
+| `tests/person-groups-conversation.mjs` | The group reads at the tool boundary: exact and near names, a person's groups, a group's members, `list_people` inside a group, read-only, and answers after a relaunch |

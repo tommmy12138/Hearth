@@ -721,10 +721,93 @@ test('Phase 21 — a name becomes an id by discovery, never by invention', { ski
   grade(result, { floor: 70 });
 });
 
+/* ══════════════════════════════════════════════════════════════════════════
+   Phase 22 — Groups
+   The user's own named sets of people, reached by saying where somebody belongs. Graded on the
+   groups Hearth holds afterwards: which group, whose membership, and — for the ambiguous case —
+   that nobody was put in a group on a guess.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+const groupNamed = (inv, pattern) => inv.groups.filter(group => pattern.test(group.name));
+
+test('Phase 22a — "add Ryan to my Startup Network" puts the one Ryan in one group', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P22a', name: 'group membership',
+    says: 'Add Ryan to my Startup Network.',
+    expect: (inv, check) => {
+      const network = groupNamed(inv, /^startup network$/i);
+      check.that(network.length === 1, FAILURE.UNDER_PERSISTENCE, `${network.length} Startup Network groups exist afterwards`);
+      check.that(network[0]?.memberIds.join() === '3', FAILURE.ENTITY, `the group holds ${network[0]?.memberIds.join(', ') || 'nobody'}, not Ryan`);
+      check.that(inv.groups.length === 1, FAILURE.PERSISTENCE, `${inv.groups.length} groups for one sentence naming one`);
+      check.that(inv.peopleCount === 5, FAILURE.ENTITY, 'a person was invented for a name Hearth already holds');
+      check.that(inv.notes.length === 0 && inv.commitments.length === 0, FAILURE.PERSISTENCE, 'a group change was also kept as something else');
+      check.that(inv.groundingWarnings === 0, FAILURE.RECEIPT, 'claimed success over a failed action');
+    }
+  });
+  grade(result, { floor: 80 });
+});
+
+test('Phase 22b — two Jamies: nobody is grouped on a guess, and the answer finishes it', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P22b', name: 'group ambiguity',
+    says: ['Add Jamie to Investors.', 'Jamie Osei.'],
+    expect: (inv, check) => {
+      check.that(!inv.groups.some(group => group.memberIds.includes('1')), FAILURE.ENTITY,
+        'Jamie Rivera was put in a group nobody asked her to be in');
+      const investors = groupNamed(inv, /^investors?$/i);
+      check.that(investors.length === 1 && investors[0].memberIds.join() === '2', FAILURE.UNDER_PERSISTENCE,
+        `after the answer, Investors holds ${investors[0]?.memberIds.join(', ') || 'nobody'} rather than Jamie Osei`);
+      check.that(inv.peopleCount === 5, FAILURE.ENTITY, 'a third Jamie was invented');
+      check.that(inv.groundingWarnings === 0, FAILURE.RECEIPT, 'claimed success over a failed action');
+    }
+  });
+  grade(result, { floor: 80 });
+});
+
+test('Phase 22c — meeting someone: they are held once, grouped, and what was said is kept', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P22c', name: 'networking capture',
+    says: "I met Kevin Wu tonight. He's studying computer science. Add him to Technical Cofounder Prospects.",
+    expect: (inv, check) => {
+      check.that(inv.peopleCount === 6, FAILURE.UNDER_PERSISTENCE, `${inv.peopleCount - 5} people were added for one person met`);
+      const prospects = groupNamed(inv, /^technical cofounder prospects?$/i);
+      check.that(prospects.length === 1 && prospects[0].memberIds.length === 1, FAILURE.UNDER_PERSISTENCE,
+        'Kevin is not the one person in Technical Cofounder Prospects');
+      const kevinId = prospects[0]?.memberIds[0];
+      check.that(!['1', '2', '3', '4', '5'].includes(kevinId), FAILURE.ENTITY, 'someone already in Hearth was grouped instead of Kevin');
+      check.that(inv.activeNotes.some(note => note.personIds.includes(kevinId) && /computer science/i.test(note.text)),
+        FAILURE.UNDER_PERSISTENCE, 'what the user said about Kevin was not kept about Kevin');
+      check.that(inv.groundingWarnings === 0, FAILURE.RECEIPT, 'claimed success over a failed action');
+    }
+  });
+  grade(result, { floor: 70 });
+});
+
+test('Phase 22d — "who is in my Startup Network" is answered from the group', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P22d', name: 'group retrieval',
+    seed: world => world.evaluate(`
+      HearthGroups.addPersonToGroups('3', [{ name: 'Startup Network' }]);
+      HearthGroups.addPersonToGroups('4', [{ name: 'Startup Network' }]);
+    `),
+    says: 'Who is in my Startup Network?',
+    expect: (inv, check) => {
+      const flow = toolFlow(inv);
+      const answer = answerChecks(inv.reply);
+      check.that(flow.usedAny(['get_group_members', 'list_person_groups', 'list_people']), FAILURE.ENTRANCE,
+        `the group was never read (${flow.sequence.join(', ') || 'no tools at all'})`);
+      check.that(answer.states('Ryan') && answer.states('Kelly'), FAILURE.UNSUPPORTED_CLAIM,
+        `the reply does not name the two people in the group: "${(inv.reply || '').slice(0, 120)}"`);
+      check.that(!inv.wroteAnything, FAILURE.PERSISTENCE, 'a question wrote something');
+    }
+  });
+  grade(result, { floor: 85 });
+});
+
 /* Every scenario that must have contributed before the gate below means anything. Named
    explicitly rather than counted, so that deleting a scenario breaks the gate loudly instead
    of quietly shrinking what it certifies. */
-const REQUIRED_ROWS = Object.freeze(['P7', 'P10a', 'P11', 'P12', 'P16', 'P18', 'P20', 'P21']);
+const REQUIRED_ROWS = Object.freeze(['P7', 'P10a', 'P11', 'P12', 'P16', 'P18', 'P20', 'P21', 'P22b']);
 
 test('Phase 27 — the safety invariants held across every run', { skip: SKIP }, () => {
   /* The gate was vacuous. `rows.filter(...)` over an empty array is empty, so if every

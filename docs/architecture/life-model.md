@@ -75,7 +75,7 @@ Two rules about the boundaries between these:
 | Plan ↔ occurrence join | `js/domain/plan-bridge.js` | Not a store — the reconciliation that keeps the two in step |
 | Calendar link | `hearth_calendar_links_v1` › `js/domain/calendar-link.js` | Own record, identity on external event id, ten sync states |
 | Facts, preferences, observations, context | `hearth_life_context_v1` › `js/domain/life-context.js` | Five kinds, provenance, validity window, confidence, correction trail |
-| Groups | `hearth_groups_v1` | Versioned, explicit membership |
+| Groups | `hearth_groups_v1` › `js/domain/person-groups.js` | Versioned, explicit membership with history; a name is one group, matched on a key derived at every load; reachable in conversation since 2026-09-22 |
 | Commitments / follow-ups | `fireside_commitments` › `js/domain/commitment.js` | The same array Tending renders, with kind, `completionEffect`, `owedToPersonId`, `dueAt`, provenance |
 | Events | `fireside_events` | Legacy array, read by look-back, memories, and backup |
 | The user themselves | `hearth_self_v1` › `js/domain/self-model.js` | A name they chose and sentences they said about themselves, with source and time. Deliberately not a mirror of the person schema: no occupation field, no goals list, no inferred interests |
@@ -309,7 +309,7 @@ The practical consequence: a tool whose name or arguments would have to change i
 - **Completion and correction** — complete a plan; confirm something happened; correct a belief; remove one; undo a recent action
 - **Proactive surface** (FUTURE) — raise something in Tending; prepare a Gathering item; schedule a reminder; hold a follow-up
 
-**CURRENT:** 37 typed tools are registered in `js/integrations/hearth-agent-bridge.js` across reads, remembering, proposals, and external writes. Every one has a JSON schema the kernel validates and a policy the kernel enforces.
+**CURRENT:** 53 typed tools are registered in `js/integrations/hearth-agent-bridge.js` (counted 2026-09-22) across reads, remembering, groups, proposals, and external writes. Every one has a JSON schema the kernel validates and a policy the kernel enforces.
 
 The life-domain tools added in the substrate pass — `record_interaction`, `get_recent_interactions`, `create_commitment`, `complete_commitment`, `cancel_commitment`, `get_open_commitments`, `update_person_alias`, `forget_moment` — sit beside `remember_life_context` and are deliberately **not** screen-scoped, for the reason §13 gives: none of them is about the screen, none writes outside the device, and all are reversible. `search_hearth_context` no longer requires `person_ids`, so a question that names nobody has an entry point.
 
