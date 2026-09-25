@@ -24,10 +24,13 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- What was here promised a review before anything was saved. A spoken sentence in the
+	     conversation is a turn like a typed one, answered and kept without a review step, so
+	     that promise could no longer be kept. These say what happens instead. -->
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Hearth listens only while you choose to speak and lets you review your words before anything is saved.</string>
+	<string>Hearth listens from when you hold the hearth until you tap it, and keeps no recording of your voice.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Hearth turns the words you choose to share into a transcript you review before saving.</string>
+	<string>Hearth turns what you say into words, the same words you could have typed.</string>
 	<!-- Hearth writes to the calendar. It has since 2026-08-04, and this string said the
 	     opposite for a fortnight — on the full-access prompt, which is the write prompt.
 	     What it says now is what actually happens: Hearth reads the week, and adds or

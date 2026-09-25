@@ -1699,7 +1699,7 @@ On-device speech recognition is unchanged and remains what it already was: suppo
 
 ### Status
 
-Accepted — owner-directed, 2026-08-10.
+Accepted — owner-directed, 2026-08-10. Amended 2026-09-24 in one line: on-device speech recognition is also an input to the one conversation in Writing to Hearth — still not a second path — and the center hearth steps aside while that sheet shows a hearth of its own.
 
 ---
 
@@ -4492,3 +4492,156 @@ nothing is not believed on screen.
 Accepted — owner-directed, 2026-09-23. Resolves the replacement question deferred on 2026-09-22.
 Amends the 2026-08 contact-directory decision in one respect: promotion now reads the promoted
 contact's card for identity fields. Supersedes nothing else.
+
+## 2026-09-24 — Hearth answers aloud when it was spoken to
+
+### Context
+
+The owner asked for the conversation that already works — the runtime, the tools, the receipts, the
+held questions — to be spoken to and to answer aloud: the user speaks, Hearth interprets and does
+what it already does, and says its final reply. The brief was explicit that speech is presentation
+only, that it uses the phone's own speech, and that nothing is added: no cloud voice, no new API, no
+dependency, no second conversation system.
+
+What existed: `HearthSpeechPlugin` recognized speech on the device (`requiresOnDeviceRecognition`),
+but nothing spoke, its JavaScript facade had never been installed, and Writing to Hearth could only
+be typed at. Installing the facade as `window.hearthSpeech` would have broken the first meeting,
+which stops it under an owner name the facade does not know. And the 2026-08-10 entry had said
+on-device recognition was "not a second conversational path".
+
+### Decision
+
+**Speech is a way into the one conversation and a way of hearing it, never a second one.** In the
+app, the hearth beside the field in Writing to Hearth is held to speak — the dock's gesture, hold to
+begin and tap to finish; a keyboard or VoiceOver toggles it. Heard words go into the field as they
+arrive and are sent through `HearthIntelligence.send` exactly as typed words are. To the runtime a
+spoken sentence is a send: the same tools, receipts and held questions, counted by sends for
+"choosing is the user's", and its words are the user's own for clues. The recognizer's reading is
+taken as what the user said, as a typed sentence is, and is on screen as it arrives.
+
+**Only the user's tap finishes a sentence.** A recognizer that stops by itself — an error, the
+two-minute limit, a call, the app going away — leaves what it heard in the field and sends nothing.
+
+**On-device recognition only.** The conversation's hearth uses the app's own recognizer, through
+`createNativeSpeechFacade` under its own owner, and nothing else: a browser's recognizer may send a
+voice away to be transcribed. Where there is no plugin — a desktop browser — no hearth is drawn.
+`window.hearthSpeech` is untouched, so the first meeting is unchanged.
+
+**Said after it is shown, and only what is shown.** The sheet renders the turn first; then
+`js/integrations/spoken-replies.js` is handed what the sheet shows for it — the reply; beneath a reply
+the model wrote, any "Not saved" or "Waiting for your OK" line, which a listener cannot see; for a
+turn that failed, what it kept and the notice, with any configuration detail left to the screen.
+"Kept" lines are not read: the reply has said it, and an inventory is not a reply. When something
+waits for approval, the spoken reply ends "When you’re ready, tap “Yes, do it” on the screen":
+spoken assent is not approval, and a spoken "yes" is only a new turn. From a model's words, markup
+and any sentence a machine wrote — JSON, a tool name, an error, an address — are left unsaid;
+Hearth's own lines are never filtered, because they are the truth about the turn.
+
+**Spoken turns are answered aloud; typed turns are not.** A turn is spoken if any of its words came
+from the microphone. `preference` is the seam for "always speak replies"; nothing sets it.
+
+**One voice, and only the latest.** Every turn takes a ticket as it is sent. A newer turn, a touch on
+the hearth, closing the sheet, Start over, or the app going to the background ends the reply being
+said, and a reply whose ticket has gone stale is never said.
+
+**The phone's own voice, owned beside the microphone.** `HearthSpeechPlugin` gains `speak` and
+`stopSpeaking` — an `AVSpeechSynthesizer` in the same object as the recognizer, so one object owns
+the audio session. It uses the best installed voice for the phone's language at the default rate and
+pitch, and the user's Spoken Content settings win. It never speaks while the microphone is open or
+settling, or when the app is not in front; `startListening` silences it before anything else, and so
+do an audio interruption and the app resigning active. Speaking uses `.playback` and `.spokenAudio`
+with `.duckOthers` and `.interruptSpokenAudioAndMixWithOthers` — music is lowered, someone else's
+podcast pauses — and the session is handed back with `.notifyOthersOnDeactivation` when the reply
+ends, once more a moment later if iOS refuses while the audio drains. Because the category is
+`.playback`, a reply is heard with the ring/silent switch on silent.
+
+**Nothing is synthesized while VoiceOver runs.** VoiceOver already reads the conversation's log, and a
+second voice would say everything twice. The hearth keeps one name, "Speak to Hearth", with
+`aria-pressed` carrying its state; what it is doing ("Listening — tap to finish") is shown and not
+announced, so nothing is said through the speaker just as the microphone opens. Only what someone has
+to act on is announced.
+
+**Asked before iOS asks.** The first reach for the hearth, when iOS has never asked, says what
+listening means — from the hold until the tap, words made on this iPhone, the voice never leaving it,
+the words going on as if typed — before `requestPermissions`. The microphone and speech-recognition
+usage strings no longer promise a review before anything is saved, which a spoken turn does not have.
+
+**One hearth at a time.** While Writing to Hearth shows its own hearth, the dock's steps aside, as it
+does for the first meeting, so there is one flame on screen and one thing that may hold the
+microphone.
+
+### Amends
+
+2026-08-10, one line: on-device speech recognition is no longer only "support for individual person
+and detail fields". It is also an input to the one conversation, which is still not a second path.
+The center hearth is otherwise unchanged — the realtime agent's control, which says so and opens
+nothing in its place when no transport is configured — except that it now also steps aside while this
+sheet shows its own hearth.
+
+### Rationale
+
+The runtime was built so that speech would be "the second transport into it, not a second copy of
+it" (2026-08-17). This is the smallest honest step toward that: the spoken sentence becomes the same
+text the runtime has been proven on, and what is said is the same text the sheet already grounds
+against the receipts, so speech adds no way for anything to be claimed that the screen does not
+show. The realtime agent remains the planned full-duplex voice, and nothing here stands in its way.
+
+### Alternatives considered
+
+- **Route the center hearth to this conversation when no realtime transport is configured.**
+  Rejected: the established decision is that it opens nothing in its place, and one control meaning
+  two things by configuration is a control nobody can learn.
+- **Speak with WebKit's `speechSynthesis`.** Rejected: in the app it would inherit whatever category
+  the recognizer left the session in — `.record` — and could not be kept off the microphone.
+- **Install the native facade as `window.hearthSpeech`.** Rejected for now: it breaks the first
+  meeting's stop.
+- **Send when the recognizer finishes on its own.** Rejected: a half-heard sentence could reach the
+  model and change things the user had not finished asking for.
+- **Check the whole spoken text for machine words.** Rejected: a "Not saved" line can carry the
+  user's own words, and dropping it would leave only what went well.
+
+### Consequences
+
+- New: `js/integrations/spoken-replies.js`; `createNativeSpeechOutput` in
+  `js/integrations/native-speech.js`; `speak` and `stopSpeaking` in `HearthSpeechPlugin`; the hearth
+  and its line in `#conversationSheet`; `tests/spoken-replies.mjs` (the real runtime and receipts,
+  with a stand-in plugin), `tests/browser-voice.mjs` (the real page in Chrome, with a stand-in
+  plugin), and `tests/tools/ios-voice-validation.mjs` (Apple's synthesizer in the iOS simulator).
+- `tests/support/contact-dogfood.mjs` now reads "I met Brian at the tech meetup." as a meeting;
+  every sentence it read before, it reads the same way.
+- Found in the simulator (iOS 26.5): a reply stopped with `stopSpeaking(at: .immediate)` a second
+  or two in was reported through `didFinish`, not `didCancel`, so which one iOS calls cannot say
+  whether a reply was heard to the end. The plugin remembers the lines it cut off and reports those
+  as `cancelled` either way. One run also saw two lines start and never report an end, with the
+  simulator's audio running slow throughout; the plugin now leaves an idle synthesizer alone rather
+  than stopping it just before a new line, and the next full run passed. Which of the two it was is
+  not proven, and belongs on the device checklist.
+- Not verified on a physical iPhone: microphone capture and on-device recognition (a simulator cannot
+  be spoken to, and speech recognition cannot be granted to one from outside), the audio session
+  across listen, speak and listen with a real microphone, Bluetooth and AirPods routes, the silent
+  switch, VoiceOver end to end, and a phone call interrupting a reply.
+- Seen and left alone: Hearth asks iOS about notifications at every launch
+  (`syncNativeNotifications`), so a first-time prompt can arrive mid-conversation and — correctly —
+  stops a reply; the first meeting's copy of the flame paints its arch with the dock's gradient,
+  which vanishes while the dock is hidden for the meeting; `window.hearthSpeech` in the app is
+  WebKit's recognizer where WebKit offers one, which may not be on the device; the dock's haptic is
+  dispatched on `window` while its listener is on `document`.
+
+### Open decisions for the owner
+
+- **One hearth at a time.** Hiding the dock over this sheet narrows "over whatever screen the user is
+  already on" for one sheet. Keep it, or show both flames. Before any realtime transport ships, "one
+  microphone owner at a time" must also cover the Action Button, which does not yet know this sheet
+  can listen.
+- **Consent wording.** The switch still says "What you type goes to the service…". What leaves the
+  device is still text, so the consent version stands; when the copy is next revised it should say
+  "type or say".
+- **The first-use explanation is tied to iOS never having asked.** Someone who allowed the
+  microphone somewhere else in Hearth never sees it.
+- **The silent switch.** A reply to a spoken turn is heard in silent mode. Keep, or follow the switch.
+
+### Status
+
+Accepted — owner-directed, 2026-09-24, from the owner's brief. Reviewed by the Hearth Architect and
+Experience specialists; their findings are applied above, and the four open decisions wait for the
+owner. Amends 2026-08-10 in one line. Supersedes nothing else.

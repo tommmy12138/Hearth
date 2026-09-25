@@ -7832,6 +7832,23 @@ body[data-theme="day"] .conv-receipt-not_saved,body[data-theme="day"] .conv-rece
 .conv-act-stale{opacity:.55}
 .conv-kept-meta{font-family:"Figtree",sans-serif;font-size:0.6875rem;color:var(--faint);
     letter-spacing:.2px}
+/* The hearth beside the field, where the app can listen. Its shape is the first meeting's
+   `.meeting-spark`; its ground is the dock's own dark disc, because this sits on a sheet rather
+   than on firelight, and on a Day sheet the cream flame would otherwise vanish. Listening, it
+   takes the dock's glow. With it hidden, the field has the row to itself and nothing moves. */
+.conv-compose{display:flex;align-items:flex-end;gap:10px}
+.conv-compose .field{flex:1 1 auto;min-width:0}
+.conv-compose .conv-spark{background:radial-gradient(circle at 50% 40%, #2a1c12, #140d08)}
+.conv-compose .conv-spark.listening{box-shadow:0 0 24px rgba(224,113,62,.55)}
+.conv-spark[hidden]{display:none}
+.conv-spark:disabled{opacity:.4;cursor:default}
+/* What the hearth is doing, in words, for the eye. It keeps one line of room whenever the hearth
+   is drawn: the sheet grows from the bottom, so a line appearing under the field would lift the
+   hearth out from under the finger holding it. */
+.conv-speech-hint{margin:8px 0 0;min-height:1.45em;font-family:"Figtree",sans-serif;font-size:0.78125rem;line-height:1.45;color:var(--muted)}
+/* One hearth at a time, as in the first meeting: while this sheet shows its own, the dock's steps
+   aside, so there is one flame on the screen and one thing that may hold the microphone. */
+body.conversation-hearth .hearth-dock{display:none}
 @media (prefers-reduced-motion:reduce){.conv-log{scroll-behavior:auto}}
 
 /* ── `hidden` has to actually hide ──────────────────────────────────────────
@@ -7996,17 +8013,18 @@ body[data-theme="day"] .conv-receipt-not_saved,body[data-theme="day"] .conv-rece
    Deliberately *not* given the .navspark class. Two elements answering to that selector made
    `document.querySelector('.navspark')` ambiguous, and the meeting's copy is earlier in the
    document than the dock's, so it silently won. Sitting on the firelight it also wants less
-   than the dock does: no disc, no drop shadow, just the flame. */
-.meeting-spark{
+   than the dock does: no disc, no drop shadow, just the flame. The hearth beside the field in
+   Writing to Hearth is the same control, so it shares these rules rather than copying them. */
+.meeting-spark,.conv-spark{
   flex:0 0 auto; width:52px; height:52px; padding:0; border:0; border-radius:50%;
   background:transparent; display:flex; align-items:center; justify-content:center;
   cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent;
 }
-.meeting-spark .spark-svg{width:42px; height:42px; overflow:visible;}
+.meeting-spark .spark-svg,.conv-spark .spark-svg{width:42px; height:42px; overflow:visible;}
 .meeting-spark.listening{background:var(--tint-8, rgba(224,113,62,.08));}
-.meeting-spark.listening .spark-inner{animation:heartbeat 2.4s ease-in-out infinite; transform-origin:50% 60%; transform-box:fill-box;}
+.meeting-spark.listening .spark-inner,.conv-spark.listening .spark-inner{animation:heartbeat 2.4s ease-in-out infinite; transform-origin:50% 60%; transform-box:fill-box;}
 @media (prefers-reduced-motion: reduce){
-  .meeting-spark.listening .spark-inner{animation:none; transform:scale(1.12); transform-origin:50% 60%; transform-box:fill-box;}
+  .meeting-spark.listening .spark-inner,.conv-spark.listening .spark-inner{animation:none; transform:scale(1.12); transform-origin:50% 60%; transform-box:fill-box;}
 }
 .meeting-speech-hint{
   min-height:1.1em; font-size:0.75rem; letter-spacing:.02em; color:var(--muted,#9e8c7a); text-align:center;

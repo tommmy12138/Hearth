@@ -120,6 +120,51 @@ function createNativeSpeechFacade(plugin) {
   };
 }
 
+/* The other half of the same plugin: the device saying something aloud. It carries a line to
+   the synthesizer and brings back what became of it — `started`, `finished`, `cancelled` — and
+   decides nothing. Whether a reply should be said is `spoken-replies.js`'s question.
+
+   The event listener is bound at creation rather than on the first line, so `speak` goes to
+   the plugin without waiting on anything: a stop sent a moment later must reach it after the
+   line it is stopping, and a `speak` held behind an `await` could arrive after its own stop. */
+function createNativeSpeechOutput(plugin) {
+  const handlers = new Set();
+  try {
+    void Promise.resolve(plugin?.addListener?.('speechOutput', event => {
+      for (const handler of [...handlers]) {
+        try { handler(event || {}); } catch (error) { /* one listener cannot silence another */ }
+      }
+    })).catch(() => {});
+  } catch (error) { /* a plugin that cannot report back still speaks */ }
+
+  async function speak(text, { id = null } = {}) {
+    try {
+      const result = await plugin.speak({ text: String(text || ''), ...(id ? { id: String(id) } : {}) });
+      return result && typeof result.status === 'string' ? result : { status: 'skipped', reason: 'unavailable', id };
+    } catch (error) {
+      return { status: 'skipped', reason: 'unavailable', id };
+    }
+  }
+
+  function stop() {
+    try { return Promise.resolve(plugin?.stopSpeaking?.()).catch(() => {}); }
+    catch (error) { return Promise.resolve(); }
+  }
+
+  function onEvent(handler) {
+    if (typeof handler !== 'function') return () => false;
+    handlers.add(handler);
+    return () => handlers.delete(handler);
+  }
+
+  return {
+    supported: () => typeof plugin?.speak === 'function',
+    speak,
+    stop,
+    onEvent
+  };
+}
+
 function installNativeSpeech(globalObject = globalThis) {
   const plugin = globalObject?.Capacitor?.Plugins?.HearthSpeech;
   if (!plugin) return null;
@@ -128,6 +173,6 @@ function installNativeSpeech(globalObject = globalThis) {
   return facade;
 }
 
-const HearthNativeSpeechFactory = { createNativeSpeechFacade, installNativeSpeech };
+const HearthNativeSpeechFactory = { createNativeSpeechFacade, createNativeSpeechOutput, installNativeSpeech };
 if (typeof globalThis !== 'undefined') globalThis.HearthNativeSpeechFactory = HearthNativeSpeechFactory;
 if (typeof module !== 'undefined' && module.exports) module.exports = HearthNativeSpeechFactory;

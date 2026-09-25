@@ -248,7 +248,7 @@
            nothing to offer" — and that second sentence is now this row rather than silence. -->
       <button type="button" class="prow ui prow-action" id="conversationSetupRow" hidden onclick="hearthConfigureConversation()"><span>Writing to Hearth<span class="prow-sub">Not set up on this device yet. Hearth needs an address to think at before it can answer you.</span></span><span class="pval">Set up</span></button>
       <div class="prow ui" id="conversationRow" hidden><span>Writing to Hearth<span class="prow-sub" id="conversationSub"></span></span><button type="button" id="conversationToggle" class="ptog" role="switch" aria-label="Writing to Hearth" aria-checked="false" onclick="hearthToggleConversation()"><i></i></button></div>
-      <button type="button" class="prow ui prow-action" id="conversationOpenRow" hidden onclick="openHearthConversation()"><span>Write to Hearth<span class="prow-sub">Ask Hearth something, or tell it something. Voice comes later; this is how to reach it for now.</span></span><span class="pval">Open</span></button>
+      <button type="button" class="prow ui prow-action" id="conversationOpenRow" hidden onclick="openHearthConversation()"><span>Write to Hearth<span class="prow-sub">Ask Hearth something, or tell it something.</span></span><span class="pval">Open</span></button>
       <button type="button" class="prow ui prow-action" onclick="hearthOpenFeedback()"><span>Tell us how Hearth is going<span class="prow-sub" id="hearthFeedbackSub">Anything that felt wrong, or right. It stays on this device until you choose to send it.</span></span><span class="pval">Write</span></button>
       <div class="settings-group-label ui">Appearance</div>
       <div class="prow ui appearance-row">
@@ -344,7 +344,9 @@
      already on, never a place they are sent to. So it sits outside the app shell now, at
      exactly the point in the bar it used to occupy, and stays there while sheets come and
      go. It steps aside only for the few moments that are not a screen to talk over:
-     onboarding, importing contacts, and a full-screen affirmation. -->
+     onboarding, importing contacts, and a full-screen affirmation — and for Writing to Hearth
+     while that sheet shows a hearth of its own, so one flame is on the screen and one thing
+     holds the microphone. -->
 <div class="hearth-dock" id="hearthDock">
   <button class="navspark" id="navSpark" aria-label="Hearth — hold to talk" aria-pressed="false">
     <svg class="spark-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">
@@ -768,12 +770,12 @@
 
 <!-- Writing to Hearth.
 
-     Deliberately plain. The production interaction is meant to be voice, and this exists so
-     the intelligence can be exercised and inspected before speech adds another variable —
-     so it reuses `.sheet` and its existing gesture, inert and aria handling, and adds no new
-     visual system. What is not throwaway is the two things below the transcript: a held
-     action is answered here by a person, and the development panel reads Hearth's own action
-     records rather than the assistant's sentences. -->
+     Deliberately plain. It exists so the intelligence can be exercised and inspected, so it
+     reuses `.sheet` and its existing gesture, inert and aria handling, and adds no new visual
+     system. In the app it can be spoken to as well: a turn begun at the hearth beside the
+     field is answered aloud, in the words shown. What is not throwaway is the two things
+     below the transcript: a held action is answered here by a person, and the development
+     panel reads Hearth's own action records rather than the assistant's sentences. -->
 <div class="sheet" id="conversationSheet" role="dialog" aria-modal="true" aria-labelledby="conversationTitle" aria-hidden="true" inert>
   <div class="grab"></div>
   <div class="sheet-name" id="conversationTitle" tabindex="-1" style="margin-bottom:4px">Writing to Hearth</div>
@@ -783,9 +785,18 @@
   <p class="conv-about ui" id="conversationAbout" hidden></p>
   <section class="conv-log ui" id="conversationLog" aria-label="What you and Hearth have said" aria-live="polite"></section>
   <section class="conv-pending ui" id="conversationPending" aria-label="Waiting for your approval"></section>
-  <div class="field ui">
-    <textarea id="conversationInput" rows="2" autocapitalize="sentences" placeholder="Tell Hearth something, or ask"></textarea>
+  <div class="conv-compose">
+    <!-- The hearth, held to speak. Drawn only where the app's on-device recognizer exists; its
+         flame is cloned from the dock at runtime, as the first meeting's is. -->
+    <button type="button" class="conv-spark" id="conversationSpark" aria-pressed="false" aria-label="Hold to speak" hidden></button>
+    <div class="field ui">
+      <textarea id="conversationInput" rows="2" autocapitalize="sentences" placeholder="Tell Hearth something, or ask"></textarea>
+    </div>
   </div>
+  <!-- What the hearth is doing, for the eye. VoiceOver hears the button's own state instead, and
+       only what someone has to act on is announced, from the status line after it. -->
+  <p class="conv-speech-hint ui" id="conversationSpeechHint" aria-hidden="true" hidden></p>
+  <p class="sr-only" id="conversationSpeechStatus" role="status" aria-live="polite"></p>
   <button class="save ui" id="conversationSend" onclick="hearthConversationSend()">Send</button>
   <details class="conv-dev ui" id="conversationDev">
     <summary>What Hearth actually did</summary>
@@ -900,6 +911,7 @@
 <script src="js/integrations/realtime-agent.js"></script>
 <script src="js/integrations/hearth-agent-bridge.js"></script>
 <script src="js/integrations/instant-capture.js"></script>
+<script src="js/integrations/spoken-replies.js"></script>
 <script src="js/integrations/conversation-surface.js"></script>
 <script src="js/integrations/email-source.js"></script>
 <script src="js/integrations/external-context-interpreter.js"></script>

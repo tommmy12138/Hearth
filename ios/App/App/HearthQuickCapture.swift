@@ -218,7 +218,9 @@ public final class HearthSpeechPlugin: CAPInstancePlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "requestPermissions", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startListening", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopListening", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "cancelListening", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "cancelListening", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "speak", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopSpeaking", returnType: CAPPluginReturnPromise)
     ]
 
     private let audioEngine = AVAudioEngine()
@@ -235,6 +237,19 @@ public final class HearthSpeechPlugin: CAPInstancePlugin, CAPBridgedPlugin {
     private var lifecycleObserver: NSObjectProtocol?
     private var recordingLimit: DispatchWorkItem?
 
+    /* Hearth's replies, said aloud. Beside the recognizer rather than in a plugin of its own
+       because both use the one audio session, and this object is the only place that knows
+       whether the microphone is open — so it is the only place that can promise never to
+       speak over it. Whether a reply is said at all is decided in JavaScript; this only says
+       what it is given, and reports when that started, finished or was cut off. */
+    private var synthesizer: AVSpeechSynthesizer?
+    private var utteranceIDs: [ObjectIdentifier: String] = [:]
+    private var speakingID: String?
+    /* Lines Hearth itself cut off. iOS can report a stopped line through `didFinish` rather than
+       `didCancel` — the iOS 26.5 simulator does — so which of the two it calls cannot say whether
+       a line was heard to the end; this can. */
+    private var stoppedIDs = Set<String>()
+
     @objc override public func load() {
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
@@ -243,6 +258,7 @@ public final class HearthSpeechPlugin: CAPInstancePlugin, CAPBridgedPlugin {
         ) { [weak self] notification in
             guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+            self?.stopSpeakingNow()
             self?.finish(reason: "interrupted")
         }
         lifecycleObserver = NotificationCenter.default.addObserver(
@@ -250,6 +266,7 @@ public final class HearthSpeechPlugin: CAPInstancePlugin, CAPBridgedPlugin {
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            self?.stopSpeakingNow()
             self?.finish(reason: "interrupted")
         }
     }
@@ -257,6 +274,8 @@ public final class HearthSpeechPlugin: CAPInstancePlugin, CAPBridgedPlugin {
     deinit {
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         if let lifecycleObserver { NotificationCenter.default.removeObserver(lifecycleObserver) }
+        synthesizer?.stopSpeaking(at: .immediate)
+        speakingID = nil
         stopAudio(cancelRecognition: true)
     }
 
@@ -325,6 +344,9 @@ public final class HearthSpeechPlugin: CAPInstancePlugin, CAPBridgedPlugin {
                 call.reject("Voice capture is unavailable.", "speech-unavailable")
                 return
             }
+            /* The user reaching to speak is the end of whatever Hearth was saying, whether or
+               not the microphone can open. */
+            self.stopSpeakingNow()
             guard UIApplication.shared.applicationState == .active else {
                 call.reject("Voice capture can only start while Hearth is visible.", "not-foreground")
                 return
@@ -459,7 +481,127 @@ public final class HearthSpeechPlugin: CAPInstancePlugin, CAPBridgedPlugin {
             self.pendingStopCall = nil
             pendingStopCall.resolve(["text": latestTranscript])
         }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // A reply still being said keeps the session; it is released when that reply ends.
+        if speakingID == nil {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    @objc public func speak(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            let id = call.getString("id") ?? UUID().uuidString
+            let skip = { (reason: String) in call.resolve(["status": "skipped", "reason": reason, "id": id]) }
+            guard let self else { skip("unavailable"); return }
+            let text = String((call.getString("text") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(4_000))
+            guard !text.isEmpty else { skip("empty"); return }
+            guard UIApplication.shared.applicationState == .active else { skip("not-foreground"); return }
+            /* VoiceOver already reads a new reply from the conversation's live region. A second
+               voice over it would be Hearth saying everything twice. */
+            guard !UIAccessibility.isVoiceOverRunning else { skip("screen-reader"); return }
+            /* The microphone is open, so the user is talking and this reply has been overtaken.
+               Taking the session for playback now would also stop them being heard. */
+            guard !self.listening && !self.settling else { skip("listening"); return }
+
+            self.stopSpeakingNow()
+            do {
+                // Music is lowered under the reply; someone else's spoken audio pauses rather than talking over it.
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+                try session.setActive(true)
+            } catch {
+                skip("audio-unavailable")
+                return
+            }
+            let utterance = AVSpeechUtterance(string: text)
+            utterance.voice = self.replyVoice()
+            // Where the user has set a voice or rate for spoken content, theirs wins.
+            utterance.prefersAssistiveTechnologySettings = true
+            let synthesizer = self.synthesizer ?? AVSpeechSynthesizer()
+            if self.synthesizer == nil {
+                synthesizer.delegate = self
+                self.synthesizer = synthesizer
+            }
+            self.utteranceIDs[ObjectIdentifier(utterance)] = id
+            self.speakingID = id
+            synthesizer.speak(utterance)
+            call.resolve(["status": "speaking", "id": id])
+        }
+    }
+
+    @objc public func stopSpeaking(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            self?.stopSpeakingNow()
+            call.resolve()
+        }
+    }
+
+    private func stopSpeakingNow() {
+        let stopping = speakingID
+        speakingID = nil
+        // An idle synthesizer is left alone: told to stop just before it is told to speak, it can drop the next line.
+        guard let synthesizer, synthesizer.isSpeaking || synthesizer.isPaused else { return }
+        if let stopping { stoppedIDs.insert(stopping) }
+        synthesizer.stopSpeaking(at: .immediate)
+    }
+
+    /* The device's own voice for the language this iPhone is set to — the one the recognizer
+       listens in — at the best quality installed. Nothing is named, and no rate or pitch of
+       Hearth's own is set. */
+    private func replyVoice() -> AVSpeechSynthesisVoice? {
+        let language = AVSpeechSynthesisVoice.currentLanguageCode()
+        let standard = AVSpeechSynthesisVoice(language: language)
+        let installed = AVSpeechSynthesisVoice.speechVoices().filter { voice in
+            guard voice.language == language else { return false }
+            // Never a novelty voice, and never someone's Personal Voice.
+            if #available(iOS 17.0, *) { return voice.voiceTraits.isEmpty }
+            return true
+        }
+        guard let best = installed.max(by: { $0.quality.rawValue < $1.quality.rawValue }),
+              best.quality.rawValue > (standard?.quality.rawValue ?? 0) else { return standard }
+        return best
+    }
+
+    fileprivate func reportSpeech(_ utterance: AVSpeechUtterance, state: String) {
+        let key = ObjectIdentifier(utterance)
+        guard let id = utteranceIDs[key] else { return }
+        var reported = state
+        if state != "started" {
+            utteranceIDs.removeValue(forKey: key)
+            if stoppedIDs.remove(id) != nil { reported = "cancelled" }
+            if speakingID == id { speakingID = nil }
+            releaseSpeechAudio()
+        }
+        notifyListeners("speechOutput", data: ["id": id, "state": reported])
+    }
+
+    /* The session goes back once Hearth has finished speaking, so whatever it ducked comes back
+       up. Never while the microphone has it, and never under a newer reply. iOS refuses while
+       the last of the audio is still draining, so a refusal is tried once more a moment later,
+       rather than leaving someone's music turned down. */
+    private func releaseSpeechAudio(retry: Bool = true) {
+        guard speakingID == nil, !listening, !settling, synthesizer?.isSpeaking != true else { return }
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        } catch {
+            guard retry else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(300)) { [weak self] in
+                self?.releaseSpeechAudio(retry: false)
+            }
+        }
+    }
+}
+
+extension HearthSpeechPlugin: AVSpeechSynthesizerDelegate {
+    public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in self?.reportSpeech(utterance, state: "started") }
+    }
+
+    public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in self?.reportSpeech(utterance, state: "finished") }
+    }
+
+    public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in self?.reportSpeech(utterance, state: "cancelled") }
     }
 }
 

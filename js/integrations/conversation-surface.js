@@ -1,9 +1,13 @@
 /* The smallest surface that can exercise Hearth's intelligence honestly.
 
-   Not the product. The production interaction is meant to be voice, and this exists so the
-   conversational loop can be driven and inspected before speech adds another variable. It
+   Not the product. It exists so the conversational loop can be driven and inspected, and it
    reuses `.sheet` and its existing gesture, inert and aria handling, so it adds no visual
    system of its own and can be deleted without leaving a hole.
+
+   It can be spoken to as well as written to. Where the app has its on-device recognizer, the
+   hearth beside the field is held to speak, and a turn that began there is answered aloud by
+   `spoken-replies.js` — after the reply is shown, and in its words. Speech is a way into this
+   one conversation and a way of hearing what it already shows, never a second one.
 
    Two things here are not throwaway, and both are the reason a development surface was worth
    building at all rather than testing only in Node.
@@ -130,6 +134,10 @@
     sheet.inert = false;
     q('overlay')?.classList.add('show');
     render();
+    /* One hearth at a time. Where this sheet has its own, the dock's steps aside while it is
+       open, as it does for the first meeting: two flames on one screen that answer differently
+       is one too many, and only one of them may hold the microphone. */
+    doc.body?.classList.toggle('conversation-hearth', !!speechEngine());
     /* The title, not the field. Focusing the textarea raised the keyboard the instant the
        sheet appeared, over a sheet whose first job is to say what this is and what leaves
        the device — so the explanation was covered before it could be read, and the user
@@ -142,6 +150,12 @@
   function close() {
     const sheet = q('conversationSheet');
     if (!sheet?.classList.contains('show')) return;
+    /* Nothing goes on listening or talking once the conversation is out of sight, and words
+       left in the field are no longer a spoken turn. */
+    stopListening();
+    replies?.stop();
+    heardInDraft = false;
+    doc.body?.classList.remove('conversation-hearth');
     sheet.classList.remove('show');
     sheet.setAttribute('aria-hidden', 'true');
     sheet.inert = true;
@@ -236,6 +250,18 @@
       send.disabled = sending || !status.available;
       send.textContent = sending ? 'Thinking…' : 'Send';
     }
+
+    const spark = q('conversationSpark');
+    if (spark) {
+      spark.hidden = !speechEngine();
+      spark.disabled = sending || !status.available;
+    }
+    // The hearth's line, kept with it: drawn, and holding its room, only where the hearth is.
+    const hint = q('conversationSpeechHint');
+    if (hint) {
+      hint.hidden = !speechEngine();
+      if (!hint.hidden && !hint.textContent) speechHint('');
+    }
   }
 
   /* What that turn kept, beneath the reply that described it — read from the turn's receipts,
@@ -258,10 +284,12 @@
   /* A turn that did not complete, said as which of three different things happened. Hearth
      cannot think here at all; the service it thinks with did not answer; or it answered and a
      change did not go through — and in the last two, whether anything was saved first. */
-  function failureNotice(result) {
+  function failureNotice(result, { spoken = false } = {}) {
     const status = String(result?.status || '');
     if (status === 'consent_required') return 'Switch on “Writing to Hearth” in Settings first. Nothing you wrote was sent or saved.';
     if (status === 'unavailable' || status === 'not_configured') {
+      /* The detail of what is not set up is for the screen. Aloud, only what it means. */
+      if (spoken) return 'Hearth can’t think here. Nothing was sent or saved.';
       return result.message || 'Hearth can’t think here. Nothing you wrote was sent or saved.';
     }
     const saved = result?.saved === true;
@@ -325,12 +353,263 @@
   root.renderHearthKept = renderKept;
   root.renderHearthConversation = render;
 
+  /* ── Speaking to Hearth, and hearing it answer ───────────────────────────
+     The recognizer is the app's own, on this device: the native plugin through its facade in
+     native-speech.js. Nowhere else — a browser's recognizer may send the user's voice away to
+     be transcribed, and what the sheet promises before iOS asks is that it never leaves the
+     iPhone. With no plugin there is no hearth to hold, and the sheet is the written one it was.
+
+     The gesture is the one Hearth already teaches in the dock and the first meeting: hold to
+     begin, tap to finish; a keyboard or assistive technology activates it instead. What is
+     heard goes into the field as it arrives, after anything already typed there, so the user
+     can see they are being heard — and a turn with any of it in is a spoken turn. */
+  const SPEECH_OWNER = 'hearth-conversation';
+  const HOLD_MS = 350;
+  const VOICE_COPY = Object.freeze({
+    /* One name whatever it is doing: VoiceOver hears "selected" from `aria-pressed`, and a label
+       that changed as the microphone opened would be read aloud into it. */
+    label: 'Speak to Hearth',
+    idle: 'Hold the hearth to speak, or type.',
+    listening: 'Listening — tap to finish',
+    askToListen: [
+      'Let Hearth hear you?',
+      '',
+      'Hearth listens from when you hold the hearth until you tap it. What you say becomes words on this iPhone, and your voice never leaves it.',
+      '',
+      'The words then go to the service your Hearth was set up with, just as if you’d typed them. iOS will ask about the microphone and speech recognition next.'
+    ].join('\n'),
+    canHear: 'You’re all set. Hold the hearth to speak.',
+    notAllowed: 'Hearth can’t hear you — the microphone or speech recognition is off for Hearth in Settings. You can still type.',
+    cannotListen: 'Hearth can’t listen on this device. You can still type.',
+    stopped: 'Hearth stopped listening. What it heard is still here — send it when you’re ready.',
+    nothingHeard: 'Hearth didn’t hear anything. Hold the hearth to try again.',
+    /* Said, never shown: the card is already on the screen. Someone listening who hears that
+       something waits for their OK would otherwise say "OK", and spoken assent is not approval. */
+    approveOnScreen: 'When you’re ready, tap “Yes, do it” on the screen.'
+  });
+
+  const speechPlugin = () => root.Capacitor?.Plugins?.HearthSpeech || null;
+  let recognizer;   // undefined until first asked for; null where this device has none
+  function speechEngine() {
+    if (recognizer !== undefined) return recognizer;
+    const factory = root.HearthNativeSpeechFactory;
+    recognizer = speechPlugin() && typeof factory?.createNativeSpeechFacade === 'function'
+      ? factory.createNativeSpeechFacade(speechPlugin()) : null;
+    return recognizer;
+  }
+  const replies = root.HearthSpokenReplies?.createSpokenReplies?.({
+    synthesizer: speechPlugin() && typeof root.HearthNativeSpeechFactory?.createNativeSpeechOutput === 'function'
+      ? root.HearthNativeSpeechFactory.createNativeSpeechOutput(speechPlugin()) : null
+  }) || null;
+
+  let listening = false;
+  let settlingSpeech = false;   // the user tapped to finish; the last words are still arriving
+  let heardInDraft = false;     // some of what is in the field came from the microphone
+  let draftBefore = '';         // what was typed before the microphone opened
+  let holdTimer = null;
+  let holdStarted = false;
+
+  /* The line under the field, for the eye; empty means ready. What the hearth is doing — ready,
+     listening — is kept from VoiceOver, which has the button's own state and would otherwise say
+     "listening" through the speaker just as the microphone opened. What someone has to act on is
+     also written to the status line beside it, which is announced. */
+  function speechHint(text = '', { quiet = !text } = {}) {
+    const hint = q('conversationSpeechHint');
+    if (hint) hint.textContent = text || VOICE_COPY.idle;
+    const status = q('conversationSpeechStatus');
+    if (status) status.textContent = quiet ? '' : text;
+  }
+
+  function setListening(on) {
+    listening = on;
+    const spark = q('conversationSpark');
+    if (spark) {
+      spark.classList.toggle('listening', on);
+      spark.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    // Words arriving are written into the field; a finger typing there at the same time would lose.
+    const input = q('conversationInput');
+    if (input) input.readOnly = on;
+    speechHint(on ? VOICE_COPY.listening : '', { quiet: true });
+  }
+
+  function showHeard(text) {
+    const input = q('conversationInput');
+    if (!input) return;
+    const words = String(text || '').trim();
+    if (words) heardInDraft = true;
+    input.value = [draftBefore, words].filter(Boolean).join(' ');
+  }
+
+  /* Before iOS asks, Hearth says what listening means — the same shape as the question that
+     turns the conversation on. Asked when the user first reaches to speak, never before. */
+  async function askToListen() {
+    const engine = speechEngine();
+    if (typeof engine?.requestPermissions !== 'function') return;
+    if (!root.confirm(VOICE_COPY.askToListen)) return;
+    let answer = null;
+    try { answer = await engine.requestPermissions(); } catch (error) { answer = null; }
+    speechHint(answer?.status === 'authorized' ? VOICE_COPY.canHear : VOICE_COPY.notAllowed);
+  }
+
+  /* What the recognizer reports. Words while listening; then one reason it stopped by itself. */
+  function heard(text, reason) {
+    if (!listening) return;   // the user already finished; what the tap settled is the answer
+    if (!reason) { showHeard(text); return; }
+    setListening(false);
+    if (reason === 'permission-notDetermined') { void askToListen(); return; }
+    if (String(reason).startsWith('permission-')) { speechHint(VOICE_COPY.notAllowed); return; }
+    if (reason === 'audio-capture') { speechHint(VOICE_COPY.cannotListen); return; }
+    /* Stopped without the user's tap — a call, the app going away, the recognizer giving up, the
+       two-minute limit. Only the user decides a sentence is finished: what was heard stays in the
+       field, and nothing is sent. */
+    showHeard(text);
+    speechHint(heardInDraft ? VOICE_COPY.stopped : VOICE_COPY.nothingHeard);
+  }
+
+  function beginListening() {
+    const engine = speechEngine();
+    const input = q('conversationInput');
+    if (!engine || !input || listening || settlingSpeech || sending) return;
+    draftBefore = String(input.value || '').trim();
+    const started = engine.start(SPEECH_OWNER, heard);
+    if (started === false) { speechHint(VOICE_COPY.cannotListen); return; }
+    setListening(true);
+  }
+
+  /* `then` is what the finish is for: the hearth sends only what it heard; Send sends the field. */
+  async function finishListening(then = 'if-heard') {
+    const engine = speechEngine();
+    if (!engine || !listening) return;
+    setListening(false);
+    settlingSpeech = true;
+    let text = '';
+    try { text = await engine.stop(SPEECH_OWNER); } catch (error) { text = ''; }
+    finally { settlingSpeech = false; }
+    showHeard(text);
+    await afterListening(then);
+  }
+
+  async function afterListening(then) {
+    /* Closed while the last words were settling: they stay in the field, and nothing is sent. */
+    if (!q('conversationSheet')?.classList.contains('show')) return;
+    if (then === 'send' || heardInDraft) { await root.hearthConversationSend(); return; }
+    speechHint(VOICE_COPY.nothingHeard);
+  }
+
+  function stopListening() {
+    if (listening) {
+      try { speechEngine()?.cancel?.(SPEECH_OWNER); } catch (error) { /* already stopped */ }
+      setListening(false);
+    }
+    if (holdTimer) root.clearTimeout(holdTimer);
+    holdTimer = null;
+    holdStarted = false;
+  }
+
+  function wireSpark() {
+    const spark = q('conversationSpark');
+    if (!spark || spark.dataset.wired === 'true') return;
+    spark.dataset.wired = 'true';
+    /* The hearth's own artwork, cloned from the dock as the first meeting's is, so there is one
+       drawing of the flame in Hearth. The copy's gradient is renamed and pointed at: a
+       `url(#…)` finds the first element with that id in the page, the dock's, and stops painting
+       whenever the dock is hidden — which it is while this hearth is on screen. */
+    const source = q('navSpark')?.querySelector('svg');
+    if (source && !spark.querySelector('svg')) {
+      const copy = source.cloneNode(true);
+      const ids = [...(copy.querySelectorAll?.('[id]') || [])].map(node => node.id);
+      for (const node of copy.querySelectorAll?.('*') || []) {
+        if (node.id) node.id = `${node.id}-conversation`;
+        for (const name of ['fill', 'stroke']) {
+          const value = node.getAttribute(name);
+          if (value && value.startsWith('url(#')) node.setAttribute(name, ids.reduce((next, id) => next.replace(`url(#${id})`, `url(#${id}-conversation)`), value));
+        }
+      }
+      spark.appendChild(copy);
+    }
+    spark.setAttribute('aria-label', VOICE_COPY.label);
+
+    const clearHold = () => { if (holdTimer) root.clearTimeout(holdTimer); holdTimer = null; spark.classList.remove('holding'); };
+    /* The dock's own guards against iOS, for the same hold: a long press can start WebKit
+       selecting whatever is underneath, and a live selection turns the next tap into a
+       dismissal. */
+    const dropStraySelection = () => {
+      try { const selection = root.getSelection?.(); if (selection && !selection.isCollapsed) selection.removeAllRanges(); }
+      catch (error) { /* nothing selected */ }
+    };
+    const buzz = () => { try { doc.dispatchEvent(new root.CustomEvent('hearth:native-feedback', { detail: { kind: 'light' } })); } catch (error) { /* no haptics here */ } };
+    let pointerRun = 0;   // when the last pointer gesture resolved; the click after it is not a second one
+    spark.addEventListener('pointerdown', event => {
+      if (event.button !== 0 && event.pointerType === 'mouse') return;
+      if (spark.disabled) return;
+      /* Reaching to speak ends whatever Hearth is saying — at once, not when the hold has
+         decided it is a hold. */
+      replies?.stop();
+      // Every press begins a new gesture: a release that never arrived must not decide this one.
+      holdStarted = false;
+      if (listening) return;
+      spark.classList.add('holding');
+      holdTimer = root.setTimeout(() => { holdTimer = null; holdStarted = true; buzz(); beginListening(); }, HOLD_MS);
+    });
+    spark.addEventListener('pointerup', () => {
+      const crossed = holdStarted;
+      clearHold();
+      holdStarted = false;
+      pointerRun = Date.now();
+      dropStraySelection();
+      if (crossed) return;   // listening began under the finger, and goes on until a tap
+      if (listening) void finishListening('if-heard');
+    });
+    spark.addEventListener('pointercancel', () => { clearHold(); holdStarted = false; pointerRun = Date.now(); dropStraySelection(); });
+    spark.addEventListener('pointerleave', () => { if (holdTimer) { clearHold(); holdStarted = false; } });
+    spark.addEventListener('contextmenu', event => event.preventDefault());
+    // Keeps WebKit's own long-press gestures — the magnifier — out of the hold. Pointer events still arrive.
+    spark.addEventListener('touchstart', event => event.preventDefault(), { passive: false });
+    /* A keyboard or VoiceOver activates a button; it cannot hold one, and sends no touches. For
+       them the hearth toggles, as the dock's does. A click that only follows a pointer gesture
+       already handled above is not a second one. */
+    spark.addEventListener('click', event => {
+      event.preventDefault();
+      if (Date.now() - pointerRun < 700 || spark.disabled) return;
+      replies?.stop();
+      if (listening) void finishListening('if-heard'); else beginListening();
+    });
+  }
+
+  /* What was just shown for this turn, as one thing to say, in two parts: `model`, the words a
+     model wrote, which the speech layer checks; and `hearth`, what Hearth composed itself, which
+     it says whole. The reply; and beneath a reply the model wrote, whatever the turn did not do —
+     a line that did not save or is waiting for the user — because a listener cannot see the list
+     under it. What was kept is not read out: the reply has said it in its own words, and an
+     inventory read aloud is what a reply should never be. A turn that failed says what it kept,
+     then the notice the sheet shows. */
+  function spokenReply(api, result) {
+    const entry = result?.turnId
+      ? (api.getTranscript() || []).filter(line => line.role === 'assistant' && line.turnId === result.turnId).pop() || null
+      : null;
+    if (!result?.ok) return { hearth: [entry?.text || '', failureNotice(result, { spoken: true })].filter(Boolean) };
+    if (!entry) return { hearth: [] };
+    const lines = (typeof api.getTurnOutcome === 'function' ? api.getTurnOutcome(entry.turnId)?.lines : null) || [];
+    const waiting = lines.some(line => line.tone === 'waiting');
+    const approve = waiting ? [VOICE_COPY.approveOnScreen] : [];
+    if (entry.fromReceipts) return { hearth: [entry.text, ...approve] };
+    const unfinished = lines.filter(line => line.tone === 'not_saved' || line.tone === 'waiting').map(line => line.text);
+    return { model: entry.text, hearth: [...unfinished, ...approve] };
+  }
+
   root.hearthConversationSend = async function hearthConversationSend() {
     const api = intelligence();
     const input = q('conversationInput');
-    if (!api || !input || sending) return;
+    if (!api || !input || sending || settlingSpeech) return;
+    /* Send while listening: the words still arriving belong to this turn. */
+    if (listening) { await finishListening('send'); return; }
     const text = String(input.value || '').trim();
     if (!text) return;
+    const ticket = replies ? replies.expect({ origin: heardInDraft ? 'voice' : 'typed' }) : null;
+    heardInDraft = false;
+    draftBefore = '';
+    speechHint('');
     sending = true;
     render();
     input.value = '';
@@ -349,15 +628,23 @@
       if (notice) notice.textContent = said;
       if (typeof root.showToast === 'function') root.showToast(said);
     }
+    /* Only now, with the turn finished and on screen, is anything said — and only that. */
+    if (ticket) void replies.deliver(ticket, spokenReply(api, result));
   };
 
   root.hearthConversationReset = function hearthConversationReset() {
+    stopListening();
+    replies?.stop();
+    heardInDraft = false;
     intelligence()?.end();
     const notice = q('conversationNotice');
     if (notice) notice.textContent = '';
     render();
     q('conversationInput')?.focus({ preventScroll: true });
   };
+
+  // Out of sight is out of earshot: an app sent to the background stops mid-word.
+  doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'hidden') replies?.stop(); });
 
   // Approving or rejecting a held action. Delegated, so no inline handlers in new code.
   doc.addEventListener('click', async event => {
@@ -382,6 +669,7 @@
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); root.hearthConversationSend(); }
   });
 
-  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', renderRow);
-  else renderRow();
+  const ready = () => { renderRow(); wireSpark(); };
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', ready);
+  else ready();
 })(typeof window !== 'undefined' ? window : null);

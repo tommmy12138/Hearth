@@ -42,7 +42,7 @@ export const SCRIPTED_MODEL = `(() => {
   function understand(text) {
     const plan = { person: null, where: null, met: false, groups: [], notes: [], promise: null, clues: {} };
     let m;
-    if ((m = text.match(/I met ([A-Z]\\w*(?: [A-Z]\\w*)?) (?:tonight|today)(?: at (?:a|the) ([^.]+))?\\./))) { plan.person = m[1]; plan.met = true; plan.where = m[2] || null; }
+    if ((m = text.match(/I met ([A-Z]\\w*(?: [A-Z]\\w*)?)(?: (?:tonight|today))?(?: at (?:a|the) ([^.]+))?\\./))) { plan.person = m[1]; plan.met = true; plan.where = m[2] || null; }
     if ((m = text.match(/^(?:Add|Put) ([A-Z]\\w*(?: [A-Z]\\w*)?) (?:to|in) (?:my )?([^.]+)\\./))) { plan.person = m[1]; plan.groups = m[2].split(/ and /); }
     if ((m = text.match(/(?:Add|Put) (?:him|her|them) (?:to|in) ([^.]+)\\./))) plan.groups = m[1].split(/ and /);
     if ((m = text.match(/^([A-Z]\\w*) is an? ([^.]+?) and works at ([^.]+)\\./))) {
