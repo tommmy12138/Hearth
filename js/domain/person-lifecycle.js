@@ -188,8 +188,14 @@
 
        Returns `already_linked` rather than creating anything when this identity is already
        someone in Hearth, and `possible_duplicate` when only a name matches — the caller asks in
-       that case, because guessing produces the one failure nothing later can repair. */
-    function promoteIdentity(identity, { reason = '', provenance = null, allowNameMatch = false } = {}) {
+       that case, because guessing produces the one failure nothing later can repair.
+
+       `attributes` is what the provider holds about this one identity beyond the index — a
+       photo, a birthday, a job title — read in full by the caller at the moment of promotion.
+       Handed to `createPerson` exactly as `addPerson` hands a form's fields, and only when a
+       person is being made: someone already in Hearth is never overwritten from a contact card,
+       because what they carry now is Hearth's. */
+    function promoteIdentity(identity, { reason = '', provenance = null, allowNameMatch = false, attributes = null } = {}) {
       if (!identity || !identity.providerId || !identity.provider) return { ok: false, reason: 'unknown_identity' };
       const why = String(reason || '').trim();
       if (!why) return { ok: false, reason: 'reason_required' };
@@ -211,7 +217,8 @@
         phone: identity.phones?.[0] || '',
         email: identity.emails?.[0] || '',
         organization: identity.organization || '',
-        why, provenance
+        why, provenance,
+        attributes: attributes && typeof attributes === 'object' ? attributes : null
       });
       if (!person) return { ok: false, reason: 'not_created' };
       attach(person, identity);

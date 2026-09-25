@@ -1502,6 +1502,45 @@
   let typedSessionId = null;
   let voiceSessionId = null;
 
+  /* ── What the user said, where Hearth can see it ──────────────────────────────────
+     The typed conversation is the one place the bridge sees both where a turn begins and the
+     words that began it. Two things need that. A question Hearth asks is answered only by a
+     later turn, so each question records which turn asked it — see "Choosing is the user's"
+     below. And a clue offered to tell two people apart is used only when the user actually
+     said it, so the model cannot settle a question by inventing the answer.
+
+     `carried` is what the user said earlier that a still-open question is holding — the
+     sentence "the BYU one" is an answer to. A voice session has no turns here and no words:
+     `turnOf` is null for it, and everything that depends on this falls back to asking. */
+  let typedTurn = { serial: 0, text: '', carried: null };
+  /* Voice has turns and no words here: the transport keeps the transcript, and the session only
+     reports its state. Leaving "listening" is the user having finished speaking, so each time it
+     happens a spoken turn begins — which is all the choice guard needs to know. A transport that
+     never reports listening leaves every voice question standing, which fails closed. */
+  let voiceTurn = 0;
+  const turnOf = sessionId => {
+    if (sessionId == null) return null;
+    if (typedSessionId !== null && String(sessionId) === typedSessionId) return typedTurn.serial;
+    if (voiceSessionId !== null && String(sessionId) === voiceSessionId) return voiceTurn;
+    return null;
+  };
+  /* Words only where they are seen: the typed conversation. A voice session's turns are counted
+     above, and its words stay with the transport. */
+  const isTypedSession = sessionId => sessionId != null && typedSessionId !== null && String(sessionId) === typedSessionId;
+  const userWordsFor = sessionId => (isTypedSession(sessionId) ? [...(typedTurn.carried || []), typedTurn.text].filter(Boolean) : []);
+  /* The user's sentences a new question should hold: what was being carried, then this turn's
+     words — the last three, so a request answered in stages stays readable. */
+  const requestBeingCarried = sessionId => {
+    const words = userWordsFor(sessionId);
+    return words.length ? words.slice(-3) : null;
+  };
+  const normalizeWords = value => String(value ?? '')
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+
   const newWorkingSet = () => globalObject.HearthSessionWorkingSet?.createSessionWorkingSet?.({ maxEntries: 24 }) || null;
 
   function openSession(sessionId) {
@@ -1537,7 +1576,7 @@
 
   const closeSession = sessionId => {
     const key = sessionId == null ? null : String(sessionId);
-    if (key) groupQuestions.delete(key);
+    if (key) { heldQuestions.delete(key); answeredQuestions.delete(key); }
     return key ? workingSets.delete(key) : false;
   };
 
@@ -1619,7 +1658,22 @@
       /* The Journal store, under a name that cannot be confused with `journal` on the next
          line — that one is the cross-key rollback snapshot. */
       journalEntries: journalStore,
-      resolver,
+      /* The same resolver, answering for writes: somebody this turn already asked "which one?"
+         about stays a question however the model names them, so a fact is never filed under the
+         Alex the model preferred. See "Choosing is the user's". */
+      resolver: Object.freeze({
+        ...resolver,
+        resolve(reference, options) {
+          const result = resolver.resolve(reference, options);
+          if (result.status !== 'resolved') return result;
+          const pending = choiceNotYetMade(result.personId);
+          if (!pending) return result;
+          return {
+            status: 'ambiguous', reference: String(reference ?? ''), via: 'awaiting_choice',
+            candidates: (pending.candidates || []).map(candidate => ({ personId: String(candidate.personId), name: candidate.name }))
+          };
+        }
+      }),
       workingSet,
       journal,
       onTrace: (stage, detail) => trace?.record(stage, detail)
@@ -1732,37 +1786,162 @@
     globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'tales', 'gathering');
   };
 
-  registerTool('resolve_person', 'Work out who a spoken reference means. Looks at the people Hearth is already helping the user with; if none of them match, it also reports anyone of that name in the user\'s contacts, who are NOT yet people in Hearth. Returns one person, several to choose between, or nobody. Never creates or merges anyone.', POLICIES.READ,
-    { type: 'object', properties: { reference: personRefSchema() }, required: ['reference'], additionalProperties: false },
-    ({ reference }) => {
+  /* ── Clues the user gave ──────────────────────────────────────────────────────────
+     Two contacts called Brian Lee, one at Adobe and one at Qualtrics, and the user has just said
+     "he works at Adobe". Asking "which Brian Lee?" then would be asking them to repeat
+     themselves; guessing from the fact that the two records differ would be a coin toss. The
+     difference is where the evidence came from, so that is what is checked.
+
+     The model says which of the user's words tell the candidates apart — where the person works,
+     an email, a phone number. Hearth uses a clue only if it is in what the user actually said in
+     this conversation, and only when it leaves exactly one candidate standing. A clue the user
+     did not say is ignored and the question is asked. This is not the rung-dropping the identity
+     registry refuses: "one of them works at Acme" is not evidence about which one the user
+     meant, and "the user said he works at Acme" is. */
+  const clueSchema = () => ({
+    type: 'object',
+    properties: {
+      organization: { type: 'string', minLength: 2, maxLength: 80 },
+      email: { type: 'string', minLength: 3, maxLength: 120 },
+      phone: { type: 'string', minLength: 5, maxLength: 40 }
+    },
+    required: [],
+    additionalProperties: false
+  });
+
+  function groundedClues(clues) {
+    if (!clues || typeof clues !== 'object') return {};
+    const words = userWordsFor(executingSessionId);
+    if (!words.length) return {};
+    const said = ` ${normalizeWords(words.join(' ')).join(' ')} `;
+    const saidLower = words.join(' ').toLocaleLowerCase();
+    const helpers = globalObject.HearthIdentityRegistry;
+    const grounded = {};
+    const organization = normalizeWords(clues.organization).join(' ');
+    if (organization && said.includes(` ${organization} `)) grounded.organization = organization;
+    const email = String(clues.email || '').trim().toLocaleLowerCase();
+    if (email && saidLower.includes(email)) grounded.email = email;
+    if (clues.phone && helpers) {
+      const wanted = helpers.phoneKeys(clues.phone);
+      const spoken = (saidLower.match(/[+(\d][\d\s().-]{5,}\d/g) || []).flatMap(helpers.phoneKeys);
+      if (wanted.some(key => spoken.includes(key))) grounded.phone = wanted;
+    }
+    return grounded;
+  }
+
+  /* One candidate left standing by every clue the user gave, or none. `facts` reads what a
+     candidate's record says about work, email and phone — a contact's identity, or the contact
+     fields a Hearth Person carries. */
+  function narrowByClues(candidates, grounded, facts) {
+    const kinds = Object.keys(grounded);
+    if (!kinds.length || !Array.isArray(candidates) || candidates.length < 2) return null;
+    const matching = candidates.filter(candidate => {
+      const known = facts(candidate) || {};
+      return kinds.every(kind => {
+        if (kind === 'organization') {
+          const organization = normalizeWords(known.organization).join(' ');
+          return !!organization && (` ${organization} `.includes(` ${grounded.organization} `)
+            || ` ${grounded.organization} `.includes(` ${organization} `));
+        }
+        if (kind === 'email') return (known.emailKeys || []).includes(grounded.email);
+        if (kind === 'phone') return (known.phoneKeys || []).some(key => grounded.phone.includes(key));
+        return false;
+      });
+    });
+    return matching.length === 1 ? { candidate: matching[0], via: `user_said_${kinds.sort().join('_')}` } : null;
+  }
+
+  const personFacts = person => {
+    const helpers = globalObject.HearthIdentityRegistry;
+    if (!person || !helpers) return {};
+    return {
+      organization: person.contactOrganization?.company || '',
+      emailKeys: [person.email, ...((person.contactEmails || []).map(item => item?.address))].filter(Boolean).map(helpers.emailKey),
+      phoneKeys: [person.phone, ...((person.contactPhones || []).map(item => item?.number))].filter(Boolean).flatMap(helpers.phoneKeys)
+    };
+  };
+  const identityFacts = candidate => identityServices()?.registry?.identityByKey(candidate.key) || {};
+
+  /* What a held question about contacts keeps of each one: enough to name them and the key a
+     promotion needs. */
+  const heldIdentity = candidate => ({
+    identityKey: String(candidate.key || candidate.identity_key || ''),
+    name: String(candidate.displayName || candidate.name || ''),
+    organization: candidate.organization || null
+  });
+  const questionKey = (kind, reference) => `${kind}:${normalizeWords(reference).join(' ')}`;
+  /* A pronoun with nobody to point at is not somebody to go looking for. */
+  const worthAsking = result => result && result.reason !== 'no_referent' && result.reason !== 'empty_reference';
+
+  /* Only a match on the name is a match on the person. A contact found because the word the
+     user said is where they work is a lead, never an identity. */
+  const NAME_RUNGS = new Set(['exact_name', 'alias', 'first_name', 'name_part']);
+  /* How strong a single contact match is. A full name the user said is who they meant; a first
+     name alone may be somebody new who shares it, and is worth one question. */
+  const matchStrength = via => (via === 'exact_name' || via === 'alias' || via === 'identity_key' || via === 'phone' || via === 'email' || String(via || '').startsWith('user_said')
+    ? 'strong' : via === 'first_name' ? 'first_name_only' : 'partial');
+
+  registerTool('resolve_person', 'Work out who a name the user said means. Always the first step before anything is kept about someone. Looks at the people Hearth already holds; if none of them match, it looks in the user\'s contacts and reports who is there — contacts are NOT yet people in Hearth. Returns one person, several to choose between, or nobody. Pass clues when the user said something that tells people with the same name apart (where they work, an email, a phone number), in the user\'s own words; Hearth uses a clue only if the user actually said it. Never creates or merges anyone.', POLICIES.READ,
+    { type: 'object', properties: { reference: personRefSchema(), clues: clueSchema() }, required: ['reference'], additionalProperties: false },
+    ({ reference, clues }) => {
       if (!resolver) throw new Error('Hearth cannot identify people in this build');
+      const grounded = groundedClues(clues);
+      const cluesIgnored = clues && Object.keys(clues).length && !Object.keys(grounded).length
+        ? { cluesIgnored: 'The clues are not in anything the user said, so Hearth did not use them.' } : {};
       const result = resolver.resolve(reference, { focusPersonIds: focusPersonIds() });
       trace?.record('resolve', { reference, status: result.status, via: result.via || null });
       if (result.status === 'resolved') {
         workingSet?.rememberEntity(reference, { personId: result.personId, name: result.name });
         return result;
       }
+      /* Two people Hearth holds. What the user said about this one may settle it; otherwise it
+         is a question, and the request it came in is held until the answer. */
+      if (result.status === 'ambiguous') {
+        const narrowed = narrowByClues(result.candidates, grounded, candidate => personFacts(byPersonId(candidate.personId)));
+        if (narrowed) {
+          workingSet?.rememberEntity(reference, { personId: narrowed.candidate.personId, name: narrowed.candidate.name });
+          return { status: 'resolved', personId: narrowed.candidate.personId, name: narrowed.candidate.name, via: narrowed.via };
+        }
+        const candidates = result.candidates.map(candidate => groupCandidate(candidate.personId)).filter(Boolean);
+        holdQuestion({ key: questionKey('person', result.reference), kind: 'person', reference: result.reference, candidates });
+        return {
+          ...result, candidates, ...cluesIgnored,
+          note: 'Several people Hearth holds have that name. Nothing should be kept about any of them until the user says which — ask, naming what tells them apart. Hearth holds their request until they answer.'
+        };
+      }
       /* Only once Hearth's own people have come back empty. An existing Hearth Person always
          wins — they carry the memories, the plans and the history, and a mention that
          resolved to their contact card instead would start a second, hollow copy of someone
          the user already has. Ambiguity among Hearth People is likewise already a question
          worth asking, and a directory full of further Alexes cannot help answer it. */
-      if (result.status !== 'unresolved') return result;
       const registry = identityServices()?.registry;
-      if (!registry) return result;
+      if (!registry) return { ...result, identities: { status: 'unavailable', candidates: [], note: IDENTITY_SEARCH_NOTES.unavailable } };
       const found = registry.search(reference);
       trace?.record('resolve:identities', { reference, status: found.status });
-      if (found.status === 'resolved' || found.status === 'ambiguous') {
+      if (found.status === 'ambiguous') {
+        const narrowed = narrowByClues(found.candidates, grounded, identityFacts);
+        if (narrowed) {
+          return {
+            ...result,
+            identities: { status: 'resolved', via: narrowed.via, strength: 'strong', candidates: [compactIdentity(narrowed.candidate)], note: IDENTITY_SEARCH_NOTES.found }
+          };
+        }
+        holdQuestion({ key: questionKey('identity', reference), kind: 'identity', reference: String(reference), candidates: found.candidates.map(heldIdentity) });
         return {
-          ...result,
-          identities: {
-            status: found.status,
-            via: found.via || null,
-            candidates: (found.candidates || []).map(compactIdentity)
-          }
+          ...result, ...cluesIgnored,
+          identities: { status: 'ambiguous', via: found.via || null, candidates: found.candidates.map(compactIdentity), note: IDENTITY_SEARCH_NOTES.ambiguous }
         };
       }
-      return result;
+      if (found.status === 'resolved') {
+        return {
+          ...result,
+          identities: { status: 'resolved', via: found.via || null, strength: matchStrength(found.via), candidates: (found.candidates || []).map(compactIdentity), note: IDENTITY_SEARCH_NOTES[matchStrength(found.via) === 'strong' ? 'found' : 'weak'] }
+        };
+      }
+      if (found.status === 'unresolved' && worthAsking(result)) {
+        holdQuestion({ key: questionKey('not_in_contacts', reference), kind: 'not_in_contacts', reference: String(reference) });
+      }
+      return { ...result, identities: { status: found.status, candidates: [], note: IDENTITY_SEARCH_NOTES[found.status] || IDENTITY_SEARCH_NOTES.unresolved } };
     });
 
   /* Why `empty` is not `unavailable`.
@@ -1774,30 +1953,42 @@
      they had already given, which is both wrong and the specific kind of wrong that makes a
      person doubt everything else Hearth says about what it can see. */
   const IDENTITY_SEARCH_NOTES = Object.freeze({
-    unavailable: 'Hearth cannot look anyone up: it has not been given access to the user\'s contacts, or it was withdrawn. Do not claim someone is not in their contacts — say Hearth cannot see them.',
+    unavailable: 'Hearth cannot look anyone up: it has not been given access to the user\'s contacts, or it was withdrawn. Do not claim someone is not in their contacts — say Hearth cannot see them. If the user plainly wants this person held, add_hearth_person.',
     empty: 'Hearth can look, and there is nobody to find — access is granted and no contacts are stored on this device. Do not ask the user for access they have already given.',
-    unresolved: 'Hearth looked and found nobody of that name. These are contacts, not people in Hearth.',
-    found: 'These are contacts, not people in Hearth. Use promote_identity_to_person if the conversation gives a real reason to start holding one of them.'
+    unresolved: 'Hearth looked in the user\'s contacts and found nobody by that name. Say so, and ask whether to add them to My Folks anyway; Hearth holds their request until they answer. On yes, add_hearth_person.',
+    ambiguous: 'Several of the user\'s contacts have that name, and none is in Hearth yet. Do not choose one — Hearth will refuse to bring in any of them until the user says which. Ask, naming what tells them apart (where they work). Hearth holds their request until they answer.',
+    weak: 'Only part of the name matched this contact. It may be somebody new who shares a name with them: say who you think it is and check with the user before bringing them in, unless the conversation already makes it clear.',
+    found: 'This is a contact, not yet a person in Hearth. If the conversation gives a reason to hold them, bring them in with promote_identity_to_person and this identity_key — do not ask first.'
   });
 
-  registerTool('search_identities', 'Look for a name, phone number, or email among the people Hearth can recognise — today that means the user\'s contacts. These are identities Hearth can put a name to, NOT people it is helping the user with; finding someone here does not put them in Hearth. Use it when resolve_person found nobody and you need to know whether the person the user just mentioned exists at all.', POLICIES.READ,
+  registerTool('search_identities', 'Look for a name, phone number, or email among the people Hearth can recognise — today that means the user\'s contacts. These are identities Hearth can put a name to, NOT people it is helping the user with; finding someone here does not put them in Hearth. resolve_person already looks here when Hearth holds nobody by a name, so use this only to look again another way — by a number or an email the user gave. Pass clues the same way as for resolve_person.', POLICIES.READ,
     {
       type: 'object',
-      properties: { query: { type: 'string', minLength: 2, maxLength: 120 } },
+      properties: { query: { type: 'string', minLength: 2, maxLength: 120 }, clues: clueSchema() },
       required: ['query'], additionalProperties: false
     },
-    ({ query }) => {
+    ({ query, clues }) => {
       const registry = identityServices()?.registry;
       if (!registry) return { status: 'unavailable', reason: 'no_identity_sources', candidates: [], note: IDENTITY_SEARCH_NOTES.unavailable };
       const found = registry.search(query);
       trace?.record('identities:search', { status: found.status, matches: (found.candidates || []).length });
+      if (found.status === 'ambiguous') {
+        const narrowed = narrowByClues(found.candidates, groundedClues(clues), identityFacts);
+        if (narrowed) {
+          return { status: 'resolved', via: narrowed.via, strength: 'strong', candidates: [compactIdentity(narrowed.candidate)], note: IDENTITY_SEARCH_NOTES.found };
+        }
+        holdQuestion({ key: questionKey('identity', query), kind: 'identity', reference: String(query), candidates: found.candidates.map(heldIdentity) });
+      }
       return {
         status: found.status,
         via: found.via || null,
+        ...(found.status === 'resolved' ? { strength: matchStrength(found.via) } : {}),
         candidates: (found.candidates || []).map(compactIdentity),
         // Says plainly that these are not Hearth People, so a model reading the result cannot
         // mistake an identity hit for someone already in the user's Hearth.
-        note: IDENTITY_SEARCH_NOTES[found.status] || IDENTITY_SEARCH_NOTES.found
+        note: found.status === 'resolved'
+          ? IDENTITY_SEARCH_NOTES[matchStrength(found.via) === 'strong' ? 'found' : 'weak']
+          : IDENTITY_SEARCH_NOTES[found.status] || IDENTITY_SEARCH_NOTES.found
       };
     });
 
@@ -1806,7 +1997,14 @@
      precisely whether there is one. */
   const promotionReasonSchema = () => ({ type: 'string', minLength: 8, maxLength: 240 });
 
-  registerTool('promote_identity_to_person', 'Start holding someone Hearth can recognise — today, someone from the user\'s contacts — as a person in Hearth, so they can have memories, plans and follow-ups. Pass the identity_key from search_identities or resolve_person. Only for someone the conversation has given a real reason to hold: the user wants to see them, misses them, promised them something, is planning something with them, or told you something about them worth keeping. Never for someone mentioned in passing — a dentist, a colleague named only as background, anyone the user is not trying to stay close to.', POLICIES.LOCAL_REVERSIBLE,
+  /* "Someone new" is the user's answer, never the model's. A confirmation flag is honoured when
+     Hearth asked the question on an earlier turn of this conversation — the user has spoken
+     since — and ignored when it arrives in the same breath as the question. Where turns cannot
+     be seen (voice), it is honoured as it always was; see "Choosing is the user's". */
+  const confirmedByUser = (sessionId, kind, name) => turnOf(sessionId) === null
+    || !!askedEarlier(sessionId, question => question.kind === kind && namesMatch(question.reference, name));
+
+  registerTool('promote_identity_to_person', 'Bring someone from the user\'s contacts into Hearth as a person, so they can have memories, plans, groups and follow-ups. Pass the identity_key of the one contact resolve_person or search_identities found — or of the one the user chose when several matched. Hearth refuses a contact picked from several before the user has said which. Only for someone the conversation has given a real reason to hold: the user met them and told you about them, wants them in a group, wants to see them, misses them, promised them something, or told you something about them worth keeping. Never for someone mentioned in passing — a dentist, a colleague named only as background. If they are already in Hearth, this finds them rather than making a second one.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
@@ -1816,58 +2014,110 @@
       },
       required: ['identity_key', 'reason'], additionalProperties: false
     },
-    ({ identity_key, reason, confirm_possible_duplicate }) => {
+    async ({ identity_key, reason, confirm_possible_duplicate }) => {
       const services = identityServices();
       if (!services) return { ok: false, status: 'unavailable', message: 'Hearth cannot reach any identity source in this build.' };
       const entry = services.registry.identityByKey(identity_key);
-      if (!entry) return { ok: false, status: 'unknown_identity', message: 'No identity with that key. Search again with search_identities.' };
+      if (!entry) return { ok: false, status: 'unknown_identity', message: 'No identity with that key. Search again with resolve_person or search_identities.' };
+      const sessionId = executingSessionId;
+
+      /* One of several contacts the user has not chosen between. */
+      const unchosen = askedThisTurn(sessionId, question => question.kind === 'identity'
+        && (question.candidates || []).some(candidate => candidate.identityKey === entry.key));
+      if (unchosen) {
+        trace?.record('identities:promote', { status: 'needs_user_choice' });
+        return {
+          ok: false, status: 'needs_user_choice', reference: unchosen.reference,
+          candidates: (unchosen.candidates || []).map(candidate => ({ identity_key: candidate.identityKey, name: candidate.name, organization: candidate.organization })),
+          message: `Several of the user's contacts could be "${unchosen.reference}", and they have not said which. Nothing was changed. Ask them, naming what tells them apart; Hearth is holding their request until they answer.`
+        };
+      }
+
+      const allowNameMatch = confirm_possible_duplicate === true && confirmedByUser(sessionId, 'possible_duplicate', entry.displayName);
+      /* The contact is read in full only now, when a person is actually being made of it — and
+         only if they are not already here, so a contact already linked is never re-read. */
+      const existing = services.people.findExisting(entry);
+      let attributes = null;
+      if (!existing?.certain && typeof services.promotionAttributes === 'function') {
+        try { attributes = await services.promotionAttributes(entry); } catch (e) { attributes = null; }
+      }
+      /* The session captured before the card was read, never re-read after the wait. */
       const result = services.people.promoteIdentity(entry, {
         reason,
-        allowNameMatch: confirm_possible_duplicate === true,
-        provenance: { source: 'conversation', sessionId: sessionIdNow() }
+        allowNameMatch,
+        attributes,
+        provenance: { source: 'conversation', sessionId: sessionId || sessionIdNow() }
       });
       trace?.record('identities:promote', { status: result.status || result.reason, created: !!result.created });
       if (!result.ok && result.reason === 'possible_duplicate') {
+        holdQuestion({ key: questionKey('possible_duplicate', entry.displayName), kind: 'possible_duplicate', reference: entry.displayName, candidates: result.candidates }, sessionId);
         return {
           ok: false, status: 'possible_duplicate', candidates: result.candidates,
-          message: 'Someone with that name is already in Hearth. Ask the user whether this is the same person; call again with confirm_possible_duplicate only if they say it is someone new.'
+          message: `Someone called ${entry.displayName} is already in Hearth. Nothing was changed. Ask the user whether this is that person; call again with confirm_possible_duplicate only after they say it is someone new.`
         };
       }
       if (!result.ok) return { ok: false, status: result.reason };
       refreshRelationshipSurfaces();
+      settlePersonQuestions(sessionId, { personIds: [result.personId], identityKey: entry.key, createdName: result.name });
       return {
         ok: true, status: result.status, created: !!result.created,
         personId: result.personId, name: result.name
       };
     });
 
-  registerTool('add_hearth_person', 'Start holding someone Hearth cannot recognise from anywhere — not in the user\'s contacts, just a name they said. Same bar as promote_identity_to_person: only when the conversation gives a real reason to hold this relationship. Use promote_identity_to_person instead whenever search_identities did find them, so Hearth keeps one identity for them rather than two.', POLICIES.LOCAL_REVERSIBLE,
+  registerTool('add_hearth_person', 'Add someone to My Folks who is not in the user\'s contacts — just a name they said. Same bar as promote_identity_to_person: only when the conversation gives a real reason to hold them. If Hearth looked in the user\'s contacts and found nobody by that name, ask first whether to add them anyway. If the user\'s contacts DO have that name, this refuses and names the contact: bring that one in with promote_identity_to_person instead, so Hearth keeps one identity for them; pass confirm_not_in_contacts only once the user says it is somebody else.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
         name: { type: 'string', minLength: 1, maxLength: 120 },
         reason: promotionReasonSchema(),
-        confirm_possible_duplicate: { type: 'boolean' }
+        confirm_possible_duplicate: { type: 'boolean' },
+        confirm_not_in_contacts: { type: 'boolean' }
       },
       required: ['name', 'reason'], additionalProperties: false
     },
-    ({ name, reason, confirm_possible_duplicate }) => {
+    ({ name, reason, confirm_possible_duplicate, confirm_not_in_contacts }) => {
       const services = identityServices();
       if (!services) return { ok: false, status: 'unavailable', message: 'Hearth cannot add people in this build.' };
+      const sessionId = executingSessionId;
+
+      /* One human, one identity. A name the user's contacts hold is that contact until the user
+         says otherwise — two records for one person is the duplicate nothing later can merge. */
+      const notTheContact = confirm_not_in_contacts === true && confirmedByUser(sessionId, 'in_contacts', name);
+      if (!notTheContact && services.registry) {
+        const found = services.registry.search(name);
+        if ((found.status === 'resolved' || found.status === 'ambiguous') && NAME_RUNGS.has(found.via)) {
+          const candidates = (found.candidates || []).map(heldIdentity);
+          /* Several contacts are a choice the user makes; one is a lead the model may follow. */
+          holdQuestion({ key: questionKey(found.status === 'ambiguous' ? 'identity' : 'in_contacts', name), kind: found.status === 'ambiguous' ? 'identity' : 'in_contacts', reference: String(name), candidates });
+          trace?.record('identities:add_person', { status: 'in_contacts' });
+          return {
+            ok: false, status: 'in_contacts', reference: String(name),
+            candidates: (found.candidates || []).map(compactIdentity),
+            message: found.status === 'ambiguous'
+              ? `Several of the user's contacts are called that. Nothing was changed. Ask which one they mean, then bring that one in with promote_identity_to_person.`
+              : `The user's contacts have ${found.candidates[0].displayName}. Nothing was changed. If that is who they mean, bring them in with promote_identity_to_person and this identity_key, so Hearth keeps one identity for them. Pass confirm_not_in_contacts only after the user says it is somebody else.`
+          };
+        }
+      }
+
+      const allowNameMatch = confirm_possible_duplicate === true && confirmedByUser(sessionId, 'possible_duplicate', name);
       const result = services.people.addPerson({
         name, reason,
-        allowNameMatch: confirm_possible_duplicate === true,
+        allowNameMatch,
         provenance: { source: 'conversation', sessionId: sessionIdNow() }
       });
       trace?.record('identities:add_person', { status: result.status || result.reason });
       if (!result.ok && result.reason === 'possible_duplicate') {
+        holdQuestion({ key: questionKey('possible_duplicate', name), kind: 'possible_duplicate', reference: String(name), candidates: result.candidates });
         return {
           ok: false, status: 'possible_duplicate', candidates: result.candidates,
-          message: 'Someone with that name is already in Hearth. Ask the user whether they mean that person; call again with confirm_possible_duplicate only if they say it is someone new.'
+          message: 'Someone with that name is already in Hearth. Nothing was changed. Ask the user whether they mean that person; call again with confirm_possible_duplicate only after they say it is someone new.'
         };
       }
       if (!result.ok) return { ok: false, status: result.reason };
       refreshRelationshipSurfaces();
+      settlePersonQuestions(sessionId, { personIds: [result.personId], createdName: result.name });
       return { ok: true, status: result.status, created: true, personId: result.personId, name: result.name };
     });
 
@@ -1925,11 +2175,19 @@
      goes through the resolver. One narrowing is added, for removal only: "take Jake out of
      Cofounder Prospects" means the Jake who is in it — context doing the work, the same way
      the person on screen breaks a tie — and it never reaches past the group's own members. */
-  function resolveGroupSubject({ person_id, person_ref }, { preferIds = [] } = {}) {
+  function resolveGroupSubject({ person_id, person_ref }, { preferIds = [], forWrite = false } = {}) {
+    /* Somebody this turn already asked "which one?" about is still a question for a change,
+       however the model names them now — see "Choosing is the user's". A read is not a choice. */
+    const unlessStillAsked = result => {
+      if (!forWrite || result.status !== 'resolved') return result;
+      const pending = choiceNotYetMade(result.personId);
+      if (!pending) return result;
+      return { status: 'ambiguous', reference: pending.reference, candidates: (pending.candidates || []).map(candidate => ({ personId: String(candidate.personId), name: candidate.name })), via: 'awaiting_choice' };
+    };
     if (person_id !== undefined && person_id !== null && String(person_id).trim() !== '') {
       const person = byPersonId(person_id);
       if (!person || person.archived) return { status: 'unresolved', reference: String(person_id), reason: 'unknown_person_id' };
-      return { status: 'resolved', personId: id(person.id), name: String(person.name || ''), via: 'person_id' };
+      return unlessStillAsked({ status: 'resolved', personId: id(person.id), name: String(person.name || ''), via: 'person_id' });
     }
     const reference = String(person_ref || '').trim();
     if (!reference) return { status: 'unresolved', reference: '', reason: 'empty_reference' };
@@ -1940,8 +2198,9 @@
       const narrowed = (result.candidates || []).filter(candidate => members.has(String(candidate.personId)));
       if (narrowed.length === 1) return { status: 'resolved', ...narrowed[0], via: 'group_member' };
     }
-    if (result.status === 'resolved') workingSet?.rememberEntity(reference, { personId: result.personId, name: result.name });
-    return result;
+    const checked = unlessStillAsked(result);
+    if (checked.status === 'resolved') workingSet?.rememberEntity(reference, { personId: checked.personId, name: checked.name });
+    return checked;
   }
 
   /* A name Hearth does not hold. Said plainly, with the way forward and — when the user's
@@ -1963,75 +2222,212 @@
     return receipt;
   }
 
-  /* ── A group change waiting on the user's answer ──────────────────────────────────────
-     "Add Alex to Investors" with two Alexes writes nothing and asks which. The answer comes as
-     its own turn — "Alex Rivera." — and by then the tool result that carried the question is
-     gone: the runtime deliberately carries no tool results across turns. So Hearth holds the
-     unfinished request itself, for the conversation that asked it, and hands it back to the
-     model in the situation of every later turn until it is answered, replaced, or let go. The
-     request is recoverable because Hearth kept it, not because a model remembered it.
+  /* ── A request waiting on the user's answer ──────────────────────────────────────────
+     "Add Alex to Investors" with two Alexes writes nothing and asks which. So does "I met Kevin
+     Wu tonight, he's a CS student, put him in Startup Network" when the user's contacts hold two
+     Kevin Wus, and so does a name nobody in Hearth or in their contacts answers to. The answer
+     comes as its own turn — "the BYU one" — and by then the tool result that carried the
+     question is gone: the runtime deliberately carries no tool results across turns. So Hearth
+     holds the unfinished request itself, for the conversation that asked it, and hands it back
+     to the model in the situation of the next turn: what was asked, between whom, and the
+     sentence the user actually said. The whole request is recoverable because Hearth kept it,
+     not because a model remembered it — the meeting, the facts and the promise in that sentence
+     are carried out for whoever the user chooses, without being said again.
 
      Never canonical and never written. At most three per conversation, gone with the
      conversation, and gone after a quarter of an hour — an answer that arrives much later is
-     more likely a new sentence than the end of an old one. */
-  const GROUP_QUESTION_TTL_MS = 15 * 60 * 1000;
-  const GROUP_QUESTIONS_PER_SESSION = 3;
-  const groupQuestions = new Map();   // sessionId -> [{ key, tool, kind, reference, personId, candidates, groups, askedAt }]
+     more likely a new sentence than the end of an old one.
 
-  function openGroupQuestions(sessionId) {
+     Each question also records the turn that asked it, where turns can be seen. That is what
+     lets Hearth refuse the model choosing on the user's behalf: a contact picked from several,
+     or a confirmation passed, in the same breath as the question it answers is a guess, and
+     only a later turn — the user having spoken — can carry an answer. */
+  const QUESTION_TTL_MS = 15 * 60 * 1000;
+  const QUESTIONS_PER_SESSION = 3;
+  /* sessionId -> [{ key, kind, tool, reference, candidates, groups, personId, personName,
+                    requested, request, askedAt, askedInTurn }] */
+  const heldQuestions = new Map();
+
+  function openQuestions(sessionId) {
     const key = sessionId == null ? null : String(sessionId);
     if (!key) return [];
-    const held = (groupQuestions.get(key) || []).filter(question => Date.now() - question.askedAt <= GROUP_QUESTION_TTL_MS);
-    if (held.length) groupQuestions.set(key, held); else groupQuestions.delete(key);
+    const held = (heldQuestions.get(key) || []).filter(question => Date.now() - question.askedAt <= QUESTION_TTL_MS);
+    if (held.length) heldQuestions.set(key, held); else heldQuestions.delete(key);
     return held;
   }
 
-  function holdGroupQuestion(question) {
-    const sessionId = executingSessionId;
+  function holdQuestion(question, forSession = null) {
+    const sessionId = forSession ?? executingSessionId;
     if (!sessionId) return;
     /* A conversation that ended without closing — a voice transport that failed — leaves its
        questions behind; they are swept here rather than kept until something reads them. */
-    for (const key of [...groupQuestions.keys()]) openGroupQuestions(key);
-    const entry = { ...question, askedAt: Date.now() };
-    const others = openGroupQuestions(sessionId).filter(existing => existing.key !== entry.key);
-    groupQuestions.set(String(sessionId), [...others, entry].slice(-GROUP_QUESTIONS_PER_SESSION));
+    for (const key of [...heldQuestions.keys()]) openQuestions(key);
+    const entry = {
+      ...question,
+      request: question.request ?? requestBeingCarried(sessionId),
+      askedAt: Date.now(),
+      askedInTurn: turnOf(sessionId)
+    };
+    /* The cap reaches only questions from earlier turns. One asked this turn is what the choice
+       guard reads, so dropping it to make room would lift the guard in the same breath. */
+    const others = openQuestions(sessionId).filter(existing => existing.key !== entry.key);
+    const thisTurn = others.filter(existing => existing.askedInTurn !== null && existing.askedInTurn === entry.askedInTurn);
+    const earlier = others.filter(existing => !thisTurn.includes(existing));
+    const room = Math.max(0, QUESTIONS_PER_SESSION - thisTurn.length - 1);
+    heldQuestions.set(String(sessionId), [...earlier.slice(earlier.length - room), ...thisTurn, entry].filter(Boolean));
   }
 
-  /* A completed change answers whichever held question it was the answer to: the person asked
-     about was chosen, or the group asked about was settled for that person. Answering "which
-     Alex" also teaches this conversation who "Alex" is, so it is not asked twice in one breath
-     — the same session memory the resolver already keeps. */
+  const replaceQuestions = (sessionId, remaining) => {
+    if (remaining.length) heldQuestions.set(String(sessionId), remaining);
+    else heldQuestions.delete(String(sessionId));
+  };
+
+  /* ── A request being finished ─────────────────────────────────────────────────────
+     Answering "which Kevin?" settles the question at the first write — bringing that Kevin in
+     — and the rest of the request still has to be carried out on the passes after it: the
+     group, the meeting, the promise. The situation is rebuilt every pass, so a question that
+     vanished the moment it was settled took the user's sentence with it, and the turn finished
+     only the part that answered. So an answered question stays in front of the model, as the
+     request being finished, until that turn ends. Only questions an earlier turn asked: one
+     asked and settled inside the same turn is about the sentence the model is already reading. */
+  const answeredQuestions = new Map();   // sessionId -> [{ question, chosen }]
+  function noteAnswered(sessionId, question, chosen = null) {
+    const current = turnOf(sessionId);
+    if (current === null || question.askedInTurn === current || !question.request) return;
+    const key = String(sessionId);
+    const list = (answeredQuestions.get(key) || []).filter(entry => entry.question.key !== question.key);
+    answeredQuestions.set(key, [...list, { question, chosen }].slice(-QUESTIONS_PER_SESSION));
+  }
+  function describeAnswered({ question, chosen }) {
+    const subject = question.kind === 'similar_group' || question.kind === 'ambiguous_group'
+      ? `which group they meant by "${question.requested}"`
+      : question.kind === 'not_in_contacts' || question.kind === 'unknown_person' || question.kind === 'possible_duplicate' || question.kind === 'in_contacts'
+        ? `whether to hold "${question.reference}"`
+        : `which "${question.reference}" they meant`;
+    return `Earlier Hearth asked ${subject}, and this turn ${chosen ? `${chosen} was chosen` : 'that was settled'}. If the user's latest message was their answer, carry out the rest of that earlier request for that person — everything it asked for that has not been done yet. If their latest message was about something else, leave that earlier request alone.${quoteRequest(question.request)}`;
+  }
+
+  /* A completed group change answers whichever held question it was the answer to: the person
+     asked about was chosen, or the group asked about was settled for that person. Answering
+     "which Alex" also teaches this conversation who "Alex" is, so it is not asked twice in one
+     breath — the same session memory the resolver already keeps. */
   function settleGroupQuestions(tool, personId) {
     const sessionId = executingSessionId;
     if (!sessionId) return;
-    const remaining = openGroupQuestions(sessionId).filter(question => {
+    replaceQuestions(sessionId, openQuestions(sessionId).filter(question => {
       if (question.tool !== tool) return true;
       if (question.kind === 'person') {
         const chosen = (question.candidates || []).find(candidate => String(candidate.personId) === String(personId));
         if (!chosen) return true;
         workingSet?.rememberEntity(question.reference, { personId: chosen.personId, name: chosen.name });
+        noteAnswered(sessionId, question, `${chosen.name} (person id ${chosen.personId})`);
         return false;
       }
-      return String(question.personId) !== String(personId);
-    });
-    if (remaining.length) groupQuestions.set(String(sessionId), remaining);
-    else groupQuestions.delete(String(sessionId));
+      const person = byPersonId(personId);
+      const settled = question.kind === 'unknown_person'
+        ? namesMatch(question.reference, person?.name)
+        : String(question.personId) === String(personId);
+      if (settled) noteAnswered(sessionId, question, person ? `${person.name} (person id ${id(person.id)})` : null);
+      return !settled;
+    }));
+  }
+
+  /* Any write that landed for somebody answers a question about who they were. Run after every
+     ambient write rather than inside each tool, so a question asked by one capability — "which
+     Kevin?" from a lookup — is settled by whichever one the answer arrives through. */
+  function settlePersonQuestions(forSession, { personIds = [], identityKey = null, createdName = null } = {}) {
+    const sessionId = forSession ?? executingSessionId;
+    if (!sessionId) return;
+    const touched = new Set(personIds.map(String));
+    const reached = [...touched].map(byPersonId).filter(Boolean);
+    /* This conversation's own memory, by its id: this can run after a write has returned, when no
+       tool call is executing and the shared facade would remember nothing. */
+    const sessionSet = workingSetFor(sessionId);
+    const label = person => (person ? `${person.name} (person id ${id(person.id)})` : null);
+    replaceQuestions(sessionId, openQuestions(sessionId).filter(question => {
+      if (question.tool) return true;   // group questions settle through their own tool
+      if (question.kind === 'person') {
+        const chosen = (question.candidates || []).find(candidate => touched.has(String(candidate.personId)));
+        if (!chosen) return true;
+        sessionSet?.rememberEntity(question.reference, { personId: chosen.personId, name: chosen.name });
+        noteAnswered(sessionId, question, `${chosen.name} (person id ${chosen.personId})`);
+        return false;
+      }
+      if (question.kind === 'identity' || question.kind === 'in_contacts') {
+        const byKey = identityKey && (question.candidates || []).some(candidate => candidate.identityKey === identityKey);
+        const byName = createdName && question.kind === 'in_contacts' && namesMatch(question.reference, createdName);
+        if (!byKey && !byName) return true;
+        noteAnswered(sessionId, question, label(reached[0]));
+        return false;
+      }
+      if (question.kind === 'not_in_contacts' || question.kind === 'possible_duplicate') {
+        const person = reached.find(candidate => namesMatch(question.reference, candidate.name))
+          || (createdName && namesMatch(question.reference, createdName) ? reached[0] || null : null);
+        if (!person && !(createdName && namesMatch(question.reference, createdName))) return true;
+        noteAnswered(sessionId, question, label(person));
+        return false;
+      }
+      return true;
+    }));
   }
 
   /* A question gets one turn. It is put in front of the model on the turn after it was asked;
      if that turn ends without answering it, the user has moved on, and a later "Alex Rivera
      called me" must not quietly finish an old "add Alex to Investors". */
-  function letGoOfUnansweredGroupQuestions(sessionId, turnBeganAt) {
+  function letGoOfUnansweredQuestions(sessionId, turnBeganAt) {
     const key = sessionId == null ? null : String(sessionId);
     if (!key) return;
-    const remaining = openGroupQuestions(key).filter(question => question.askedAt >= turnBeganAt);
-    if (remaining.length) groupQuestions.set(key, remaining);
-    else groupQuestions.delete(key);
+    replaceQuestions(key, openQuestions(key).filter(question => question.askedAt >= turnBeganAt));
   }
 
-  /* One line per held question, for the situation block. Facts only — what was asked and
-     between what — with the ids a call needs; what to do with it is in the instructions. */
-  function describeGroupQuestion(question) {
+  const namesMatch = (reference, name) => {
+    const wanted = normalizeWords(reference);
+    const have = normalizeWords(name);
+    return wanted.length > 0 && wanted.every(word => have.includes(word));
+  };
+
+  /* What the user's own words were, when the conversation is one Hearth can see words in. */
+  const quoteRequest = request => {
+    const said = (Array.isArray(request) ? request : [request])
+      .map(value => String(value || '').replace(/"/g, "'").replace(/\s+/g, ' ').trim().slice(0, 400))
+      .filter(Boolean);
+    if (!said.length) return '';
+    return ` The user's words were: "${said[0]}"${said.slice(1).map(value => ` and then "${value}"`).join('')}`;
+  };
+
+  /* One line per held question, for the situation block. Facts only — what was asked, between
+     whom, with the ids and keys a call needs, and the sentence the user said. What to do with it
+     is in the instructions. */
+  function describeQuestion(question) {
+    const request = quoteRequest(question.request);
+    if (!question.tool) {
+      const reference = question.reference;
+      if (question.kind === 'person') {
+        const choices = (question.candidates || []).map(candidate => {
+          const clue = candidate.organization || (candidate.groups || [])[0] || null;
+          return `${candidate.name} (person id ${candidate.personId}${clue ? `, ${clue}` : ''})`;
+        }).join(' or ');
+        return `which "${reference}" they meant — ${choices}. Nothing about "${reference}" from their request has been kept yet.${request}`;
+      }
+      if (question.kind === 'identity') {
+        const choices = (question.candidates || []).map(candidate =>
+          `${candidate.name} (${candidate.organization ? `${candidate.organization}, ` : ''}identity_key ${candidate.identityKey})`).join(' or ');
+        return `which "${reference}" in their contacts they meant — ${choices}. Neither is in Hearth yet, and nothing about "${reference}" from their request has been kept.${request}`;
+      }
+      if (question.kind === 'in_contacts') {
+        const choices = (question.candidates || []).map(candidate =>
+          `${candidate.name} (${candidate.organization ? `${candidate.organization}, ` : ''}identity_key ${candidate.identityKey})`).join(' or ');
+        return `whether "${reference}" is the ${choices} in their contacts, or somebody else. Nothing about "${reference}" has been kept yet.${request}`;
+      }
+      if (question.kind === 'not_in_contacts') {
+        return `whether to add "${reference}" to My Folks — Hearth looked in their contacts and found nobody by that name. Nothing about "${reference}" from their request has been kept yet.${request}`;
+      }
+      if (question.kind === 'possible_duplicate') {
+        const names = (question.candidates || []).map(candidate => `${candidate.name} (person id ${candidate.personId})`).join(' or ');
+        return `whether "${reference}" is ${names}, already in Hearth, or somebody new. Nothing about "${reference}" has been kept yet.${request}`;
+      }
+      return '';
+    }
     const action = question.tool === 'remove_person_from_group' ? 'take out of' : 'add to';
     const groups = groupNamesText(question.groups || []);
     if (question.kind === 'person') {
@@ -2039,13 +2435,58 @@
         const clue = candidate.organization || (candidate.groups || [])[0] || null;
         return `${candidate.name} (person id ${candidate.personId}${clue ? `, ${clue}` : ''})`;
       }).join(' or ');
-      return `${question.tool}: which "${question.reference}" to ${action} ${groups} — ${choices}.`;
+      return `${question.tool}: which "${question.reference}" to ${action} ${groups} — ${choices}.${request}`;
+    }
+    if (question.kind === 'unknown_person') {
+      return `${question.tool}: "${question.reference}" to ${action} ${groups} — nobody Hearth holds is called that yet.${request}`;
     }
     const options = (question.candidates || []).map(group => `"${group.name}" (group id ${group.id})`).join(' or ');
     if (question.kind === 'similar_group') {
-      return `${question.tool}: ${question.personName} (person id ${question.personId}) to ${action} "${question.requested}" — the user already has ${options}; the same group, or a new one?`;
+      return `${question.tool}: ${question.personName} (person id ${question.personId}) to ${action} "${question.requested}" — the user already has ${options}; the same group, or a new one?${request}`;
     }
-    return `${question.tool}: ${question.personName} (person id ${question.personId}) to ${action} "${question.requested}" — more than one group has that name: ${options}.`;
+    return `${question.tool}: ${question.personName} (person id ${question.personId}) to ${action} "${question.requested}" — more than one group has that name: ${options}.${request}`;
+  }
+
+  /* ── Choosing is the user's ─────────────────────────────────────────────────────────
+     A question Hearth has just asked cannot be answered by the model in the same breath. Where
+     the conversation's turns can be seen, anything that would pick one of the candidates of a
+     question asked *this turn* is refused and the question stays standing: a contact promoted
+     out of several, a Hearth Person named by id or full name when the user said only "Alex", a
+     confirmation that somebody is new. The user answering is what changes the turn.
+
+     Both transports are counted — typed by sends, voice by the session leaving "listening" (see
+     `turnOf`). A session that belongs to neither, such as a test driving the kernel directly, is
+     not counted and not guarded. */
+  const askedThisTurn = (sessionId, predicate) => {
+    const current = turnOf(sessionId);
+    if (current === null) return null;
+    return openQuestions(sessionId).find(question => question.askedInTurn === current && predicate(question)) || null;
+  };
+  const askedEarlier = (sessionId, predicate) => {
+    const current = turnOf(sessionId);
+    return openQuestions(sessionId).find(question => (current === null || question.askedInTurn === null || question.askedInTurn < current) && predicate(question)) || null;
+  };
+
+  /* Did the user's own words this turn name this person, so that picking them is not a guess?
+     Their full name, said as words, and said about nobody else among the candidates. */
+  function namedByUser(sessionId, person, candidates) {
+    const said = normalizeWords(userWordsFor(sessionId).join(' ')).join(' ');
+    if (!said || !person) return false;
+    const full = normalizeWords(person.name).join(' ');
+    if (!full || !` ${said} `.includes(` ${full} `)) return false;
+    return !(candidates || []).some(other => String(other.personId) !== String(person.personId ?? person.id)
+      && normalizeWords(other.name).join(' ') === full);
+  }
+
+  /* A write about one of this turn's unanswered candidates, refused as the question it is. */
+  function choiceNotYetMade(personId, forSession = null) {
+    const sessionId = forSession ?? executingSessionId;
+    const question = askedThisTurn(sessionId, entry => entry.kind === 'person'
+      && (entry.candidates || []).some(candidate => String(candidate.personId) === String(personId)));
+    if (!question) return null;
+    const person = byPersonId(personId);
+    if (person && namedByUser(sessionId, { personId: id(person.id), name: person.name }, question.candidates)) return null;
+    return question;
   }
 
   registerTool('list_person_groups', 'The user\'s groups — the named sets of people they keep, like "Startup Network" — with how many people are in each. Use it for "what groups do I have", or to find the group they mean when their words do not match a name exactly ("which investors do I know" when the group is called Potential Investors).', POLICIES.READ,
@@ -2154,10 +2595,10 @@
       if (!requested.length) return { ok: false, status: 'group_required', message: 'Name at least one group. Nothing was changed.' };
       if (!person_id && !person_ref) return { ok: false, status: 'person_required', message: 'Say who to add. Nothing was changed.' };
 
-      const subject = resolveGroupSubject({ person_id, person_ref });
+      const subject = resolveGroupSubject({ person_id, person_ref }, { forWrite: true });
       if (subject.status === 'ambiguous') {
         const candidates = subject.candidates.map(candidate => groupCandidate(candidate.personId)).filter(Boolean);
-        holdGroupQuestion({ key: `add:person:${subject.reference.toLowerCase()}`, tool: 'add_person_to_group', kind: 'person', reference: subject.reference, candidates, groups: requested });
+        holdQuestion({ key: `add:person:${subject.reference.toLowerCase()}`, tool: 'add_person_to_group', kind: 'person', reference: subject.reference, candidates, groups: requested });
         trace?.record('groups:add', { status: 'ambiguous_person', candidates: candidates.length });
         return {
           ok: false, status: 'ambiguous_person', reference: subject.reference, candidates, groups: requested,
@@ -2166,7 +2607,11 @@
       }
       if (subject.status !== 'resolved') {
         trace?.record('groups:add', { status: 'unknown_person' });
-        return unknownPersonReceipt(subject.reference || String(person_ref || person_id || ''));
+        const reference = subject.reference || String(person_ref || person_id || '');
+        /* Held like any other question, so "yes, add him" on the next turn finishes the group
+           change it was the answer to. Settled the moment someone by that name joins. */
+        holdQuestion({ key: `add:unknown:${normalizeWords(reference).join(' ')}`, tool: 'add_person_to_group', kind: 'unknown_person', reference, groups: requested });
+        return unknownPersonReceipt(reference);
       }
 
       /* Every group settled before anything is written, so a question about one of them leaves
@@ -2184,7 +2629,7 @@
         if (found.status === 'ambiguous' || (found.similar.length && confirm_new_group !== true)) {
           const kind = found.status === 'ambiguous' ? 'ambiguous_group' : 'similar_group';
           const candidates = groupSummaries(found.status === 'ambiguous' ? found.candidates : found.similar).slice(0, 4);
-          holdGroupQuestion({
+          holdQuestion({
             key: `add:group:${subject.personId}:${found.requested.toLowerCase()}`, tool: 'add_person_to_group', kind,
             personId: subject.personId, personName: subject.name, requested: found.requested, candidates, groups: requested
           });
@@ -2243,10 +2688,10 @@
         .map(entry => ({ requested: entry.result.requested, similar: groupSummaries(entry.result.similar).slice(0, 4) }));
       const members = [...new Set(existing.flatMap(entry => store.memberIds(entry.result.group.id)))];
 
-      const subject = resolveGroupSubject({ person_id, person_ref }, { preferIds: members });
+      const subject = resolveGroupSubject({ person_id, person_ref }, { preferIds: members, forWrite: true });
       if (subject.status === 'ambiguous') {
         const candidates = subject.candidates.map(candidate => groupCandidate(candidate.personId)).filter(Boolean);
-        holdGroupQuestion({ key: `remove:person:${subject.reference.toLowerCase()}`, tool: 'remove_person_from_group', kind: 'person', reference: subject.reference, candidates, groups: requested });
+        holdQuestion({ key: `remove:person:${subject.reference.toLowerCase()}`, tool: 'remove_person_from_group', kind: 'person', reference: subject.reference, candidates, groups: requested });
         return {
           ok: false, status: 'ambiguous_person', reference: subject.reference, candidates, groups: requested,
           message: `More than one person Hearth holds could be "${subject.reference}". Nothing was changed. Ask which one; Hearth is holding this request until they answer.`
@@ -2255,7 +2700,7 @@
       if (subject.status !== 'resolved') return { ...unknownPersonReceipt(subject.reference || String(person_ref || person_id || '')), message: `Nobody Hearth holds is called "${subject.reference || person_ref || person_id}". Nothing was changed.` };
       if (ambiguousGroup) {
         const candidates = groupSummaries(ambiguousGroup.result.candidates).slice(0, 4);
-        holdGroupQuestion({
+        holdQuestion({
           key: `remove:group:${subject.personId}:${ambiguousGroup.result.requested.toLowerCase()}`, tool: 'remove_person_from_group', kind: 'ambiguous_group',
           personId: subject.personId, personName: subject.name, requested: ambiguousGroup.result.requested, candidates, groups: requested
         });
@@ -2423,7 +2868,7 @@
       return result;
     });
 
-  registerTool('remember_life_context', 'Keep durable life context the user shared: facts, preferences, life events, a memory worth keeping, or something they said they intend to do. Writes nothing outside this device and contacts no one.', POLICIES.LOCAL_REVERSIBLE,
+  registerTool('remember_life_context', 'Keep one moment the user told you about, as one change: notes (a fact, preference, life event, observation or context about a person), interactions (contact that actually happened — meeting someone, a call, a lunch — with when and how, a short title, and what it was about as its note), intentions (something the user said they would do: a promise to someone, their own intention, or a reminder, with when it is due), memories worth rereading, and aliases. Use it once for a sentence carrying several of these. Every person_ref must be somebody Hearth holds — bring them in first if they are only in the user\'s contacts. If Hearth cannot tell who a reference means, that part is not kept and the receipt says so. Writes nothing outside this device and contacts no one.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
@@ -2640,7 +3085,7 @@
       };
     });
 
-  registerTool('record_interaction', 'Keep that contact with someone actually happened, planned or not. Writes nothing to any calendar and contacts no one. When this contact was the user doing something they had said they would, pass that commitment id as completes_commitment_id so closing it keeps one record of one conversation instead of two.', POLICIES.LOCAL_REVERSIBLE,
+  registerTool('record_interaction', 'Keep that contact with someone actually happened, planned or not — on its own. When the same sentence also says something about them or something the user will do, use remember_life_context once instead. Writes nothing to any calendar and contacts no one. When this contact was the user doing something they had said they would, pass that commitment id as completes_commitment_id so closing it keeps one record of one conversation instead of two.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
@@ -3102,7 +3547,7 @@
       };
     });
 
-  registerTool('create_commitment', 'Keep something the user said they would do, with when it is owed and who it was promised to. This never contacts anyone.', POLICIES.LOCAL_REVERSIBLE,
+  registerTool('create_commitment', 'Keep one thing the user said they would do, on its own — with when it is owed and who it was promised to. When the same sentence also tells you about the person or a time together, use remember_life_context once instead. This never contacts anyone.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
@@ -3308,9 +3753,55 @@
             .then(result => (result?.status === 'confirmation_required' ? { ...result, summary: prepared.summary } : result));
         }
       }
-      return kernel.tools.execute(call, execution);
+      /* Every tool that names a person by id, in one place: a plan with them, a name for them, a
+         group for them. Somebody this turn already asked "which one?" about stays a question
+         whichever tool reaches for them. */
+      if (!isReadTool(name)) {
+        const pending = unansweredChoiceIn(call?.arguments, execution?.sessionId);
+        if (pending) {
+          return Promise.resolve({
+            ok: true, status: 'completed',
+            value: {
+              ok: false, status: 'needs_user_choice', reference: pending.reference,
+              candidates: (pending.candidates || []).map(candidate => ({ personId: String(candidate.personId), name: candidate.name, organization: candidate.organization || null })),
+              message: `Hearth has asked the user which "${pending.reference}" they meant and they have not said. Nothing was changed. Wait for their answer.`
+            }
+          });
+        }
+      }
+      return kernel.tools.execute(call, execution).then(result => {
+        settleByWrite(name, result, execution?.sessionId);
+        return result;
+      });
     }
   });
+
+  /* The person ids a call names directly — `person_id`, `person_ids` — checked against this
+     turn's unanswered questions. Names travel through the resolver, which checks them there. */
+  function unansweredChoiceIn(args, sessionId) {
+    if (!args || typeof args !== 'object' || !sessionId) return null;
+    const ids = uniqueIds([args.person_id, ...(Array.isArray(args.person_ids) ? args.person_ids : [])]);
+    for (const personId of ids) {
+      const pending = choiceNotYetMade(personId, sessionId);
+      if (pending) return pending;
+    }
+    return null;
+  }
+
+  /* A write that landed for somebody answers any question held about who they were — "which
+     Alex?" is answered by the fact kept about Alex Rivera as surely as by a group change for
+     him. Read from the receipt, never from the arguments: only somebody a write actually
+     reached counts as chosen. */
+  function settleByWrite(tool, result, sessionId) {
+    if (!sessionId || !AMBIENT_ACTIONS.includes(tool) || !result?.ok) return;
+    const value = result.value;
+    if (!value || typeof value !== 'object' || value.ok === false) return;
+    const personIds = uniqueIds([
+      ...(Array.isArray(value.people) ? value.people : []),
+      value.person?.personId, value.personId
+    ]);
+    if (personIds.length) settlePersonQuestions(sessionId, { personIds });
+  }
 
   /* Voice has no way yet to answer a held action — only the typed conversation draws the card —
      so it is not offered one it could never finish. Calendar edits share that gap where they are
@@ -3471,6 +3962,7 @@
     ? globalObject.HearthInstructions.withPersona(baseRealtimeInstructions, personaForModel())
     : baseRealtimeInstructions);
 
+  let lastVoiceState = null;
   const coordinator = realtimeFactory.createRealtimeSessionCoordinator({
     context: kernel.context,
     actions: voiceActions,
@@ -3483,6 +3975,12 @@
       }
       console.warn('[Hearth realtime]', metadata?.source || 'session', error);
     }
+  });
+
+  coordinator.subscribe(current => {
+    const next = current?.state || null;
+    if (lastVoiceState === 'listening' && next && next !== 'listening') voiceTurn += 1;
+    lastVoiceState = next;
   });
 
   function isActive() {
@@ -3771,8 +4269,53 @@
       ...(persona.userName ? { user: { name: persona.userName } } : {}),
       ...(persona.hearthName || persona.style ? { hearth: { name: persona.hearthName || undefined, style: persona.style || undefined } } : {}),
       /* A group change this conversation asked the user about and is still holding. */
-      ...(openGroupQuestions(typedSessionId).length ? { awaiting: openGroupQuestions(typedSessionId).map(describeGroupQuestion) } : {})
+      ...(openQuestions(typedSessionId).length ? { awaiting: openQuestions(typedSessionId).map(describeQuestion).filter(Boolean) } : {}),
+      /* A question the user answered this turn, whose request is still being carried out. */
+      ...((answeredQuestions.get(String(typedSessionId)) || []).length ? { finishing: answeredQuestions.get(String(typedSessionId)).map(describeAnswered) } : {})
     };
+  }
+
+  /* ── What a turn did, in Hearth's words ─────────────────────────────────────────────
+     Composed from the action records by js/agent/turn-receipt.js — never from the model's reply.
+     The runtime shows it in place of a reply that claimed more than the receipts do, and the
+     conversation sheet shows it under each reply, so what was kept is visible without asking.
+     Names are read after the turn, so somebody brought in during it is named. */
+  const isReadTool = tool => READ_ACTIONS.includes(tool) || CALENDAR_READS.includes(tool);
+  const describeOutcome = actions => {
+    const receipts = globalObject.HearthTurnReceipt;
+    const outcome = receipts?.describeTurnOutcome?.(actions, {
+      nameFor: personId => byPersonId(personId)?.name || '',
+      isRead: isReadTool,
+      now: Date.now()
+    }) || null;
+    if (!outcome) return null;
+    /* What this turn asked, even when it asked through a lookup. A reply Hearth composes in place
+       of the model's must still ask it, or the user would be "answering" a question on the next
+       turn that they were never shown. */
+    const current = turnOf(typedSessionId);
+    const asking = current === null ? [] : openQuestions(typedSessionId)
+      .filter(question => question.askedInTurn === current)
+      .map(question => receipts.describeQuestion?.(question) || '')
+      .filter(text => text && !outcome.lines.some(line => line.text === text));
+    if (!asking.length) return outcome;
+    return Object.freeze({
+      ...outcome,
+      lines: Object.freeze([...outcome.lines, ...asking.map(text => Object.freeze({ tone: 'asked', text }))]),
+      text: [outcome.text, ...asking].join(' '),
+      asked: true
+    });
+  };
+  const TURN_OUTCOMES_KEPT = 24;
+  const turnOutcomes = new Map();   // turnId -> outcome, this conversation only
+  function keepOutcome(result) {
+    if (!result?.turnId) return;
+    const outcome = describeOutcome(Array.isArray(result.actions) ? result.actions : []);
+    if (!outcome) return;
+    turnOutcomes.set(String(result.turnId), outcome);
+    for (const key of [...turnOutcomes.keys()]) {
+      if (turnOutcomes.size <= TURN_OUTCOMES_KEPT) break;
+      turnOutcomes.delete(key);
+    }
   }
 
   conversation = (modelAdapter && globalObject.HearthIntelligenceRuntime && globalObject.HearthInstructions)
@@ -3788,6 +4331,7 @@
       allowedTools: globalObject.HearthInstructions.conversationTools({ calendarWrites: calendarWritesEnabled() }),
       situation: conversationSituation,
       pricing,
+      describeOutcome,
       /* The revision guard's two halves. The runtime stamps a turn with the revision it
          started on; when a call comes back stale it refreshes through here and retries once,
          which is the same recovery the realtime coordinator performs by hand. */
@@ -3822,11 +4366,15 @@
 
     /* Where the credential lives, and the promise that goes with it. Hearth talks to an
        endpoint the deployer runs; that endpoint holds the OpenAI key and forwards to the
-       Responses API. A key in a shipped client is a published key. */
+       Responses API. A key in a shipped client is a published key.
+
+       https, or plain http to this machine's own loopback address — the development proxy in
+       tests/support/openai-proxy.mjs, which never leaves the device it runs on. Anything else
+       over plain http would send what the user wrote across a network in the clear. */
     configure({ endpoint = undefined, model = undefined } = {}) {
       if (endpoint !== undefined) {
         const value = String(endpoint || '').trim();
-        if (value && !/^https:\/\/.+/.test(value)) return { ok: false, reason: 'insecure_endpoint' };
+        if (value && !/^https:\/\/.+/.test(value) && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:\/.*)?$/.test(value)) return { ok: false, reason: 'insecure_endpoint' };
         writeKey(INTELLIGENCE_ENDPOINT_KEY, value);
       }
       if (model !== undefined) writeKey(INTELLIGENCE_MODEL_KEY, String(model || '').trim());
@@ -3851,8 +4399,19 @@
          nothing ran, and a trace of a turn that never reached the model would only dilute
          the record with configuration state that `describePolicy` already reports. */
       const turnBeganAt = Date.now();
+      /* What the user just said, and what a question still open is holding from before — the
+         two things a clue or an answer can be grounded in. Taken before the turn, because the
+         turn itself may settle the question that was carrying the earlier words. */
+      const carried = openQuestions(typedSessionId).map(question => question.request).filter(Boolean).pop() || null;
+      if (typedSessionId) answeredQuestions.delete(String(typedSessionId));
+      typedTurn = { serial: typedTurn.serial + 1, text: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 1000), carried: carried ? carried.slice() : null };
       const result = await conversation.send(text);
-      if (result?.ok) letGoOfUnansweredGroupQuestions(typedSessionId, turnBeganAt);
+      if (result?.ok) letGoOfUnansweredQuestions(typedSessionId, turnBeganAt);
+      /* A turn that failed showed the user an error, not its questions. Holding them would let the
+         next sentence — perhaps the same one, sent again — be read as an answer to something the
+         user never saw asked. */
+      else if (typedSessionId) replaceQuestions(typedSessionId, openQuestions(typedSessionId).filter(question => question.askedInTurn !== typedTurn.serial || !!result?.saved));
+      keepOutcome(result);
       recordDevTrace(text, result);
       return result;
     },
@@ -3865,8 +4424,11 @@
       ? conversation.resolvePending(actionId, 'reject', kernel.confirmations)
       : Promise.resolve({ ok: false, status: 'unavailable' }),
 
-    begin: () => conversation?.begin() || null,
-    end: () => conversation?.end() || false,
+    begin: () => { turnOutcomes.clear(); return conversation?.begin() || null; },
+    end: () => { turnOutcomes.clear(); return conversation?.end() || false; },
+    /* What one turn kept, waited on, and could not save — from its receipts. The conversation
+       sheet draws it under that turn's reply. */
+    getTurnOutcome: turnId => turnOutcomes.get(String(turnId)) || null,
     getStatus: () => Object.freeze({
       configured: !!intelligenceEndpoint(),
       consented: !!conversationConsent(),

@@ -166,7 +166,26 @@
 
     async function refresh({ force = false, knownStatus = null } = {}) {
       const state = load();
-      if (!force && state.updatedAt && now() - state.updatedAt < STALE_AFTER_MS) {
+      const fresh = !force && state.updatedAt && now() - state.updatedAt < STALE_AFTER_MS;
+      /* A fresh index is not re-read, but its permission is always re-asked. Freshness is about
+         who is in the address book; permission is whether Hearth may hold any of it, and the user
+         can take that away in iOS Settings at any moment. Skipping the question because the names
+         were read recently kept a searchable copy of an address book Hearth had just lost access
+         to for up to twelve hours — so a person turning Contacts off saw Hearth go on finding
+         people in it. Asking is one cheap bridge call on each launch and return to the app. */
+      if (fresh) {
+        const current = getPlugin() ? (knownStatus && CAN_READ.includes(knownStatus) ? knownStatus : await authorization()) : state.authorization;
+        if (CAN_READ.includes(current)) {
+          if (current !== state.authorization) { state.authorization = current; persist(); }
+          return { ok: true, status: current, count: state.entries.length, refreshed: false };
+        }
+        if (getPlugin()) {
+          state.authorization = current;
+          state.entries = [];
+          state.updatedAt = 0;
+          persist();
+          return { ok: false, status: current, count: 0, refreshed: false };
+        }
         return { ok: true, status: state.authorization, count: state.entries.length, refreshed: false };
       }
       const plugin = getPlugin();
@@ -209,7 +228,8 @@
 
     /* Read one contact in full, for the moment a person is actually being made of them. Falls
        back to the cached identity when there is no bridge to ask, so promotion still works from
-       whatever Hearth already knows. */
+       whatever Hearth already knows. The photo is asked for here and nowhere else: the index
+       never holds one, and this is the single contact the user is bringing into Hearth. */
     async function detail(providerId) {
       const cached = get(providerId);
       const plugin = getPlugin();
@@ -217,7 +237,7 @@
       try {
         const result = await plugin.getContact({
           contactId: String(providerId),
-          projection: { name: true, organization: true, birthday: true, phones: true, emails: true, urls: true, postalAddresses: true }
+          projection: { name: true, organization: true, birthday: true, phones: true, emails: true, urls: true, postalAddresses: true, image: true }
         });
         if (!result?.contact) return cached;
         const fresh = toIdentity(result.contact);

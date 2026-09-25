@@ -64,7 +64,10 @@ test('the exported tools are the ones the model is actually offered', async () =
 
 test('the situation block is the one the runtime built, dated today', async () => {
   const input = await buildModelInput('P19a');
-  const today = new Date().toISOString().slice(0, 10);
+  /* The user's calendar date. `toISOString` is UTC, and the model is told the local date — the
+     two differ every evening west of Greenwich. */
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   assert.ok(input.includes(today), 'the date the model is given is generated, not hardcoded');
   assert.match(input, /CONTEXT HEARTH SUPPLIES FOR FREE/);
 });

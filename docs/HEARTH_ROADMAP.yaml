@@ -618,3 +618,54 @@ phases:
       each against real Chrome over CDP with zero console errors. The new runtime test fails against
       0df0d43. Roadmap lint 0 errors, 0 warnings. Not verified: a live model, a device, VoiceOver,
       or the iOS WebView.
+
+  - id: phase-20
+    name: Telling Hearth about someone you met
+    objective: >
+      Let the user tell Hearth about somebody they met — who, where, what they do, which groups,
+      what was promised — and have Hearth understand it, find the person in Apple Contacts,
+      resolve one canonical Hearth Person (promoted once, reused, never duplicated), keep the
+      meeting, facts, groups and promise on that person, ask rather than guess when identity is
+      unclear while holding the whole request for the answer, and say only what the receipts
+      prove.
+    status: "completed"
+    depends_on:
+      - phase-19
+    acceptance_criteria:
+      - resolve_person looks at Hearth People first and at Apple Contacts only when none match, and always reports what Contacts said (resolved, ambiguous, unresolved, empty, unavailable) with what to do next
+      - One contact by the name is promoted once and linked to that contact; someone already in Hearth is reused; a name only resembling someone in Hearth is a question; add_hearth_person refuses a name the user's contacts hold
+      - Several contacts by one name write nothing; Hearth refuses the model promoting one of them in the same turn, holds the request with the user's own sentence, and the answer alone finishes every part of it
+      - Nobody in Contacts is asked about and held; "yes" creates a Hearth-native person and finishes the request
+      - A clue narrows candidates only when it appears in what the user said and leaves exactly one
+      - Any write naming one of this turn's unanswered candidates — by id in any tool or by a full name the user did not say — is refused; confirm flags count only after Hearth asked; voice turns are counted from the session leaving listening
+      - A reply claiming a write that did not land is replaced by the receipts; a turn cut off after writing says what it kept; each reply shows what was kept beneath it
+      - Promotion reads the one contact card for photo, birthday and job title and never writes over someone already held; revoking Contacts empties a fresh index at the next launch
+      - The meeting, facts, groups and promise appear on the person's page and survive a relaunch
+      - The full node suite, the five browser suites and the iOS simulator validation pass, and roadmap lint passes
+    non_goals:
+      - Instagram, Facebook, LinkedIn, WhatsApp, or any social identity merging
+      - Siri orchestration, cloud sync, relationship scoring, networking analytics, importance ranking
+      - A composite capture tool, or auto-promotion inside a write
+      - Writing anything back to Apple Contacts
+    verification:
+      - node --test tests/contact-conversation.mjs tests/intelligence-runtime.mjs tests/person-groups-conversation.mjs
+      - npm test
+      - HEARTH_CDP against a running Chrome for tests/browser-navigation.mjs, tests/browser-smoke.mjs, tests/browser-core-loop.mjs, tests/browser-groups.mjs and tests/browser-contacts.mjs, with Node and Chrome in one timezone
+      - node tests/tools/ios-contacts-validation.mjs
+      - npm run autopilot:lint
+    notes: >
+      Owner-directed and carried out by hand, so `completed_at` is deliberately absent. The durable
+      rules are docs/DECISIONS.md › "Telling Hearth about someone you met". Reviewed by the Hearth
+      Architect and Experience specialists; findings applied.
+
+      Verified 2026-09-24 on the finished tree. Node, without the browser files, 1503 tests, 1463
+      pass, 0 fail, 40 skipped (the live-model evaluations, which skip without a credential, now
+      including P23a–l); at 74723df it was 1465 tests with 28 skipped. Browser suites, each run on
+      its own against real Chrome over CDP with Node and Chrome on one clock and zero console
+      errors: contacts 36/36 (new — dogfood A–G against a stand-in for the Contacts plugin), groups
+      41/41, navigation 42/42, core loop 111/111, smoke 186/186. iOS simulator (Xcode 27.0, iOS 26.5,
+      iPhone 17 Pro, a dedicated device holding vCards): 28/28 checks against the real Contacts
+      framework — the permission prompt, grant, relaunch and revocation. Roadmap lint 0 errors,
+      0 warnings. Two existing node tests and one smoke step assume a daytime clock and fail in the
+      evening (one after 19:00 local, the others after about 22:00), identically at 74723df. Not verified: a live model, a physical device,
+      VoiceOver, or iOS's limited-contacts mode.

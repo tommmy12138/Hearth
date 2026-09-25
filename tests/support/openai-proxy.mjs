@@ -26,6 +26,15 @@ import http from 'node:http';
 
 const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
 
+/* The pages allowed to read this proxy's answers: the app opened from a file (whose origin a
+   browser reports as "null"), the iOS app's own scheme, and a page served from this machine. */
+const HEARTH_ORIGINS = Object.freeze([
+  /^null$/,
+  /^hearth:\/\/localhost$/,
+  /^capacitor:\/\/localhost$/,
+  /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/
+]);
+
 /* Everything the proxy will say about a request, and nothing it must not. Latency and token
    counts are the Phase 23/24 baseline; the body is summarised rather than retained, because a
    proxy that logs conversations is a worse privacy problem than the one it was built to
@@ -64,6 +73,33 @@ export async function startOpenAIProxy({
   let upstreamErrors = 0;
 
   const server = http.createServer((req, res) => {
+    /* Hearth running as a page — the app opened from disk, or the iOS app in the simulator — is a
+       different origin from this proxy, and a browser only lets it read the answer if the proxy
+       says it may. Hearth's own origins only: a proxy that answered any page would let any
+       website open in the same browser spend the key. Chrome additionally keeps public sites off
+       loopback addresses unless a proxy opts in, and this one never does. */
+    const origin = req.headers.origin;
+    if (origin && HEARTH_ORIGINS.some(pattern => pattern.test(origin))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    /* A page from anywhere else is refused before anything is forwarded. Withholding the header
+       alone would only stop that page reading the answer: a plain-text POST needs no preflight, so
+       it would still reach OpenAI and still spend the key. */
+    if (origin && !res.getHeader('Access-Control-Allow-Origin')) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'This endpoint answers Hearth only.' }));
+      return;
+    }
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Methods': 'POST',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '600'
+      });
+      res.end();
+      return;
+    }
     if (req.method !== 'POST') {
       res.writeHead(405, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'This endpoint accepts POST only.' }));

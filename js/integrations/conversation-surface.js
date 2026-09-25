@@ -202,7 +202,7 @@
     if (log) {
       const transcript = api.getTranscript();
       log.innerHTML = transcript.length
-        ? transcript.map(entry => `<p class="conv-line conv-${entry.role}"><b>${entry.role === 'user' ? 'You' : 'Hearth'}</b> ${esc(entry.text)}</p>`).join('')
+        ? transcript.map(entry => `<p class="conv-line conv-${entry.role}"><b>${entry.role === 'user' ? 'You' : 'Hearth'}</b> ${esc(entry.text)}</p>${entry.role === 'assistant' ? receiptMarkup(api, entry) : ''}`).join('')
         : '<p class="conv-line conv-empty">Nothing said yet.</p>';
       log.scrollTop = log.scrollHeight;
     }
@@ -236,6 +236,48 @@
       send.disabled = sending || !status.available;
       send.textContent = sending ? 'Thinking…' : 'Send';
     }
+  }
+
+  /* What that turn kept, beneath the reply that described it — read from the turn's receipts,
+     never from the reply. Questions are left to the reply, which asks them; a reply Hearth already
+     composed from the receipts is not repeated beneath itself. */
+  const RECEIPT_TONES = Object.freeze(['kept', 'waiting', 'not_saved']);
+  function receiptMarkup(api, entry) {
+    if (!entry.turnId || entry.fromReceipts || typeof api.getTurnOutcome !== 'function') return '';
+    const outcome = api.getTurnOutcome(entry.turnId);
+    const lines = (outcome?.lines || []).filter(line => RECEIPT_TONES.includes(line.tone));
+    if (!lines.length) return '';
+    /* The heading says what is under it: "Kept" only when everything was, so a line that did not
+       save is never filed under it. Each line still begins with its own status. */
+    const tones = new Set(lines.map(line => line.tone));
+    const label = tones.size > 1 ? 'What happened' : tones.has('kept') ? 'Kept' : tones.has('waiting') ? 'Waiting' : 'Not saved';
+    return `<div class="conv-receipt" role="group" aria-label="${tones.size > 1 ? 'What happened with this' : `${label} from this`}"><span class="conv-receipt-label">${label}</span><ul>${lines
+      .map(line => `<li class="conv-receipt-${esc(line.tone)}">${esc(line.text)}</li>`).join('')}</ul></div>`;
+  }
+
+  /* A turn that did not complete, said as which of three different things happened. Hearth
+     cannot think here at all; the service it thinks with did not answer; or it answered and a
+     change did not go through — and in the last two, whether anything was saved first. */
+  function failureNotice(result) {
+    const status = String(result?.status || '');
+    if (status === 'consent_required') return 'Switch on “Writing to Hearth” in Settings first. Nothing you wrote was sent or saved.';
+    if (status === 'unavailable' || status === 'not_configured') {
+      return result.message || 'Hearth can’t think here. Nothing you wrote was sent or saved.';
+    }
+    const saved = result?.saved === true;
+    if (status === 'round_trip_budget_exhausted' || status === 'tool_budget_exhausted' || status === 'turn_timeout') {
+      return saved
+        ? 'Hearth ran out of time before it could finish answering. What it kept is in the conversation.'
+        : 'Hearth ran out of time before it could answer. Nothing was saved.';
+    }
+    if (status.startsWith('model_')) {
+      const reason = status === 'model_rate_limited' ? 'The service Hearth thinks with is busy right now.'
+        : status === 'model_timeout' ? 'The service Hearth thinks with took too long to answer.'
+          : status === 'model_unauthorized' ? 'Hearth isn’t set up to reach the service it thinks with.'
+            : 'Hearth couldn’t reach the service it thinks with.';
+      return `${reason} ${saved ? 'What it kept before that is in the conversation.' : 'Nothing was saved.'}`;
+    }
+    return saved ? 'Hearth couldn’t finish answering. What it kept is in the conversation.' : 'Hearth couldn’t answer just now. Nothing was saved.';
   }
 
   /* Everything in the life-context store, newest first, with the fields the person page
@@ -299,10 +341,11 @@
     render();
     /* A failed turn is said out loud with its real reason. "Something went wrong" would hide
        the difference between the endpoint being unreachable and the user not having agreed
-       yet, and those need different actions from them. */
+       yet, and those need different actions from them — and would hide whether anything was
+       saved before it stopped, which is the first thing they need to know. */
     if (!result.ok) {
       const notice = q('conversationNotice');
-      const said = result.message || `Hearth could not answer (${result.status}).`;
+      const said = failureNotice(result);
       if (notice) notice.textContent = said;
       if (typeof root.showToast === 'function') root.showToast(said);
     }

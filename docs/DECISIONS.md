@@ -4322,3 +4322,173 @@ capability must be reachable without the screen.
 
 Accepted — owner-directed, 2026-09-22. Amends 2026-08-03: a group needs only a name, a name is one
 group, and deleting a group removes it after the user confirms. Supersedes nothing else.
+
+## 2026-09-23 — Telling Hearth about someone you met
+
+### Context
+
+The owner wants to tell Hearth about somebody they just met — "I met Brian Lee tonight at the
+tech meetup. He works at Adobe as an iOS engineer and seems interested in Hearth. Add him to
+Startup Network and Technical Cofounder Prospects. I told him I'd send him the demo next week" —
+and have Hearth understand it, find Brian in their phone, hold him once, and start his
+relationship history, all on one person. The request drew the line explicitly: the model
+understands; deterministic Hearth code searches Contacts, resolves identity, handles ambiguity,
+persists, and reports what actually happened.
+
+Almost every piece existed. The runtime and the OpenAI adapter; `resolve_person` reaching into
+the Apple Contacts index when Hearth holds nobody by a name; promotion with its dedup ladder; a
+Hearth-native `add_hearth_person`; groups; life context, interactions and commitments through one
+mutation. What did not hold was the part between them:
+
+- **Only group changes were held across a question.** "Which Kevin?" asked after a lookup kept
+  nothing, and even a held group change vanished from the model's situation the moment the first
+  write answered it — so "the BYU one" brought Kevin in and dropped the meeting, the facts and the
+  promise. Found by the Chrome dogfood, not by reasoning.
+- **Nothing stopped a model choosing for the user.** It could promote the first of two Kevin Wus,
+  file a fact under "Alex Rivera" when the user said "Alex", or pass `confirm_possible_duplicate` in
+  the same breath as the question it answers.
+- **The user's own words could not tell two contacts apart.** "He works at Adobe" beside two
+  Brian Lees, one at Adobe, still produced "which Brian Lee?".
+- **`add_hearth_person` could give somebody in Contacts a second identity.**
+- **A reply claiming a write that failed was flagged for developers and still shown.**
+- Two defects on the way. The situation named the UTC date beside the local one — after 18:00
+  MDT the model was told "Today is Wed Sep 23 2026 (2026-09-24)", at the hour people come home
+  from a meetup and say "next week". And a contact index younger than twelve hours skipped the
+  permission check, so turning Contacts off in iOS Settings was ignored for up to half a day.
+- No credential exists in this repository. No language model has driven any of this.
+
+### Decision
+
+**The unfinished request is Hearth's to hold, whoever asked.** The group mechanism became the
+general one: an ambiguous name among Hearth People, several contacts by one name, nobody in
+Contacts, a possible duplicate, a name the user's contacts already hold — each is held for the
+conversation with the candidates, their ids or identity keys, and the user's own sentence. The next
+turn's situation carries it ("Waiting on the user's answer: which "Kevin Wu" in their contacts they
+meant — Kevin Wu (BYU, identity_key …) or Kevin Wu (Qualtrics, …). … The user's words were: "…""),
+and once the answer's first write settles it, the rest of that turn carries it as the request being
+finished, so every part of it lands. One turn, fifteen minutes, three per conversation, gone with
+the session; never canonical, never written. The request is recoverable because Hearth kept it.
+
+**Choosing is the user's.** A question records the turn that asked it, and anything that would
+pick one of its candidates in that same turn is refused and the question stands: promoting one of
+several contacts (`needs_user_choice`), any write naming one of several Hearth People — by id in
+any tool's `person_id` / `person_ids`, checked once in `sessionActions.execute`, or by a full name
+the user did not say, checked in the resolver the mutation layer is given — and
+`confirm_possible_duplicate` / `confirm_not_in_contacts` before Hearth has asked. The user speaking
+is what changes the turn: the typed conversation counts sends, and voice counts each time the
+session leaves "listening" — a transport that never reports listening leaves the question standing,
+which fails closed. A full name the user did say is theirs to use. Questions asked in the current
+turn are never evicted by the per-conversation cap, because the guard reads them. Sessions that
+belong to neither transport — a test driving the kernel directly — are not turn-counted and not
+guarded.
+
+**A question counts only if the user could have seen it.** A turn that failed drops the questions
+it asked, because the user saw an error instead. A reply Hearth composes in place of the model's
+includes this turn's questions. What remains is stated rather than hidden: a question raised by a
+lookup whose answer the model then gave without asking is still held for one turn, and the
+instruction, not the code, decides that the next sentence was not an answer. "Answered" means a
+later turn happened and a write reached one of the candidates; the line that carries the request
+forward says so and asks the model to leave the earlier request alone if the user's latest message
+was about something else — whether a sentence answers a question is language, and the model's.
+
+**A clue counts only if the user said it.** `resolve_person` and `search_identities` take `clues`
+— where someone works, an email, a phone number — and Hearth uses one only when it appears in the
+user's own words in this conversation and leaves exactly one candidate. That is not the
+rung-dropping the identity registry refuses: "one of them works at Adobe" is not evidence about who
+was meant; "the user said he works at Adobe" is. An invented clue is ignored and the question asked.
+
+**One person, one identity.** `add_hearth_person` refuses a name the user's contacts hold and names
+the contact to bring in instead; only the user saying it is somebody else — on a later turn —
+creates a Hearth-native person of that name. Somebody already in Hearth is always used as they are.
+
+**The three cases, in the instruction.** One contact by that name is who they mean: bring them in
+and carry on without asking (a first name alone is checked first). Several: ask, naming where each
+works. Nobody in Contacts: say so and ask whether to add them anyway — the request is held and "yes"
+finishes it. When Hearth cannot see Contacts at all and the user plainly wants them held, add them
+without asking, because the question would carry no information. Asking in Case C is instruction,
+not code: the request said Hearth *may* ask, and the next sentence is the user's to correct.
+
+**The receipts decide what is said.** `js/agent/turn-receipt.js` turns action records into
+Hearth's own sentences. The runtime shows them in place of a reply that claims a write that did not
+land (a failure nothing later in the turn put right, something still waiting for approval, or a
+first-person "I've added…" with no write at all), keeping the model's words on the turn for review;
+and in place of silence when a turn ends after writing — the adapter's "nothing was changed" is not
+said about a turn that changed something. The conversation sheet draws a quiet "Kept" list beneath
+every reply, so what was saved is visible without asking. This resolves the question the 2026-09-22
+entry left open.
+
+**A contact becomes a person with their card.** Promotion reads that one contact in full — never
+the address book — and the new person carries its photo (shrunk to an avatar), birthday, every
+number and email, and where they work and as what: the fields the add form's contact picker already
+brings. Never the card's note, postal address or links, and nothing about the relationship. Someone
+already in Hearth is never written over from a card. The index itself still holds no photo and no
+birthday.
+
+**Smaller, each load-bearing.** The situation gives the local date and its UTC offset. The contact
+provider re-asks permission on every launch and return to the app, and empties a fresh index the
+moment access is gone. Life-context search folds a plural, so "engineers I've met" finds "iOS
+engineer". A meeting's note shows under its title on the person's page. A turn may take six model
+passes (find, bring in, keep and group, answer, and one read of slack). The intelligence endpoint may
+be `http://127.0.0.1` or `http://localhost` for the development proxy, which never leaves the device;
+any other plain-http address is still refused.
+
+### Rationale
+
+The request was a vertical slice, and each of its promises — never guess, never duplicate, never
+claim — was already doctrine. What was missing was each one being a property of the code rather than
+a sentence in a prompt. A prompt is a request; the guards are why a model that ignores it still
+cannot file a fact under the wrong Alex, and the replacement is why a model that says "added" about
+nothing is not believed on screen.
+
+### Alternatives considered
+
+- **One "capture a person" tool** that resolves, promotes and writes everything in a call. Fewer
+  round trips, and a second road beside `remember_life_context`, `add_person_to_group` and
+  promotion, which the request asked not to build. The guarantees live in the guards instead.
+- **Promoting a uniquely matching contact inside a write.** Rejected: promotion stays the single,
+  reasoned crossing between an identity and a relationship.
+- **Narrowing by any word the user said that matches a candidate's company.** Rejected: "at
+  Northwind's launch" is not a statement that Alex works there. The model says which words are the
+  clue; the code checks they were said.
+- **Enforcing the Case C question in code.** Rejected for the reason above.
+- **Replacing the whole reply on any failure.** Rejected: a failure the model recovered from in the
+  same turn — it tried to group somebody Hearth did not hold, brought them in, and grouped them — is
+  not a false claim, and replacing it would punish the correct behaviour.
+
+### Consequences
+
+- New: `js/agent/turn-receipt.js`; `tests/contact-conversation.mjs` (22 cases, scripted model);
+  `tests/browser-contacts.mjs` (dogfood A–G in Chrome against a stand-in for the Contacts plugin);
+  `tests/tools/ios-contacts-validation.mjs` (the iOS simulator against the real Contacts framework);
+  `tests/support/contact-dogfood.mjs` (the scripted model both share); live scenarios P23a–l in
+  `tests/live-intelligence-evals.mjs`, which skip without a key, and P22c now answers Hearth's
+  question in a second turn.
+- `resolve_person` always reports what Contacts said when Hearth holds nobody — `unavailable`,
+  `empty` and `unresolved` included — with a note saying what to do next.
+- `tests/support/hearth-world.mjs` reads commitments back on relaunch, as `js/app.js` does.
+- Reviewed by the Hearth Architect and Experience specialists; their findings are applied above —
+  the id guard unified, this turn's questions never evicted, unshown questions dropped or asked in
+  the composed reply, voice counted, the carry-forward conditional, the write-claim detector
+  narrowed so a read-only "I remembered…" is never replaced; receipt copy that names what was kept,
+  says a promise as the user made it ("You told Brian you'd send him the demo — Sep 30"), headed
+  "Kept" only when everything was, and meets 4.5:1 in both themes.
+- Known and left: three existing tests assume a daytime clock ("due in an hour", "tonight's plan")
+  and fail in the evening — one after 19:00 local, two after about 22:00 — identically at 74723df; one smoke check about date-only stories
+  is timezone-sensitive, identically at 74723df.
+- No live model has run any of it. `tests/live-intelligence-evals.mjs` grades it the moment an
+  endpoint or key exists.
+
+### Open decisions for the owner
+
+- **A contact's birthday on someone met once.** Promotion now brings the card's birthday across as a
+  date, as the add form's picker always has. Somebody met tonight and brought in from Contacts may
+  therefore surface near their birthday — which the old sparse promotion never produced. Keep, or
+  bring the birthday across only for people the user adds themselves.
+- **Voice guard source.** Voice turns are counted from the session leaving "listening". When a real
+  transport exists, a user-turn event from it would be the better signal.
+
+### Status
+
+Accepted — owner-directed, 2026-09-23. Resolves the replacement question deferred on 2026-09-22.
+Amends the 2026-08 contact-directory decision in one respect: promotion now reads the promoted
+contact's card for identity fields. Supersedes nothing else.

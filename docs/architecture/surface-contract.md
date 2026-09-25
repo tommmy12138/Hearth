@@ -174,8 +174,9 @@ Visible at
                       and an answered one carries a quiet Change beneath its status. This is
                       where historical truth is shown; Plan draws only what is standing
   · Person → Interactions  up to 3 contacts that needed no plan, newest first; an emailed reply
-                           reads as "Email", from the same channel vocabulary as the rest. A
-                           planned evening that happened is drawn under Plans instead, once
+                           reads as "Email", from the same channel vocabulary as the rest. What
+                           the user said it was about (the occurrence's note) sits under its
+                           title. A planned evening that happened is drawn under Plans instead, once
 
 Backup
   · canonical, person-scoped.
@@ -498,7 +499,10 @@ not people. `js/domain/person-lifecycle.js` owns every crossing.
 
 ```text
 Written by  · Add someone, the person editor, the contacts picker
-              agent tools — promote_identity_to_person, add_hearth_person (both need a reason)
+              agent tools — promote_identity_to_person, add_hearth_person (both need a reason).
+              Promotion reads the one card being brought in — photo, birthday, numbers, emails,
+              where they work and as what — and never writes over someone already here;
+              add_hearth_person refuses a name the user's contacts hold
 Read by     · essentially everything
 Visible at  · My Folks, the person sheet, Tending, Tales, the Gathering
 Backup      · canonical
@@ -547,13 +551,16 @@ Names and normalized phone/email keys, so Hearth can work out who a mentioned na
 **Not a roster.**
 
 ```text
-Written by  · js/integrations/apple-contacts-provider.js, rebuilt when stale (12h)
+Written by  · js/integrations/apple-contacts-provider.js, rebuilt when stale (12h); permission is
+              re-asked at every launch and return to the app, and a fresh index is emptied the
+              moment access is gone
 Read by     · the identity registry — search_identities, resolve_person
 Visible at  · nowhere, by design. Nobody in it appears in My Folks, Tales, Tending, a plan,
               a memory or a notification, and granting access creates no Hearth People.
 Backup      · cache — excluded. A Hearth backup must never carry an address book into a file
               the user might send somewhere.
-Correction  · withdraw access; the index is emptied immediately.
+Correction  · withdraw access — "Stop using my contacts" empties the index at once; turning Contacts
+              off in iOS Settings empties it the next time Hearth opens or comes back.
 ```
 
 This is the one store whose "visible at: nowhere" is correct, and the reason is stated so it

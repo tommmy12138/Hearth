@@ -88,6 +88,8 @@ Holding the thread ourselves means carrying the model's reasoning ourselves. Und
 
 **Never in the client.** Hearth talks to an endpoint the deployer configures (`hearth_intelligence_endpoint_v1`, https only), which holds the OpenAI credential and forwards to the Responses API. A key in a shipped app bundle is a published key. The endpoint contract is one POST: take Hearth's body, add `Authorization`, forward, return the JSON unchanged. Neither key is ever logged, and both the endpoint and the consent are cleared by Reset Hearth.
 
+For development the endpoint may be `http://127.0.0.1` or `http://localhost` — the machine's own loopback, which never leaves it — so the reference proxy below can stand in for a deployed one: `OPENAI_API_KEY=… node tests/support/openai-proxy.mjs`, then set the address in You → Writing to Hearth. Any other plain-http address is refused.
+
 `tests/support/openai-proxy.mjs` is a working reference implementation of that contract, used by the live evaluations so they exercise the real credential boundary rather than a shortcut where the adapter is handed a key. It additionally refuses to forward any request that does not carry `store: false`, because a deployer endpoint that quietly allowed retention would undo the guarantee above with nothing downstream noticing.
 
 ### Who the model thinks it is talking to
@@ -158,7 +160,11 @@ user hedged, the dates it attached, and whether a claim has since been supersede
 two views, one store: a person's page that opened with fourteen stored facts would be a database
 report, and an evaluation that could only see three of them could not grade anything.
 
-For development, a turn also carries `groundingWarnings`: a labelled heuristic that flags an answer reading like a completion when an action actually failed. It is evidence for an eval, never an input to application state.
+A turn also carries `groundingWarnings`: a labelled heuristic that flags an answer reading like a completion when an action actually failed. It never decides application state. **Since 2026-09-23 it decides whether the model's reply is shown**: a reply that claims a write that did not land (and was not put right later in the turn), that reads as done while something waits for approval, or that says "I've added…" when nothing was written, is replaced by what the receipts say, composed by `js/agent/turn-receipt.js`; the model's words stay on the turn as `modelText` for review. A turn that ends after writing — a timeout, an unreachable model, the pass budget — says what it kept rather than nothing. The conversation sheet draws the same receipt beneath every reply as a quiet "Kept" list, so what was saved is visible without asking.
+
+### Holding a question, and choosing
+
+**CURRENT, 2026-09-23.** When Hearth asks which of several people or contacts was meant, whether to add somebody it could not find in Contacts, or whether a name is somebody new, the bridge holds the question with the candidates and the user's own sentence, and hands it back in the next turn's situation; once the answer lands, the rest of that turn carries the request as the one being finished. A question records the turn that asked it — typed turns are counted by sends, spoken ones each time the voice session leaves "listening" — and a write that would pick one of its candidates in that same turn is refused (`needs_user_choice`); `confirm_*` flags count only after Hearth asked. `resolve_person` and `search_identities` accept `clues`, used only when they appear in what the user typed (voice keeps its words with the transport, so a spoken clue is never used and the question is asked). A turn that failed drops the questions it never showed. See DECISIONS, 2026-09-23.
 
 ### Session boundaries
 
@@ -202,7 +208,7 @@ Every tool the agent can call is registered with a policy the kernel enforces, a
 |---|---|---|
 | Reads — screen context, people, plans, occurrences, calendar authorization, free windows, who a name means, what Hearth was told, when contact actually happened, what is still owed, and what Hearth noticed and already judged worth raising | `read` | Wherever the user is. They leave nothing behind |
 | Keeping — durable life context, an interaction that happened, a commitment, a name someone is called, correcting any of it, withdrawing a whole moment | `local_reversible` | Wherever the user is. See below |
-| Starting to hold a relationship — promoting an identity Hearth can recognise, or adding someone it cannot | `local_reversible` | Wherever the user is. Requires a stated reason; undone by archiving |
+| Starting to hold a relationship — promoting an identity Hearth can recognise, or adding someone it cannot | `local_reversible` | Wherever the user is. Requires a stated reason; undone by archiving. Promotion reads that one contact's card (photo, birthday, job title); `add_hearth_person` refuses a name the user's contacts hold |
 | Groups — reading who is in one, starting one, putting someone in or taking them out, renaming | `read` / `local_reversible` | Wherever the user is. Nothing is told to anyone; each can be reversed in conversation or in My Folks |
 | Deleting a group | `confirmation_required` | In the typed conversation, wherever the user is, held for an approval card Hearth writes about the group it resolved — never the model's words. The only confirmation-required tool offered to conversation before the EventKit gate, because Hearth can always carry it out; not offered to voice, which cannot answer a held action yet. Its people are never touched |
 | Proposals — draft a plan, change a draft, hold a message, open a memory for review | `local_reversible` | Where planning is what the screen is for. These write nothing external |

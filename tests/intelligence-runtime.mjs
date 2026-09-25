@@ -386,7 +386,7 @@ test('adversarial: a runaway tool loop is stopped and reported, not left spinnin
   const result = await h.runtime.send('Loop');
   assert.equal(result.ok, false);
   assert.equal(result.status, 'round_trip_budget_exhausted');
-  assert.ok(h.executed.length <= 5, 'bounded');
+  assert.ok(h.executed.length <= Runtime.DEFAULTS.maxModelRoundTrips, 'bounded');
 });
 
 test('adversarial: too many tool calls in one turn is refused before running them', async () => {
@@ -536,6 +536,24 @@ test('the model is given today\'s date, because it cannot retrieve it and cannot
   const system = h.model.calls[0].input.find(item => item.role === 'system');
   assert.match(system.content, /Today is \w{3} \w{3} \d{1,2} \d{4}/);
   assert.match(system.content, /\d{4}-\d{2}-\d{2}/);
+});
+
+test('late in the evening the date given is still the user’s own, with the offset their times are in', async () => {
+  /* 23:30 local on the 23rd. West of Greenwich that is already the 24th in UTC, and the model
+     was once told both — "Today is Wed Sep 23 (2026-09-24)" — at the hour people come home and
+     say "next week". */
+  const lateEvening = new Date(2026, 8, 23, 23, 30).getTime();
+  const model = scriptedModel([{ text: 'ok' }]);
+  const runtime = Runtime.createIntelligenceRuntime({
+    actions: Kernel.createToolRegistry({ getRevision: () => 0 }),
+    model,
+    now: () => lateEvening,
+    situation: () => ({})
+  });
+  await runtime.send('Remind me next week');
+  const system = model.calls[0].input.find(item => item.role === 'system').content;
+  assert.match(system, /\(2026-09-23\), local time 23:30 \(UTC[+-]\d{2}:\d{2}\)/);
+  assert.doesNotMatch(system, /2026-09-24/);
 });
 
 test('the model is not handed the Life Model up front', async () => {

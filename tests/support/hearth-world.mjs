@@ -47,6 +47,7 @@ const MODULES = [
   '../../js/agent/turn-cost.js',
   '../../js/agent/hearth-instructions.js',
   '../../js/agent/intelligence-runtime.js',
+  '../../js/agent/turn-receipt.js',
   '../../js/integrations/openai-responses.js',
   '../../js/integrations/hearth-agent-bridge.js'
 ];
@@ -196,7 +197,10 @@ export const SEED_CONTACTS = () => ([
    this one boots on top of whatever that one left behind, seeding nothing. Without it every
    world starts empty, which is right for grading a conversation and useless for grading
    anything that is supposed to outlive the tab. */
-export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS(), contactAccess = 'granted', provider, endpoint = 'https://hearth.example/intelligence', consent = true, storage: existingStorage = null } = {}) {
+/* `contactCards` stands for what reading one contact in full returns — the photo, birthday and job
+   title the index never holds — keyed by contactId. Promotion reads it the way js/app.js reads the
+   card through the Contacts plugin, and a contact with no card promotes from the index alone. */
+export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS(), contactAccess = 'granted', contactCards = {}, provider, endpoint = 'https://hearth.example/intelligence', consent = true, storage: existingStorage = null } = {}) {
   const elements = new Map();
   const add = (id, options) => { const value = element(id, options); elements.set(id, value); return value; };
   const screens = [
@@ -315,7 +319,13 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
        time, which nothing noticed until a relaunch read people back. */
     save = function save() { localStorage.setItem('fireside_people', JSON.stringify(PEOPLE)); return true; };
     let PLANS = [];
-    let COMMITMENTS = [];
+    /* Read back like people, the way js/app.js reads them at boot, so a promise made before a
+       relaunch is still owed after it. */
+    let COMMITMENTS = (() => {
+      try { const stored = JSON.parse(localStorage.getItem('fireside_commitments') || 'null'); if (Array.isArray(stored)) return stored; }
+      catch (e) {}
+      return [];
+    })();
     let GROUPS = HearthPersonGroups.normalizeStore((() => {
       try { return JSON.parse(localStorage.getItem('hearth_groups_v1') || 'null'); } catch (e) { return null; }
     })()).groups;
@@ -376,7 +386,7 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
       registry: __registry,
       list: () => PEOPLE,
       persist: () => save() !== false,
-      createPerson: ({ name, contactId, phone, email, organization, why }) => {
+      createPerson: ({ name, contactId, phone, email, organization, why, attributes }) => {
         const person = {
           id: __nextPersonId++, name, cat: 'friends', meta: 'Someone who matters',
           intent: 'maintain', why: why || '', warmth: 1, details: [], dates: [],
@@ -384,11 +394,17 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
         };
         if (organization) person.contactOrganization = { company: organization, jobTitle: '', department: '' };
         if (contactId) person.contactId = String(contactId);
+        for (const [key, value] of Object.entries(attributes || {})) {
+          if (key === 'id' || key === 'name' || key === 'createdAt' || value === undefined || value === null || value === '') continue;
+          person[key] = value;
+        }
         return person;
       }
     });
+    const __contactCards = ${JSON.stringify(contactCards)};
     HearthIdentity = {
       registry: __registry, people: __people, appleContacts: __appleContacts,
+      promotionAttributes: async identity => (identity && __contactCards[identity.providerId]) || null,
       AUTHORIZATION: HearthAppleContactsProvider.AUTHORIZATION,
       MATCH: HearthIdentityRegistry.MATCH, PROVIDER: HearthIdentityRegistry.PROVIDER
     };

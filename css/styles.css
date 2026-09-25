@@ -7655,6 +7655,8 @@ body[data-theme="day"] .ob-group-status{color:#6f4b2d;}
 .person-knowledge-kind{font-family:"Figtree",sans-serif;font-size:.6875rem;font-weight:700;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
 .person-knowledge-text{margin-top:3px;font-family:"Figtree",sans-serif;font-size:.84375rem;font-weight:700;line-height:1.45;color:var(--cream);overflow-wrap:anywhere}
 .person-knowledge-main>.person-knowledge-text:first-child{margin-top:0}
+/* What was said about a time together, under its title. */
+.person-knowledge-note{margin-top:2px;font-family:"Figtree",sans-serif;font-size:.78125rem;line-height:1.45;color:var(--cream);opacity:.82;overflow-wrap:anywhere}
 .person-knowledge-date{flex:0 0 auto;font-family:"Figtree",sans-serif;font-size:.71875rem;line-height:1.4;color:var(--muted);white-space:nowrap}
 /* A row that opens something — a group — keeps the row's look and gains a touch target. */
 .person-knowledge-link{width:100%;min-height:44px;align-items:center;margin:0;border:0;border-top:1px solid var(--line);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -7796,6 +7798,19 @@ body.onboarding-active .hearth-dock{display:none}
 .conv-line b{display:block;font-size:0.6875rem;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin-bottom:2px}
 .conv-user{color:var(--muted)}
 .conv-empty{color:var(--faint)}
+/* What a turn actually kept, read from its receipts and drawn beneath the reply. Quiet, because
+   it is a record rather than a message; always present when something was kept, because a reply
+   is an account and this is the truth. The words carry the meaning — "Not saved", "Waiting for
+   your OK" — and colour only repeats it. */
+.conv-receipt{margin:-4px 0 12px;padding:2px 0 2px 10px;border-left:2px solid var(--line);font-family:"Figtree",sans-serif;font-size:0.78125rem;line-height:1.45;color:var(--muted)}
+.conv-receipt-label{display:block;font-size:0.6875rem;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.conv-receipt ul{list-style:none;margin:2px 0 0;padding:0}
+.conv-receipt li{margin:2px 0 0;overflow-wrap:anywhere}
+.conv-receipt-not_saved{color:var(--ember)}
+.conv-receipt-waiting{color:var(--brass)}
+/* On paper, ember and brass at this size read about 4:1 — short of what a line saying something
+   did not save must reach. Day mode draws them in the text colour; the words carry the meaning. */
+body[data-theme="day"] .conv-receipt-not_saved,body[data-theme="day"] .conv-receipt-waiting{color:var(--cream)}
 
 /* A held action. Emphasised because it is a decision, not a status line. */
 .conv-approve{

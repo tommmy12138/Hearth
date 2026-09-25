@@ -146,6 +146,15 @@
   ]);
   const meaningfulWords = value => words(value).filter(word => !STOP_WORDS.has(word));
 
+  /* One word, whether it was said about one of something or several. "Who are the engineers I've
+     met" is a question about the note "iOS engineer", and an exact-word search answered it with
+     nothing. Search only — never the fingerprint, which must keep telling two notes apart. Both
+     sides are folded the same way, so the only words it can join are ones that differ by a
+     plural ending. */
+  const searchForm = word => (word.length > 3 && /(?:ss|us|is)$/.test(word) ? word
+    : word.length > 4 && /(?:ches|shes|xes|zes|sses)$/.test(word) ? word.slice(0, -2)
+      : word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word);
+
   const hash = value => {
     let h = 2166136261;
     for (const character of String(value || '')) {
@@ -393,7 +402,7 @@
     function search({ personIds = [], query = '', kinds = [], since = null, until = null, limit = 8, includeExpired = false } = {}) {
       const wanted = uniqueIds(personIds);
       const kindFilter = (Array.isArray(kinds) ? kinds : []).filter(kind => KIND_VALUES.includes(kind));
-      const terms = [...new Set(meaningfulWords(query))];
+      const terms = [...new Set(meaningfulWords(query).map(searchForm))];
       const cap = Math.max(1, Math.min(20, Number(limit) || 8));
       const bound = value => {
         if (value === null || value === undefined || value === '') return null;
@@ -410,7 +419,7 @@
         .filter(note => ceiling === null || note.createdAt <= ceiling)
         .map(note => {
           if (!terms.length) return { note, score: 1 };
-          const bag = new Set(meaningfulWords(note.text));
+          const bag = new Set(meaningfulWords(note.text).map(searchForm));
           const hits = terms.filter(term => bag.has(term)).length;
           return { note, score: hits };
         })

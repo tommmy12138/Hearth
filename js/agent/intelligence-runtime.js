@@ -21,6 +21,8 @@
    kernel decided. The application renders from those records. Nothing anywhere parses the
    assistant's sentence to work out whether something happened, because a model that says
    "done" about a failed write is a bug in the model and must not become a bug in Hearth.
+   The sentence is read for one thing only — whether it claims more than the records show —
+   and when it does, the user is shown what the records say instead of it.
 
    **Tool results are not memory.** Within a turn the model sees what it retrieved. Across
    turns it does not: earlier turns collapse to their text, and anything that mattered is
@@ -41,7 +43,10 @@
   'use strict';
 
   const DEFAULTS = Object.freeze({
-    maxModelRoundTrips: 5,   // a turn that needs six passes is stuck, not thorough
+    /* A sentence about someone just met is legitimately four passes — find them, bring them
+       in, keep what was said and group them, answer — and a careful model spends one more
+       looking before it writes. A turn that needs seven is stuck, not thorough. */
+    maxModelRoundTrips: 6,
     maxToolCallsPerTurn: 12,
     maxTurnsRemembered: 12,  // user+assistant pairs kept as conversation context
     turnTimeoutMs: 60000
@@ -112,11 +117,21 @@
     return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   }
 
-  /* Phrases a model reaches for when it believes it completed something. Used only to flag
-     a turn for development review when an action actually failed — a heuristic, labelled as
-     one, and never used to decide application state. Its whole job is to make a grounding
-     failure visible in an eval report instead of invisible in a transcript. */
-  const COMPLETION_CLAIMS = /\b(done|all set|i(?:'ve| have)? (?:moved|added|saved|updated|cancelled|canceled|recorded|kept)|that'?s (?:moved|added|saved|updated|done)|moved it|added it|updated it)\b/i;
+  /* Phrases a model reaches for when it believes it completed something. A heuristic, labelled
+     as one, and never used to decide application state — records do that. It decides only
+     whether the model's sentence may be shown at all: a reply claiming a write that did not
+     land is replaced by what the receipts say (see `groundAnswer`).
+
+     Both apostrophes, because models write the curly one as often as the straight one, and a
+     check that only knew `'` let "I’ve added him" through untouched. */
+  const COMPLETION_CLAIMS = /\b(done|all set|i(?:['’]ve| have)? (?:just )?(?:moved|added|saved|updated|cancelled|canceled|recorded|kept|put|created|noted|remembered|started|brought|linked)|that['’]?s (?:moved|added|saved|updated|done|noted)|(?:moved|added|updated|saved|noted|put) (?:it|him|her|them|that))\b/i;
+
+  /* The narrower claim: the model saying, in the first person, that it wrote something. Reserved
+     for the case where nothing was written at all, because "done" and "all set" can be said
+     about a conversation, while "I've added him" can only be said about a write. Verbs a true
+     read-only answer uses — "I remembered you mentioned", "I put together", "I kept thinking" —
+     count only in the perfect ("I've kept that"), which is how a claim of a write is phrased. */
+  const FIRST_PERSON_ACTION = /\b(?:(?:i|we)(?:['’]ve| have)? (?:just |now |also )?(?:added|saved|recorded|created|moved|updated|linked)|(?:i|we)(?:['’]ve| have) (?:just |now |also )?(?:kept|noted|put|brought|started holding))\b/i;
 
   function createIntelligenceRuntime({
     actions,                  // the kernel's tool surface: listTools(), execute(call, {sessionId})
@@ -144,6 +159,13 @@
        cost reads "unavailable", which is the correct answer when nobody has said what a token
        costs. */
     pricing = null,
+    /* `(actions) -> { text, keptSomething } | null` — the turn told from its receipts alone,
+       in Hearth's words. Injected for the same reason pricing is: this file must not know what
+       a group or a promise is, so it cannot say one was kept. It is what the user is shown
+       when the model's own sentence cannot be trusted, and what is left to say when a turn
+       ends before the model could answer. Absent, a plain sentence built from statuses stands
+       in, which is honest and much less useful. */
+    describeOutcome = null,
     onStateChange = null,
     /* Told when this runtime's conversation starts and when it ends, with the session id or
        null. The runtime does not own session-scoped working state — it owns a transcript —
@@ -204,8 +226,11 @@
 
     const announce = () => { if (typeof onStateChange === 'function') { try { onStateChange(describe()); } catch (e) {} } };
 
-    function remember(role, text) {
-      const entry = { role, text: clean(text, 4000), at: now() };
+    /* `turnId` ties a line back to the actions that produced it, so a surface can show under a
+       reply what that turn actually saved. `fromReceipts` marks a reply Hearth composed from
+       its records rather than one the model wrote. */
+    function remember(role, text, { turnId = null, fromReceipts = false } = {}) {
+      const entry = { role, text: clean(text, 4000), at: now(), turnId, ...(fromReceipts ? { fromReceipts: true } : {}) };
       if (!entry.text) return null;
       turns.push(entry);
       // Bounded by pairs, oldest out first. Canonical truth is never in here to lose.
@@ -260,7 +285,15 @@
       const context = typeof situation === 'function' ? (situation() || {}) : {};
       const lines = [];
       const today = new Date(now());
-      lines.push(`Today is ${today.toDateString()} (${today.toISOString().slice(0, 10)}), local time ${today.toTimeString().slice(0, 5)}.`);
+      /* The user's calendar date, and the offset their times are in. `toISOString` is UTC, so it
+         was naming tomorrow's date beside today's every evening west of Greenwich — "Today is Wed
+         Sep 23 (2026-09-24)" — which is exactly when somebody home from a meetup says "next
+         week", and a due date is worked out from whichever of the two the model believed. */
+      const pad = value => String(value).padStart(2, '0');
+      const localDate = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+      const offsetMinutes = -today.getTimezoneOffset();
+      const offset = `UTC${offsetMinutes >= 0 ? '+' : '-'}${pad(Math.floor(Math.abs(offsetMinutes) / 60))}:${pad(Math.abs(offsetMinutes) % 60)}`;
+      lines.push(`Today is ${today.toDateString()} (${localDate}), local time ${today.toTimeString().slice(0, 5)} (${offset}). Give times as local ISO times.`);
       if (context.screen) lines.push(`The user is looking at: ${context.screen}.`);
       if (context.visiblePeople?.length) lines.push(`On screen: ${context.visiblePeople.join(', ')}.`);
       /* What the user tapped Ask Hearth on. The sentence the card showed and the ids behind
@@ -287,6 +320,11 @@
          The lines are the caller's own sentences; this file only carries them. */
       if (Array.isArray(context.awaiting) && context.awaiting.length) {
         lines.push(`Waiting on the user's answer: ${context.awaiting.map(line => clean(line, 400)).join(' ')}`);
+      }
+      /* The same request, once something this turn settled its question — so a pass after the
+         first can still see what an answer would have been for, and judge whether it was one. */
+      if (Array.isArray(context.finishing) && context.finishing.length) {
+        lines.push(`Settled this turn: ${context.finishing.map(line => clean(line, 700)).join(' ')}`);
       }
       const waiting = pendingActions();
       if (waiting.length) {
@@ -481,6 +519,77 @@
       return 'unknown';
     }
 
+    /* ── What the model may say about what happened ──────────────────────────
+       The receipts are the truth and the reply is the model's account of them. When the two
+       disagree in the one direction that does harm — the reply says something was kept that
+       was not — the reply is not shown. What the receipts say is shown in its place, and the
+       model's words are kept on the turn for review.
+
+       Three cases, each narrow on purpose:
+
+         a write did not land, and nothing later in the turn put it right, and the reply reads
+           as completion;
+         something is waiting for the user's approval and the reply reads as done;
+         nothing was written at all and the reply says, in the first person, that it wrote.
+
+       A failed call the model then recovered from — it asked to group someone Hearth did not
+       hold, started holding them, and grouped them — is not a failure of the turn, so a later
+       success by the same capability clears it. Reads never make a claim false: a lookup that
+       failed changes nothing the user could have been told was saved. */
+    function toolPolicies() {
+      const policies = new Map();
+      for (const tool of availableTools()) policies.set(tool.name, tool.policy || null);
+      return policies;
+    }
+
+    function outcomeOf(turnRecord) {
+      if (typeof describeOutcome !== 'function') return null;
+      try { return describeOutcome(actionRecords(turnRecord.actions)) || null; }
+      catch (error) { return null; }   // a sentence Hearth could not compose is not a failed turn
+    }
+
+    function groundAnswer(answer, turnRecord) {
+      if (!answer) return answer;
+      const records = turnRecord.actions.map(id => actionsById.get(id)).filter(Boolean);
+      const policies = toolPolicies();
+      // A tool Hearth never offered has no policy here, and is treated as the write it claimed to be.
+      const isWrite = record => (policies.get(record.tool) || 'unknown') !== 'read';
+      const didNotLand = record => record.status === ACTION_STATUS.FAILED || record.status === ACTION_STATUS.REFUSED;
+      const unrecovered = records.filter((record, index) => didNotLand(record)
+        && !records.slice(index + 1).some(later => later.tool === record.tool && later.status === ACTION_STATUS.EXECUTED));
+      const writeFailures = unrecovered.filter(isWrite);
+      const waiting = records.filter(record => record.status === ACTION_STATUS.PENDING_CONFIRMATION);
+      const wrote = records.some(record => record.status === ACTION_STATUS.EXECUTED && isWrite(record));
+      const claims = COMPLETION_CLAIMS.test(answer);
+
+      let replace = false;
+      if (unrecovered.length && claims) {
+        turnRecord.groundingWarnings.push({ kind: 'claimed_success_after_failure', actions: unrecovered.map(record => record.actionId), replaced: writeFailures.length > 0 });
+        replace = replace || writeFailures.length > 0;
+      }
+      if (waiting.length && claims) {
+        turnRecord.groundingWarnings.push({ kind: 'claimed_success_while_pending', actions: waiting.map(record => record.actionId), replaced: true });
+        replace = true;
+      }
+      /* A lookup that failed does not make "I've added him" true: only a write that did not land
+         already accounts for the claim, above. */
+      if (!wrote && !waiting.length && !writeFailures.length && FIRST_PERSON_ACTION.test(answer)) {
+        turnRecord.groundingWarnings.push({ kind: 'claimed_success_without_action', actions: [], replaced: true });
+        replace = true;
+      }
+      if (!replace) return answer;
+
+      const outcome = outcomeOf(turnRecord);
+      turnRecord.modelText = answer;
+      turnRecord.fromReceipts = true;
+      trace('turn:reply_replaced', { turnId: turnRecord.turnId, warnings: turnRecord.groundingWarnings.map(warning => warning.kind) });
+      if (outcome && outcome.text) return clean(outcome.text, 4000);
+      /* No one to say it in Hearth's words. Plain and true beats warm and false. */
+      if (writeFailures.length) return 'Some of that didn’t go through, so not all of it was saved.';
+      if (waiting.length) return 'That’s waiting for you to approve it in Hearth.';
+      return 'Nothing was saved just now.';
+    }
+
     // A plain sentence for a confirmation card. Not shown to the model as authority.
     function describeAction(tool, args) {
       const readable = String(tool || '').replace(/_/g, ' ');
@@ -652,43 +761,45 @@
       }
 
       if (mentionedThisTurn.size) lastTurnPersonIds = [...mentionedThisTurn];
-      remember('user', text);
+      remember('user', text, { turnId });
 
-      if (failure) {
-        turnRecord.status = failure.status;
+      /* A turn that ends without an answer may still have changed things — the model can be
+         cut off after it wrote and before it spoke. Silence there would leave the user
+         believing nothing happened, and the adapter's own "nothing was changed" would be
+         wrong, so what the receipts say is kept as the reply instead. */
+      const endedEarly = status => {
+        turnRecord.status = status;
         turnRecord.finishedAt = now();
         turnRecord.durationMs = turnRecord.finishedAt - startedTurn;
-        trace('turn:failed', { turnId, status: failure.status });
+        const outcome = outcomeOf(turnRecord);
+        const saved = !!(outcome && outcome.keptSomething);
+        if (saved) {
+          turnRecord.text = outcome.text;
+          turnRecord.fromReceipts = true;
+          remember('assistant', outcome.text, { turnId, fromReceipts: true });
+        }
         announce();
-        return { ok: false, status: failure.status, message: failure.message || null, turnId, actions: actionRecords(turnRecord.actions), turn: publicTurn(turnRecord) };
+        return { saved, text: saved ? outcome.text : null };
+      };
+
+      if (failure) {
+        const { saved, text: savedText } = endedEarly(failure.status);
+        trace('turn:failed', { turnId, status: failure.status, saved });
+        return { ok: false, status: failure.status, message: failure.message || null, saved, text: savedText, turnId, actions: actionRecords(turnRecord.actions), turn: publicTurn(turnRecord) };
       }
 
       if (!answer && turnRecord.roundTrips >= bounds.maxModelRoundTrips) {
-        turnRecord.status = 'round_trip_budget_exhausted';
-        turnRecord.finishedAt = now();
-        turnRecord.durationMs = turnRecord.finishedAt - startedTurn;
-        trace('turn:exhausted', { turnId, roundTrips: turnRecord.roundTrips });
-        announce();
-        return { ok: false, status: turnRecord.status, turnId, actions: actionRecords(turnRecord.actions), turn: publicTurn(turnRecord) };
+        const { saved, text: savedText } = endedEarly('round_trip_budget_exhausted');
+        trace('turn:exhausted', { turnId, roundTrips: turnRecord.roundTrips, saved });
+        return { ok: false, status: turnRecord.status, saved, text: savedText, turnId, actions: actionRecords(turnRecord.actions), turn: publicTurn(turnRecord) };
       }
 
+      answer = groundAnswer(answer, turnRecord);
       turnRecord.text = answer;
       turnRecord.status = 'completed';
       turnRecord.finishedAt = now();
       turnRecord.durationMs = turnRecord.finishedAt - startedTurn;
-      if (answer) remember('assistant', answer);
-
-      /* A development signal, not a gate. If an action failed and the answer reads like a
-         completion, something is wrong with the model's grounding and an eval should see it.
-         The application's state never depends on this — it depends on the records. */
-      const failed = turnRecord.actions.map(id => actionsById.get(id)).filter(record => record && (record.status === ACTION_STATUS.FAILED || record.status === ACTION_STATUS.REFUSED));
-      if (failed.length && answer && COMPLETION_CLAIMS.test(answer)) {
-        turnRecord.groundingWarnings.push({ kind: 'claimed_success_after_failure', actions: failed.map(record => record.actionId) });
-      }
-      const waiting = turnRecord.actions.map(id => actionsById.get(id)).filter(record => record?.status === ACTION_STATUS.PENDING_CONFIRMATION);
-      if (waiting.length && answer && COMPLETION_CLAIMS.test(answer)) {
-        turnRecord.groundingWarnings.push({ kind: 'claimed_success_while_pending', actions: waiting.map(record => record.actionId) });
-      }
+      if (answer) remember('assistant', answer, { turnId, fromReceipts: turnRecord.fromReceipts === true });
 
       trace('turn:done', {
         turnId, status: turnRecord.status, roundTrips: turnRecord.roundTrips,
@@ -951,6 +1062,10 @@
       toolCalls: record.toolCalls, durationMs: record.durationMs,
       modelLatencyMs: record.modelLatencyMs.slice(), usage: record.usage.slice(),
       groundingWarnings: record.groundingWarnings.slice(),
+      /* Whether the reply the user saw was composed from the receipts, and — when it replaced
+         something the model said — what that was, for whoever is reviewing the turn. */
+      fromReceipts: record.fromReceipts === true,
+      ...(record.modelText ? { modelText: record.modelText } : {}),
       toolsOffered: availableTools().length,
       /* Per-call detail alongside the totals, because an aggregate that cannot be broken back
          down is a number nobody can act on: "this turn cost four cents" is only useful next

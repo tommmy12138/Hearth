@@ -242,6 +242,22 @@ export function captureInvariants(world, results) {
       startsAt: record.startsAt ?? null
     })),
     peopleCount: (state.people || []).length,
+    /* Who Hearth holds, and which contact each one is, so "found in Contacts and brought in once"
+       can be graded as a fact rather than inferred from a count. */
+    people: (state.people || []).map(person => ({
+      id: String(person.id),
+      name: String(person.name || ''),
+      contactId: person.contactId ? String(person.contactId) : null,
+      providers: (person.identities || []).map(link => String(link.provider))
+    })),
+    /* Contact that happened, with who it was with — the meeting a sentence described, and the
+       person it landed on. */
+    interactions: (state.occurrences || []).filter(record => record.occurredAt != null).map(record => ({
+      participantIds: (record.participantIds || []).map(String).sort(),
+      title: record.title ?? null,
+      channel: record.channel ?? null,
+      note: record.intention ?? null
+    })),
     // Each current group, by name, with who is in it.
     groups: (state.groups || []).filter(group => group.state === 'active').map(group => ({
       name: group.name,

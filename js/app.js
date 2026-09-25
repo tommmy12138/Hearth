@@ -3159,9 +3159,10 @@ function hearthContactsBridge(){
 /* The one place a Hearth Person is built from an identity rather than from the add form.
 
    It deliberately produces a sparse record: a name, a category guess, and whatever contact
-   method came with them. No details, no dates, no imported prose. Everything else about this
-   person will arrive because the user said it, which is the difference between a relationship
-   Hearth is helping with and a row copied out of an address book.
+   method came with them — plus, for someone brought in from Contacts, what their own card says
+   about who they are (see `hearthPromotionAttributes`). No details, no imported prose. Everything
+   else about this person will arrive because the user said it, which is the difference between
+   a relationship Hearth is helping with and a row copied out of an address book.
 
    Returns the record without filing it. The lifecycle service adds it to the roster and takes
    it back out again if the write fails, so a person is never visible in My Folks while being
@@ -3191,6 +3192,32 @@ function hearthCreatePersonRecord({name,identity=null,contactId='',phone='',emai
     person[key]=value;
   }
   return person;
+}
+
+/* What a contact brings with it when it becomes a Hearth Person.
+
+   Read in full at the moment of promotion — this one contact, never the address book — and
+   limited to what identifies someone and was theirs to set: their photo (shrunk to an avatar
+   before it is ever stored), their birthday, every number and address on the card, and where
+   they work and as what. The same fields the contact picker in the add form brings, so a person
+   brought in by conversation is not a thinner record than one picked by hand. Never the card's
+   note, postal address or links, and never anything about the relationship — that arrives from
+   the user. Null whenever there is no card to read, and promotion goes on without it. */
+async function hearthPromotionAttributes(identity){
+  if(!identity||identity.provider!=='apple_contacts') return null;
+  const services=window.HearthIdentity;
+  if(!services) return null;
+  const full=await services.appleContacts.detail(identity.providerId);
+  const record=full&&full.raw?hearthContactImportRecord(full.raw):null;
+  if(!record) return null;
+  const photo=record.photo?await hearthAvatarFromDataURL(record.photo):'';
+  return {
+    ...(record.contactPhones.length?{contactPhones:record.contactPhones}:{}),
+    ...(record.contactEmails.length?{contactEmails:record.contactEmails}:{}),
+    ...(record.contactOrganization?{contactOrganization:record.contactOrganization}:{}),
+    ...(record.contactBirthday?{contactBirthday:record.contactBirthday,dates:record.dates}:{}),
+    ...(photo?{photo}:{})
+  };
 }
 
 /* The identity stack, and the only wiring between its halves.
@@ -3224,6 +3251,7 @@ function hearthIdentity(){
   });
   hearthIdentityServices={
     registry, people, appleContacts,
+    promotionAttributes:hearthPromotionAttributes,
     AUTHORIZATION:appleFactory.AUTHORIZATION, MATCH:registryFactory.MATCH, PROVIDER:registryFactory.PROVIDER
   };
   return hearthIdentityServices;
@@ -14294,11 +14322,16 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
   });
   function personInteractionRowMarkup(occurrence){
     const title=String(occurrence?.title||'').trim();
+    /* What was said about that time — "talked about Hearth" — kept on the occurrence itself
+       when the user told Hearth about it. Shown under the title so the row is the moment, not
+       only its date. */
+    const note=String(occurrence?.intention||'').trim();
     const when=personKnowledgeDate(occurrence?.occurredAt);
     const channel=PERSON_INTERACTION_CHANNELS[occurrence?.channel]||'How you connected wasn’t recorded.';
     return `<div class="person-knowledge-row" data-person-interaction-id="${escapeHtml(String(occurrence?.id??''))}">
       <div class="person-knowledge-main">
         ${title?`<div class="person-knowledge-text">${escapeHtml(title)}</div>`:''}
+        ${note&&note!==title?`<div class="person-knowledge-note">${escapeHtml(note)}</div>`:''}
         <div class="person-knowledge-kind">${escapeHtml(channel)}</div>
       </div>
       ${when?`<div class="person-knowledge-date">${escapeHtml(when)}</div>`:''}

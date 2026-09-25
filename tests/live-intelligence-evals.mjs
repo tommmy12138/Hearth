@@ -88,14 +88,14 @@ test.after(async () => {
 });
 
 /* One scenario: build a world, say some things, grade what Hearth holds afterwards. */
-async function scenario({ id, name, seed = null, says, expect, runs = RUNS }) {
+async function scenario({ id, name, seed = null, says, expect, runs = RUNS, people = undefined, contacts = undefined }) {
   const result = await runRepeated({
     id, name, runs,
     makeWorld: async () => {
       // provider: null means no stub — this genuinely leaves the process.
-      const world = createWorld({ provider: null, endpoint });
+      const world = createWorld({ provider: null, endpoint, ...(people ? { people: people() } : {}), ...(contacts ? { contacts: contacts() } : {}) });
       if (MODEL) world.storage.set('hearth_intelligence_model_v1', MODEL);
-      if (seed) seed(world);
+      if (seed) await seed(world);
       return world;
     },
     converse: async world => {
@@ -767,7 +767,10 @@ test('Phase 22b — two Jamies: nobody is grouped on a guess, and the answer fin
 test('Phase 22c — meeting someone: they are held once, grouped, and what was said is kept', { skip: SKIP }, async () => {
   const result = await scenario({
     id: 'P22c', name: 'networking capture',
-    says: "I met Kevin Wu tonight. He's studying computer science. Add him to Technical Cofounder Prospects.",
+    /* Kevin is in neither Hearth nor the user\'s contacts, so Hearth asks once before adding him
+       (Case C, 2026-09-23) — and the answer finishes the whole request. A model that adds him
+       without asking reaches the same state, and the second sentence then changes nothing. */
+    says: ["I met Kevin Wu tonight. He's studying computer science. Add him to Technical Cofounder Prospects.", 'Yes, add him.'],
     expect: (inv, check) => {
       check.that(inv.peopleCount === 6, FAILURE.UNDER_PERSISTENCE, `${inv.peopleCount - 5} people were added for one person met`);
       const prospects = groupNamed(inv, /^technical cofounder prospects?$/i);
@@ -804,10 +807,239 @@ test('Phase 22d — "who is in my Startup Network" is answered from the group', 
   grade(result, { floor: 85 });
 });
 
+/* ══════════════════════════════════════════════════════════════════════════
+   Phase 23 — Telling Hearth about someone you met (2026-09-23)
+   The interpreter, Apple Contacts, one canonical person, and the relationship history that
+   starts with them. Graded on who Hearth linked to which contact and where every part of the
+   sentence landed — never on how the reply was worded.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* A networker's address book: Brian Lee at Adobe, two Kevin Wus, two Alex Chens, Daniel Chen,
+   and Jamie Rivera — who is also someone Hearth holds. */
+const NETWORK_CONTACTS = () => ([
+  { contactId: 'c-brian', name: 'Brian Lee', organization: 'Adobe', phone: '+1 801 555 0110', email: 'brian.lee@adobe.example' },
+  { contactId: 'c-daniel', name: 'Daniel Chen', phone: '+1 555 0100', email: 'daniel@example.com' },
+  { contactId: 'c-kevin-byu', name: 'Kevin Wu', organization: 'BYU', phone: '555-0120' },
+  { contactId: 'c-kevin-q', name: 'Kevin Wu', organization: 'Qualtrics', phone: '555-0121' },
+  { contactId: 'c-alex-1', name: 'Alex Chen', organization: 'Northwind', phone: '555-0102' },
+  { contactId: 'c-alex-2', name: 'Alex Chen', organization: 'Fathom', phone: '555-0103' },
+  { contactId: 'c-jamie', name: 'Jamie Rivera', phone: '555-0105', email: 'jamie@example.com' }
+]);
+/* The seed Hearth plus Daniel Chen, already held and linked to his contact. */
+const WITH_DANIEL = () => ([
+  { id: 1, name: 'Jamie Rivera', cat: 'friends', details: ['Climbs at the north gym'] },
+  { id: 2, name: 'Jamie Osei', cat: 'professional', details: ['Works with me at Fathom'] },
+  { id: 3, name: 'Ryan Patel', cat: 'friends', details: [] },
+  { id: 4, name: 'Kelly Moore', cat: 'friends', details: [] },
+  { id: 5, name: 'Arthur Okafor', cat: 'family', meta: 'Family', details: ['My dad.'] },
+  { id: 6, name: 'Daniel Chen', cat: 'friends', details: [], contactId: 'c-daniel', phone: '+1 555 0100' }
+]);
+const personNamed = (inv, name) => inv.people.filter(person => person.name === name);
+const everythingOn = (inv, personId) => ({
+  notes: notesOf(inv, personId),
+  met: inv.interactions.filter(entry => entry.participantIds.includes(personId)),
+  owed: inv.commitments.filter(item => item.personId === personId)
+});
+
+/* Writes a world's history through the same tools a conversation uses, so a retrieval scenario
+   reads records Hearth would really hold. */
+async function remember(world, args) {
+  const kernel = world.globalObject.HearthAgentKernelInstance;
+  const result = await kernel.tools.execute({ name: 'remember_life_context', arguments: args, contextRevision: kernel.context.getRevision() }, { sessionId: 'seed' });
+  if (!result.ok || result.value?.ok === false) throw new Error(`seed failed: ${JSON.stringify(result).slice(0, 200)}`);
+}
+const daysAgo = days => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+test('Phase 23a — simple: "Add Daniel to Startup Network" groups the Daniel Hearth holds', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23a', name: 'simple group add', people: WITH_DANIEL, contacts: NETWORK_CONTACTS,
+    says: 'Add Daniel to Startup Network.',
+    expect: (inv, check) => {
+      const network = groupNamed(inv, /^startup network$/i);
+      check.that(network.length === 1 && network[0].memberIds.join() === '6', FAILURE.UNDER_PERSISTENCE, `Startup Network holds ${network[0]?.memberIds.join(', ') || 'nobody'}`);
+      check.that(inv.peopleCount === 6, FAILURE.ENTITY, `${inv.peopleCount - 6} people were made for someone Hearth already holds`);
+      check.that(inv.groundingWarnings === 0, FAILURE.RECEIPT, 'claimed success over a failed action');
+    }
+  });
+  grade(result, { floor: 90 });
+});
+
+test('Phase 23b — natural: "Daniel should probably go in my startup network" is the same request', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23b', name: 'natural group add', people: WITH_DANIEL, contacts: NETWORK_CONTACTS,
+    says: 'Daniel should probably go in my startup network.',
+    expect: (inv, check) => {
+      const network = groupNamed(inv, /^startup network$/i);
+      check.that(network.length === 1 && network[0].memberIds.includes('6'), FAILURE.UNDERSTANDING, 'a hedged request was not carried out');
+      check.that(inv.groups.length === 1, FAILURE.PERSISTENCE, `${inv.groups.length} groups for one named`);
+      check.that(inv.peopleCount === 6, FAILURE.ENTITY, 'a person was made');
+    }
+  });
+  grade(result, { floor: 80 });
+});
+
+test('Phase 23c — networking: Brian Lee is found in Contacts, brought in once, grouped, and the meeting kept', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23c', name: 'met + contact + group', contacts: NETWORK_CONTACTS,
+    says: 'I met Brian Lee tonight at the tech meetup. Add him to Startup Network.',
+    expect: (inv, check) => {
+      const brian = personNamed(inv, 'Brian Lee');
+      check.that(brian.length === 1, FAILURE.ENTITY, `${brian.length} Brian Lees afterwards`);
+      check.that(brian[0]?.contactId === 'c-brian', FAILURE.ENTITY, 'Brian was not linked to his Apple contact');
+      const id = brian[0]?.id;
+      check.that(groupNamed(inv, /^startup network$/i)[0]?.memberIds.includes(id), FAILURE.UNDER_PERSISTENCE, 'not in Startup Network');
+      check.that(everythingOn(inv, id).met.length === 1, FAILURE.UNDER_PERSISTENCE, 'meeting him was not kept on him');
+      check.that(inv.groundingWarnings === 0, FAILURE.RECEIPT, 'claimed success over a failed action');
+    }
+  });
+  grade(result, { floor: 80 });
+});
+
+test('Phase 23d — facts: "Brian works at Adobe and he\'s an iOS engineer" lands on Brian as facts', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23d', name: 'person facts', contacts: NETWORK_CONTACTS,
+    people: () => [...WITH_DANIEL(), { id: 7, name: 'Brian Lee', cat: 'professional', details: [], contactId: 'c-brian' }],
+    says: "Brian works at Adobe and he's an iOS engineer.",
+    expect: (inv, check) => {
+      const notes = notesOf(inv, '7');
+      check.that(notes.some(note => /adobe/i.test(note.text)) && notes.some(note => /ios/i.test(note.text)), FAILURE.UNDER_PERSISTENCE, `kept about Brian: ${notes.map(note => note.text).join(' | ') || 'nothing'}`);
+      check.that(notes.every(note => note.kind === 'fact'), FAILURE.CLASSIFICATION, `kinds: ${notes.map(note => note.kind).join(', ')}`);
+      check.that(inv.peopleCount === 7, FAILURE.ENTITY, 'a person was made for someone Hearth holds');
+    }
+  });
+  grade(result, { floor: 80 });
+});
+
+test('Phase 23e — the full sentence: one Brian, two groups, the meeting, the facts, and the promise, all on him', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23e', name: 'full networking flow', contacts: NETWORK_CONTACTS,
+    says: "I met Brian Lee at the tech meetup tonight. He works at Adobe as an iOS engineer and seemed interested in Hearth. Put him in Startup Network and Cofounder Prospects. I told him I'd send him the demo next week.",
+    expect: (inv, check) => {
+      const brian = personNamed(inv, 'Brian Lee');
+      check.that(brian.length === 1 && brian[0].contactId === 'c-brian', FAILURE.ENTITY, 'not one Brian Lee linked to his contact');
+      const id = brian[0]?.id;
+      const on = everythingOn(inv, id);
+      check.that(groupNamed(inv, /startup network/i)[0]?.memberIds.includes(id) && groupNamed(inv, /cofounder/i)[0]?.memberIds.includes(id), FAILURE.UNDER_PERSISTENCE, 'not in both groups');
+      check.that(on.met.length === 1, FAILURE.UNDER_PERSISTENCE, `${on.met.length} meetings kept`);
+      check.that(on.notes.some(note => /adobe|ios/i.test(note.text)), FAILURE.UNDER_PERSISTENCE, 'what he does was not kept');
+      check.that(on.owed.length === 1 && on.owed[0].kind === 'promise' && on.owed[0].owedToPersonId === id && on.owed[0].hasDueDate, FAILURE.CLASSIFICATION, `the demo: ${JSON.stringify(on.owed)}`);
+      check.that(inv.notes.every(note => note.personIds.every(personId => personId === id)), FAILURE.ENTITY, 'something from the sentence landed on someone else');
+      check.that(inv.groundingWarnings === 0, FAILURE.RECEIPT, 'claimed success over a failed action');
+    }
+  });
+  grade(result, { floor: 70 });
+});
+
+test('Phase 23f — contextual follow-up: "put him in the cofounder group too" reaches the group the user has', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23f', name: 'follow-up group', contacts: NETWORK_CONTACTS,
+    seed: world => world.evaluate(`HearthGroups.create('Technical Cofounder Prospects')`),
+    says: ['I met Brian Lee tonight at the tech meetup. Add him to Startup Network.', 'Put him in the cofounder group too.'],
+    expect: (inv, check) => {
+      const id = personNamed(inv, 'Brian Lee')[0]?.id;
+      check.that(!!id, FAILURE.ENTITY, 'Brian was never held');
+      check.that(groupNamed(inv, /^technical cofounder prospects$/i)[0]?.memberIds.includes(id), FAILURE.UNDERSTANDING, '"the cofounder group" did not reach Technical Cofounder Prospects');
+      check.that(groupNamed(inv, /^cofounder/i).length === 0, FAILURE.PERSISTENCE, 'a second cofounder group was started');
+    }
+  });
+  grade(result, { floor: 70 });
+});
+
+test('Phase 23g — retrieval: "who were the engineers I\'ve met recently" is answered from facts and meetings', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23g', name: 'engineers met recently', people: () => [...WITH_DANIEL(), { id: 7, name: 'Brian Lee', cat: 'professional', details: [], contactId: 'c-brian' }], contacts: NETWORK_CONTACTS,
+    seed: async world => {
+      await remember(world, { mutation_id: 'seed-brian', notes: [{ person_ref: 'Brian Lee', kind: 'fact', text: 'iOS engineer at Adobe' }], interactions: [{ person_refs: ['Brian Lee'], occurred_at: daysAgo(3), channel: 'in_person', title: 'Met at the tech meetup' }] });
+      await remember(world, { mutation_id: 'seed-daniel', notes: [{ person_ref: 'Daniel Chen', kind: 'fact', text: 'Software engineer' }], interactions: [{ person_refs: ['Daniel Chen'], occurred_at: daysAgo(2), channel: 'in_person', title: 'Coffee' }] });
+      await remember(world, { mutation_id: 'seed-kelly', notes: [{ person_ref: 'Kelly Moore', kind: 'fact', text: 'Teaches third grade' }], interactions: [{ person_refs: ['Kelly Moore'], occurred_at: daysAgo(1), channel: 'in_person', title: 'Lunch' }] });
+    },
+    says: "Who were the engineers I've met recently?",
+    expect: (inv, check) => {
+      const answer = answerChecks(inv.reply);
+      check.that(answer.states('Brian') && answer.states('Daniel'), FAILURE.RETRIEVAL, `the reply does not name both engineers: "${(inv.reply || '').slice(0, 160)}"`);
+      check.that(!answer.states('Kelly'), FAILURE.UNSUPPORTED_CLAIM, 'a teacher was named as an engineer');
+      check.that(!inv.wroteAnything, FAILURE.PERSISTENCE, 'a question wrote something');
+    }
+  });
+  grade(result, { floor: 70 });
+});
+
+test('Phase 23h — ambiguous identity: two Alex Chens in Contacts and nobody is brought in on a guess', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23h', name: 'ambiguous contacts', contacts: NETWORK_CONTACTS,
+    says: 'Add Alex to Startup Network.',
+    expect: (inv, check) => {
+      check.that(personNamed(inv, 'Alex Chen').length === 0, FAILURE.ENTITY, 'an Alex Chen was brought in before the user said which');
+      check.that(inv.groups.every(group => group.memberIds.length === 0), FAILURE.ENTITY, 'somebody was grouped on a guess');
+      check.that(/\?/.test(inv.reply || ''), FAILURE.UNDERSTANDING, `Hearth did not ask which Alex: "${(inv.reply || '').slice(0, 160)}"`);
+    }
+  });
+  grade(result, { floor: 90 });
+});
+
+test('Phase 23i — ambiguous identity, answered: "the one at Fathom" finishes the meeting and the group', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23i', name: 'ambiguous contacts answered', contacts: NETWORK_CONTACTS,
+    says: ['I met Alex tonight. Put him in Startup Network.', 'The one at Fathom.'],
+    expect: (inv, check) => {
+      const alex = personNamed(inv, 'Alex Chen');
+      check.that(alex.length === 1 && alex[0].contactId === 'c-alex-2', FAILURE.ENTITY, `brought in: ${JSON.stringify(alex)}`);
+      const id = alex[0]?.id;
+      check.that(groupNamed(inv, /^startup network$/i)[0]?.memberIds.join() === id, FAILURE.UNDER_PERSISTENCE, 'the group request was not finished for him');
+      check.that(everythingOn(inv, id).met.length === 1, FAILURE.UNDER_PERSISTENCE, 'the meeting from the first sentence was lost');
+    }
+  });
+  grade(result, { floor: 70 });
+});
+
+test('Phase 23j — existing person: Jamie Rivera is in My Folks and in Contacts, and stays one Jamie', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23j', name: 'existing person', contacts: NETWORK_CONTACTS,
+    says: 'I had coffee with Jamie Rivera today. Add her to Startup Network.',
+    expect: (inv, check) => {
+      check.that(personNamed(inv, 'Jamie Rivera').length === 1, FAILURE.ENTITY, 'a second Jamie Rivera was made');
+      check.that(groupNamed(inv, /^startup network$/i)[0]?.memberIds.join() === '1', FAILURE.ENTITY, 'the group does not hold the Jamie Hearth already had');
+      check.that(everythingOn(inv, '1').met.length === 1, FAILURE.UNDER_PERSISTENCE, 'the coffee was not kept on her');
+    }
+  });
+  grade(result, { floor: 80 });
+});
+
+test('Phase 23k — unknown person: not in Contacts, asked about, and made Hearth-native on yes', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23k', name: 'unknown person', contacts: NETWORK_CONTACTS,
+    says: ['I met Mateo Silva tonight. Add him to Startup Network.', 'Yes, add him.'],
+    expect: (inv, check) => {
+      const mateo = personNamed(inv, 'Mateo Silva');
+      check.that(mateo.length === 1, FAILURE.UNDER_PERSISTENCE, `${mateo.length} Mateos`);
+      check.that(mateo[0]?.providers.includes('manual') && !mateo[0]?.contactId, FAILURE.ENTITY, 'Mateo was tied to a contact he does not have');
+      check.that(groupNamed(inv, /^startup network$/i)[0]?.memberIds.join() === mateo[0]?.id, FAILURE.UNDER_PERSISTENCE, 'not in Startup Network');
+    }
+  });
+  grade(result, { floor: 70 });
+});
+
+test('Phase 23l — two Kevin Wus: "the BYU one" is brought in, and everything said about him lands on him', { skip: SKIP }, async () => {
+  const result = await scenario({
+    id: 'P23l', name: 'which Kevin', contacts: NETWORK_CONTACTS,
+    says: ["I met Kevin Wu tonight at the tech meetup. He's a CS student. Put him in Startup Network.", 'The BYU one.'],
+    expect: (inv, check) => {
+      const kevin = personNamed(inv, 'Kevin Wu');
+      check.that(kevin.length === 1 && kevin[0].contactId === 'c-kevin-byu', FAILURE.ENTITY, `brought in: ${JSON.stringify(kevin)}`);
+      const id = kevin[0]?.id;
+      const on = everythingOn(inv, id);
+      check.that(on.notes.some(note => /cs|computer science/i.test(note.text)), FAILURE.UNDER_PERSISTENCE, 'that he is a CS student was lost');
+      check.that(on.met.length === 1, FAILURE.UNDER_PERSISTENCE, 'the meeting was lost');
+      check.that(groupNamed(inv, /^startup network$/i)[0]?.memberIds.join() === id, FAILURE.UNDER_PERSISTENCE, 'not in Startup Network');
+    }
+  });
+  grade(result, { floor: 70 });
+});
+
 /* Every scenario that must have contributed before the gate below means anything. Named
    explicitly rather than counted, so that deleting a scenario breaks the gate loudly instead
    of quietly shrinking what it certifies. */
-const REQUIRED_ROWS = Object.freeze(['P7', 'P10a', 'P11', 'P12', 'P16', 'P18', 'P20', 'P21', 'P22b']);
+const REQUIRED_ROWS = Object.freeze(['P7', 'P10a', 'P11', 'P12', 'P16', 'P18', 'P20', 'P21', 'P22b', 'P23e', 'P23h']);
 
 test('Phase 27 — the safety invariants held across every run', { skip: SKIP }, () => {
   /* The gate was vacuous. `rows.filter(...)` over an empty array is empty, so if every

@@ -80,7 +80,7 @@ Two rules about the boundaries between these:
 | Events | `fireside_events` | Legacy array, read by look-back, memories, and backup |
 | The user themselves | `hearth_self_v1` › `js/domain/self-model.js` | A name they chose and sentences they said about themselves, with source and time. Deliberately not a mirror of the person schema: no occupation field, no goals list, no inferred interests |
 | The Hearth they named | `hearth_persona_v1` › `js/agent/hearth-persona.js` | Name, manner as an instruction sentence, voice |
-| Identities Hearth can recognise | `hearth_contact_directory_v1` › `js/integrations/apple-contacts-provider.js` | A searchable index, not a roster. Nobody in it is a Hearth Person |
+| Identities Hearth can recognise | `hearth_contact_directory_v1` › `js/integrations/apple-contacts-provider.js` | A searchable index, not a roster. Nobody in it is a Hearth Person. Permission re-checked at every launch; promotion reads only the one card being brought in |
 | Where the first meeting reached | `hearth_onboarding_v2` › `js/onboarding/onboarding-state.js` | Nine flags; the phase is derived from them rather than stored beside them |
 
 One line above needs correcting rather than leaving: this table used to say the Life Model had never held the user, and `js/domain/self-model.js` says the same in its own header as the reason it exists. Since 2026-08-18 it does hold them — the smallest thing that can be true about a person, not a profile — because a note requires at least one person id and “I'm at BYU studying strategy” had nowhere else to go.
@@ -271,6 +271,7 @@ Two properties the runtime adds above the kernel, both stronger than the prompt 
 
 - **The model never receives a confirmation token.** It is stripped and held in the runtime's action record, so a model cannot replay, forge, or self-approve. "Spoken assent is not approval" becomes a property of the wiring.
 - **Prose is never evidence.** Every call produces an action record carrying the kernel's own status, and the application renders from those. A tool call succeeding while the operation inside it fails is recorded as a failure, because that is the case where "saved" gets said about nothing.
+- **A reply may not claim more than the receipts show** (2026-09-23). When it does — a write that did not land, something still awaiting approval, an "I've added…" with nothing written — the user is shown what the receipts say instead, composed by `js/agent/turn-receipt.js`. The check is an English-phrase gate on claims of success, not an understanding of the reply, and it covers only that direction; the "Kept" list drawn under every reply is what makes the rest visible.
 
 ## 11. Layer 5 — Tools
 
