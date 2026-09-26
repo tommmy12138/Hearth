@@ -124,6 +124,12 @@ function createNativeSpeechFacade(plugin) {
    the synthesizer and brings back what became of it — `started`, `finished`, `cancelled` — and
    decides nothing. Whether a reply should be said is `spoken-replies.js`'s question.
 
+   It also plays audio that was made elsewhere — Hearth's natural voice, which
+   `natural-voice.js` fetches — through the same plugin, the same audio session and the same
+   events, so a line is a line whichever voice says it and one `stopSpeaking` silences both.
+   `availability` asks whether the device would say anything right now, so a natural voice is
+   never requested for a line the device was always going to refuse.
+
    The event listener is bound at creation rather than on the first line, so `speak` goes to
    the plugin without waiting on anything: a stop sent a moment later must reach it after the
    line it is stopping, and a `speak` held behind an `await` could arrive after its own stop. */
@@ -146,6 +152,28 @@ function createNativeSpeechOutput(plugin) {
     }
   }
 
+  /* `audio` is base64, `format` names what it is — mp3 unless the provider said otherwise. */
+  async function playAudio(audio, { id = null, format = 'mp3' } = {}) {
+    try {
+      const result = await plugin.playAudio({ audio: String(audio || ''), format: String(format || 'mp3'), ...(id ? { id: String(id) } : {}) });
+      return result && typeof result.status === 'string' ? result : { status: 'skipped', reason: 'unavailable', id };
+    } catch (error) {
+      return { status: 'skipped', reason: 'unavailable', id };
+    }
+  }
+
+  /* A plugin that cannot say is taken to be able to: `playAudio` and `speak` check again, and
+     are the answer that counts. */
+  async function availability() {
+    if (typeof plugin?.outputAvailability !== 'function') return { status: 'available' };
+    try {
+      const result = await plugin.outputAvailability();
+      return result && typeof result.status === 'string' ? result : { status: 'available' };
+    } catch (error) {
+      return { status: 'available' };
+    }
+  }
+
   function stop() {
     try { return Promise.resolve(plugin?.stopSpeaking?.()).catch(() => {}); }
     catch (error) { return Promise.resolve(); }
@@ -159,7 +187,10 @@ function createNativeSpeechOutput(plugin) {
 
   return {
     supported: () => typeof plugin?.speak === 'function',
+    supportsAudio: () => typeof plugin?.playAudio === 'function',
     speak,
+    playAudio,
+    availability,
     stop,
     onEvent
   };

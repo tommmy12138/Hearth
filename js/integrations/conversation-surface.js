@@ -6,8 +6,9 @@
 
    It can be spoken to as well as written to. Where the app has its on-device recognizer, the
    hearth beside the field is held to speak, and a turn that began there is answered aloud by
-   `spoken-replies.js` — after the reply is shown, and in its words. Speech is a way into this
-   one conversation and a way of hearing what it already shows, never a second one.
+   `spoken-replies.js` — after the reply is shown, and in its words — in Hearth's natural voice
+   where that is set up (`natural-voice.js`), and the phone's own otherwise. Speech is a way
+   into this one conversation and a way of hearing what it already shows, never a second one.
 
    Two things here are not throwaway, and both are the reason a development surface was worth
    building at all rather than testing only in Node.
@@ -30,6 +31,7 @@
 
   let returnFocus = null;
   let sending = false;
+  let lastVoiceReport = null;   // which voice said the last reply, or why none did
 
   const intelligence = () => root.HearthIntelligence || null;
 
@@ -45,20 +47,50 @@
   root.hearthConfigureConversation = function hearthConfigureConversation() {
     const api = intelligence();
     if (!api) return;
+    const current = api.getEndpoint?.() || '';
+    /* Offered back when there is one, and otherwise empty. A field pre-filled with "https://" had
+       the whole address pasted after it — iOS leaves the cursor at the end of the text — and
+       saved "https://https://…". */
     const answer = root.prompt([
       'Hearth needs an address to think at.',
       '',
       'This is a web address set up by whoever configured Hearth for you. It holds the key and passes messages along; the key never lives on this device. If you do not have one, you can leave this alone — Hearth works fully without it.'
-    ].join('\n'), api.getEndpoint?.() || 'https://');
+    ].join('\n'), current);
     if (answer === null) return;
-    const result = api.configure({ endpoint: String(answer).trim() });
+    const address = String(answer).trim();
+
+    /* The address's own access code, asked straight after it. A code belongs to one address, so
+       a new address starts without one; the same address keeps its code unless a new one is
+       given. Cancelling here changes nothing at all. */
+    let code;
+    if (address) {
+      const keeping = address === current && !!api.hasAccessCode?.();
+      const given = root.prompt([
+        'And the access code for that address.',
+        '',
+        `Whoever set up the address chose it, so that only your Hearth can use it. It isn’t an OpenAI key — that never goes on this device.${keeping ? ' Leave this empty to keep the one already saved.' : ''}`
+      ].join('\n'), '');
+      if (given === null) return;
+      const typed = String(given).trim();
+      code = typed || (keeping ? undefined : '');
+    }
+
+    const result = api.configure({ endpoint: address, ...(code !== undefined ? { accessCode: code } : {}) });
     if (!result?.ok) {
-      if (typeof root.showToast === 'function') root.showToast('That doesn’t look like a valid https:// address.');
+      if (typeof root.showToast === 'function') {
+        root.showToast(result?.reason === 'invalid_access_code'
+          ? 'That access code has a space or a character Hearth can’t send. Nothing was changed.'
+          : 'That doesn’t look like a valid https:// address. Nothing was changed.');
+      }
       return;
     }
     renderRow();
+    if (q('conversationSheet')?.classList.contains('show')) render();
     if (typeof root.showToast === 'function') {
-      root.showToast(result.configured ? 'Address saved. Switch on “Writing to Hearth” when you’re ready.' : 'Address cleared.');
+      root.showToast(!result.configured ? 'Address cleared.'
+        : !result.accessCode ? 'Address saved, without an access code. Your proxy will ask for one.'
+          : result.available ? 'Saved. Hearth will use it from your next message.'
+            : 'Address saved. Switch on “Writing to Hearth” when you’re ready.');
     }
   };
 
@@ -73,10 +105,24 @@
     const api = intelligence();
     const configured = !!api?.isConfigured?.();
     row.hidden = !configured;
-    /* Exactly one of these two is offered at a time: the way to set the address, or the
-       switch that address makes possible. Never a switch with nothing behind it. */
+    /* Never a switch with nothing behind it: until there is an address, the row that sets one is
+       the only thing offered. Once there is, that row stays, as the way to change the address or
+       its access code — a mistyped address used to be put right only by resetting all of Hearth. */
     const setupRow = q('conversationSetupRow');
-    if (setupRow) setupRow.hidden = configured;
+    if (setupRow) {
+      setupRow.hidden = !api;
+      const setup = configured && typeof api?.describeSetup === 'function' ? api.describeSetup().thinking : null;
+      const title = q('conversationSetupTitle');
+      const detail = q('conversationSetupSub');
+      const action = q('conversationSetupValue');
+      if (title) title.textContent = configured ? 'Hearth’s address' : 'Writing to Hearth';
+      if (detail) {
+        detail.textContent = configured
+          ? `${setup?.address || 'Set'}${setup && setup.accessCode !== 'set' ? ' · no access code' : ''}`
+          : 'Not set up on this device yet. Hearth needs an address to think at before it can answer you.';
+      }
+      if (action) action.textContent = configured ? 'Change' : 'Set up';
+    }
     if (!configured) {
       const openRow = q('conversationOpenRow');
       if (openRow) openRow.hidden = true;
@@ -90,8 +136,8 @@
     if (openRow) openRow.hidden = !on;
     if (sub) {
       sub.textContent = on
-        ? 'On. What you write, and what Hearth looks up to answer you, go to the service your Hearth was set up with. Nothing else is sent, and nothing is kept there.'
-        : 'Off. Nothing you write leaves this device.';
+        ? 'On. What you write or say, and what Hearth looks up to answer you, go to the service your Hearth was set up with — and so does a reply it reads back to you aloud. Nothing else is sent.'
+        : 'Off. Nothing you write or say leaves this device.';
     }
   }
   root.renderConversationRow = renderRow;
@@ -102,20 +148,29 @@
     if (api.isAvailable()) {
       api.revokeConsent();
       renderRow();
-      if (typeof root.showToast === 'function') root.showToast('Hearth will not read what you write. Nothing leaves this device.');
+      if (typeof root.showToast === 'function') root.showToast('Hearth will not read what you write or say. Nothing leaves this device.');
       return;
     }
     /* The same shape of promise the realtime consent sheet makes, in the terms this feature
        actually needs. Deliberately explicit that a *lookup* travels too: the model is asked
        questions about the user's life and Hearth answers them by retrieving, so what leaves
        the device is wider than only what they typed. Saying less than that would be a
-       promise Hearth does not keep. */
+       promise Hearth does not keep.
+
+       Spoken words travel as words, exactly as typed ones do — the recognizer is on the phone —
+       and a reply to something said aloud goes back to the same service to be made into a
+       natural voice. Both are named, because both leave the device.
+
+       What happens to it there is said as it is. Hearth asks the service not to store the
+       conversation (`store: false`), and that is all Hearth can ask: OpenAI's default is still to
+       hold API requests for up to 30 days to check for misuse. v1 said "Nothing is kept there",
+       which that default does not bear out. */
     const agreed = root.confirm([
-      'Let Hearth read what you write?',
+      'Let Hearth read what you write or say?',
       '',
-      'What you type goes to the service your Hearth was set up with, along with whatever Hearth looks up to answer you — a person’s details, a plan, something you told it before.',
+      'What you type or say goes to the service your Hearth was set up with, along with whatever Hearth looks up to answer you — a person’s details, a plan, something you told it before. When you speak to Hearth, its reply goes there too, so it can be read back to you in a natural voice.',
       '',
-      'Nothing is kept there. Your people, plans and memories stay on this device. You can switch this off at any time.'
+      'Hearth asks the service not to store your conversations, though it may hold what it receives for up to 30 days to check for misuse. Your people, plans and memories stay on this device. You can switch this off at any time.'
     ].join('\n'));
     if (!agreed) return;
     api.grantConsent();
@@ -244,6 +299,7 @@
     }
 
     renderKept();
+    renderSetup();
 
     const send = q('conversationSend');
     if (send) {
@@ -284,7 +340,14 @@
   /* A turn that did not complete, said as which of three different things happened. Hearth
      cannot think here at all; the service it thinks with did not answer; or it answered and a
      change did not go through — and in the last two, whether anything was saved first. */
-  function failureNotice(result, { spoken = false } = {}) {
+  /* `restored`: the turn saved nothing and its words were put back in the field, which the user
+     is told — otherwise someone listening, or using VoiceOver, would not know they can send them
+     again with one tap. */
+  function failureNotice(result, { spoken = false, restored = false } = {}) {
+    const said = failureReason(result, { spoken });
+    return restored ? `${said} Your words are still in the box, so you can send them again.` : said;
+  }
+  function failureReason(result, { spoken = false } = {}) {
     const status = String(result?.status || '');
     if (status === 'consent_required') return 'Switch on “Writing to Hearth” in Settings first. Nothing you wrote was sent or saved.';
     if (status === 'unavailable' || status === 'not_configured') {
@@ -302,7 +365,9 @@
       const reason = status === 'model_rate_limited' ? 'The service Hearth thinks with is busy right now.'
         : status === 'model_timeout' ? 'The service Hearth thinks with took too long to answer.'
           : status === 'model_unauthorized' ? 'Hearth isn’t set up to reach the service it thinks with.'
-            : 'Hearth couldn’t reach the service it thinks with.';
+            : status === 'model_rejected_request' ? 'The service Hearth thinks with couldn’t take this one. That’s usually how it’s set up, not anything you said.'
+              : status === 'model_incomplete' ? 'Hearth couldn’t put an answer together this time.'
+                : 'Hearth couldn’t reach the service it thinks with.';
       return `${reason} ${saved ? 'What it kept before that is in the conversation.' : 'Nothing was saved.'}`;
     }
     return saved ? 'Hearth couldn’t finish answering. What it kept is in the conversation.' : 'Hearth couldn’t answer just now. Nothing was saved.';
@@ -353,6 +418,72 @@
   root.renderHearthKept = renderKept;
   root.renderHearthConversation = render;
 
+  /* ── How Hearth is set up ────────────────────────────────────────────────
+     For whoever is testing Hearth on a device: which interpreter it thinks with and at which
+     host, whether an access code is set (never what it is), how the last turn ended and why,
+     whether the natural voice is set up, and which voice said the last reply — or why none did.
+     A development panel like the two above it, closed unless opened, in the vocabulary of the
+     people fixing Hearth rather than the person using it. "The proxy" is the address Hearth was
+     set up with, as docs/INSTALL-ON-IPHONE.md calls it. */
+  const VOICE_REASONS = Object.freeze({
+    natural_voice_not_set_up: 'the natural voice isn’t set up',
+    speech_unavailable: 'the speech service couldn’t be reached',
+    speech_timeout: 'the voice took too long to arrive',
+    speech_unauthorized: 'the proxy refused the access code, or OpenAI refused the key',
+    speech_rate_limited: 'the speech service was busy',
+    speech_rejected: 'the speech service turned the request down',
+    speech_malformed: 'the audio that came back could not be used',
+    speech_not_configured: 'the natural voice isn’t set up',
+    'screen-reader': 'VoiceOver is reading the conversation',
+    listening: 'the microphone was open',
+    'not-foreground': 'Hearth wasn’t on screen',
+    cancelled: 'it was stopped before it began — a touch on the hearth, a newer turn, or the sheet closing'
+  });
+  const TURN_HINTS = Object.freeze({
+    401: 'the proxy refused the access code, or OpenAI refused the key',
+    403: 'the proxy refused this request',
+    404: 'nothing answers at that address',
+    400: 'the request was turned down — a model the proxy doesn’t allow?',
+    429: 'OpenAI is rate-limiting this key',
+    502: 'the proxy couldn’t reach OpenAI',
+    503: 'the proxy isn’t set up — open its address in Safari to see why'
+  });
+  /* The refusal's own code, when it gave one, says which of the 401's two meanings it was. */
+  const turnHint = last => (last.reason === 'access_code_refused' ? 'the proxy refused the access code'
+    : last.reason === 'invalid_api_key' ? 'OpenAI refused the key the proxy holds'
+      : TURN_HINTS[last.httpStatus] || '');
+  function voiceLine(report) {
+    if (!report) return 'Last reply said aloud: none yet';
+    if (report.voice === 'natural') return `Last reply said aloud: natural voice (${report.voiceName || 'default'})`;
+    const why = String(report.reason || '');
+    const because = VOICE_REASONS[why] || (why.startsWith('natural_playback_') ? 'the natural voice couldn’t be played' : why || 'unknown');
+    const detail = report.detail ? ` (${report.detail})` : '';
+    if (report.voice === 'device') return `Last reply said aloud: this iPhone’s own voice — ${because}${detail}`;
+    return `Last reply said aloud: nothing — ${because}${detail}`;
+  }
+  function renderSetup() {
+    const host = q('conversationSetup');
+    const api = intelligence();
+    if (!host || typeof api?.describeSetup !== 'function') return;
+    const { thinking, voice } = api.describeSetup();
+    const last = thinking.lastTurn;
+    const lines = [
+      thinking.address
+        ? `Thinking: ${thinking.model || 'no model'} at ${thinking.address} · access code ${thinking.accessCode}${thinking.consented ? '' : ' · not switched on'}`
+        : 'Thinking: no address set',
+      !last ? 'Last turn: none yet'
+        : last.ok ? 'Last turn: answered'
+          : `Last turn: ${last.status}${last.httpStatus ? ` (HTTP ${last.httpStatus}${turnHint(last) ? ` — ${turnHint(last)}` : ''})` : ''}${last.reason ? ` · ${last.reason}` : ''}${last.saved ? ' · kept some' : ' · nothing saved'}`,
+      voice.natural === 'ready'
+        ? `Voice: natural — ${voice.model}, ${voice.voice}`
+        : `Voice: this iPhone’s own (natural voice ${voice.natural})`,
+      voiceLine(lastVoiceReport)
+    ];
+    /* The lines only. The button beneath them is part of the page, so re-drawing the panel after
+       a change — or after each spoken reply — never takes away the control someone just used. */
+    host.innerHTML = lines.map(line => `<p class="conv-act">${esc(line)}</p>`).join('');
+  }
+
   /* ── Speaking to Hearth, and hearing it answer ───────────────────────────
      The recognizer is the app's own, on this device: the native plugin through its facade in
      native-speech.js. Nowhere else — a browser's recognizer may send the user's voice away to
@@ -397,10 +528,23 @@
       ? factory.createNativeSpeechFacade(speechPlugin()) : null;
     return recognizer;
   }
-  const replies = root.HearthSpokenReplies?.createSpokenReplies?.({
-    synthesizer: speechPlugin() && typeof root.HearthNativeSpeechFactory?.createNativeSpeechOutput === 'function'
-      ? root.HearthNativeSpeechFactory.createNativeSpeechOutput(speechPlugin()) : null
-  }) || null;
+  /* The voice a reply is said in: Hearth's natural voice where the conversation is set up and
+     the plugin can play audio, and the phone's own voice behind it — see natural-voice.js. The
+     controller above it is the same either way, and so is everything it decides. */
+  const deviceVoice = speechPlugin() && typeof root.HearthNativeSpeechFactory?.createNativeSpeechOutput === 'function'
+    ? root.HearthNativeSpeechFactory.createNativeSpeechOutput(speechPlugin()) : null;
+  const replyVoice = deviceVoice && typeof root.HearthNaturalVoice?.createNaturalVoiceOutput === 'function'
+    ? root.HearthNaturalVoice.createNaturalVoiceOutput({
+      speech: () => intelligence()?.speech || null,
+      native: deviceVoice,
+      onReport(report) {
+        lastVoiceReport = report;
+        if (q('conversationSheet')?.classList.contains('show')) renderSetup();
+      }
+    })
+    : deviceVoice;
+  const replies = root.HearthSpokenReplies?.createSpokenReplies?.({ synthesizer: replyVoice }) || null;
+  root.hearthLastVoiceReport = () => lastVoiceReport;
 
   let listening = false;
   let settlingSpeech = false;   // the user tapped to finish; the last words are still arriving
@@ -584,11 +728,11 @@
      under it. What was kept is not read out: the reply has said it in its own words, and an
      inventory read aloud is what a reply should never be. A turn that failed says what it kept,
      then the notice the sheet shows. */
-  function spokenReply(api, result) {
+  function spokenReply(api, result, { restored = false } = {}) {
     const entry = result?.turnId
       ? (api.getTranscript() || []).filter(line => line.role === 'assistant' && line.turnId === result.turnId).pop() || null
       : null;
-    if (!result?.ok) return { hearth: [entry?.text || '', failureNotice(result, { spoken: true })].filter(Boolean) };
+    if (!result?.ok) return { hearth: [entry?.text || '', failureNotice(result, { spoken: true, restored })].filter(Boolean) };
     if (!entry) return { hearth: [] };
     const lines = (typeof api.getTurnOutcome === 'function' ? api.getTurnOutcome(entry.turnId)?.lines : null) || [];
     const waiting = lines.some(line => line.tone === 'waiting');
@@ -606,7 +750,8 @@
     if (listening) { await finishListening('send'); return; }
     const text = String(input.value || '').trim();
     if (!text) return;
-    const ticket = replies ? replies.expect({ origin: heardInDraft ? 'voice' : 'typed' }) : null;
+    const spokenTurn = heardInDraft;
+    const ticket = replies ? replies.expect({ origin: spokenTurn ? 'voice' : 'typed' }) : null;
     heardInDraft = false;
     draftBefore = '';
     speechHint('');
@@ -617,6 +762,15 @@
     try { result = await api.send(text); }
     catch (error) { result = { ok: false, status: 'unexpected', message: String(error?.message || 'Something failed') }; }
     sending = false;
+    /* A turn that saved nothing gives the user's words back, so trying again is one tap on Send
+       rather than saying it all again — and a sentence that was spoken is still answered aloud
+       when it is sent again. Only into an empty field: anything typed since is theirs, and it
+       wins. A turn that kept something does not, because sending it again could keep it twice. */
+    const restored = !result.ok && !result.saved && !String(input.value || '').trim();
+    if (restored) {
+      input.value = text;
+      if (spokenTurn) heardInDraft = true;
+    }
     render();
     /* A failed turn is said out loud with its real reason. "Something went wrong" would hide
        the difference between the endpoint being unreachable and the user not having agreed
@@ -624,12 +778,12 @@
        saved before it stopped, which is the first thing they need to know. */
     if (!result.ok) {
       const notice = q('conversationNotice');
-      const said = failureNotice(result);
+      const said = failureNotice(result, { restored });
       if (notice) notice.textContent = said;
       if (typeof root.showToast === 'function') root.showToast(said);
     }
     /* Only now, with the turn finished and on screen, is anything said — and only that. */
-    if (ticket) void replies.deliver(ticket, spokenReply(api, result));
+    if (ticket) void replies.deliver(ticket, spokenReply(api, result, { restored }));
   };
 
   root.hearthConversationReset = function hearthConversationReset() {
@@ -648,6 +802,11 @@
 
   // Approving or rejecting a held action. Delegated, so no inline handlers in new code.
   doc.addEventListener('click', async event => {
+    if (event.target.closest?.('[data-conv-configure]')) {
+      event.preventDefault();
+      root.hearthConfigureConversation();
+      return;
+    }
     const approve = event.target.closest?.('[data-conv-approve]');
     const reject = event.target.closest?.('[data-conv-reject]');
     if (!approve && !reject) return;

@@ -4124,11 +4124,24 @@
      made possible: an endpoint that holds the OpenAI credential server-side. Consent is the
      user's, is versioned, and is its own version rather than the realtime one — typed
      conversation sends different things than a screen summary, and a wider promise is a new
-     promise. With either missing, this is disabled and says so. */
-  const CONVERSATION_CONSENT_VERSION = 'conversation-text-context-v1';
+     promise. With either missing, this is disabled and says so.
+
+     v2, 2026-09-26: a reply to something the user said is now read aloud in a natural voice
+     made by the same service, so Hearth's own replies leave the device too. v1 promised only
+     what the user wrote and what Hearth looked up; anyone who agreed to that is asked again. */
+  const CONVERSATION_CONSENT_VERSION = 'conversation-text-context-v2';
   const CONVERSATION_CONSENT_KEY = 'hearth_conversation_consent_v1';
   const INTELLIGENCE_ENDPOINT_KEY = 'hearth_intelligence_endpoint_v1';
   const INTELLIGENCE_MODEL_KEY = 'hearth_intelligence_model_v1';
+  /* The endpoint's own access code — what lets this Hearth use that proxy. Not the OpenAI key,
+     which never comes near this device: it unlocks one proxy, and whoever runs the proxy can
+     change it without touching the key. Kept with the address it belongs to, and let go of when
+     the address changes, so an old code is never sent to a new address. */
+  const INTELLIGENCE_ACCESS_KEY = 'hearth_intelligence_access_v1';
+  /* Which speech model and which voice read a reply aloud, when someone needs to override the
+     defaults — the voice otherwise follows the choice made when the user met Hearth. */
+  const SPEECH_MODEL_KEY = 'hearth_speech_model_v1';
+  const SPEECH_VOICE_KEY = 'hearth_speech_voice_v1';
   /* Calendar writes are withheld from the conversation until EventKit has been verified on a
      real device. The stack is well tested against a fake adapter and unverified against
      Apple's; asking the user to approve a write Hearth may not be able to make is how a
@@ -4233,11 +4246,71 @@
   }
   const pricing = buildPricing();
 
-  const modelAdapter = globalObject.HearthOpenAIResponses?.createOpenAIResponsesAdapter?.({
+  const intelligenceModel = () => readKey(INTELLIGENCE_MODEL_KEY) || globalObject.HearthOpenAIResponses?.DEFAULT_MODEL || null;
+  const accessCode = () => readKey(INTELLIGENCE_ACCESS_KEY);
+
+  /* The production interpreter: the real Responses adapter, and nothing standing in for it. A
+     turn it cannot answer fails and says so; there is no second model to fall back to, because a
+     reply from anything else would be Hearth pretending to have understood.
+
+     Wrapped only to remember how the last call failed — status, HTTP status, reason, never a
+     body — so the development panel can tell "the access code was refused" from "OpenAI was
+     unreachable" from "the model ran out of room". */
+  let lastModelFailure = null;
+  let lastTurn = null;   // how the last typed or spoken turn ended, for the development panel
+  const openAIResponses = globalObject.HearthOpenAIResponses?.createOpenAIResponsesAdapter?.({
     getEndpoint: intelligenceEndpoint,
-    getModel: () => readKey(INTELLIGENCE_MODEL_KEY) || globalObject.HearthOpenAIResponses.DEFAULT_MODEL,
+    getModel: () => intelligenceModel(),
+    getAccessCode: accessCode,
     onRequest: detail => trace?.record('model:request', detail)
   }) || null;
+  const modelAdapter = openAIResponses ? Object.freeze({
+    async respond(request) {
+      try { return await openAIResponses.respond(request); }
+      catch (error) {
+        lastModelFailure = Object.freeze({
+          status: String(error?.status || 'model_unavailable'),
+          httpStatus: Number.isInteger(error?.httpStatus) ? error.httpStatus : null,
+          reason: error?.reason ? String(error.reason).slice(0, 60) : null,
+          at: Date.now()
+        });
+        throw error;
+      }
+    },
+    describeRequestShape: openAIResponses.describeRequestShape
+  }) : null;
+
+  /* ── A reply, said in a natural voice ────────────────────────────────────────────
+     The same address, the same access code, the same consent: the speech route is the proxy's
+     `/speech`. The voice is the one the user chose when they met Hearth, unless someone set
+     `hearth_speech_voice_v1` to try another. `natural-voice.js` decides when it is asked, and
+     falls back to the phone's own voice when it cannot be. */
+  function speechVoice() {
+    const override = readKey(SPEECH_VOICE_KEY);
+    if (override) return override;
+    let chosen = null;
+    try { chosen = globalObject.HearthPersona?.getVoiceId?.() || null; } catch (e) { chosen = null; }
+    return globalObject.HearthVoice?.speechVoiceIdFor?.(chosen) || globalObject.HearthOpenAISpeech?.DEFAULT_VOICE || null;
+  }
+  const speechModel = () => readKey(SPEECH_MODEL_KEY) || globalObject.HearthOpenAISpeech?.DEFAULT_SPEECH_MODEL || null;
+  const speechAdapter = globalObject.HearthOpenAISpeech?.createOpenAISpeechAdapter?.({
+    getEndpoint: intelligenceEndpoint,
+    getAccessCode: accessCode,
+    getModel: () => speechModel(),
+    getVoice: speechVoice,
+    onRequest: detail => trace?.record('speech:request', detail)
+  }) || null;
+
+  /* Set up: in this build, and the conversation has an address and a current consent. */
+  const naturalVoiceSetUp = () => !!speechAdapter && !!conversation && conversationReady();
+  /* The service just failed to answer at all. The reply to that turn is the notice that it could
+     not be reached, and asking the same unreachable service to say so would keep the user
+     waiting to hear it; for a short while the phone's own voice says things at once instead. */
+  const serviceJustUnreachable = () => !!lastTurn && !lastTurn.ok
+    && ['model_unavailable', 'model_timeout'].includes(lastTurn.status) && Date.now() - lastTurn.at < 30000;
+
+  /* The host alone, for the development panel: enough to recognise, nothing to copy. */
+  const addressHost = address => (String(address || '').match(/^[a-z]+:\/\/([^/?#]+)/i) || [])[1] || null;
 
   /* The small situation block the model gets for free every turn: today, where the user is,
      and who was just discussed. Everything else about their life is retrieved. */
@@ -4368,18 +4441,32 @@
        endpoint the deployer runs; that endpoint holds the OpenAI key and forwards to the
        Responses API. A key in a shipped client is a published key.
 
-       https, or plain http to this machine's own loopback address — the development proxy in
-       tests/support/openai-proxy.mjs, which never leaves the device it runs on. Anything else
-       over plain http would send what the user wrote across a network in the clear. */
-    configure({ endpoint = undefined, model = undefined } = {}) {
+       https, or plain http to this machine's own loopback address — the proxy run on the Mac
+       for the simulator (`proxy/serve.mjs`), which never leaves the machine it runs on.
+       Anything else over plain http would send what the user wrote across a network in the
+       clear.
+
+       `accessCode` is the proxy's, not OpenAI's: printable, no spaces, and let go of whenever
+       the address changes so it can never be sent to an address it was not made for. */
+    configure({ endpoint = undefined, model = undefined, accessCode: code = undefined, speechModel: voiceModel = undefined, speechVoice: voiceName = undefined } = {}) {
+      const givenCode = code === undefined ? undefined : String(code || '').trim();
+      if (givenCode && !/^[\x21-\x7e]{1,200}$/.test(givenCode)) return { ok: false, reason: 'invalid_access_code' };
       if (endpoint !== undefined) {
-        const value = String(endpoint || '').trim();
-        if (value && !/^https:\/\/.+/.test(value) && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:\/.*)?$/.test(value)) return { ok: false, reason: 'insecure_endpoint' };
+        /* An address pasted after a scheme already typed — "https://https://…" — is the same
+           address, and is taken as it. What is left must be a host, not something that merely
+           begins with "https://". */
+        const value = String(endpoint || '').trim().replace(/^(?:https?:\/\/)+(https?:\/\/)/i, '$1');
+        if (value && !/^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:[/?#]\S*)?$/i.test(value) && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:[/?#]\S*)?$/i.test(value)) return { ok: false, reason: 'insecure_endpoint' };
+        if (value !== intelligenceEndpoint()) writeKey(INTELLIGENCE_ACCESS_KEY, '');
         writeKey(INTELLIGENCE_ENDPOINT_KEY, value);
       }
+      if (givenCode !== undefined) writeKey(INTELLIGENCE_ACCESS_KEY, intelligenceEndpoint() ? givenCode : '');
       if (model !== undefined) writeKey(INTELLIGENCE_MODEL_KEY, String(model || '').trim());
-      return { ok: true, configured: !!intelligenceEndpoint(), available: HearthIntelligence.isAvailable() };
+      if (voiceModel !== undefined) writeKey(SPEECH_MODEL_KEY, String(voiceModel || '').trim().slice(0, 60));
+      if (voiceName !== undefined) writeKey(SPEECH_VOICE_KEY, String(voiceName || '').trim().slice(0, 40));
+      return { ok: true, configured: !!intelligenceEndpoint(), accessCode: !!accessCode(), available: HearthIntelligence.isAvailable() };
     },
+    hasAccessCode: () => !!accessCode(),
     grantConsent() {
       writeKey(CONVERSATION_CONSENT_KEY, JSON.stringify({ granted: true, version: CONVERSATION_CONSENT_VERSION, grantedAt: Date.now() }));
       return HearthIntelligence.isAvailable();
@@ -4406,6 +4493,15 @@
       if (typedSessionId) answeredQuestions.delete(String(typedSessionId));
       typedTurn = { serial: typedTurn.serial + 1, text: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 1000), carried: carried ? carried.slice() : null };
       const result = await conversation.send(text);
+      const failedCall = !result?.ok && lastModelFailure && lastModelFailure.at >= turnBeganAt ? lastModelFailure : null;
+      lastTurn = Object.freeze({
+        ok: !!result?.ok,
+        status: result?.ok ? 'answered' : String(result?.status || 'unknown'),
+        httpStatus: failedCall ? failedCall.httpStatus : null,
+        reason: failedCall ? failedCall.reason : null,
+        saved: !!result?.saved,
+        at: Date.now()
+      });
       if (result?.ok) letGoOfUnansweredQuestions(typedSessionId, turnBeganAt);
       /* A turn that failed showed the user an error, not its questions. Holding them would let the
          next sentence — perhaps the same one, sent again — be read as an answer to something the
@@ -4434,11 +4530,49 @@
       consented: !!conversationConsent(),
       available: HearthIntelligence.isAvailable(),
       calendarWrites: calendarWritesEnabled(),
+      accessCode: !!accessCode(),
+      model: intelligenceModel(),
       ...(conversation ? conversation.getStatus() : { sessionId: null, busy: false, turns: 0, pending: [], actions: [] })
     }),
     getPendingActions: () => conversation?.getPendingActions() || [],
     getTranscript: () => conversation?.getTranscript() || [],
-    getAvailableToolNames: () => conversation?.getAvailableToolNames() || []
+    getAvailableToolNames: () => conversation?.getAvailableToolNames() || [],
+
+    /* A reply said aloud in a natural voice — through the same address, access code and consent
+       as the conversation, and only while all three are in place. Handed the words
+       `spoken-replies.js` chose, it returns audio and nothing else: it cannot see a turn, a
+       store or a tool. */
+    speech: Object.freeze({
+      isReady: () => naturalVoiceSetUp() && !serviceJustUnreachable(),
+      synthesize(text, options) {
+        if (!naturalVoiceSetUp()) {
+          return Promise.reject(Object.assign(new Error('The natural voice is not set up.'), { status: 'speech_not_configured' }));
+        }
+        return speechAdapter.synthesize(text, options);
+      }
+    }),
+
+    /* How this Hearth is set up to think and to speak, for the development panel and the
+       inspector. Whether each thing is set, and the host it talks to — never the access code,
+       never a full address. */
+    describeSetup: () => Object.freeze({
+      thinking: Object.freeze({
+        interpreter: openAIResponses ? 'openai-responses' : 'none',
+        address: addressHost(intelligenceEndpoint()),
+        model: intelligenceModel(),
+        accessCode: accessCode() ? 'set' : 'not set',
+        consented: !!conversationConsent(),
+        available: HearthIntelligence.isAvailable(),
+        lastTurn
+      }),
+      voice: Object.freeze({
+        natural: !speechAdapter ? 'not in this build'
+          : !naturalVoiceSetUp() ? 'not set up'
+            : serviceJustUnreachable() ? 'resting — the service just didn’t answer' : 'ready',
+        model: speechModel(),
+        voice: speechVoice()
+      })
+    })
   });
 
   globalObject.HearthIntelligence = HearthIntelligence;
@@ -4450,6 +4584,13 @@
     turns: () => trace?.list() || [],
     lastTurn: () => trace?.last() || null,
     describeTurn: turnId => trace?.describe(turnId) || '',
+    /* Which interpreter and voice this Hearth is using, whether each is set up, how the last turn
+       ended, and which voice said the last reply — the first thing to read when a device test
+       does something unexpected. */
+    setup: () => ({
+      ...HearthIntelligence.describeSetup(),
+      lastSpokenReply: typeof globalObject.hearthLastVoiceReport === 'function' ? globalObject.hearthLastVoiceReport() : null
+    }),
     /* The durable trace and its switch. `policy()` is first on purpose: enabling this has a
        privacy cost, and what the store is currently holding — and under which promises —
        should be readable before anything is believed about it. */

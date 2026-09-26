@@ -4645,3 +4645,204 @@ show. The realtime agent remains the planned full-duplex voice, and nothing here
 Accepted — owner-directed, 2026-09-24, from the owner's brief. Reviewed by the Hearth Architect and
 Experience specialists; their findings are applied above, and the four open decisions wait for the
 owner. Amends 2026-08-10 in one line. Supersedes nothing else.
+
+## 2026-09-26 — A real interpreter and a natural voice, ready for the owner's first live test
+
+### Context
+
+The owner asked for the two remaining placeholders in the conversational core to be replaced — the
+interpreter behind Writing to Hearth, and the phone's robotic synthesizer answering it — so that
+Hearth can be installed on their iPhone, pointed at their own OpenAI credential, and tested live by
+them. The brief's central testing rule was absolute: build the real integration but never use it —
+no request to OpenAI from development, tests, the simulator or any check, not even one.
+
+What the repository held, read before anything changed: the production conversation path already
+used a real OpenAI Responses adapter (`openai-responses.js`), reached through an address that
+holds the key. Scripted models existed only in tests. What stood between the owner and a live
+test was different from what the brief assumed:
+
+- **No proxy a phone could reach.** The only one, `tests/support/openai-proxy.mjs`, bound to the
+  Mac's own loopback, and the app refuses plain http beyond loopback, correctly.
+- **No natural voice.** Replies were read by `AVSpeechSynthesizer`.
+- **Tests that could go live by accident.** `live-intelligence-evals.mjs` and `intelligence-evals.mjs`
+  went live whenever `OPENAI_API_KEY` or `HEARTH_EVAL_ENDPOINT` happened to be set, so `npm test` in
+  a shell exporting a key would have spent it.
+- **An output budget a reasoning model could spend thinking.** `max_output_tokens` was 1200, which
+  covers reasoning as well as the sentence.
+- **Reasoning that could not be sent back.** The adapter replays reasoning items under `store: false`
+  but never asked for their `encrypted_content` (`include: ["reasoning.encrypted_content"]`). Without
+  it a replayed reasoning item is an id the provider never kept, which it refuses — so, by reading
+  the provider's documentation, every tool-using turn would have failed on its second request. Found
+  by reading during this phase; the scripted suites could not see it, because the scripts supply
+  the encrypted content themselves.
+
+### Decision
+
+**The model interprets. Hearth acts. Hearth verifies. The voice speaks the verified result.** None of
+the runtime, the kernel, the tools, the receipts or the grounding check changed; the interpreter is
+the Responses adapter it already was, and the voice sits entirely downstream of a finished turn.
+
+**The key lives on a proxy, and only there.** `proxy/hearth-proxy.mjs` is one dependency-free file
+of standard web code that runs as a Cloudflare Worker, pasted into the dashboard with the key and an
+access code as Worker secrets, or under Node (`proxy/serve.mjs`). `POST <address>` is forwarded to
+`/v1/responses` unchanged; `POST <address>/speech` is rebuilt from five allowed fields and forwarded
+to `/v1/audio/speech`; `GET` says whether it is ready and never what its secrets are. It refuses a
+request without `store: false`, a model it does not allow, more output than its cap, and a page from
+any origin but Hearth's; it scrubs anything key-shaped from an error. `tests/support/openai-proxy.mjs`
+is now this same proxy on loopback, so there is one credential boundary rather than two that drift.
+
+**An access code between the app and the proxy.** A deployed proxy is reachable by anyone who learns
+its address, and without a code it would spend the key for them. The app sends the proxy's own code
+in `X-Hearth-Access`; it is not the OpenAI key, it unlocks one proxy, and it can be changed there
+without touching the key. A Worker without one refuses everything, and `serve.mjs` requires one even
+on loopback, because a tunnel hands the whole internet's requests to a loopback port. It is compared
+without regard to letter case (the iPhone capitalises the first letter of a typed code), and a wrong
+one is refused as `access_code_refused`, so it is told apart from OpenAI refusing the key. The app
+keeps it under `hearth_intelligence_access_v1` (a credential: never backed up, cleared by reset) and
+lets go of it whenever the address changes, so an old code is never sent to a new address. Set up
+in Settings → Writing to Hearth, straight after the address; once set, the same row stays, as
+"Hearth's address · Change". An address pasted after a scheme already in the field
+("https://https://…") is taken as the address.
+
+**What a leaked code can buy is what Hearth buys.** Beyond `store: false` and the model allowlist the
+proxy forwards only Hearth's own function tools — OpenAI's hosted tools are charged on top — and no
+priority tier, background work, provider-kept conversation or stream, at most 400,000 characters. It
+has no rate limit: the budget on the OpenAI project is the real ceiling. The Worker answers the iOS
+app's origin only; any sandboxed frame on any website says "null", so only the Mac proxy answers that.
+
+**The natural voice.** `openai-speech.js` asks the proxy's `/speech` route for `gpt-4o-mini-tts` in
+MP3, with one fixed delivery instruction ("Speak naturally and warmly, like a thoughtful person
+responding in a normal conversation…"), in the voice the user chose when they met Hearth — Warm is
+`cedar`, Clear is `marin`, now also recorded as `speechVoiceId` in `hearth-voice.js` because the
+speech and realtime endpoints publish separate voice lists. `natural-voice.js` is a synthesizer in
+the boundary `spoken-replies.js` already had, so the controller above it is unchanged. The audio is
+played natively by `HearthSpeechPlugin.playAudio` through `AVAudioPlayer` — the same object, audio
+session, refusals, stops and `speechOutput` events as Apple's synthesizer — rather than in the web
+view, which would have inherited whatever category the recognizer left the session in.
+
+**Apple's synthesizer is the fallback only**: when the natural voice is not set up, or fails — the
+network, a refusal, audio the player cannot decode — it says the same words, once. A voice is never
+retried, and one that has not arrived within ten seconds is not replaced at all: a different voice
+starting out of nowhere, long after the reply appeared, would be worse than none. Nothing is sent to be voiced when the device would refuse to say it anyway (VoiceOver, the
+microphone open, the app in the background); a failure notice for a service that was just
+unreachable is said at once in the phone's own voice rather than after waiting on that service again.
+
+**Only the newest line makes a sound.** Every line carries its own cancellation: a newer turn, a touch
+on the hearth, closing the sheet or leaving the app abandons a voice still on its way, and audio that
+arrives after its moment is never played. Lines in quick succession leave no backlog: an overtaken
+line is never even requested. Headphones disconnecting now stop a reply, in either voice, rather than
+letting iOS move it to the speaker.
+
+**What the user agrees to widened, so they are asked again.** Consent is now
+`conversation-text-context-v2`: "What you type or say goes to the service your Hearth was set up
+with… When you speak to Hearth, its reply goes there too, so it can be read back to you in a natural
+voice." Spoken words already travelled as words; Hearth's own replies had not left the device before.
+
+**And what it says about keeping is now true.** v1 said "Nothing is kept there." Hearth sends
+`store: false`, so OpenAI keeps no stored conversation — but OpenAI's default is still to hold API
+requests, for thinking and speech alike, for up to 30 days to check for misuse. v2 says so: "Hearth
+asks the service not to store your conversations, though it may hold what it receives for up to 30
+days to check for misuse." Both reviewers asked for this before anyone agreed to v2, because
+changing it afterwards means a v3 and asking again. The Settings line drops the claim.
+
+**No live request during development, enforced.** `tests/support/offline-guard.mjs` is preloaded by
+`npm test` and imported by every support module that can reach a network; it refuses any destination
+but loopback before a connection is attempted and fails a test file that tried at all, even when the
+code under test caught the error. Live evaluations need `HEARTH_LIVE_EVALS=1` as well as a key or
+endpoint. The first live request is reserved for the owner's device test.
+
+**Reasoning is asked back encrypted.** Every request now sends
+`include: ["reasoning.encrypted_content"]`, so the reasoning the adapter replays between tool calls
+is something the provider can use rather than an id it never kept.
+
+**Smaller things found on the way.** `max_output_tokens` is 8000, and a response that ran out of room
+is `model_incomplete` rather than "malformed". The sheet names a rejected request and an incomplete
+one in their own words rather than calling both "couldn't reach". A turn that saved nothing gives the
+user's words back to the field and says so — "Your words are still in the box, so you can send them
+again." — and a spoken one is still answered aloud when sent again. A development panel, "How Hearth
+is set up", shows the interpreter, model, host, whether a code is set, how the last turn ended (its
+HTTP status and which refusal it was), and which voice said the last reply or why none did — never
+the code. `HearthAgentInspector.setup()` returns the same. Stopping one reply for the next no longer
+hands the audio session back in between, which let music swell for an instant.
+
+### Amends
+
+2026-09-24, two lines: the phone's own voice is no longer the voice replies are said in, only the
+fallback; and "the consent version stands" no longer holds, because a natural voice sends Hearth's
+replies off the device.
+
+### Rationale
+
+Everything the brief asked the model to do, it already did through the existing tools, receipts and
+held questions; replacing any of that would have been rebuilding a proven path to change a provider
+that was already the real one. The work that mattered was the credential boundary a phone can reach,
+the voice, and making the no-live-request rule something the suite enforces rather than a promise.
+
+### Alternatives considered
+
+- **Play the audio in the web view.** Rejected: WKWebView media would inherit the recognizer's
+  session category and could not be kept off the microphone — the same reason `speechSynthesis` was
+  rejected on 2026-09-24.
+- **Let the plugin fetch the audio itself.** Rejected: the request, the access code and cancellation
+  would then live in Swift, where they cannot be tested offline beside the rest.
+- **A proxy without an access code, relying on the origin check.** Rejected: origins are a browser
+  courtesy; anything else can claim one, and a public address would spend the key.
+- **Plain http to the Mac over Wi-Fi.** Rejected: it sends what the user said across a network in the
+  clear, which the app already refuses.
+- **Retry the natural voice, or retry it in a safe voice.** Rejected: a retried voice arrives after the
+  moment, and substituting a voice the user did not choose is not the voice they chose.
+- **Keep consent at v1 with new wording.** Rejected: a wider promise is a new promise.
+
+### Consequences
+
+- New: `proxy/hearth-proxy.mjs`, `proxy/serve.mjs`, `js/integrations/openai-speech.js`,
+  `js/integrations/natural-voice.js`, `HearthSpeechPlugin.playAudio` and `outputAvailability`,
+  `docs/INSTALL-ON-IPHONE.md`, `tests/support/offline-guard.mjs`, `tests/support/openai-fixtures.mjs`,
+  `tests/support/voice-bench.mjs` (the sheet bench, moved out of `tests/spoken-replies.mjs` so two
+  suites share it), `tests/offline-guard.mjs`, `tests/hearth-proxy.mjs`,
+  `tests/production-interpreter.mjs`, `tests/natural-voice.mjs`,
+  `tests/tools/ios-natural-voice-validation.mjs`.
+- Storage: `hearth_intelligence_access_v1`, `hearth_speech_model_v1`, `hearth_speech_voice_v1`, all
+  credentials. `.dev.vars` is ignored alongside `.env`.
+- Verified without OpenAI: every path from a sentence to the audio played back — in Node, in Chrome
+  (this phase's runs started Chrome with every hostname but loopback unresolvable; the suites
+  themselves address only `hearth.test`), and in the iOS simulator with the real player and Apple's
+  voice behind a fake interpreter and a fake speech provider. The offline guard covers `fetch`,
+  WebSockets, `dns.lookup` and every TCP connection; it cannot see a child process or raw UDP.
+- Not verified, and only a device can: whether a real model makes good calls; that the provider
+  accepts the request as built — the reasoning `include` above among it; whether the real voice
+  sounds natural; whether `gpt-4o-mini-tts` accepts `cedar` and `marin` on the owner's account (a
+  refusal falls back to Apple's voice and the panel says `voice: invalid_value`); the Worker running
+  on Cloudflare itself (it was run under Node's web APIs only); the simulator reaching the Mac proxy
+  over plain `http://127.0.0.1` (App Transport Security may want `NSAllowsLocalNetworking`, which is
+  not set); microphone and recognition on a device; AirPods, the silent switch, and a call arriving
+  mid-reply.
+
+### Open decisions for the owner
+
+- **Retention wording.** v2 now says what OpenAI's default does (above). With zero data retention
+  arranged for the project, the stronger sentence could return — as a v3, asked again.
+- **How Hearth should authenticate beyond one phone.** A single shared access code, kept in the web
+  view's storage, is right for one owner testing one phone: it is not in exports, and Reset clears
+  it, but it is in device backups and readable by any script in the page, and Cloudflare's request
+  logs may show it. The production direction is a credential per install — App Attest or Sign in
+  with Apple exchanged for short-lived tokens with per-user limits, kept in the Keychain and attached
+  by native code — decided before anyone else installs Hearth.
+- **Where the proxy runs.** Cloudflare is the path the install guide describes; any host that runs
+  standard web code, or Node, can run the same file.
+- **The voice itself.** Warm (`cedar`) or Clear (`marin`) comes from the first meeting; whether either
+  sounds right is the owner's to judge, and `hearth_speech_voice_v1` can try another without a code
+  change.
+- **Reasoning effort.** Left at the provider's default. It trades judgment against the seconds a
+  spoken reply waits; measure it on the device before moving it.
+- **The silent switch** (carried from 2026-09-24): a reply to a spoken turn is heard in silent mode, in
+  either voice.
+
+### Status
+
+Accepted — owner-directed, 2026-09-26, from the owner's brief. Reviewed by the Hearth Architect
+(nothing blocking; five important findings) and Experience (one blocking finding — an address
+pasted after a pre-filled "https://" was saved broken, with no way back but a reset — and six
+important) specialists; their findings are applied above. The reasoning `include` was found in
+reconciling them. Amends 2026-09-24 in two lines. Supersedes nothing else. No request to OpenAI was
+made in building or validating it.

@@ -918,7 +918,7 @@ await evaluate(`(() => {
   /* A conversation Hearth can actually hold, so "Ask Hearth" is honestly offered. The model
      behind it is a script at the endpoint, and it answers only from what the page sent it. */
   localStorage.setItem('hearth_intelligence_endpoint_v1', 'https://hearth.test/intelligence');
-  localStorage.setItem('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v1', grantedAt: Date.now() }));
+  localStorage.setItem('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v2', grantedAt: Date.now() }));
   return true;
 })()`);
 await send('Page.navigate', { url: appURL });

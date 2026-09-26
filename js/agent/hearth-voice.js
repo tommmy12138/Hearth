@@ -34,16 +34,21 @@
 
   /* The two voices, and everything each one needs to exist.
 
-     `realtimeVoiceId` is what a realtime provider is asked for. `deviceHints` are substrings
-     matched against the device's installed voices, in order, so the stand-in preview at least
-     differs between the two choices the way the real voices do — a preview where both options
-     sound identical is worse than none, because it teaches the user the choice is cosmetic. */
+     `realtimeVoiceId` is what a realtime provider is asked for. `speechVoiceId` is what the
+     speech endpoint that reads a conversation's replies aloud is asked for (`openai-speech.js`).
+     They are the same voices today and are kept apart anyway, because the two endpoints publish
+     separate voice lists and one can gain or drop a voice without the other. `deviceHints` are
+     substrings matched against the device's installed voices, in order, so the stand-in preview
+     at least differs between the two choices the way the real voices do — a preview where both
+     options sound identical is worse than none, because it teaches the user the choice is
+     cosmetic. */
   const VOICES = Object.freeze([
     Object.freeze({
       id: 'warm',
       label: 'Warm',
       description: 'Lower, and unhurried.',
       realtimeVoiceId: 'cedar',
+      speechVoiceId: 'cedar',
       deviceHints: Object.freeze(['Daniel', 'Alex', 'Arthur', 'Male']),
       devicePitch: 0.92,
       deviceRate: 0.92
@@ -53,6 +58,7 @@
       label: 'Clear',
       description: 'Lighter, and easy to follow.',
       realtimeVoiceId: 'marin',
+      speechVoiceId: 'marin',
       deviceHints: Object.freeze(['Samantha', 'Karen', 'Serena', 'Female']),
       devicePitch: 1.04,
       deviceRate: 0.98
@@ -152,9 +158,12 @@
   /* What a realtime transport should ask its provider for. The only place a provider id is
      read out of Hearth, so a transport never has to know the shape of a persona record. */
   const realtimeVoiceIdFor = voiceId => voiceOr(voiceId).realtimeVoiceId;
+  /* The same, for the voice a conversation's replies are read in. Someone who never chose gets
+     the default, as everywhere else. */
+  const speechVoiceIdFor = voiceId => voiceOr(voiceId).speechVoiceId;
 
   return Object.freeze({
     VOICES, DEFAULT_VOICE_ID,
-    byId, voiceOr, configure, hasProvider, playback, speak, stop, realtimeVoiceIdFor
+    byId, voiceOr, configure, hasProvider, playback, speak, stop, realtimeVoiceIdFor, speechVoiceIdFor
   });
 });

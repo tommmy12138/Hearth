@@ -24,6 +24,18 @@ code .
 
 Then open `index.html` directly in a browser, or use the VS Code Live Server extension. If the `code` command is unavailable, open VS Code, choose **File → Open Folder**, and select the cloned `Hearth` folder.
 
+## On an iPhone
+
+`docs/INSTALL-ON-IPHONE.md` covers building Hearth onto a phone and giving it an OpenAI key the right way. The key lives only on a small proxy (`proxy/`), never in the app or this repository.
+
+## Tests
+
+```bash
+npm test
+```
+
+Every test runs offline and none can reach OpenAI; `tests/support/offline-guard.mjs` enforces it. The `tests/browser-*.mjs` suites also need a Chrome listening on `--remote-debugging-port` (`HEARTH_CDP`).
+
 ## Important
 
 - `archive/` is reserved and must not be edited.

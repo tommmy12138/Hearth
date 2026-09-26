@@ -242,11 +242,12 @@
       <!-- Only present in a build where a realtime voice was actually configured. With no
            transport there is nothing to switch, and a dead switch is worse than no row. -->
       <div class="prow ui" id="realtimeVoiceRow" hidden><span>Talking with Hearth<span class="prow-sub" id="realtimeVoiceSub"></span></span><button type="button" id="realtimeVoiceToggle" class="ptog" role="switch" aria-label="Talking with Hearth" aria-checked="false" onclick="hearthToggleRealtimeVoice()"><i></i></button></div>
-      <!-- Typed conversation, in three states of which exactly one or two are ever shown:
-           set the address, agree to it, then reach it. The switch below stands for "off
-           because you declined", which is a different sentence from "off because there is
-           nothing to offer" — and that second sentence is now this row rather than silence. -->
-      <button type="button" class="prow ui prow-action" id="conversationSetupRow" hidden onclick="hearthConfigureConversation()"><span>Writing to Hearth<span class="prow-sub">Not set up on this device yet. Hearth needs an address to think at before it can answer you.</span></span><span class="pval">Set up</span></button>
+      <!-- Typed conversation, in three steps: set the address, agree to it, then reach it. The
+           switch below stands for "off because you declined", which is a different sentence from
+           "off because there is nothing to offer" — and that second sentence is this first row
+           rather than silence. Once an address is set, the same row stays as the way to change
+           it or its access code. -->
+      <button type="button" class="prow ui prow-action" id="conversationSetupRow" hidden onclick="hearthConfigureConversation()"><span><span id="conversationSetupTitle">Writing to Hearth</span><span class="prow-sub" id="conversationSetupSub">Not set up on this device yet. Hearth needs an address to think at before it can answer you.</span></span><span class="pval" id="conversationSetupValue">Set up</span></button>
       <div class="prow ui" id="conversationRow" hidden><span>Writing to Hearth<span class="prow-sub" id="conversationSub"></span></span><button type="button" id="conversationToggle" class="ptog" role="switch" aria-label="Writing to Hearth" aria-checked="false" onclick="hearthToggleConversation()"><i></i></button></div>
       <button type="button" class="prow ui prow-action" id="conversationOpenRow" hidden onclick="openHearthConversation()"><span>Write to Hearth<span class="prow-sub">Ask Hearth something, or tell it something.</span></span><span class="pval">Open</span></button>
       <button type="button" class="prow ui prow-action" onclick="hearthOpenFeedback()"><span>Tell us how Hearth is going<span class="prow-sub" id="hearthFeedbackSub">Anything that felt wrong, or right. It stays on this device until you choose to send it.</span></span><span class="pval">Write</span></button>
@@ -811,6 +812,13 @@
     <summary>What Hearth kept</summary>
     <div id="conversationMemory"></div>
   </details>
+  <!-- Which interpreter and voice this Hearth is using, and how the last turn and the last spoken
+       reply went — for whoever is testing Hearth on a device. Never shows the access code. -->
+  <details class="conv-dev ui" id="conversationSetupDev">
+    <summary>How Hearth is set up</summary>
+    <div id="conversationSetup"></div>
+    <button type="button" class="btn" data-conv-configure>Change the address or access code</button>
+  </details>
   <button type="button" class="story-save ui" onclick="hearthConversationReset()">Start over</button>
 </div>
 
@@ -902,6 +910,7 @@
 <script src="js/agent/intelligence-runtime.js"></script>
 <script src="js/agent/turn-receipt.js"></script>
 <script src="js/integrations/openai-responses.js"></script>
+<script src="js/integrations/openai-speech.js"></script>
 <script src="js/calendar/authorization.js"></script>
 <script src="js/calendar/event-repository.js"></script>
 <script src="js/calendar/sync-coordinator.js"></script>
@@ -912,6 +921,7 @@
 <script src="js/integrations/hearth-agent-bridge.js"></script>
 <script src="js/integrations/instant-capture.js"></script>
 <script src="js/integrations/spoken-replies.js"></script>
+<script src="js/integrations/natural-voice.js"></script>
 <script src="js/integrations/conversation-surface.js"></script>
 <script src="js/integrations/email-source.js"></script>
 <script src="js/integrations/external-context-interpreter.js"></script>

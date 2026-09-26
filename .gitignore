@@ -5,6 +5,8 @@
 .env
 .env.*
 !.env.example
+# Cloudflare's local-secrets file, if the proxy is ever run with `wrangler dev`
+.dev.vars
 
 # Dependencies
 node_modules/

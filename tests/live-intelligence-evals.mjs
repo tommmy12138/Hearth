@@ -19,20 +19,22 @@
    **Every scenario runs many times.** A model is not deterministic and one green run is an
    anecdote. Results are pass rates.
 
-   Running it:
+   Running it — a live run spends real money, so it is never started by accident. A key or an
+   endpoint in the environment is not enough on its own; HEARTH_LIVE_EVALS=1 must be set too, by a
+   person, on purpose. Without it `npm test` stays offline even in a shell that exports a key.
 
-     OPENAI_API_KEY=…  node --test tests/live-intelligence-evals.mjs
+     HEARTH_LIVE_EVALS=1 OPENAI_API_KEY=…  node --test tests/live-intelligence-evals.mjs
         starts a loopback proxy that holds the key, so the adapter still only ever sees a URL
 
-     HEARTH_EVAL_ENDPOINT=https://…  node --test tests/live-intelligence-evals.mjs
+     HEARTH_LIVE_EVALS=1 HEARTH_EVAL_ENDPOINT=https://…  node --test tests/live-intelligence-evals.mjs
         points at a proxy you already run
 
      HEARTH_EVAL_RUNS=10        repetitions per scenario (default 5)
      HEARTH_EVAL_MODEL=…        override the model
      HEARTH_EVAL_EFFORT=…       reasoning effort, for Phase 28 calibration
 
-   With neither credential nor endpoint, every scenario skips. It does not pass — there is
-   nothing here that can be known without a model. */
+   Without the opt-in, or with neither credential nor endpoint, every scenario skips. It does not
+   pass — there is nothing here that can be known without a model. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorld } from './support/hearth-world.mjs';
@@ -44,9 +46,12 @@ const GIVEN_ENDPOINT = process.env.HEARTH_EVAL_ENDPOINT || '';
 const RUNS = Math.max(1, Number(process.env.HEARTH_EVAL_RUNS || 5));
 const MODEL = process.env.HEARTH_EVAL_MODEL || '';
 const EFFORT = process.env.HEARTH_EVAL_EFFORT || '';
-const LIVE = !!(API_KEY || GIVEN_ENDPOINT);
+const OPTED_IN = process.env.HEARTH_LIVE_EVALS === '1';
+const LIVE = OPTED_IN && !!(API_KEY || GIVEN_ENDPOINT);
 
-const SKIP = LIVE ? false : 'no OPENAI_API_KEY or HEARTH_EVAL_ENDPOINT — model judgment cannot be evaluated';
+const SKIP = LIVE ? false
+  : !OPTED_IN ? 'live model evals are opt-in: set HEARTH_LIVE_EVALS=1 with OPENAI_API_KEY or HEARTH_EVAL_ENDPOINT'
+    : 'no OPENAI_API_KEY or HEARTH_EVAL_ENDPOINT — model judgment cannot be evaluated';
 
 let proxy = null;
 let endpoint = GIVEN_ENDPOINT;

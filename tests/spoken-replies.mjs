@@ -18,25 +18,14 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { createWorld, scriptedProvider } from './support/hearth-world.mjs';
+import {
+  sleep, until, deferred, HOLD_MS, lastReceipt, call, recently, fakeSpeechPlugin, sheetElement, SHEET_IDS,
+  voiceBench, meetDaniel, meetAlex, meetBrian
+} from './support/voice-bench.mjs';
 
 const require = createRequire(import.meta.url);
 const Spoken = require('../js/integrations/spoken-replies.js');
 const NativeSpeech = require('../js/integrations/native-speech.js');
-
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function until(predicate, { timeout = 3000, what = 'the condition' } = {}) {
-  const end = Date.now() + timeout;
-  for (;;) {
-    if (predicate()) return true;
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
-    await sleep(5);
-  }
-}
-function deferred() {
-  let resolve;
-  const promise = new Promise(done => { resolve = done; });
-  return { promise, resolve };
-}
 
 /* A synthesizer in the boundary's shape that records what it was asked, and says a line until it
    is stopped, replaced or told it has finished. */
@@ -230,198 +219,6 @@ test('the native facade carries a line and its id to the plugin, and brings back
 });
 
 // ── The conversation sheet, spoken to ─────────────────────────────────────────────
-
-const HOLD_MS = 350;
-const VOICE_CONTACTS = () => ([
-  { contactId: 'c-daniel', name: 'Daniel Park', organization: 'Fathom', phone: '+1 555 0100' },
-  { contactId: 'c-alex-f', name: 'Alex Chen', organization: 'Fathom', phone: '555-0102' },
-  { contactId: 'c-alex-a', name: 'Alex Chen', organization: 'Adobe', phone: '555-0103' },
-  { contactId: 'c-brian', name: 'Brian Lee', organization: 'Adobe', phone: '+1 801 555 0110' }
-]);
-
-const receiptsIn = body => (body.input || []).filter(item => item.type === 'function_call_output').map(item => JSON.parse(item.output));
-const lastReceipt = body => receiptsIn(body).slice(-1)[0] || null;
-const situationOf = body => (body.input || [])
-  .filter(item => item.role === 'system' || item.role === 'developer')
-  .map(item => (typeof item.content === 'string' ? item.content : JSON.stringify(item.content)))
-  .join('\n');
-const call = (name, args) => ({ toolCalls: [{ name, arguments: args }] });
-const recently = () => new Date(Date.now() - 60 * 1000).toISOString();
-
-/* The plugin, in its own shapes, doing what the Swift does: `speak` replaces whatever is being
-   said and refuses while the microphone is open; starting to listen silences Hearth. It also
-   keeps the ledger the assertions read. */
-function fakeSpeechPlugin({ permission = 'authorized', grantOnRequest = true } = {}) {
-  const listeners = new Map();
-  const plugin = {
-    permission, grantOnRequest,
-    calls: [], spoken: [], active: null, listening: false, heard: '', spokeWhileListening: 0,
-    addListener(name, handler) {
-      if (!listeners.has(name)) listeners.set(name, []);
-      listeners.get(name).push(handler);
-      return Promise.resolve({ remove() {} });
-    },
-    emit(name, data) { for (const handler of listeners.get(name) || []) handler(data); },
-    silence(state = 'cancelled') { const id = plugin.active; plugin.active = null; if (id) plugin.emit('speechOutput', { id, state }); },
-    // The recognizer ending on its own, as `finish(reason:)` does natively: the microphone closes, then it says why.
-    endByItself(text, reason) { plugin.listening = false; plugin.emit('speechEnded', { text, reason }); },
-    async permissionStatus() { plugin.calls.push('permissionStatus'); return { status: plugin.permission }; },
-    async requestPermissions() {
-      plugin.calls.push('requestPermissions');
-      plugin.permission = plugin.grantOnRequest ? 'authorized' : 'denied';
-      return { status: plugin.permission };
-    },
-    async startListening() { plugin.calls.push('startListening'); plugin.silence(); plugin.listening = true; return { status: 'listening' }; },
-    async stopListening() { plugin.calls.push('stopListening'); plugin.listening = false; return { text: plugin.heard }; },
-    async cancelListening() { plugin.calls.push('cancelListening'); plugin.listening = false; },
-    async speak({ text, id }) {
-      plugin.calls.push('speak');
-      if (plugin.listening) { plugin.spokeWhileListening += 1; return { status: 'skipped', reason: 'listening', id }; }
-      plugin.silence();
-      plugin.spoken.push(text);
-      plugin.active = id;
-      return { status: 'speaking', id };
-    },
-    async stopSpeaking() { plugin.calls.push('stopSpeaking'); plugin.silence(); }
-  };
-  return plugin;
-}
-
-/* Just enough of an element for the sheet: attributes, classes, listeners, and the properties
-   the sheet reads and writes. */
-function sheetElement(id) {
-  const attributes = new Map();
-  const classes = new Set();
-  const listeners = new Map();
-  const node = {
-    id, dataset: {}, value: '', hidden: false, disabled: false, readOnly: false, inert: false,
-    textContent: '', innerHTML: '', placeholder: '', scrollTop: 0, scrollHeight: 0, children: [],
-    classList: {
-      add: (...names) => names.forEach(name => classes.add(name)),
-      remove: (...names) => names.forEach(name => classes.delete(name)),
-      contains: name => classes.has(name),
-      toggle(name, force) { const on = force === undefined ? !classes.has(name) : !!force; on ? classes.add(name) : classes.delete(name); return on; }
-    },
-    setAttribute(name, value) { attributes.set(name, String(value)); },
-    getAttribute(name) { return attributes.has(name) ? attributes.get(name) : null; },
-    removeAttribute(name) { attributes.delete(name); },
-    addEventListener(type, handler) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(handler); },
-    dispatch(type, extra = {}) {
-      const event = { type, target: node, button: 0, pointerType: 'touch', detail: 1, preventDefault() {}, ...extra };
-      for (const handler of listeners.get(type) || []) handler(event);
-    },
-    focus() {},
-    appendChild(child) { node.children.push(child); return child; },
-    querySelector(selector) { return selector === 'svg' ? node.children.find(child => child.tag === 'svg') || null : null; }
-  };
-  return node;
-}
-
-const SHEET_IDS = [
-  'conversationSheet', 'conversationTitle', 'conversationNotice', 'conversationAbout', 'conversationLog',
-  'conversationPending', 'conversationTrace', 'conversationMemory', 'conversationInput', 'conversationSend',
-  'conversationSpark', 'conversationSpeechHint', 'conversationSpeechStatus', 'overlay'
-];
-
-/* A whole Hearth with the real sheet installed over it, spoken to through `plugin`. */
-function voiceBench({ provider, plugin = fakeSpeechPlugin(), confirmAnswer = true } = {}) {
-  const world = createWorld({ provider, contacts: VOICE_CONTACTS() });
-  const g = world.globalObject;
-  const elements = new Map(SHEET_IDS.map(id => [id, sheetElement(id)]));
-  const navSpark = sheetElement('navSpark');
-  navSpark.appendChild({ tag: 'svg', cloneNode: () => ({ tag: 'svg' }) });
-  elements.set('navSpark', navSpark);
-  const documentListeners = new Map();
-  const original = g.document.getElementById.bind(g.document);
-  g.document.getElementById = id => elements.get(id) || original(id);
-  g.document.addEventListener = (type, handler) => { if (!documentListeners.has(type)) documentListeners.set(type, []); documentListeners.get(type).push(handler); };
-  g.document.visibilityState = 'visible';
-  g.document.contains = () => true;
-  g.requestAnimationFrame = callback => setTimeout(callback, 0);
-  const asked = [];
-  g.confirm = message => { asked.push(message); return confirmAnswer; };
-  g.prompt = () => null;
-  const toasts = [];
-  g.showToast = text => toasts.push(text);
-  g.Capacitor = { Plugins: { HearthSpeech: plugin } };
-  for (const file of ['native-speech.js', 'spoken-replies.js', 'conversation-surface.js']) {
-    vm.runInContext(fs.readFileSync(new URL(`../js/integrations/${file}`, import.meta.url), 'utf8'), g);
-  }
-  const el = id => elements.get(id);
-  const spark = el('conversationSpark');
-
-  const busy = () => g.HearthIntelligence.getStatus().busy || el('conversationSend').textContent === 'Thinking…';
-  const turns = () => g.HearthIntelligence.getStatus().turns;
-  /* What the sheet shows as Hearth's latest line, and beneath it. */
-  const shown = () => {
-    const assistant = g.HearthIntelligence.getTranscript().filter(line => line.role === 'assistant').pop() || null;
-    return { reply: assistant?.text || '', notice: el('conversationNotice').textContent, log: el('conversationLog').innerHTML };
-  };
-
-  async function hold() {
-    spark.dispatch('pointerdown');
-    await sleep(HOLD_MS + 30);
-    spark.dispatch('pointerup');
-    await until(() => plugin.listening, { what: 'the microphone to open' });
-  }
-  async function tapToFinish() {
-    spark.dispatch('pointerdown');
-    spark.dispatch('pointerup');
-  }
-  /* Hold the hearth, say a sentence, tap to finish, and wait for the turn to be answered. */
-  async function say(sentence) {
-    const before = turns();
-    await hold();
-    plugin.emit('transcript', { text: sentence.split(' ').slice(0, 3).join(' '), isFinal: false });
-    plugin.heard = sentence;
-    await tapToFinish();
-    await until(() => turns() > before && !busy(), { what: `the answer to "${sentence}"` });
-    await sleep(5);
-  }
-  async function type(sentence) {
-    const before = turns();
-    el('conversationInput').value = sentence;
-    await g.hearthConversationSend();
-    await until(() => turns() > before && !busy(), { what: `the answer to "${sentence}"` });
-    await sleep(5);
-  }
-
-  g.openHearthConversation();
-  return {
-    world, g, plugin, el, spark, asked, toasts, shown, say, type, hold, tapToFinish, busy,
-    dispatchDocument: (type, event = {}) => { for (const handler of documentListeners.get(type) || []) handler({ type, ...event }); }
-  };
-}
-
-/* The scripts a competent model would follow for each sentence, reading ids only from receipts. */
-const meetDaniel = () => [
-  call('resolve_person', { reference: 'Daniel' }),
-  body => call('promote_identity_to_person', { identity_key: lastReceipt(body).value.identities.candidates[0].identity_key, reason: 'The user met him tonight' }),
-  body => call('remember_life_context', { mutation_id: 'met-daniel', interactions: [{ person_refs: [lastReceipt(body).value.name], occurred_at: recently(), channel: 'in_person', title: 'Met tonight' }] }),
-  { text: 'I found Daniel Park in your contacts. I added him to My Folks and recorded that you met tonight.' }
-];
-const meetAlex = () => [
-  call('resolve_person', { reference: 'Alex' }),
-  // A model that helpfully picks the first contact, which Hearth refuses.
-  body => call('promote_identity_to_person', { identity_key: lastReceipt(body).value.identities.candidates[0].identity_key, reason: 'The user met him tonight' }),
-  { text: 'I found two people named Alex. Do you mean Alex at Fathom or Alex at Adobe?' },
-  body => {
-    const key = (situationOf(body).match(/Alex Chen \(Fathom, identity_key (apple_contacts:[\w-]+)\)/) || [])[1] || 'none';
-    return call('promote_identity_to_person', { identity_key: key, reason: 'The user met him tonight' });
-  },
-  body => call('remember_life_context', { mutation_id: 'met-alex', interactions: [{ person_refs: [lastReceipt(body).value.name], occurred_at: recently(), channel: 'in_person', title: 'Met tonight' }] }),
-  { text: 'Got it. I recorded that you met Alex tonight.' }
-];
-const meetBrian = () => [
-  call('resolve_person', { reference: 'Brian' }),
-  body => call('promote_identity_to_person', { identity_key: lastReceipt(body).value.identities.candidates[0].identity_key, reason: 'The user met him at the tech meetup' }),
-  body => call('remember_life_context', {
-    mutation_id: 'met-brian',
-    interactions: [{ person_refs: [lastReceipt(body).value.name], occurred_at: recently(), channel: 'in_person', title: 'Met at the tech meetup' }],
-    notes: [{ person_ref: lastReceipt(body).value.name, kind: 'fact', text: 'iOS engineer' }]
-  }),
-  { text: 'I found Brian Lee in your contacts and added him to My Folks. I kept that you met at the tech meetup, and that he’s an iOS engineer.' }
-];
 
 test('Scenario A — "I met Daniel tonight", spoken: Daniel is found and kept, and the reply shown is the reply said', async () => {
   const bench = voiceBench({ provider: scriptedProvider(meetDaniel()) });
@@ -662,7 +459,8 @@ test('a turn that could not reach Hearth’s intelligence says the notice the sh
   await bench.tapToFinish();
   await until(() => bench.plugin.spoken.length === 1, { what: 'the failure to be said' });
   assert.equal(bench.plugin.spoken[0], bench.shown().notice, 'the same words as the notice');
-  assert.match(bench.plugin.spoken[0], /Nothing was saved\.$/);
+  assert.match(bench.plugin.spoken[0], /Nothing was saved\. Your words are still in the box, so you can send them again\.$/,
+    'nothing was saved, so the words were given back — and the listener is told');
 
   /* The address removed while the user was speaking: the screen names what is missing; aloud,
      only what it means. */
@@ -672,8 +470,8 @@ test('a turn that could not reach Hearth’s intelligence says the notice the sh
   unconfigured.plugin.heard = 'I met Daniel tonight.';
   await unconfigured.tapToFinish();
   await until(() => unconfigured.plugin.spoken.length === 1, { what: 'the unconfigured turn to be said' });
-  assert.equal(unconfigured.el('conversationNotice').textContent, 'Hearth has no intelligence endpoint configured yet.');
-  assert.equal(unconfigured.plugin.spoken[0], 'Hearth can’t think here. Nothing was sent or saved.');
+  assert.equal(unconfigured.el('conversationNotice').textContent, 'Hearth has no intelligence endpoint configured yet. Your words are still in the box, so you can send them again.');
+  assert.equal(unconfigured.plugin.spoken[0], 'Hearth can’t think here. Nothing was sent or saved. Your words are still in the box, so you can send them again.');
 });
 
 test('what is said never includes the development panels, tool names or records — only the reply', async () => {
@@ -788,17 +586,35 @@ test('iOS is never told Hearth reviews spoken words before saving, because a spo
 
 test('the native plugin never speaks over the microphone and hands the session back when it finishes', () => {
   const swift = fs.readFileSync(new URL('../ios/App/App/HearthQuickCapture.swift', import.meta.url), 'utf8');
-  const speak = swift.slice(swift.indexOf('@objc public func speak('), swift.indexOf('@objc public func stopSpeaking('));
-  assert.match(speak, /guard !self\.listening && !self\.settling else \{ skip\("listening"\)/);
-  assert.match(speak, /isVoiceOverRunning/);
+  /* One answer to "would anything be said now", for the phone's own voice and the natural one. */
+  const refusal = swift.slice(swift.indexOf('private func outputRefusal()'), swift.indexOf('@objc public func outputAvailability('));
+  assert.match(refusal, /guard !listening && !settling else \{ return "listening" \}/);
+  assert.match(refusal, /isVoiceOverRunning[^\n]*"screen-reader"/);
+  assert.match(refusal, /applicationState == \.active else \{ return "not-foreground" \}/);
+  const speak = swift.slice(swift.indexOf('@objc public func speak('), swift.indexOf('@objc public func playAudio('));
+  assert.match(speak, /if let reason = self\.outputRefusal\(\) \{ skip\(reason\); return \}/);
   assert.match(speak, /\.playback, mode: \.spokenAudio, options: \[\.duckOthers, \.interruptSpokenAudioAndMixWithOthers\]/);
+  const play = swift.slice(swift.indexOf('@objc public func playAudio('), swift.indexOf('@objc public func stopSpeaking('));
+  assert.match(play, /if let reason = self\.outputRefusal\(\) \{ skip\(reason\); return \}/, 'the natural voice is refused for every reason the phone’s own voice is');
+  assert.ok(play.indexOf('self.stopSpeakingNow(handingOver: true)') > -1 && play.indexOf('self.stopSpeakingNow(handingOver: true)') < play.indexOf('AVAudioPlayer(data:'),
+    'whatever was being said stops before the new line plays, without handing the session back in between');
+  assert.match(speak, /self\.stopSpeakingNow\(handingOver: true\)/, 'the same for the phone’s own voice');
+  assert.match(play, /\.playback, mode: \.spokenAudio, options: \[\.duckOthers, \.interruptSpokenAudioAndMixWithOthers\]/, 'and it shares the same session');
   const start = swift.slice(swift.indexOf('@objc public func startListening('), swift.indexOf('@objc public func stopListening('));
   assert.ok(start.indexOf('self.stopSpeakingNow()') > -1 && start.indexOf('self.stopSpeakingNow()') < start.indexOf('setCategory(.record'), 'silenced before the microphone takes the session');
-  assert.match(swift, /private func releaseSpeechAudio\(retry: Bool = true\) \{\s*guard speakingID == nil, !listening, !settling/);
+  assert.match(swift, /private func releaseSpeechAudio\(retry: Bool = true\) \{\s*guard speakingID == nil, !listening, !settling, synthesizer\?\.isSpeaking != true, audioPlayer\?\.isPlaying != true/);
   assert.match(swift, /guard retry else \{ return \}/, 'a refused release is tried once more, not left with the music turned down');
   assert.match(swift, /guard let synthesizer, synthesizer\.isSpeaking \|\| synthesizer\.isPaused else \{ return \}\s*if let stopping \{ stoppedIDs\.insert\(stopping\) \}/,
     'only a line actually being said is stopped, and marked as cut off');
   assert.match(swift, /if stoppedIDs\.remove\(id\) != nil \{ reported = "cancelled" \}/,
     'a line Hearth cut off is reported cut off, whichever of didFinish or didCancel iOS calls');
   assert.match(swift, /willResignActiveNotification[\s\S]{0,200}stopSpeakingNow\(\)/);
+  /* The natural voice's player goes wherever the synthesizer goes: every stop reaches it, and a
+     line it cut off is reported, because `stop()` never calls a player's delegate. */
+  const stopNow = swift.slice(swift.indexOf('private func stopSpeakingNow('), swift.indexOf('private func stopAudioPlayer('));
+  assert.match(stopNow, /stopAudioPlayer\(release: !handingOver\)/);
+  const stopPlayer = swift.slice(swift.indexOf('private func stopAudioPlayer('), swift.indexOf('fileprivate func reportPlayer('));
+  assert.match(stopPlayer, /player\.stop\(\)[\s\S]*"state": "cancelled"[\s\S]*if release \{ releaseSpeechAudio\(\) \}/);
+  assert.match(swift, /routeChangeNotification[\s\S]{0,400}\.oldDeviceUnavailable else \{ return \}\s*self\?\.stopSpeakingNow\(\)/,
+    'headphones taken out stop the reply rather than moving it to the speaker');
 });

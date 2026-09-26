@@ -110,7 +110,7 @@ ${SCRIPTED_MODEL}
   const closeConversation = async () => { closeHearthConversation(); closeHearthSettings(); await sleep(250); };
   const talkable = () => {
     localStorage.setItem('hearth_intelligence_endpoint_v1', 'https://hearth.test/intelligence');
-    localStorage.setItem('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v1', grantedAt: Date.now() }));
+    localStorage.setItem('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v2', grantedAt: Date.now() }));
   };
 
   try {

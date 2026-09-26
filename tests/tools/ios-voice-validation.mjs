@@ -88,7 +88,7 @@ const BOOT = `(() => {
     localStorage.setItem('hearth_calendar_context', 'off');
   }
   localStorage.setItem('hearth_intelligence_endpoint_v1', 'https://hearth.test/intelligence');
-  localStorage.setItem('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v1', grantedAt: Date.now() }));
+  localStorage.setItem('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v2', grantedAt: Date.now() }));
 
   /* Hearth asks iOS about notifications at launch. On a fresh simulator that alert sits over the
      app, iOS counts the app as inactive, and the plugin — rightly — neither listens nor speaks.

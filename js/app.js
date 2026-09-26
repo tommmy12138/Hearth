@@ -358,11 +358,14 @@ const HEARTH_STORAGE_INVENTORY = Object.freeze([
 
   // ── Answers about what Hearth may do ──
   {key:'hearth_realtime_consent_v1',         disposition:'consent', why:'agreeing to be listened to is a permission, and a restore on a new device has not been given it'},
-  {key:'hearth_conversation_consent_v1',     disposition:'consent', why:'so is agreeing that what you type may be reasoned about remotely'},
+  {key:'hearth_conversation_consent_v1',     disposition:'consent', why:'so is agreeing that what you type or say may be reasoned about remotely, and its replies voiced there'},
 
   // ── Addresses Hearth talks to ──
   {key:'hearth_intelligence_endpoint_v1',    disposition:'credential', why:'a restored backup must never silently reconnect anyone to a remote service'},
   {key:'hearth_intelligence_model_v1',       disposition:'credential', why:'travels with the endpoint it configures'},
+  {key:'hearth_intelligence_access_v1',      disposition:'credential', why:'the access code that unlocks that endpoint; a secret for one proxy, never put in a backup file'},
+  {key:'hearth_speech_model_v1',             disposition:'credential', why:'which speech model reads replies aloud at that endpoint; travels with the endpoint it configures'},
+  {key:'hearth_speech_voice_v1',             disposition:'credential', why:'a voice override for that endpoint, set only by whoever is testing one; travels with the endpoint'},
   {key:'hearth_ai_endpoint_v1',              disposition:'credential', why:'the optional written-reflections endpoint, same reasoning'},
 
   // ── Rebuildable ──

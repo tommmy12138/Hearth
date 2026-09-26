@@ -254,12 +254,21 @@ transport. Realtime speech will be the second and will reuse it rather than dupl
   `gpt-5.6-terra`. The bare family name `gpt-5.6` is not a model id and is a 400 on every
   request; see `audits/real-model-calibration.md` §2 for how that was found.
   `store: false`, and Hearth carries its own thread rather than using `previous_response_id`.
-- **Where the key lives:** on an endpoint the deployer runs (`hearth_intelligence_endpoint_v1`,
-  https only). Never in the client. Cleared by Reset Hearth, and deliberately absent from
-  backup so a restore never silently reconnects anyone to an address.
+- **Where the key lives:** on the Hearth proxy (`proxy/hearth-proxy.mjs`, a Cloudflare Worker or
+  `proxy/serve.mjs` on a Mac), at the address in `hearth_intelligence_endpoint_v1` (https only).
+  Never in the client. The app holds the address and the proxy's own access code
+  (`hearth_intelligence_access_v1`, sent as `X-Hearth-Access`); both are cleared by Reset Hearth
+  and deliberately absent from backup so a restore never silently reconnects anyone to an address.
+- **Voice (2026-09-26):** a reply to a spoken turn is voiced by `gpt-4o-mini-tts` through the
+  proxy's `/speech` route and played natively; Apple's synthesizer is the fallback only. Speech in
+  is still Apple's on-device recognizer, and the conversation is still turn-based.
+- **Never used live:** building and validating this phase made no request to OpenAI, and tests are
+  now offline by rule (`tests/support/offline-guard.mjs`); the first live request is the owner's, on
+  their iPhone (`docs/INSTALL-ON-IPHONE.md`).
 - **Gates:** disabled unless both an endpoint and a current-version consent
-  (`conversation-text-context-v1`) exist. Its own consent version, because typed conversation
-  sends different things than a screen summary.
+  (`conversation-text-context-v2` since 2026-09-26, which adds what is said and the replies
+  voiced by the same service) exist. Its own consent version, because typed conversation sends
+  different things than a screen summary.
 - **Tools:** 23 of the 37 registered. Reads, keeping, correcting, and Hearth-side planning.
   Nine screen-driving or duplicate tools are withheld with a stated reason each; the five
   calendar-write tools are withheld pending device verification.

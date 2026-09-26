@@ -6,8 +6,8 @@
   "scripts": {
     "prepare:web": "node scripts/prepare-web.mjs",
     "cap:sync": "npm run prepare:web && cap sync ios",
-    "test:instant-capture": "node --test tests/instant-capture*.mjs",
-    "test": "node --test tests/*.mjs",
+    "test:instant-capture": "node --import ./tests/support/offline-guard.mjs --test tests/instant-capture*.mjs",
+    "test": "node --import ./tests/support/offline-guard.mjs --test tests/*.mjs",
     "autopilot": "node .hearth/autopilot.mjs",
     "autopilot:status": "node .hearth/autopilot.mjs status",
     "autopilot:dry-run": "node .hearth/autopilot.mjs dry-run",

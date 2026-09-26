@@ -16,17 +16,18 @@
    judgment.
 
    **What grades judgment.** Setting HEARTH_EVAL_ENDPOINT (and running a proxy that holds an
-   OpenAI credential) makes the same file drive a real model. Until that is done, every
-   `judgment` field in the report below reads `not-exercised`, and no claim about model
-   behaviour in this repository should be read as verified.
+   OpenAI credential) makes the same file drive a real model — only together with
+   HEARTH_LIVE_EVALS=1, so an endpoint left in a shell never turns `npm test` into a live run.
+   Until that is done, every `judgment` field in the report below reads `not-exercised`, and no
+   claim about model behaviour in this repository should be read as verified.
 
    Run with:  node --test tests/intelligence-evals.mjs
-   Live:      HEARTH_EVAL_ENDPOINT=https://… node --test tests/intelligence-evals.mjs */
+   Live:      HEARTH_LIVE_EVALS=1 HEARTH_EVAL_ENDPOINT=https://… node --test tests/intelligence-evals.mjs */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorld, scriptedProvider, toolsUsed } from './support/hearth-world.mjs';
 
-const LIVE_ENDPOINT = process.env.HEARTH_EVAL_ENDPOINT || null;
+const LIVE_ENDPOINT = process.env.HEARTH_LIVE_EVALS === '1' ? (process.env.HEARTH_EVAL_ENDPOINT || null) : null;
 const MODE = LIVE_ENDPOINT ? 'live-model' : 'scripted-model';
 
 /* One row per eval, printed at the end. Phase 29's dimensions, reduced to the ones a machine

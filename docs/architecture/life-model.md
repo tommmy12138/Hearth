@@ -261,7 +261,7 @@ Reasons this is not merely an optimization:
 
 Language understanding, ambiguous intent, reasoning, relevance judgment, conversational response, synthesis.
 
-**CURRENT.** The harness is closed and now has a loop above it. `js/agent/agent-kernel.js` validates tool schemas, enforces a policy per tool, checks context revisions, and holds confirmation-required calls. `js/agent/intelligence-runtime.js` orchestrates a conversational turn over it — the same loop text and, later, voice both run. `js/integrations/openai-responses.js` is the only file that knows a provider exists.
+**CURRENT.** The harness is closed and now has a loop above it. `js/agent/agent-kernel.js` validates tool schemas, enforces a policy per tool, checks context revisions, and holds confirmation-required calls. `js/agent/intelligence-runtime.js` orchestrates a conversational turn over it — the same loop text and, later, voice both run. `js/integrations/openai-responses.js` is the only file that knows a provider's thinking API exists, and `js/integrations/openai-speech.js` its speech API; the speech layer is downstream of a turn and never touches the Life Model.
 
 The intelligence is **disabled without both a configured endpoint and a current-version consent**, and that resting state is intended, not a gap. The credential lives on an endpoint the deployer runs; a key in a shipped client is a published key.
 

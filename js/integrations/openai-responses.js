@@ -1,10 +1,12 @@
-/* The one file that knows OpenAI exists.
+/* The file that knows how Hearth thinks with OpenAI.
 
    Everything above it — the runtime, the kernel, the tools, the stores — speaks Hearth. This
    translates, in both directions, and does nothing else. That boundary is not tidiness: the
    Realtime transport will later drive the same runtime and the same tools over a completely
    different wire protocol, and it can only do that if no Hearth file above this one contains
-   the word `function_call_output`.
+   the word `function_call_output`. Its one sibling is `openai-speech.js`, which knows how a
+   reply Hearth already decided on is turned into a voice; nothing else in `js/` knows OpenAI's
+   wire formats.
 
    **API choice.** The Responses API (`POST /v1/responses`), which is OpenAI's current
    interface for tool-capable reasoning. The Assistants API is being retired, and Chat
@@ -24,8 +26,8 @@
    `store: false` the provider keeps nothing between round trips, so anything the model
    worked out before requesting a tool is gone unless Hearth sends it back. OpenAI's
    requirement is to replay every output item between the last user message and the tool
-   result untouched — reasoning items included, which under `store: false` arrive carrying
-   `encrypted_content`. Dropping them does not error; it just makes the model re-derive its
+   result untouched — reasoning items included, which carry `encrypted_content` because every
+   request asks for it (`include: ['reasoning.encrypted_content']`). Dropping them does not error; it just makes the model re-derive its
    plan from scratch on every pass, which is precisely how a turn that should have gone
    resolve → retrieve → answer instead re-resolves, wanders, or answers early. So
    `fromProviderOutput` collects the items to replay in order and `toProviderInput` sends
@@ -34,7 +36,10 @@
 
    **The key is never here.** This talks to an endpoint the deployer configures, which holds
    the credential and forwards to OpenAI. A long-lived key in a client is a key in a
-   published app bundle. `docs/AI.md` records the required proxy contract. */
+   published app bundle. What this may send is the endpoint's own access code, in
+   `X-Hearth-Access`: it unlocks that one proxy and nothing else, and it can be changed there
+   without touching the key. `proxy/hearth-proxy.mjs` is the proxy; `docs/AI.md` records the
+   contract. */
 (function installOpenAIResponses(root, factory) {
   const api = factory();
   if (root) root.HearthOpenAIResponses = api;
@@ -51,7 +56,15 @@
       reasoning model, and the same loop will later carry voice, where seconds are felt. */
   const DEFAULT_MODEL = 'gpt-5.6-terra';
   const DEFAULT_TIMEOUT_MS = 45000;
-  const DEFAULT_MAX_OUTPUT_TOKENS = 1200;
+  /* A ceiling on one pass, and on a reasoning model it covers the reasoning as well as the
+     sentence: `max_output_tokens` counts both. It was 1200, which a sentence never needs and a
+     careful pass over "I met Brian tonight, he's an iOS engineer, add him to…" can spend on
+     thinking alone — and a pass that runs out before it writes anything comes back with nothing
+     to act on, which the user sees as Hearth failing. Nothing is charged for headroom that goes
+     unused; the turn's round-trip budget and the timeout above still bound what one turn can
+     spend. */
+  const DEFAULT_MAX_OUTPUT_TOKENS = 8000;
+  const ACCESS_HEADER = 'X-Hearth-Access';
 
   /* Hearth's tool descriptors into the shape the Responses API wants.
 
@@ -209,9 +222,20 @@
     return { status: 'model_error', message: `The model returned an unexpected response (${status}).` };
   }
 
+  function refusalCode(text) {
+    try {
+      const parsed = JSON.parse(String(text || ''));
+      const code = typeof parsed?.code === 'string' ? parsed.code : parsed?.error?.code;
+      return typeof code === 'string' && /^[a-z0-9_.-]{1,60}$/i.test(code) ? code : null;
+    } catch (error) { return null; }
+  }
+
   function createOpenAIResponsesAdapter({
     getEndpoint,
     getModel = () => DEFAULT_MODEL,
+    /* The proxy's access code, when it has one. Read per request so a correction takes effect on
+       the next sentence, and never put anywhere but the one header. */
+    getAccessCode = () => '',
     fetchImpl = null,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
@@ -248,6 +272,12 @@
         tools: toProviderTools(tools),
         // Hearth carries its own thread and does not want the provider retaining it.
         store: false,
+        /* What makes the reasoning replay above possible at all. Under `store: false` a reasoning
+           item comes back carrying its `encrypted_content` only when this is asked for; without
+           it the item is an id the provider never kept, and sending it back on the next pass of a
+           tool-using turn is refused as an item that cannot be found. Every turn that reached for
+           a tool would fail on its second request. */
+        include: ['reasoning.encrypted_content'],
         max_output_tokens: maxOutputTokens,
         parallel_tool_calls: true
       };
@@ -285,11 +315,12 @@
       }
 
       const startedAt = now();
+      const accessCode = String(getAccessCode() || '').trim();
       let response;
       try {
         response = await doFetch(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...(accessCode ? { [ACCESS_HEADER]: accessCode } : {}) },
           body: JSON.stringify(body),
           signal: controller ? controller.signal : undefined
         });
@@ -303,12 +334,17 @@
       }
 
       if (!response.ok) {
-        let detail = '';
-        try { detail = String(await response.text()).slice(0, 300); } catch (e) { detail = ''; }
-        const described = describeFailure(response.status, detail);
+        let answer = '';
+        try { answer = String(await response.text()).slice(0, 2000); } catch (e) { answer = ''; }
+        const described = describeFailure(response.status, answer.slice(0, 300));
         const failure = new Error(described.message);
         failure.status = described.status;
         failure.httpStatus = response.status;
+        /* Which refusal it was, in the answer's own structured terms and never its free text: the
+           proxy's `access_code_refused`, or OpenAI's code — `invalid_api_key`, `model_not_found`.
+           Two 401s that need different fixes are otherwise the same number. */
+        const code = refusalCode(answer);
+        if (code) failure.reason = code;
         throw failure;
       }
 
@@ -322,10 +358,15 @@
 
       const mapped = fromProviderOutput(payload);
       /* A response with neither text nor a tool call is malformed as far as a turn is
-         concerned: the runtime would end the turn silently and the user would see nothing. */
+         concerned: the runtime would end the turn silently and the user would see nothing.
+         One such response is not malformed at all — the model ran out of its output budget
+         while still thinking — and is named apart, because the fix for it is the budget, not
+         the provider. */
       if (!mapped.text && !mapped.toolCalls.length) {
-        const failure = new Error('Hearth’s intelligence returned nothing usable.');
-        failure.status = 'model_malformed_response';
+        const ranOut = payload?.status === 'incomplete';
+        const failure = new Error(ranOut ? 'Hearth’s intelligence ran out of room before it could answer.' : 'Hearth’s intelligence returned nothing usable.');
+        failure.status = ranOut ? 'model_incomplete' : 'model_malformed_response';
+        if (ranOut) failure.reason = String(payload?.incomplete_details?.reason || 'unknown');
         throw failure;
       }
       if (typeof onRequest === 'function') {
@@ -351,11 +392,15 @@
       return mapped;
     }
 
-    return Object.freeze({ respond, describeRequestShape: () => ({ model: getModel() || DEFAULT_MODEL, endpoint: !!getEndpoint() }) });
+    return Object.freeze({
+      respond,
+      // Whether each part is set, never what it is.
+      describeRequestShape: () => ({ model: getModel() || DEFAULT_MODEL, endpoint: !!getEndpoint(), accessCode: !!String(getAccessCode() || '').trim() })
+    });
   }
 
   return Object.freeze({
-    DEFAULT_MODEL, createOpenAIResponsesAdapter,
+    DEFAULT_MODEL, DEFAULT_MAX_OUTPUT_TOKENS, ACCESS_HEADER, createOpenAIResponsesAdapter,
     toProviderTools, toProviderInput, fromProviderOutput, describeFailure
   });
 });

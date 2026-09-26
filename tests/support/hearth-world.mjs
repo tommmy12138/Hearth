@@ -13,7 +13,11 @@
    suite at a real provider is then a matter of not installing the stub.
 
    Not a test file. Lives under `tests/support/` so `node --test tests/*.mjs` does not
-   collect it. */
+   collect it.
+
+   Importing it installs the offline guard, because a world built with `provider: null` reaches
+   whatever address it was given over the real network: only loopback is allowed from a test. */
+import './offline-guard.mjs';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
@@ -49,6 +53,7 @@ const MODULES = [
   '../../js/agent/intelligence-runtime.js',
   '../../js/agent/turn-receipt.js',
   '../../js/integrations/openai-responses.js',
+  '../../js/integrations/openai-speech.js',
   '../../js/integrations/hearth-agent-bridge.js'
 ];
 
@@ -225,7 +230,7 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
     ['fireside_commitments', '[]']
   ]);
   if (endpoint) storage.set('hearth_intelligence_endpoint_v1', endpoint);
-  if (consent) storage.set('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v1', grantedAt: 1 }));
+  if (consent) storage.set('hearth_conversation_consent_v1', JSON.stringify({ granted: true, version: 'conversation-text-context-v2', grantedAt: 1 }));
 
   const localStorage = {
     getItem(key) { return storage.has(key) ? storage.get(key) : null; },
