@@ -4846,3 +4846,101 @@ pasted after a pre-filled "https://" was saved broken, with no way back but a re
 important) specialists; their findings are applied above. The reasoning `include` was found in
 reconciling them. Amends 2026-09-24 in two lines. Supersedes nothing else. No request to OpenAI was
 made in building or validating it.
+
+## 2026-09-27 — One edge on every page, and Settings drawn as the You screen was
+
+### Context
+
+The owner reported grid and layout problems on every page of the app, worst in Settings and Tales.
+Measured on an iPhone 17 (402×874pt, Dynamic Island inset), in Chrome and in the iOS simulator's
+WKWebView, the causes were specific:
+
+- **Settings.** Its rows were styled for the You screen, as `#screen-profile …` rules. When Settings
+  became a presentation on 2026-09-09 the element carrying that id went away and every one of those
+  rules stopped matching. The rows kept a card's fill from a generic rule and lost the card's padding
+  and corners, so titles and switches sat flush against the edges of a filled box, and each
+  description wrapped at a fixed 210px.
+- **Tales.** The hero card sat inside a wrapper already inset 20px and was given an 18px margin of
+  its own on top, at a fixed 360px width, so it ran off the right side of the screen. The search
+  field, tabs and section labels sat at 20px while the button and books sat at 18px, and a hairline
+  crossed the full width of the phone above the library.
+- **Everywhere else.** Phase 12 (2026-09-10) declared one `--gutter` and recorded that older rules were
+  not swept. My Folks still used 18, 20 and 24px; Settings 20 and 24px; Plan, which mounts the
+  calendar surface drawn for a sheet with its own 14px padding, put its "+" and the current-time
+  marker against the edge of the glass and its month off-centre; the person page inset each section
+  a second time (40px from either edge); the Gathering card's Phase 12 section gap lost to an older
+  `!important` margin; and the `.phone` frame drew a hairline down each side of the screen.
+
+### Decision
+
+- **Every destination's content starts and ends on `--gutter` (18px).** The sweep lives in one block
+  at the end of `css/styles.css`, "One edge, finished", for the reason Phase 12's did: the file is
+  cascade-ordered and most of what it corrects is `!important` further up.
+- **Settings is drawn by the You screen's rules again.** `#screen-profile` is renamed
+  `#hearthSettingsLayer` throughout the stylesheet, which restores the approved card rows exactly;
+  `js/app.js` already addressed the rows by that id. The rows then take the gutter like the rest.
+- **Sheets keep their shared 22px inset**; the person page no longer adds its own on top.
+- **Plan's day bar has two equal sides**, so the month stays over the middle of the week whether or
+  not "Today" is showing, as the bar's own comment always intended; a side that needs more room
+  takes it and the month gives way, so nothing overlaps at large text sizes.
+- **Bar controls meet the gutter with their glyph or words**, not their tap target: the settings
+  gear, "Done", and Plan's "+". Their 44pt and 36pt targets reach outward past the edge instead.
+- **"Reset Hearth" keeps the ember it was written in**, as the one row that cannot be taken back;
+  on the light theme that is `#a8542a`, the ember Hearth already uses for text on paper.
+- **Settings reads at 4.5:1 or better in both themes.** The You screen dimmed every row carrying a
+  value, for rows that once said "Soon"; every such row is live now, so the dimming is gone. On
+  paper, secondary words take the ink the surface already used for its notes (`rgba(48,38,31,.70)`),
+  section labels take `#694615` (Hearth's brass for small labels on paper), and the calendar's status
+  line takes `#a8542a`. Rendered contrast went from as low as 2.6:1 to at least 4.9:1.
+- **Inside a card, text starts where every row's does** (18px). The note and the profile card sat
+  2px further in.
+
+### Rationale
+
+This finishes a decision already made rather than making a new one: one edge was the Phase 12
+decision, and the card rows were the approved Settings design that a markup move silently dropped.
+Nothing was added to any page; every change moves something onto the edge it was meant to share, or
+restores a treatment that had been lost.
+
+### Consequences
+
+- Page insets are set in the final block of `css/styles.css`. A new surface reads `--gutter` rather
+  than choosing its own number.
+- Settings styling addresses `#hearthSettingsLayer`; `#screen-profile` no longer appears in the CSS.
+- No markup, JavaScript, copy or behaviour changed.
+
+### Verification
+
+- Tested in Chrome at 402×874 with the iPhone's safe areas emulated, dark and light: every
+  destination's blocks measure 18→384px, and Plan's month centres on the screen. Also at 375×667,
+  440×956, 320px wide, and at 130%, 160% and 200% text, with nothing overflowing the screen.
+- Tested in the iOS 26.5 simulator (iPhone 17) in the app's own WKWebView, dark and light, using a
+  build made from a scratch copy of `ios/` with a stepping script that exists only in that build.
+- Node suite 1619 tests / 1579 pass / 0 fail / 40 skipped. Browser, each suite alone against a Chrome
+  that could resolve only loopback: navigation 42/42, smoke 186/186, core loop 111/111, groups
+  41/41, contacts 36/36, voice 26/26 (voice needs a fresh browser profile if contacts ran first).
+- Not verified: the owner's iPhone on iOS 27, and a real finger tap. In the simulator the Settings
+  heading shows its keyboard focus ring because the harness opens Settings from script with no tap
+  at all. WebKit records a tap on a button even though the button does not take focus (WebKit bug
+  236782, fixed in Safari 15.5), so after a real tap on the gear the ring should not show.
+
+### In Settings, only rows are cards (the owner's decision, the same day)
+
+Reviving the You screen's rules also drew the section notes ("Hearth works with the parts of your
+life…") and the "Next Hearth Gathering" line as the same filled cards as the rows you can press, so
+the weekly Gathering read as three cards for one setting. Asked whether that should stay, the owner
+chose plain text. The notes now sit on the gutter under their section label, and the next Gathering
+is a quiet line under the day and time it follows from, in the style `.he-setting-next .prow-sub`
+first gave it (the row rules had made it a row's bold title). Rendered contrast: notes 5.2:1 on
+paper and 9.5:1 at night; the next-Gathering line 4.7:1 and 7.7:1.
+
+### Status
+
+Accepted — owner-directed, 2026-09-27 ("fix the grid and layout on every page; Settings and Tales
+worst"), with plain-text explanations in Settings chosen by the owner after review. Reviewed by the
+Hearth Experience specialist: nothing blocking; one important finding (the dimming and light-mode
+contrast above) applied, with its measurement extended to every text style in Settings; the 2px
+inner offset applied; the card question answered above. Two polish notes were checked and left: at
+200% text Plan's "+" glyph grows past the gutter by about 4pt, and the focus rings of the gear and
+"Done" still fit on the screen (the gear's with 2.5pt to spare; "Done"'s ends exactly at the edge).
+Finishes the Phase 12 gutter decision of 2026-09-10 and supersedes nothing.

@@ -2626,23 +2626,23 @@ body[data-theme="day"] .ob-copy{color:#5d4c3c;}
   .t-when.sm{max-width:none !important;text-align:right !important;margin-left:auto !important;flex:0 0 auto !important;}
 
   /* You page: final phone-width clamp. Do not clip section rows or settings values. */
-  #screen-profile,
-  #screen-profile .scroll{
+  #hearthSettingsLayer,
+  #hearthSettingsLayer .scroll{
     width:100% !important;
     max-width:430px !important;
     min-width:0 !important;
     overflow-x:hidden !important;
   }
-  #screen-profile .scroll{
+  #hearthSettingsLayer .scroll{
     padding-left:18px !important;
     padding-right:18px !important;
     padding-bottom:120px !important;
   }
-  #screen-profile .profile-card,
-  #screen-profile .you-profile-card,
-  #screen-profile .connected-note,
-  #screen-profile .settings-group-label,
-  #screen-profile .prow{
+  #hearthSettingsLayer .profile-card,
+  #hearthSettingsLayer .you-profile-card,
+  #hearthSettingsLayer .connected-note,
+  #hearthSettingsLayer .settings-group-label,
+  #hearthSettingsLayer .prow{
     box-sizing:border-box !important;
     width:100% !important;
     max-width:100% !important;
@@ -2650,26 +2650,26 @@ body[data-theme="day"] .ob-copy{color:#5d4c3c;}
     margin-left:0 !important;
     margin-right:0 !important;
   }
-  #screen-profile .profile-card,
-  #screen-profile .you-profile-card{
+  #hearthSettingsLayer .profile-card,
+  #hearthSettingsLayer .you-profile-card{
     display:flex !important;
     align-items:center !important;
     gap:14px !important;
   }
-  #screen-profile .profile-card > div:last-child,
-  #screen-profile .you-profile-card > div:last-child{
+  #hearthSettingsLayer .profile-card > div:last-child,
+  #hearthSettingsLayer .you-profile-card > div:last-child{
     min-width:0 !important;
     flex:1 1 auto !important;
     overflow:visible !important;
   }
-  #screen-profile .prof-name,
-  #screen-profile .prof-sub,
-  #screen-profile .connected-note,
-  #screen-profile .settings-group-label{
+  #hearthSettingsLayer .prof-name,
+  #hearthSettingsLayer .prof-sub,
+  #hearthSettingsLayer .connected-note,
+  #hearthSettingsLayer .settings-group-label{
     overflow-wrap:anywhere !important;
     word-break:normal !important;
   }
-  #screen-profile .prow{
+  #hearthSettingsLayer .prow{
     display:grid !important;
     grid-template-columns:minmax(0,1fr) auto !important;
     align-items:center !important;
@@ -2678,25 +2678,25 @@ body[data-theme="day"] .ob-copy{color:#5d4c3c;}
     padding-left:0 !important;
     padding-right:0 !important;
   }
-  #screen-profile .prow[style*="display:block"]{
+  #hearthSettingsLayer .prow[style*="display:block"]{
     display:block !important;
   }
-  #screen-profile .prow > span:first-child,
-  #screen-profile .prow > div:first-child{
+  #hearthSettingsLayer .prow > span:first-child,
+  #hearthSettingsLayer .prow > div:first-child{
     min-width:0 !important;
     max-width:100% !important;
     overflow:visible !important;
     white-space:normal !important;
     overflow-wrap:anywhere !important;
   }
-  #screen-profile .prow-sub{
+  #hearthSettingsLayer .prow-sub{
     display:block !important;
     max-width:100% !important;
     white-space:normal !important;
     overflow:visible !important;
     overflow-wrap:break-word !important;
   }
-  #screen-profile .pval{
+  #hearthSettingsLayer .pval{
     justify-self:end !important;
     min-width:0 !important;
     max-width:112px !important;
@@ -2706,11 +2706,11 @@ body[data-theme="day"] .ob-copy{color:#5d4c3c;}
     text-align:right !important;
     line-height:1.25 !important;
   }
-  #screen-profile .ptog{
+  #hearthSettingsLayer .ptog{
     justify-self:end !important;
     flex:0 0 42px !important;
   }
-  #screen-profile .theme-toggle{
+  #hearthSettingsLayer .theme-toggle{
     width:100% !important;
     max-width:100% !important;
     min-width:0 !important;
@@ -2718,15 +2718,15 @@ body[data-theme="day"] .ob-copy{color:#5d4c3c;}
     grid-template-columns:repeat(3,minmax(0,1fr)) !important;
     gap:6px !important;
   }
-  #screen-profile .theme-opt{
+  #hearthSettingsLayer .theme-opt{
     min-width:0 !important;
     max-width:100% !important;
     padding-left:4px !important;
     padding-right:4px !important;
   }
   @media (max-width:360px){
-    #screen-profile .scroll{padding-left:16px !important;padding-right:16px !important;}
-    #screen-profile .pval{max-width:96px !important;}
+    #hearthSettingsLayer .scroll{padding-left:16px !important;padding-right:16px !important;}
+    #hearthSettingsLayer .pval{max-width:96px !important;}
   }
 
 /* ===== source: <style id="hearth-change-02-visual-hierarchy"> (originally line 7196) ===== */
@@ -3920,12 +3920,12 @@ body[data-theme="day"] #screen-tales .tales-empty{
    iOS/touch note: no new hover-specific styling is added. */
 
 /* The settings screen should feel like a calm control panel, not a dense list. */
-#screen-profile .scroll{
+#hearthSettingsLayer .scroll{
   padding-top:24px !important;
   padding-bottom:122px !important;
 }
-#screen-profile .profile-card,
-#screen-profile .you-profile-card{
+#hearthSettingsLayer .profile-card,
+#hearthSettingsLayer .you-profile-card{
   margin:2px 0 24px !important;
   padding:18px !important;
   min-height:92px !important;
@@ -3938,8 +3938,8 @@ body[data-theme="day"] #screen-tales .tales-empty{
     inset 0 1px 0 rgba(255,244,225,.060),
     0 18px 42px rgba(0,0,0,.18) !important;
 }
-body[data-theme="day"] #screen-profile .profile-card,
-body[data-theme="day"] #screen-profile .you-profile-card{
+body[data-theme="day"] #hearthSettingsLayer .profile-card,
+body[data-theme="day"] #hearthSettingsLayer .you-profile-card{
   background:
     radial-gradient(82% 92% at 12% 0%, rgba(217,101,53,.065), transparent 70%),
     linear-gradient(180deg, rgba(255,255,255,.70), rgba(255,250,242,.48)) !important;
@@ -3948,7 +3948,7 @@ body[data-theme="day"] #screen-profile .you-profile-card{
     inset 0 1px 0 rgba(255,255,255,.72),
     0 16px 34px rgba(69,42,20,.080) !important;
 }
-#screen-profile .prof-avatar{
+#hearthSettingsLayer .prof-avatar{
   width:56px !important;
   height:56px !important;
   border-radius:20px !important;
@@ -3962,12 +3962,12 @@ body[data-theme="day"] #screen-profile .you-profile-card{
     inset 0 1px 0 rgba(255,244,225,.28),
     0 12px 26px rgba(224,113,62,.18) !important;
 }
-#screen-profile .prof-name{
+#hearthSettingsLayer .prof-name{
   font-size:1.5rem !important;
   line-height:1.05 !important;
   letter-spacing:-.022em !important;
 }
-#screen-profile .prof-sub{
+#hearthSettingsLayer .prof-sub{
   margin-top:4px !important;
   font-family:'Figtree',system-ui,sans-serif !important;
   font-size:0.8rem !important;
@@ -3976,7 +3976,7 @@ body[data-theme="day"] #screen-profile .you-profile-card{
 }
 
 /* Group labels become clear section dividers with more breathing room. */
-#screen-profile .settings-group-label{
+#hearthSettingsLayer .settings-group-label{
   margin:28px 0 10px !important;
   padding:0 !important;
   font-size:0.65625rem !important;
@@ -3986,13 +3986,13 @@ body[data-theme="day"] #screen-profile .you-profile-card{
   color:var(--brass) !important;
   opacity:.92 !important;
 }
-#screen-profile .profile-card + .settings-group-label,
-#screen-profile .you-profile-card + .settings-group-label{
+#hearthSettingsLayer .profile-card + .settings-group-label,
+#hearthSettingsLayer .you-profile-card + .settings-group-label{
   margin-top:8px !important;
 }
 
 /* Connected copy becomes a softer information card, distinct from setting rows. */
-#screen-profile .connected-note{
+#hearthSettingsLayer .connected-note{
   margin:0 0 16px !important;
   padding:15px 16px !important;
   border-radius:21px !important;
@@ -4005,14 +4005,14 @@ body[data-theme="day"] #screen-profile .you-profile-card{
   border:1px solid rgba(255,244,225,.076) !important;
   box-shadow:inset 0 1px 0 rgba(255,244,225,.040) !important;
 }
-body[data-theme="day"] #screen-profile .connected-note{
+body[data-theme="day"] #hearthSettingsLayer .connected-note{
   background:rgba(70,51,36,.025) !important;
   border-color:rgba(70,51,36,.070) !important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.60) !important;
 }
 
 /* Rows stay full-width and easy to tap, but the text no longer feels cramped. */
-#screen-profile .prow{
+#hearthSettingsLayer .prow{
   margin:0 !important;
   padding:16px 0 !important;
   min-height:62px !important;
@@ -4023,19 +4023,19 @@ body[data-theme="day"] #screen-profile .connected-note{
   border-bottom:1px solid rgba(255,244,225,.072) !important;
   color:var(--cream) !important;
 }
-body[data-theme="day"] #screen-profile .prow{
+body[data-theme="day"] #hearthSettingsLayer .prow{
   border-bottom-color:rgba(70,51,36,.070) !important;
 }
-#screen-profile .prow[style*="border:none"]{
+#hearthSettingsLayer .prow[style*="border:none"]{
   border-bottom:0 !important;
 }
-#screen-profile .prow[style*="display:block"]{
+#hearthSettingsLayer .prow[style*="display:block"]{
   display:block !important;
   padding:10px 0 4px !important;
   min-height:0 !important;
 }
-#screen-profile .prow > span:first-child,
-#screen-profile .prow > div:first-child{
+#hearthSettingsLayer .prow > span:first-child,
+#hearthSettingsLayer .prow > div:first-child{
   font-family:'Figtree',system-ui,sans-serif !important;
   font-size:0.89375rem !important;
   line-height:1.25 !important;
@@ -4043,7 +4043,7 @@ body[data-theme="day"] #screen-profile .prow{
   letter-spacing:-.005em !important;
   color:var(--cream) !important;
 }
-#screen-profile .prow-sub{
+#hearthSettingsLayer .prow-sub{
   margin-top:5px !important;
   max-width:265px !important;
   font-size:0.7625rem !important;
@@ -4051,7 +4051,7 @@ body[data-theme="day"] #screen-profile .prow{
   font-weight:450 !important;
   color:var(--muted) !important;
 }
-#screen-profile .pval{
+#hearthSettingsLayer .pval{
   justify-self:end !important;
   padding:5px 9px !important;
   max-width:122px !important;
@@ -4064,13 +4064,13 @@ body[data-theme="day"] #screen-profile .prow{
   background:rgba(255,244,225,.040) !important;
   border:1px solid rgba(255,244,225,.072) !important;
 }
-body[data-theme="day"] #screen-profile .pval{
+body[data-theme="day"] #hearthSettingsLayer .pval{
   background:rgba(70,51,36,.036) !important;
   border-color:rgba(70,51,36,.064) !important;
 }
 
 /* Toggles align with iOS scale and feel easier to read at a glance. */
-#screen-profile .ptog{
+#hearthSettingsLayer .ptog{
   justify-self:end !important;
   width:46px !important;
   height:28px !important;
@@ -4079,16 +4079,16 @@ body[data-theme="day"] #screen-profile .pval{
   border:1px solid rgba(255,244,225,.095) !important;
   box-shadow:inset 0 1px 2px rgba(0,0,0,.18) !important;
 }
-body[data-theme="day"] #screen-profile .ptog{
+body[data-theme="day"] #hearthSettingsLayer .ptog{
   background:rgba(70,51,36,.080) !important;
   border-color:rgba(70,51,36,.072) !important;
   box-shadow:inset 0 1px 2px rgba(69,42,20,.10) !important;
 }
-#screen-profile .ptog.on{
+#hearthSettingsLayer .ptog.on{
   background:linear-gradient(180deg, var(--ember-soft), var(--ember)) !important;
   border-color:rgba(255,244,225,.18) !important;
 }
-#screen-profile .ptog i{
+#hearthSettingsLayer .ptog i{
   width:22px !important;
   height:22px !important;
   top:2px !important;
@@ -4096,57 +4096,57 @@ body[data-theme="day"] #screen-profile .ptog{
   background:#fff8ee !important;
   box-shadow:0 2px 8px rgba(0,0,0,.22) !important;
 }
-#screen-profile .ptog.on i{
+#hearthSettingsLayer .ptog.on i{
   left:20px !important;
 }
 
 /* Appearance picker gets a calmer segmented-control treatment. */
-#screen-profile .theme-toggle{
+#hearthSettingsLayer .theme-toggle{
   margin-top:6px !important;
   padding:5px !important;
   border-radius:19px !important;
   background:rgba(255,244,225,.044) !important;
   border:1px solid rgba(255,244,225,.080) !important;
 }
-body[data-theme="day"] #screen-profile .theme-toggle{
+body[data-theme="day"] #hearthSettingsLayer .theme-toggle{
   background:rgba(70,51,36,.036) !important;
   border-color:rgba(70,51,36,.070) !important;
 }
-#screen-profile .theme-opt{
+#hearthSettingsLayer .theme-opt{
   min-height:39px !important;
   border-radius:14px !important;
   font-size:0.775rem !important;
   font-weight:720 !important;
   color:var(--muted) !important;
 }
-#screen-profile .theme-opt.sel{
+#hearthSettingsLayer .theme-opt.sel{
   background:linear-gradient(180deg, rgba(255,244,225,.105), rgba(255,244,225,.052)) !important;
   color:var(--cream) !important;
   box-shadow:inset 0 0 0 1px rgba(255,244,225,.10) !important;
 }
-body[data-theme="day"] #screen-profile .theme-opt.sel{
+body[data-theme="day"] #hearthSettingsLayer .theme-opt.sel{
   background:rgba(255,255,255,.66) !important;
   box-shadow:inset 0 0 0 1px rgba(70,51,36,.070) !important;
 }
 
 /* Small-screen protection: keep values compact without clipping. */
 @media (max-width:360px){
-  #screen-profile .profile-card,
-  #screen-profile .you-profile-card{
+  #hearthSettingsLayer .profile-card,
+  #hearthSettingsLayer .you-profile-card{
     padding:16px !important;
     border-radius:26px !important;
   }
-  #screen-profile .prof-avatar{
+  #hearthSettingsLayer .prof-avatar{
     width:52px !important;
     height:52px !important;
   }
-  #screen-profile .prow{
+  #hearthSettingsLayer .prow{
     column-gap:10px !important;
   }
-  #screen-profile .prow-sub{
+  #hearthSettingsLayer .prow-sub{
     max-width:220px !important;
   }
-  #screen-profile .pval{
+  #hearthSettingsLayer .pval{
     max-width:104px !important;
     padding-left:8px !important;
     padding-right:8px !important;
@@ -4562,17 +4562,17 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
 /* Change 17: clean professional Profile/You page treatment.
    Replaces the previous row-clipping layout fixes with one intentional settings-card system.
    No JS, navigation, hover states, or behavior changes. */
-#screen-profile,
-#screen-profile .scroll{
+#hearthSettingsLayer,
+#hearthSettingsLayer .scroll{
   overflow-x:hidden !important;
 }
-#screen-profile .scroll{
+#hearthSettingsLayer .scroll{
   padding:20px 20px 132px !important;
 }
-#screen-profile .profile-card,
-#screen-profile .connected-note,
-#screen-profile .settings-group-label,
-#screen-profile .prow{
+#hearthSettingsLayer .profile-card,
+#hearthSettingsLayer .connected-note,
+#hearthSettingsLayer .settings-group-label,
+#hearthSettingsLayer .prow{
   box-sizing:border-box !important;
   width:100% !important;
   max-width:100% !important;
@@ -4581,7 +4581,7 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
 }
 
 /* Profile identity card */
-#screen-profile .profile-card{
+#hearthSettingsLayer .profile-card{
   margin:0 0 28px !important;
   padding:20px 20px !important;
   border-radius:32px !important;
@@ -4594,7 +4594,7 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
   align-items:center !important;
   gap:18px !important;
 }
-#screen-profile .prof-avatar{
+#hearthSettingsLayer .prof-avatar{
   width:76px !important;
   height:76px !important;
   border-radius:24px !important;
@@ -4605,22 +4605,22 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
   box-shadow:inset 0 1px 0 rgba(255,255,255,.22), 0 12px 26px rgba(232,111,63,.22) !important;
   flex:0 0 auto !important;
 }
-#screen-profile .profile-card > div:last-child{
+#hearthSettingsLayer .profile-card > div:last-child{
   min-width:0 !important;
 }
-#screen-profile .prof-name{
+#hearthSettingsLayer .prof-name{
   font-size:1.75rem !important;
   line-height:1.05 !important;
   letter-spacing:-.02em !important;
 }
-#screen-profile .prof-sub{
+#hearthSettingsLayer .prof-sub{
   margin-top:6px !important;
   font-size:0.9375rem !important;
   color:rgba(255,243,227,.68) !important;
 }
 
 /* Section labels */
-#screen-profile .settings-group-label{
+#hearthSettingsLayer .settings-group-label{
   margin:24px 0 10px !important;
   padding:0 !important;
   font-size:0.71875rem !important;
@@ -4629,7 +4629,7 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
 }
 
 /* Connected note becomes a soft intro card, not a row in the list. */
-#screen-profile .connected-note{
+#hearthSettingsLayer .connected-note{
   margin:0 0 14px !important;
   padding:18px 20px !important;
   border-radius:26px !important;
@@ -4644,7 +4644,7 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
 }
 
 /* Settings rows: individual rounded cards, not a squared-off table. */
-#screen-profile .prow{
+#hearthSettingsLayer .prow{
   min-height:82px !important;
   margin:10px 0 !important;
   padding:18px 18px !important;
@@ -4659,11 +4659,11 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
   box-shadow:inset 0 1px 0 rgba(255,243,227,.05) !important;
   overflow:hidden !important;
 }
-#screen-profile .prow[style*="border:none"]{
+#hearthSettingsLayer .prow[style*="border:none"]{
   border:1px solid rgba(255,243,227,.105) !important;
 }
-#screen-profile .prow > span:first-child,
-#screen-profile .prow > div:first-child{
+#hearthSettingsLayer .prow > span:first-child,
+#hearthSettingsLayer .prow > div:first-child{
   min-width:0 !important;
   max-width:100% !important;
   overflow:visible !important;
@@ -4675,7 +4675,7 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
   line-height:1.25 !important;
   color:rgba(255,243,227,.94) !important;
 }
-#screen-profile .prow-sub{
+#hearthSettingsLayer .prow-sub{
   display:block !important;
   max-width:100% !important;
   margin-top:7px !important;
@@ -4689,7 +4689,7 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
 }
 
 /* Right-side controls */
-#screen-profile .ptog{
+#hearthSettingsLayer .ptog{
   justify-self:end !important;
   width:48px !important;
   height:30px !important;
@@ -4699,22 +4699,22 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
   box-shadow:inset 0 1px 0 rgba(255,243,227,.06) !important;
   flex:0 0 auto !important;
 }
-#screen-profile .ptog i{
+#hearthSettingsLayer .ptog i{
   width:24px !important;
   height:24px !important;
   top:2px !important;
   left:2px !important;
   background:#fff5e8 !important;
 }
-#screen-profile .ptog.on{
+#hearthSettingsLayer .ptog.on{
   background:linear-gradient(180deg,#ff9b69,#df6840) !important;
   border-color:rgba(255,198,158,.42) !important;
   box-shadow:0 6px 16px rgba(223,104,64,.2), inset 0 1px 0 rgba(255,255,255,.22) !important;
 }
-#screen-profile .ptog.on i{
+#hearthSettingsLayer .ptog.on i{
   left:20px !important;
 }
-#screen-profile .pval{
+#hearthSettingsLayer .pval{
   justify-self:end !important;
   max-width:118px !important;
   padding:8px 13px !important;
@@ -4732,12 +4732,12 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
 }
 
 /* Disabled / soon rows should look intentionally quiet, not broken. */
-#screen-profile .prow:has(.pval){
+#hearthSettingsLayer .prow:has(.pval){
   opacity:.82 !important;
 }
 
 /* Appearance segmented control stays inside the same card language. */
-#screen-profile .theme-toggle{
+#hearthSettingsLayer .theme-toggle{
   width:100% !important;
   max-width:100% !important;
   display:grid !important;
@@ -4747,51 +4747,51 @@ body[data-theme="day"] #screen-profile .theme-opt.sel{
   border-radius:16px !important;
   background:rgba(255,243,227,.055) !important;
 }
-#screen-profile .theme-opt{
+#hearthSettingsLayer .theme-opt{
   min-width:0 !important;
   padding:10px 6px !important;
   border-radius:12px !important;
 }
 
 /* Light mode equivalent: warm paper, still rounded and premium. */
-body[data-theme="day"] #screen-profile .profile-card{
+body[data-theme="day"] #hearthSettingsLayer .profile-card{
   border-color:rgba(48,38,31,.10) !important;
   background:
     radial-gradient(110% 90% at 8% 0%, rgba(207,96,55,.11), transparent 48%),
     linear-gradient(180deg, rgba(255,255,255,.78), rgba(255,250,242,.62)) !important;
   box-shadow:0 14px 32px rgba(69,42,20,.10), inset 0 1px 0 rgba(255,255,255,.7) !important;
 }
-body[data-theme="day"] #screen-profile .prof-sub{color:rgba(48,38,31,.60) !important;}
-body[data-theme="day"] #screen-profile .settings-group-label{color:rgba(152,113,54,.92) !important;}
-body[data-theme="day"] #screen-profile .connected-note,
-body[data-theme="day"] #screen-profile .prow{
+body[data-theme="day"] #hearthSettingsLayer .prof-sub{color:rgba(48,38,31,.60) !important;}
+body[data-theme="day"] #hearthSettingsLayer .settings-group-label{color:rgba(152,113,54,.92) !important;}
+body[data-theme="day"] #hearthSettingsLayer .connected-note,
+body[data-theme="day"] #hearthSettingsLayer .prow{
   border-color:rgba(48,38,31,.09) !important;
   background:linear-gradient(180deg, rgba(255,255,255,.72), rgba(255,250,242,.58)) !important;
   box-shadow:0 10px 26px rgba(69,42,20,.055), inset 0 1px 0 rgba(255,255,255,.7) !important;
 }
-body[data-theme="day"] #screen-profile .connected-note{color:rgba(48,38,31,.70) !important;}
-body[data-theme="day"] #screen-profile .prow > span:first-child,
-body[data-theme="day"] #screen-profile .prow > div:first-child{color:rgba(48,38,31,.94) !important;}
-body[data-theme="day"] #screen-profile .prow-sub{color:rgba(48,38,31,.58) !important;}
-body[data-theme="day"] #screen-profile .ptog{
+body[data-theme="day"] #hearthSettingsLayer .connected-note{color:rgba(48,38,31,.70) !important;}
+body[data-theme="day"] #hearthSettingsLayer .prow > span:first-child,
+body[data-theme="day"] #hearthSettingsLayer .prow > div:first-child{color:rgba(48,38,31,.94) !important;}
+body[data-theme="day"] #hearthSettingsLayer .prow-sub{color:rgba(48,38,31,.58) !important;}
+body[data-theme="day"] #hearthSettingsLayer .ptog{
   border-color:rgba(48,38,31,.11) !important;
   background:rgba(48,38,31,.065) !important;
 }
-body[data-theme="day"] #screen-profile .ptog i{background:#fffaf1 !important;}
-body[data-theme="day"] #screen-profile .pval{
+body[data-theme="day"] #hearthSettingsLayer .ptog i{background:#fffaf1 !important;}
+body[data-theme="day"] #hearthSettingsLayer .pval{
   border-color:rgba(48,38,31,.08) !important;
   background:rgba(48,38,31,.045) !important;
   color:rgba(48,38,31,.55) !important;
 }
-body[data-theme="day"] #screen-profile .theme-toggle{background:rgba(48,38,31,.045) !important;}
+body[data-theme="day"] #hearthSettingsLayer .theme-toggle{background:rgba(48,38,31,.045) !important;}
 
 @media (max-width:380px){
-  #screen-profile .scroll{padding-left:16px !important; padding-right:16px !important;}
-  #screen-profile .profile-card{padding:18px !important; border-radius:28px !important;}
-  #screen-profile .prof-avatar{width:68px !important; height:68px !important; border-radius:22px !important;}
-  #screen-profile .prof-name{font-size:1.625rem !important;}
-  #screen-profile .prow{padding:17px 16px !important; border-radius:22px !important; column-gap:12px !important;}
-  #screen-profile .pval{max-width:96px !important;}
+  #hearthSettingsLayer .scroll{padding-left:16px !important; padding-right:16px !important;}
+  #hearthSettingsLayer .profile-card{padding:18px !important; border-radius:28px !important;}
+  #hearthSettingsLayer .prof-avatar{width:68px !important; height:68px !important; border-radius:22px !important;}
+  #hearthSettingsLayer .prof-name{font-size:1.625rem !important;}
+  #hearthSettingsLayer .prow{padding:17px 16px !important; border-radius:22px !important; column-gap:12px !important;}
+  #hearthSettingsLayer .pval{max-width:96px !important;}
 }
 
 /* ===== source: <style unnamed block, originally at line 9500> (originally line 9500) ===== */
@@ -6356,37 +6356,37 @@ body[data-theme="day"] .he-calendar-export-card{border-color:rgba(48,38,31,.12);
 /* ===== source: <style id="hearth-mvp-gentle-reminders-style"> (originally line 11867) ===== */
 
 /* MVP Gentle Reminders: settings-only notification controls. */
-#screen-profile .ptog{
+#hearthSettingsLayer .ptog{
   background:linear-gradient(180deg, rgba(248,236,220,.16), rgba(248,236,220,.07)) !important;
   border:1px solid rgba(248,236,220,.16) !important;
   box-shadow:inset 0 1px 2px rgba(0,0,0,.22), inset 0 0 0 1px rgba(255,255,255,.025) !important;
 }
-#screen-profile .ptog.on{
+#hearthSettingsLayer .ptog.on{
   background:linear-gradient(180deg, rgba(240,161,103,.95), rgba(224,113,62,.96)) !important;
   border-color:rgba(255,204,159,.46) !important;
   box-shadow:0 7px 18px rgba(224,113,62,.24), inset 0 1px 0 rgba(255,255,255,.24) !important;
 }
-#screen-profile .ptog:not(.on) i{opacity:.82 !important;}
-body[data-theme="day"] #screen-profile .ptog{
+#hearthSettingsLayer .ptog:not(.on) i{opacity:.82 !important;}
+body[data-theme="day"] #hearthSettingsLayer .ptog{
   background:linear-gradient(180deg, rgba(120,96,74,.15), rgba(120,96,74,.075)) !important;
   border-color:rgba(69,42,20,.12) !important;
   box-shadow:inset 0 1px 2px rgba(69,42,20,.12), inset 0 1px 0 rgba(255,255,255,.55) !important;
 }
-body[data-theme="day"] #screen-profile .ptog.on{
+body[data-theme="day"] #hearthSettingsLayer .ptog.on{
   background:linear-gradient(180deg, rgba(244,177,132,.98), rgba(217,101,53,.95)) !important;
   border-color:rgba(217,101,53,.34) !important;
   box-shadow:0 7px 18px rgba(217,101,53,.18), inset 0 1px 0 rgba(255,255,255,.42) !important;
 }
-body[data-theme="day"] #screen-profile .ptog.on i{
+body[data-theme="day"] #hearthSettingsLayer .ptog.on i{
   background:#fffaf1 !important;
   box-shadow:0 2px 8px rgba(69,42,20,.18) !important;
 }
-#screen-profile .appearance-row .theme-opt.sel{
+#hearthSettingsLayer .appearance-row .theme-opt.sel{
   background:linear-gradient(180deg, rgba(248,236,220,.18), rgba(248,236,220,.08)) !important;
   color:var(--cream) !important;
   box-shadow:0 8px 18px rgba(0,0,0,.10), inset 0 0 0 1px rgba(248,236,220,.10) !important;
 }
-body[data-theme="day"] #screen-profile .appearance-row .theme-opt.sel{
+body[data-theme="day"] #hearthSettingsLayer .appearance-row .theme-opt.sel{
   background:linear-gradient(180deg, rgba(255,255,255,.84), rgba(255,250,242,.72)) !important;
   color:rgba(48,38,31,.88) !important;
   box-shadow:0 8px 18px rgba(69,42,20,.06), inset 0 0 0 1px rgba(69,42,20,.055) !important;
@@ -6395,7 +6395,7 @@ body[data-theme="day"] #screen-profile .appearance-row .theme-opt.sel{
 /* ===== source: <style id="hearth-appearance-alignment-fix"> (originally line 12095) ===== */
 
 /* Keep Appearance aligned with the rest of the You settings: full-width, no extra card shell. */
-#screen-profile .appearance-row{
+#hearthSettingsLayer .appearance-row{
   display:block !important;
   width:100% !important;
   max-width:100% !important;
@@ -6408,12 +6408,12 @@ body[data-theme="day"] #screen-profile .appearance-row .theme-opt.sel{
   box-shadow:none !important;
   overflow:visible !important;
 }
-body[data-theme="day"] #screen-profile .appearance-row{
+body[data-theme="day"] #hearthSettingsLayer .appearance-row{
   background:transparent !important;
   border:0 !important;
   box-shadow:none !important;
 }
-#screen-profile .appearance-row .theme-toggle{
+#hearthSettingsLayer .appearance-row .theme-toggle{
   width:100% !important;
   max-width:100% !important;
   margin:0 !important;
@@ -6426,12 +6426,12 @@ body[data-theme="day"] #screen-profile .appearance-row{
   border:1px solid rgba(255,243,227,.080) !important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.045) !important;
 }
-body[data-theme="day"] #screen-profile .appearance-row .theme-toggle{
+body[data-theme="day"] #hearthSettingsLayer .appearance-row .theme-toggle{
   background:rgba(70,51,36,.036) !important;
   border-color:rgba(70,51,36,.070) !important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.55) !important;
 }
-#screen-profile .appearance-row .theme-opt{
+#hearthSettingsLayer .appearance-row .theme-opt{
   width:100% !important;
   min-width:0 !important;
   min-height:42px !important;
@@ -6646,12 +6646,12 @@ select:focus-visible,
   color:inherit;
   font:inherit;
 }
-#screen-profile .ptog{
+#hearthSettingsLayer .ptog{
   padding:0;
   appearance:none;
   -webkit-appearance:none;
 }
-#screen-profile .prow-action{
+#hearthSettingsLayer .prow-action{
   width:auto;
   border-left:0;
   border-right:0;
@@ -6997,7 +6997,7 @@ html{ font-size:16px; }
 
 /* The settings-row value chip was capped at a fixed 96px, so "Configure" clipped once the
    label grew. 6rem is the same 96px at the default size and grows with the text from there. */
-#screen-profile .pval{ max-width:6rem !important; }
+#hearthSettingsLayer .pval{ max-width:6rem !important; }
 
 /* Avatar initials are a badge inside a fixed-size chip, not body text — the person's real
    name sits beside them and does scale. Left in px so two letters cannot outgrow the tile. */
@@ -7855,12 +7855,12 @@ body.conversation-hearth .hearth-dock{display:none}
    A settings row is drawn only where the thing behind it exists: the voice, the address
    Hearth thinks at, the way in to a conversation. Each of those rows carries the `hidden`
    attribute and each was on screen anyway — `.prow` sets its own `display`, and
-   `#screen-profile .prow` sets it `!important`, both of which outrank the browser's own
+   `#hearthSettingsLayer .prow` sets it `!important`, both of which outrank the browser's own
    rule for `[hidden]`. So You showed three switches with no explanatory line beneath them
    that could not be switched on, on the one screen whose whole job is to say plainly what
    Hearth can and cannot do here. The attribute was right everywhere; nothing honoured it. */
 .prow[hidden],
-#screen-profile .prow[hidden]{display:none !important}
+#hearthSettingsLayer .prow[hidden]{display:none !important}
 
 
 /* ===== source: <style id="hearth-first-meeting"> ===== */
@@ -8432,7 +8432,9 @@ body[data-theme="day"] #screen-circle .circle-action{box-shadow:none !important}
    other row that does something sat narrower than the rows around them, with their text
    centred — one settings list drawn two different ways down the same edge. The refinements
    that used to correct this were written against `#screen-profile`, which stopped existing
-   when Settings became a presentation. Said once, on the rows themselves. */
+   when Settings became a presentation. Said once, on the rows themselves.
+   (2026-09-27: those refinements now name `#hearthSettingsLayer`, so the rows are drawn as
+   the You screen drew them, and their width is set there.) */
 .settings-layer .prow{width:auto}
 .settings-layer button.prow, .settings-layer .prow-action{
   width:calc(100% - 48px); text-align:left; font:inherit; color:var(--cream);
@@ -8523,3 +8525,123 @@ body[data-theme="day"] #screen-circle .circle-action{box-shadow:none !important}
 @media (prefers-reduced-motion: reduce){
   .today-person,.today-link{transition:none}
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════════════
+   One edge, finished (2026-09-27)
+
+   Phase 12 declared one gutter and applied it to the rules it was writing, and said
+   plainly that the older rules were not swept. On a phone the difference showed: My Folks
+   put its search, its people and its section labels on three different edges (18, 20 and
+   24px); Tales held its hero card in a 20px wrapper and then gave the card an 18px margin
+   of its own, so the card ran off the right side of the screen; Settings sat at 20 and
+   24px; and Plan, which borrows the calendar sheet's layout without the sheet's padding,
+   drew its "+" and the current-time marker against the glass. This is that sweep. Every
+   destination's content now starts and ends on `--gutter`; sheets keep the 22px inset
+   they already share.
+
+   Appended last for the same reason Phase 12 was: most of what it corrects is declared
+   `!important` further up, and this file is cascade-ordered.
+   ═══════════════════════════════════════════════════════════════════════════════════ */
+
+/* The side borders frame a phone-sized column in a desktop browser. On a phone the column
+   is the screen, and they drew a hairline down each edge of it. */
+@media (max-width:440px){
+  .phone{border-left:0; border-right:0}
+}
+
+/* The title sits on the gutter, so the one control opposite it does too: its glyph, not
+   the 44pt target around it, which reaches past the edge the way an iOS bar button does. */
+.header-settings{margin-right:calc((21px - 44px) / 2)}
+
+/* ── Tending ─────────────────────────────────────────────────────────────────────────
+   Phase 12 gave the Gathering a section's worth of air, but an older `!important` margin
+   kept it six pixels under the last "Coming up" row. */
+#screen-home #hearthEveningLegend.hearth-evening-legend{margin-top:var(--section-gap) !important}
+
+/* ── My Folks ──────────────────────────────────────────────────────────────────────── */
+#screen-circle .folks-search{margin-left:var(--gutter); margin-right:var(--gutter)}
+#screen-circle .cat-header{padding-left:var(--gutter) !important; padding-right:var(--gutter) !important}
+#screen-circle .folk-card{margin-left:var(--gutter) !important; margin-right:var(--gutter) !important}
+#screen-circle .hearth-groups-shelf{margin-left:var(--gutter); margin-right:var(--gutter)}
+#screen-circle .hearth-groups-heading{padding-left:0; padding-right:0}
+
+/* ── Tales ───────────────────────────────────────────────────────────────────────────
+   The wrapper holds the hero card on the gutter; the card adds no margin of its own. */
+#screen-tales .tales-hero-wrap{margin-left:var(--gutter) !important; margin-right:var(--gutter) !important}
+#screen-tales .tales-feature-card{margin-left:0 !important; margin-right:0 !important}
+#screen-tales .tales-search{margin-left:var(--gutter) !important; margin-right:var(--gutter) !important}
+#screen-tales .tales-library-tabs,
+#screen-tales .tales-book-section-head,
+#screen-tales .tales-journal-head,
+#screen-tales #talesJournalList{margin-left:var(--gutter); margin-right:var(--gutter)}
+/* The library was divided from the card above it by a hairline across the whole width of
+   the phone, the only one on any destination. Sections are separated by air. */
+#screen-tales .tales-library-section{border-top:0 !important}
+
+/* ── Plan ────────────────────────────────────────────────────────────────────────────
+   The body takes the gutter, and the sentence about the calendar stops adding its own. */
+.plan-body{padding-left:var(--gutter); padding-right:var(--gutter)}
+.plan-body .hcal-standing{margin-left:0 !important; margin-right:0 !important}
+/* The bar reaches back out so the "+" glyph, not its 36pt target, meets the gutter under
+   the settings glyph. Plan has no close button, and the bar's columns were sized by their
+   contents, so the month sat left of the week and slid further left whenever "Today"
+   appeared. Two equal sides keep it over the middle of the week, as the bar's own comment
+   intends; a side that cannot fit its contents still takes the room it needs, and the
+   month is the one that gives way. */
+.plan-body .hcal-daybar{margin-left:-11px; margin-right:-11px;
+  grid-template-columns:1fr minmax(0,auto) 1fr}
+.plan-body .hcal-daybar-trail{min-width:auto}
+
+/* ── Settings ────────────────────────────────────────────────────────────────────────
+   The rows are drawn by the You screen's rules again (see `.settings-layer .prow`); here
+   they, and the bar above them, meet the gutter. "Done" is a text button, so its words
+   rather than its padding end on the edge. */
+.settings-bar{padding-left:var(--gutter); padding-right:var(--gutter)}
+.settings-close{margin-right:-14px}
+#hearthSettingsLayer .scroll{padding-left:var(--gutter) !important; padding-right:var(--gutter) !important}
+/* Resetting is the one row that cannot be taken back, and its title was written in the
+   ember to say so. The row rules paint every title cream `!important`, so it is said again. */
+:root body #hearthSettingsLayer .prow > span:first-child[style*="--ember"]{color:var(--ember-soft) !important}
+/* On paper the soft ember is too faint to read; this is the ember Hearth already writes in there. */
+:root body[data-theme="day"] #hearthSettingsLayer .prow > span:first-child[style*="--ember"]{color:#a8542a !important}
+/* The You screen dimmed every row carrying a value, for rows that once said "Soon". Every one of
+   them is live now (Allow, Export, Configure, Reset), and the dimming read as unavailable while
+   taking their words below a readable contrast. */
+#hearthSettingsLayer .prow:has(.pval){opacity:1 !important}
+/* Text inside a card starts where every row's does. The profile card sat 2px in. */
+#hearthSettingsLayer .profile-card{padding-left:18px !important; padding-right:18px !important}
+/* The explanations are words to read, not rows to press (the owner's decision, 2026-09-27). Drawn
+   as cards they looked like controls, and the weekly Gathering read as three cards for one
+   setting. They sit on the gutter under their section label; only rows are cards. */
+:root body[data-theme] #hearthSettingsLayer .connected-note,
+:root body[data-theme] #hearthSettingsLayer .prow.he-setting-next{
+  margin:0 0 12px !important; padding:0 !important; min-height:0 !important;
+  background:none !important; border:0 !important; border-radius:0 !important; box-shadow:none !important;
+}
+:root body[data-theme] #hearthSettingsLayer .prow.he-setting-next{margin-bottom:0 !important}
+/* When the next Gathering is, as a quiet line under the day and time it follows from, the way
+   `.he-setting-next .prow-sub` first wrote it. The row rules had made it a row's bold title. */
+:root body[data-theme] #hearthSettingsLayer #youGatheringNext{
+  margin:0 !important; max-width:none !important;
+  font:600 0.78125rem/1.5 "Figtree",sans-serif !important; color:var(--muted) !important;
+}
+/* On paper, the secondary words in Settings read at 2.6–4.5:1. They take the ink this surface
+   already uses for its notes (5:1 or better), section labels take the brass Hearth uses for small
+   labels on paper, and the calendar's status line takes the ember written on paper. */
+body[data-theme="day"] #hearthSettingsLayer .prow-sub,
+body[data-theme="day"] #hearthSettingsLayer .pval,
+body[data-theme="day"] #hearthSettingsLayer .prof-sub,
+body[data-theme="day"] #hearthSettingsLayer .theme-opt:not(.sel){color:rgba(48,38,31,.70) !important}
+body[data-theme="day"] #hearthSettingsLayer .settings-group-label{color:#694615 !important}
+body[data-theme="day"] #hearthSettingsLayer .prow-status{color:#a8542a !important}
+
+/* ── Sheets ──────────────────────────────────────────────────────────────────────────
+   A sheet holds its content 22px in. Each section of the person page added 18px more of
+   its own, a card inset inside a card, which left a person's name and everything Hearth
+   remembers about them 40px from either edge. */
+#sheet #personBookCover,
+#sheet #personKnowledge,
+#sheet #personPlanHistory,
+#sheet .history-nest{margin-left:0 !important; margin-right:0 !important}
+/* The line under "Add a memory" follows its title's edge rather than centring beneath it. */
+#hearthCapture .fs-rest{text-align:left}
