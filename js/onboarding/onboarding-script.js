@@ -73,11 +73,10 @@
     playLabel: 'Tap to hear',
     playingLabel: 'Playing…',
     action: 'This one.',
-    /* Said only where it is true: no voice provider is configured, so what just played was
-       the device reading a line, not Hearth. Leaving this out would let someone choose a
-       voice believing they had heard their Hearth speak. */
-    standInNote: 'Your device is reading these for now, so you can hear the difference. Hearth will have its own voice on this phone soon.',
-    unavailableNote: 'This phone can’t play a sample right now. Pick whichever sounds more like you — I’ll remember it for when I can speak.'
+    /* Hearth's voice is its natural voice or nothing — never the device reading a line in its
+       place — and that voice needs Hearth to be set up to speak, which happens after this. So
+       until then no sample plays, and this says why rather than leaving a silent choice. */
+    unavailableNote: 'Pick whichever feels more like you — I’ll remember it, and use it whenever I speak.'
   });
 
   /* ── The meeting ─────────────────────────────────────────────────────── */

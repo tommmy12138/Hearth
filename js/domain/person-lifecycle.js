@@ -121,8 +121,15 @@
        An identity link is proof. A shared phone number is near-proof. A name is not: two people
        are called Alex Chen, and a promotion that merged them would put one person's memories on
        the other, which is not a mistake the user can see or undo. So a name-only match is
-       reported as a *possible* duplicate for the caller to ask about, never silently reused. */
-    function findExisting(identity = {}) {
+       reported as a *possible* duplicate for the caller to ask about, never silently reused.
+
+       `firstName` adds one more rung, for the two roads a conversation takes into My Folks:
+       somebody Hearth holds by a first name alone and with no contact behind them — "Josh", kept
+       from "I met Josh tonight" before Josh was in the address book — may be the "Josh Park" the
+       user brings up now. That is a question too, never a second Josh made in silence. The add
+       form's own duplicate question (`hearthFindLikelyDuplicate` in app.js) does not use it, and
+       the form adds with `allowNameMatch`, so this rung never stops somebody added by hand. */
+    function findExisting(identity = {}, { firstName = false } = {}) {
       const provider = String(identity.provider || '').trim();
       const providerId = String(identity.providerId || identity.contactId || '').trim();
       const wantedPhones = new Set([
@@ -152,6 +159,12 @@
       if (term) {
         const named = active().filter(person => helpers().normalizeName(person.name) === term);
         if (named.length) return { person: named[0], via: 'name', certain: false, candidates: named.map(compact) };
+      }
+      const words = helpers().wordsOf(identity.displayName || identity.name);
+      if (firstName && words.length > 1) {
+        const byFirst = active().filter(person => helpers().normalizeName(person.name) === words[0]
+          && !identityLinks(person).some(link => link.provider === APPLE_CONTACTS));
+        if (byFirst.length) return { person: byFirst[0], via: 'first_name', certain: false, candidates: byFirst.map(compact) };
       }
       return null;
     }
@@ -200,7 +213,7 @@
       const why = String(reason || '').trim();
       if (!why) return { ok: false, reason: 'reason_required' };
 
-      const existing = findExisting(identity);
+      const existing = findExisting(identity, { firstName: true });
       if (existing?.certain) {
         // Already here. Make sure the link is recorded, then hand back who they are.
         if (attach(existing.person, identity) && !persist(list())) return { ok: false, reason: 'persistence_failed' };
@@ -251,7 +264,7 @@
       const why = String(reason || '').trim();
       if (!why) return { ok: false, reason: 'reason_required' };
 
-      const existing = findExisting({ displayName: cleaned });
+      const existing = findExisting({ displayName: cleaned }, { firstName: true });
       if (existing && !allowNameMatch) {
         return { ok: false, reason: 'possible_duplicate', candidates: existing.candidates || [compact(existing.person)] };
       }

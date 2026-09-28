@@ -43,6 +43,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCRIPTED_MODEL } from '../support/contact-dogfood.mjs';
 
+/* Retired, 2026-09-28. Everything described above is Apple's synthesizer answering Hearth, and
+   there is none left to validate: HearthSpeechPlugin has no `speak`, and Hearth's replies are said
+   in its natural voice or not at all — the owner's rule, recorded in docs/DECISIONS.md. The player
+   and the audio session are validated by tests/tools/ios-natural-voice-validation.mjs. The file is
+   kept only until the owner decides whether to delete it; it is not to be revived by giving the
+   plugin a synthesizer back. */
+console.error('ios-voice-validation is retired: HearthSpeechPlugin has no synthesizer. Run tests/tools/ios-natural-voice-validation.mjs instead.');
+process.exit(2);
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BUNDLE_ID = 'com.hearth.relationships';
 const DEVICE_NAME = 'Hearth Voice Validation';

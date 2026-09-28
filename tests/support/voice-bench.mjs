@@ -1,10 +1,14 @@
 /* The conversation sheet, spoken to — a bench shared by the tests that talk to it.
 
    Loads the real sheet (js/integrations/conversation-surface.js), the real speech controller and
-   the real voices into the real Hearth of tests/support/hearth-world.mjs, with a stand-in for the
-   HearthSpeech plugin in the plugin's own shapes, and drives it as a person would: hold the hearth,
-   words arrive, tap to finish, the turn runs. Used by tests/spoken-replies.mjs (the phone's own
-   voice) and tests/natural-voice.mjs (Hearth's natural voice, with the phone's behind it).
+   the real natural voice into the real Hearth of tests/support/hearth-world.mjs, with a stand-in for
+   the HearthSpeech plugin in the plugin's own shapes, and drives it as a person would: hold the
+   hearth, words arrive, tap to finish, the turn runs. Used by tests/spoken-replies.mjs and
+   tests/natural-voice.mjs.
+
+   Hearth's only voice is its natural one. Here that voice's "audio" is the words it was asked to
+   say, as bytes, so the stand-in player can report exactly what Hearth said aloud (`spoken`) —
+   and nothing is ever reached but this file.
 
    Not a test file: it lives under tests/support/ so `node --test tests/*.mjs` does not collect it. */
 import fs from 'node:fs';
@@ -43,20 +47,55 @@ export const situationOf = body => (body.input || [])
 export const call = (name, args) => ({ toolCalls: [{ name, arguments: args }] });
 export const recently = () => new Date(Date.now() - 60 * 1000).toISOString();
 
-/* The plugin, in its own shapes, doing what the Swift does: `speak` replaces whatever is being
-   said and refuses while the microphone is open; starting to listen silences Hearth. It also
-   keeps the ledger the assertions read.
+/* What the natural voice sounds like on this bench: the words it was asked to say, marked, as
+   bytes. The stand-in player reads them back, so a test can hear what Hearth said. */
+const VOICE_MARK = 'hearth-voice:';
+export const wordsAudio = text => new TextEncoder().encode(`${VOICE_MARK}${text}`);
+const wordsIn = audio => {
+  const decoded = Buffer.from(String(audio || ''), 'base64').toString('utf8');
+  return decoded.startsWith(VOICE_MARK) ? decoded.slice(VOICE_MARK.length) : null;
+};
 
-   `natural: true` gives it what the natural voice needs as well — `playAudio`, which plays the
-   audio it is handed and refuses for the same reasons `speak` does, and `outputAvailability`.
-   `voiceOver` and `background` stand for the two other refusals the Swift makes. Without
-   `natural`, it is the plugin the phone's-own-voice tests were written against, unchanged. */
-export function fakeSpeechPlugin({ permission = 'authorized', grantOnRequest = true, natural = false, playResult = null } = {}) {
+/* Hearth's `/speech` route answered here, and everything else passed on to `provider`. A provider
+   that already answers `/speech` (openai-fixtures' `fixtureTransport`) is used as it is. */
+export function withVoice(provider, speech = body => ({ audio: wordsAudio(body.input) })) {
+  if (!provider || Array.isArray(provider.speechRequests)) return provider;
+  const transport = {
+    speechRequests: [],
+    get requests() { return provider.requests; },
+    get requestCount() { return provider.requestCount; },
+    async fetch(url, options = {}) {
+      if (!/\/speech(?:[?#]|$)/.test(String(url))) return provider.fetch(url, options);
+      const body = JSON.parse(options.body);
+      transport.speechRequests.push({ url: String(url), body });
+      const answer = await new Promise((resolve, reject) => {
+        options.signal?.addEventListener('abort', () => reject(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })), { once: true });
+        Promise.resolve(speech(body)).then(resolve, reject);
+      });
+      if (answer?.networkError) throw new TypeError('Load failed');
+      if (answer?.httpStatus) return new Response(answer.body ?? '', { status: answer.httpStatus, headers: { 'Content-Type': 'application/json' } });
+      return new Response(answer?.audio ?? new Uint8Array(0), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
+    }
+  };
+  return transport;
+}
+
+/* The plugin, in its own shapes, doing what the Swift does: `playAudio` replaces whatever is
+   playing and refuses while the microphone is open, VoiceOver reads, or the app is behind;
+   `outputAvailability` gives the same answers before anything is fetched; starting to listen
+   silences Hearth. It also keeps the ledger the assertions read — `spoken` is what Hearth's
+   natural voice said, read back from the audio it was handed.
+
+   The real plugin has no synthesizer any more. `speak` is here only as a trap, standing for an
+   older build that had one: anything that ever reached for the phone's own voice would be caught
+   in `appleVoice`, and every test that looks expects it empty. `natural: false` is a plugin that
+   cannot play audio at all. `voiceOver` and `background` stand for the Swift's other refusals. */
+export function fakeSpeechPlugin({ permission = 'authorized', grantOnRequest = true, natural = true, playResult = null } = {}) {
   const listeners = new Map();
   const refusal = () => (plugin.background ? 'not-foreground' : plugin.voiceOver ? 'screen-reader' : plugin.listening ? 'listening' : null);
   const plugin = {
     permission, grantOnRequest,
-    calls: [], spoken: [], played: [], active: null, listening: false, heard: '', spokeWhileListening: 0,
+    calls: [], spoken: [], played: [], appleVoice: [], active: null, listening: false, heard: '', spokeWhileListening: 0,
     voiceOver: false, background: false,
     addListener(name, handler) {
       if (!listeners.has(name)) listeners.set(name, []);
@@ -76,15 +115,7 @@ export function fakeSpeechPlugin({ permission = 'authorized', grantOnRequest = t
     async startListening() { plugin.calls.push('startListening'); plugin.silence(); plugin.listening = true; return { status: 'listening' }; },
     async stopListening() { plugin.calls.push('stopListening'); plugin.listening = false; return { text: plugin.heard }; },
     async cancelListening() { plugin.calls.push('cancelListening'); plugin.listening = false; },
-    async speak({ text, id }) {
-      plugin.calls.push('speak');
-      if (plugin.listening) { plugin.spokeWhileListening += 1; return { status: 'skipped', reason: 'listening', id }; }
-      if (refusal()) return { status: 'skipped', reason: refusal(), id };
-      plugin.silence();
-      plugin.spoken.push(text);
-      plugin.active = id;
-      return { status: 'speaking', id };
-    },
+    async speak({ text, id }) { plugin.calls.push('speak'); plugin.appleVoice.push(text); return { status: 'speaking', id }; },
     async stopSpeaking() { plugin.calls.push('stopSpeaking'); plugin.silence(); }
   };
   if (natural) {
@@ -99,6 +130,8 @@ export function fakeSpeechPlugin({ permission = 'authorized', grantOnRequest = t
       if (playResult) return { ...playResult, id };
       plugin.silence();
       plugin.played.push({ id, format, audio });
+      const words = wordsIn(audio);
+      if (words !== null) plugin.spoken.push(words);
       plugin.active = id;
       return { status: 'speaking', id };
     };
@@ -137,7 +170,7 @@ export function sheetElement(id) {
 }
 
 export const SHEET_IDS = [
-  'conversationSheet', 'conversationTitle', 'conversationNotice', 'conversationAbout', 'conversationLog',
+  'conversationSheet', 'conversationTitle', 'conversationNotice', 'conversationSetupAction', 'conversationAbout', 'conversationLog',
   'conversationPending', 'conversationTrace', 'conversationMemory', 'conversationSetup', 'conversationInput', 'conversationSend',
   'conversationSpark', 'conversationSpeechHint', 'conversationSpeechStatus', 'overlay',
   // The Settings rows that set the conversation up, switch it on, and open it.
@@ -148,9 +181,11 @@ export const SHEET_IDS = [
 /* What the app loads for the sheet, in its order (index.html). */
 export const SHEET_FILES = Object.freeze(['native-speech.js', 'spoken-replies.js', 'natural-voice.js', 'conversation-surface.js']);
 
-/* A whole Hearth with the real sheet installed over it, spoken to through `plugin`. */
-export function voiceBench({ provider, plugin = fakeSpeechPlugin(), confirmAnswer = true, contacts = VOICE_CONTACTS(), files = SHEET_FILES } = {}) {
-  const world = createWorld({ provider, contacts });
+/* A whole Hearth with the real sheet installed over it, spoken to through `plugin`, and answered
+   aloud by `speech` — the words themselves, unless a test says otherwise. */
+export function voiceBench({ provider, speech = undefined, plugin = fakeSpeechPlugin(), confirmAnswer = true, contacts = VOICE_CONTACTS(), people = undefined, files = SHEET_FILES, before = null, open = true } = {}) {
+  const transport = withVoice(provider, speech);
+  const world = createWorld({ provider: transport, contacts, ...(people ? { people } : {}) });
   const g = world.globalObject;
   const elements = new Map(SHEET_IDS.map(id => [id, sheetElement(id)]));
   const navSpark = sheetElement('navSpark');
@@ -169,6 +204,8 @@ export function voiceBench({ provider, plugin = fakeSpeechPlugin(), confirmAnswe
   const toasts = [];
   g.showToast = text => toasts.push(text);
   g.Capacitor = { Plugins: { HearthSpeech: plugin } };
+  // What the app had installed before the sheet's files load — `closeSheet`, say.
+  if (typeof before === 'function') before(g);
   for (const file of files) {
     vm.runInContext(fs.readFileSync(new URL(`../../js/integrations/${file}`, import.meta.url), 'utf8'), g);
   }
@@ -211,9 +248,9 @@ export function voiceBench({ provider, plugin = fakeSpeechPlugin(), confirmAnswe
     await sleep(5);
   }
 
-  g.openHearthConversation();
+  if (open) g.openHearthConversation();
   return {
-    world, g, plugin, el, spark, asked, toasts, shown, say, type, hold, tapToFinish, busy,
+    world, g, plugin, el, spark, asked, toasts, shown, say, type, hold, tapToFinish, busy, transport,
     dispatchDocument: (type, event = {}) => { for (const handler of documentListeners.get(type) || []) handler({ type, ...event }); }
   };
 }

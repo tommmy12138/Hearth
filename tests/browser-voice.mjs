@@ -88,10 +88,14 @@ await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844 });
 
 /* ── Where the phone would be ───────────────────────────────────────────────────────
-   Contacts, in the Contacts plugin's shapes; and HearthSpeech, in its own — `speak` replaces what
-   is being said and refuses while the microphone is open, starting to listen silences Hearth,
-   exactly as the Swift does. `window.__speech` is the ledger the checks read. A session flag
-   leaves the speech plugin out, standing for a browser with no recognizer. */
+   Contacts, in the Contacts plugin's shapes; and HearthSpeech, in its own — `playAudio` plays
+   Hearth's natural voice, replaces what is playing and refuses while the microphone is open, and
+   starting to listen silences Hearth, exactly as the Swift does. The voice's "audio" here is its
+   words (tests/support/contact-dogfood.mjs answers `/speech` with them), so `spoken` is exactly
+   what Hearth said aloud. `speak` is a trap standing for the phone's own voice, which the real
+   plugin no longer has: anything that reached for it would land in `appleVoice`. `window.__speech`
+   is the ledger the checks read. A session flag leaves the speech plugin out, standing for a
+   browser with no recognizer. */
 const FAKE_PHONE = `(() => {
   const people = [
     { contactId: 'c-daniel', name: { display: 'Daniel Park', given: 'Daniel', family: 'Park' }, organization: { company: 'Fathom', jobTitle: '' }, phones: [{ type: 'mobile', number: '+1 555 0100' }], emails: [] },
@@ -112,7 +116,8 @@ const FAKE_PHONE = `(() => {
   };
 
   const listeners = {};
-  const ledger = window.__speech = { calls: [], spoken: [], active: null, listening: false, heard: '', spokeWhileListening: 0 };
+  const ledger = window.__speech = { calls: [], spoken: [], appleVoice: [], active: null, listening: false, heard: '', spokeWhileListening: 0 };
+  const wordsIn = audio => { try { const text = new TextDecoder().decode(Uint8Array.from(atob(audio), c => c.charCodeAt(0))); return text.startsWith('hearth-voice:') ? text.slice(13) : null; } catch (e) { return null; } };
   const emit = (name, data) => (listeners[name] || []).forEach(fn => fn(data));
   const silence = state => { const id = ledger.active; ledger.active = null; if (id) emit('speechOutput', { id, state: state || 'cancelled' }); };
   window.__speechEmit = emit;
@@ -124,15 +129,18 @@ const FAKE_PHONE = `(() => {
     async startListening() { ledger.calls.push('startListening'); silence(); ledger.listening = true; return { status: 'listening' }; },
     async stopListening() { ledger.calls.push('stopListening'); ledger.listening = false; return { text: ledger.heard }; },
     async cancelListening() { ledger.calls.push('cancelListening'); ledger.listening = false; },
-    async speak({ text, id }) {
-      ledger.calls.push('speak');
+    async outputAvailability() { ledger.calls.push('outputAvailability'); return ledger.listening ? { status: 'skipped', reason: 'listening' } : { status: 'available' }; },
+    async playAudio({ audio, id }) {
+      ledger.calls.push('playAudio');
       if (ledger.listening) { ledger.spokeWhileListening += 1; return { status: 'skipped', reason: 'listening', id }; }
       silence();
-      ledger.spoken.push(text);
+      const words = wordsIn(audio);
+      if (words !== null) ledger.spoken.push(words);
       ledger.active = id;
       emit('speechOutput', { id, state: 'started' });
       return { status: 'speaking', id };
     },
+    async speak({ text, id }) { ledger.calls.push('speak'); ledger.appleVoice.push(text); return { status: 'speaking', id }; },
     async stopSpeaking() { ledger.calls.push('stopSpeaking'); silence(); }
   };
   window.Capacitor = { Plugins: sessionStorage.getItem('__noSpeech') ? { Contacts } : { Contacts, HearthSpeech } };
@@ -203,7 +211,9 @@ const shown = () => evaluate(`(() => {
   const receipt = last && last.nextElementSibling && last.nextElementSibling.classList.contains('conv-receipt') ? last.nextElementSibling : null;
   const unfinished = receipt ? [...receipt.querySelectorAll('li.conv-receipt-not_saved, li.conv-receipt-waiting')].map(li => li.textContent.trim()) : [];
   return {
-    reply: last ? last.textContent.replace(/\\s+/g, ' ').trim().replace(/^Hearth\\s*/, '') : '',
+    // The line is labelled with the name the user gave their Hearth; the reply is what follows it.
+    reply: last ? last.textContent.replace(/\\s+/g, ' ').trim().slice((last.querySelector('b')?.textContent || '').trim().length).trim() : '',
+    label: last ? (last.querySelector('b')?.textContent || '').trim() : '',
     unfinished,
     notice: document.getElementById('conversationNotice').textContent
   };
@@ -247,8 +257,8 @@ const a = await speak('I met Daniel tonight.');
 const daniel = await person('Daniel Park');
 check('A: what was heard appeared in the field while listening', a.heardSoFar === 'I met Daniel', a.heardSoFar);
 check('A: Daniel Park was found in Contacts, brought in once, and the meeting kept on him', daniel.count === 1 && daniel.contactId === 'c-daniel' && daniel.met.length === 1, daniel);
-check('A: the reply shown is the reply said, once, after the microphone closed',
-  a.ledger.spoken.length === 1 && said(a) === asShown(a) && a.ledger.calls.lastIndexOf('speak') > a.ledger.calls.lastIndexOf('stopListening') && a.ledger.spokeWhileListening === 0,
+check('A: the reply shown is the reply said, once, in Hearth’s natural voice, after the microphone closed',
+  a.ledger.spoken.length === 1 && said(a) === asShown(a) && a.ledger.calls.lastIndexOf('playAudio') > a.ledger.calls.lastIndexOf('stopListening') && a.ledger.spokeWhileListening === 0 && a.ledger.appleVoice.length === 0,
   { said: a.ledger.spoken, shown: a.shown, calls: a.ledger.calls });
 await shot('a');
 
@@ -327,6 +337,63 @@ check('Close: closing the sheet stopped it', closed.active === null && closed.ca
 const dockBack = await evaluate(`getComputedStyle(document.getElementById('hearthDock')).display`);
 check('Close: the dock’s hearth is back once the sheet has gone', dockBack !== 'none', dockBack);
 
+/* ── The center hearth ───────────────────────────────────────────────────────────── */
+scenario('The center hearth opens Hearth, over wherever the user is');
+await evaluate(`(() => { go('circle'); return true; })()`);
+await sleep(400);
+const dockPoint = () => evaluate(`(() => { const r = document.getElementById('navSpark').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+const dockTap = await dockPoint();
+await press(dockTap);
+await release(dockTap);
+await sleep(500);
+const opened = await evaluate(`({
+  open: document.getElementById('conversationSheet').classList.contains('show'),
+  title: document.getElementById('conversationTitle').textContent,
+  listening: window.__speech.listening,
+  onMyFolks: getComputedStyle(document.getElementById('screen-circle')).display !== 'none',
+  dockLabel: document.getElementById('navSpark').getAttribute('aria-label'),
+  realtimeCopy: /realtime voice/i.test(document.body.innerText)
+})`);
+check('A tap on the center hearth opens the conversation over My Folks, named for the user’s Hearth, without opening the microphone — and nothing mentions a realtime voice',
+  opened.open && opened.title === 'Ember' && opened.listening === false && opened.onMyFolks && opened.dockLabel === 'Talk to Hearth' && !opened.realtimeCopy, opened);
+await shot('center-tap');
+await evaluate(`(() => { closeSheet(); return true; })()`);
+await sleep(400);
+const back = await evaluate(`({ open: document.getElementById('conversationSheet').classList.contains('show'), onMyFolks: getComputedStyle(document.getElementById('screen-circle')).display !== 'none', dock: getComputedStyle(document.getElementById('hearthDock')).display })`);
+check('Closing it returns to My Folks, exactly where the user was, with the center hearth back', !back.open && back.onMyFolks && back.dock !== 'none', back);
+
+const dockHold = await dockPoint();
+await press(dockHold);
+await sleep(450);
+await release(dockHold);
+await waitFor('window.__speech.listening', 4000);
+await sleep(700);   // the sheet slides up as it opens; its hearth is where it will be once that ends
+const turnsBeforeHold = await turnsNow();
+await evaluate(`(() => { window.__speech.heard = 'I met Daniel tonight.'; return true; })()`);
+await tap();
+await waitFor(`HearthIntelligence.getStatus().turns > ${turnsBeforeHold} && !HearthIntelligence.getStatus().busy`, 12000);
+await sleep(300);
+const heldTurn = await shown();
+const heldLedger = await ledger();
+check('A hold on the center hearth opens the conversation already listening; a tap on its hearth sends, and the reply is said as shown',
+  said({ ledger: heldLedger }) === asShown({ shown: heldTurn }) && heldLedger.appleVoice.length === 0, { said: said({ ledger: heldLedger }), shown: heldTurn });
+await closeConversation();
+
+const sarah = await evaluate(`PEOPLE.find(p => p.name === 'Sarah Park').id`);
+await evaluate(`(() => { openPerson(${JSON.stringify(sarah)}); return true; })()`);
+await sleep(500);
+const overPerson = await dockPoint();
+await press(overPerson);
+await release(overPerson);
+await sleep(500);
+const stacked = await evaluate(`({ conversation: document.getElementById('conversationSheet').classList.contains('show'), person: document.getElementById('sheet').classList.contains('show') })`);
+await evaluate(`(() => { closeSheet(); return true; })()`);
+await sleep(400);
+const returned = await evaluate(`({ conversation: document.getElementById('conversationSheet').classList.contains('show'), person: document.getElementById('sheet').classList.contains('show'), scrim: document.getElementById('overlay').classList.contains('show') })`);
+check('Opened over someone’s page, the conversation closes back onto that page, scrim and all', stacked.conversation && stacked.person && !returned.conversation && returned.person && returned.scrim, { stacked, returned });
+await evaluate(`(() => { closeSheet(); go('home'); return true; })()`);
+await sleep(300);
+
 /* ── Without a recognizer ────────────────────────────────────────────────────────── */
 scenario('A browser with no recognizer');
 await evaluate(`(() => { sessionStorage.setItem('__noSpeech', '1'); return true; })()`);
@@ -357,6 +424,10 @@ await evaluate(`(() => { localStorage.setItem('fireside_theme', 'day'); document
 await sleep(200);
 await shot('day');
 await closeConversation();
+
+scenario('Hearth’s voice is its own');
+const voices = await ledger();
+check('Across every scenario, nothing was ever said in the phone’s own voice', voices.appleVoice.length === 0 && !voices.calls.includes('speak'), voices.appleVoice);
 
 const consoleTrouble = runtimeEvents
   .filter(event => event.method === 'Runtime.exceptionThrown' || (event.method === 'Log.entryAdded' && event.params?.entry?.level === 'error'))

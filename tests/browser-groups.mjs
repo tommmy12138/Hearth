@@ -245,7 +245,8 @@ async function say(text) {
      would report. Only this turn's actions — the session's list runs from its first turn. */
   return evaluate(`(() => {
     const status = HearthIntelligence.getStatus();
-    const replies = [...document.querySelectorAll('#conversationLog .conv-line.conv-assistant')].map(line => line.textContent.replace(/\\s+/g, ' ').trim().replace(/^Hearth\\s*/, ''));
+    // Each line is labelled with the name the user gave their Hearth; the reply is what follows it.
+    const replies = [...document.querySelectorAll('#conversationLog .conv-line.conv-assistant')].map(line => line.textContent.replace(/\\s+/g, ' ').trim().slice((line.querySelector('b')?.textContent || '').trim().length).trim());
     return {
       reply: replies.slice(-1)[0] || '',
       actions: status.actions.slice(${actionsBefore}).map(action => ({ tool: action.tool, status: action.status, value: action.value })),

@@ -165,7 +165,7 @@
           ${play}
         </button>`;
     }).join('');
-    const note = playback === 'device' ? copy.standInNote : playback === 'none' ? copy.unavailableNote : '';
+    const note = playback === 'none' ? copy.unavailableNote : '';
     return {
       html: `
         <div class="ob-quiet">
@@ -267,19 +267,17 @@
   function chooseVoice(id) {
     voiceChoice = id;
     const line = fill(script().VOICE_STEP.previewLine, { name: userName() });
-    previewing = id;
+    /* Only Hearth's own voice plays a sample. With none set up yet, choosing is choosing, and
+       the note under the voices says when they will be heard. */
+    previewing = voices()?.playback?.() === 'provider' ? id : null;
     paint();
     const chosen = doc.querySelector(`[data-ob-voice="${CSS.escape(id)}"]`);
     if (chosen && (doc.activeElement === doc.body || !doc.activeElement)) chosen.focus({ preventScroll: true });
+    if (!previewing) return;
     void (async () => {
-      const played = await voices().speak(id, line, {
-        signalEnd: () => { if (previewing === id) { previewing = null; paint(); } }
-      });
-      /* A provider that returns when it has finished, or a device that never calls back, both
-         have to release the "Playing…" label. Nothing may leave a control stuck. */
-      if (!played?.ok || played.source === 'provider') {
-        if (previewing === id) { previewing = null; paint(); }
-      }
+      await voices().speak(id, line);
+      // The provider returns once it has finished or failed; nothing may leave "Playing…" stuck.
+      if (previewing === id) { previewing = null; paint(); }
     })();
   }
 

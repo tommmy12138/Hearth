@@ -249,9 +249,9 @@ check('“This one.” appears only once a voice has been chosen', customStyle.a
 const voiceChosen = await evaluate(`(async () => {
   const spoken = [];
   window.HearthVoice.stop();
-  /* Watched at the point where sound would actually be made, rather than at the registry's
-     door, so this is a check that a preview really plays and that the two choices are
-     genuinely different — not that a function was called. */
+  /* Watched at the point where the device's own voice would actually be made. Hearth's voice is
+     its natural voice or nothing (2026-09-28): with none set up yet, choosing plays nothing, and
+     the device must never read the sample in its place. */
   window.speechSynthesis.speak = utterance => spoken.push({text: utterance.text, pitch: utterance.pitch, rate: utterance.rate});
   document.querySelector('[data-ob-voice="clear"]').click();
   await new Promise(resolve => setTimeout(resolve, 500));
@@ -262,13 +262,15 @@ const voiceChosen = await evaluate(`(async () => {
     spoken,
     afterFirst,
     selected: document.querySelector('[data-ob-voice].sel')?.getAttribute('data-ob-voice'),
+    note: document.querySelector('#hearthOnboardingCard .ob-footnote')?.textContent || '',
+    playLabels: document.querySelectorAll('#hearthOnboardingCard .ob-voice-play').length,
     realtimeId: window.HearthVoice.realtimeVoiceIdFor('warm'),
     exposesProviderNames: /cedar|marin|alloy|openai/i.test(document.getElementById('hearthOnboardingCard').textContent),
   };
 })()`);
-check('Each voice previews the same line, in the user’s own name, and the two differ', voiceChosen.spoken.length === 2
-  && voiceChosen.spoken.every(entry => entry.text === 'Hey Tommy. Good to finally meet you.')
-  && voiceChosen.spoken[0].pitch !== voiceChosen.spoken[1].pitch, voiceChosen.spoken);
+check('Choosing a voice never has the device read the sample in Hearth’s place, offers no play control it cannot honour, and says when it will be heard',
+  voiceChosen.spoken.length === 0 && voiceChosen.playLabels === 0
+  && voiceChosen.note === 'Pick whichever feels more like you — I’ll remember it, and use it whenever I speak.', voiceChosen);
 check('Switching voices moves the selection and reveals the one action', voiceChosen.afterFirst.selected === 'clear'
   && voiceChosen.afterFirst.action.trim() === 'This one.' && voiceChosen.selected === 'warm', voiceChosen);
 check('The provider’s own voice names stay out of the interface', voiceChosen.realtimeId === 'cedar' && !voiceChosen.exposesProviderNames, voiceChosen);
@@ -1661,44 +1663,44 @@ const gatheringReturn = await evaluate(`(() => {
 })()`);
 check('Leaving the Gathering returns to the entry screen', gatheringReturn.closed && gatheringReturn.restored && gatheringReturn.screen === 'screen-home', gatheringReturn);
 
-/* Realtime Hearth operates in place. It never opens the retired surface or falls back
-   to the old local transcript capture. */
+/* The center hearth opens the conversation with Hearth over the current screen (2026-09-28). It
+   never opens the retired surfaces, never starts the retired realtime voice, and never navigates. */
 const globalCapture = await evaluate(`(async () => {
-  const listeners={};
-  const transport={async connect(){return {on(name,handler){listeners[name]=handler;},async send(){},async close(){}};}};
-  HearthAgent.configure({transport,consent:{granted:true,version:HearthAgent.consentVersion}});
   go('circle');
   document.querySelector('.navspark').click();
-  await new Promise(resolve=>setTimeout(resolve,20));
+  await new Promise(resolve=>setTimeout(resolve,60));
   return {
     screen: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0],
-    active: HearthAgent.isActive(),
+    conversation: document.getElementById('conversationSheet').classList.contains('show'),
+    realtimeLoaded: typeof window.HearthRealtimeAgent !== 'undefined',
+    agentActive: HearthAgent.isActive(),
     recording: document.body.classList.contains('recording'),
     oldSurfaceGone: !document.getElementById('screen-insights') && !document.getElementById('homeHearth'),
-    listeningLineVisible: getComputedStyle(document.getElementById('hearthListeningLine')).display !== 'none',
-    /* The firelight is no longer pinned to Tending. It is one app-level layer that only
-       wakes while the hearth is listening, so this asserts the environment rose here —
-       on My Folks, over whatever screen the user was already on. */
-    ambientAwake: Boolean(document.querySelector('#hearthAmbient.awake .tending-fire-backdrop')),
+    realtimeCopy: /realtime voice/i.test(document.body.innerText),
+    setupStep: document.getElementById('conversationSetupAction').hidden ? '' : document.getElementById('conversationSetupAction').textContent,
   };
 })()`);
-check('Activating Hearth starts the realtime agent without leaving the current screen', globalCapture.screen === 'screen-circle' && globalCapture.active && globalCapture.recording && globalCapture.oldSurfaceGone && globalCapture.listeningLineVisible && globalCapture.ambientAwake, globalCapture);
+check('Activating the hearth opens the conversation over My Folks — no realtime voice, no retired surface, and the one step it still needs offered in place',
+  globalCapture.screen === 'screen-circle' && globalCapture.conversation && !globalCapture.realtimeLoaded && !globalCapture.agentActive && !globalCapture.recording
+  && globalCapture.oldSurfaceGone && !globalCapture.realtimeCopy && globalCapture.setupStep === 'Set up', globalCapture);
 
 const captureSurvivesNav = await evaluate(`(() => {
-  go('tales');
-  return { screen: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0], stillRecording: document.body.classList.contains('recording') };
+  closeSheet();
+  return { screen: [...document.querySelectorAll('.screen')].filter(el => el.style.display !== 'none').map(el => el.id)[0], conversation: document.getElementById('conversationSheet').classList.contains('show') };
 })()`);
-check('Walking to another tab during a conversation does not end the agent', captureSurvivesNav.screen === 'screen-tales' && captureSurvivesNav.stillRecording, captureSurvivesNav);
+check('Closing the conversation leaves the user where they were', captureSurvivesNav.screen === 'screen-circle' && !captureSurvivesNav.conversation, captureSurvivesNav);
 
 const quickTap = await evaluate(`(async () => {
-  await HearthAgent.stop();
   const spark = document.querySelector('.navspark');
   const opts = { bubbles: true, pointerType: 'touch', button: 0 };
   spark.dispatchEvent(new PointerEvent('pointerdown', opts));
   spark.dispatchEvent(new PointerEvent('pointerup', opts));
-  return { active:HearthAgent.isActive(), recording: document.body.classList.contains('recording'), holding: spark.classList.contains('holding') };
+  await new Promise(resolve=>setTimeout(resolve,60));
+  const result = { conversation: document.getElementById('conversationSheet').classList.contains('show'), agentActive: HearthAgent.isActive(), holding: spark.classList.contains('holding') };
+  closeSheet();
+  return result;
 })()`);
-check('A brush against the spark does not start the agent', !quickTap.active && !quickTap.recording && !quickTap.holding, quickTap);
+check('A tap on the spark opens the conversation, and starts nothing else', quickTap.conversation && !quickTap.agentActive && !quickTap.holding, quickTap);
 
 const typedCapture = await evaluate(`(() => {
   openHearthReview('day');
@@ -2179,11 +2181,11 @@ const lifecycleClosures = await evaluate(`(async () => {
   const completionFocus=document.activeElement?.id==='hearthEveningLegend';
   await HearthPlanLifecycle.happened('group-happened');
   const afterRetry=HearthMemories.all().filter(memory=>memory.idempotencyKey==='completed-plan:group-happened');
-  HearthAgent.configure({transport:null,consent:null});
-  const unavailableCopy=document.querySelector('[data-lifecycle-modal="manual"]')?.textContent||'';
+  const manualCopy=document.querySelector('[data-lifecycle-modal="manual"]')?.textContent||'';
+  const speakOffered=!!document.querySelector('[data-lifecycle-modal="speak"]');
   document.querySelector('[data-lifecycle-modal="manual"]')?.click();
   await new Promise(resolve=>setTimeout(resolve,40));
-  const fallback={manual:!!document.getElementById('hearthLifecycleReflection'),copy:unavailableCopy};
+  const fallback={manual:!!document.getElementById('hearthLifecycleReflection'),copy:manualCopy,speakOffered};
   const reflection=document.getElementById('hearthLifecycleReflection');reflection.value='We talked about the garden.';
   document.querySelector('[data-lifecycle-modal="save-reflection"]')?.click();
   const input=document.getElementById('hearthLifecycleMedia');
@@ -2215,7 +2217,7 @@ const lifecycleClosures = await evaluate(`(async () => {
 })()`);
 check('Cancel and didn’t-happen close as profile-history outcomes without creating memories', lifecycleClosures.cancel.state==='released' && lifecycleClosures.cancel.outcome==='cancelled' && lifecycleClosures.missed.state==='completed' && lifecycleClosures.missed.outcome==='did_not_happen' && !lifecycleClosures.openIds.includes('cancel-history') && !lifecycleClosures.openIds.includes('missed-history') && /Canceled/.test(lifecycleClosures.mayaHistory) && /Didn’t happen/.test(lifecycleClosures.mayaHistory), lifecycleClosures);
 check('How’d it go writes one factual multi-person Memory idempotently before closing the plan', lifecycleClosures.memoryDelta===1 && lifecycleClosures.count===1 && lifecycleClosures.text==='Lunch with Maya and Alex' && lifecycleClosures.people.map(String).sort().join('|')==='901|902' && lifecycleClosures.scope==='group' && /Happened/.test(lifecycleClosures.mayaHistory) && /Happened/.test(lifecycleClosures.alexHistory), lifecycleClosures);
-check('Completion follow-up restores focus, offers truthful fallback, and enriches one Memory with removable media', lifecycleClosures.completionFocus && lifecycleClosures.fallback.manual && /not available/.test(lifecycleClosures.fallback.copy) && /Nothing was sent/.test(lifecycleClosures.fallback.copy) && lifecycleClosures.removal.focused && lifecycleClosures.removal.cleared && /Lunch with Maya and Alex/.test(lifecycleClosures.enriched.text) && /garden/.test(lifecycleClosures.enriched.text) && lifecycleClosures.enriched.mediaType==='video/mp4' && lifecycleClosures.enriched.video && lifecycleClosures.memoryDelta===1, lifecycleClosures);
+check('Completion follow-up restores focus, offers writing the details with no word of a realtime voice, and enriches one Memory with removable media', lifecycleClosures.completionFocus && lifecycleClosures.fallback.manual && /Add what you remember to this memory\./.test(lifecycleClosures.fallback.copy) && !/realtime|not available|Nothing was sent/i.test(lifecycleClosures.fallback.copy) && !lifecycleClosures.fallback.speakOffered && lifecycleClosures.removal.focused && lifecycleClosures.removal.cleared && /Lunch with Maya and Alex/.test(lifecycleClosures.enriched.text) && /garden/.test(lifecycleClosures.enriched.text) && lifecycleClosures.enriched.mediaType==='video/mp4' && lifecycleClosures.enriched.video && lifecycleClosures.memoryDelta===1, lifecycleClosures);
 check('Profile plan history contains adversarial long activity labels at mobile width', lifecycleClosures.historyContained, lifecycleClosures);
 
 await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});

@@ -239,9 +239,6 @@
       <button type="button" class="prow ui prow-action" onclick="document.getElementById('hearthImportInput').click()"><span>Restore from backup<span class="prow-sub">Bring a saved Hearth file back onto this device.</span></span><span class="pval">Import</span></button>
       <input type="file" id="hearthImportInput" accept="application/json,.json" style="display:none" onchange="hearthImportBackup(event)">
       <button type="button" class="prow ui prow-action" onclick="hearthConfigureAI()"><span>Hearth intelligence<span class="prow-sub" id="hearthAIStatus">Optional. While this is off, nothing you write leaves your device.</span></span><span class="pval" id="hearthAIStatusVal">Configure</span></button>
-      <!-- Only present in a build where a realtime voice was actually configured. With no
-           transport there is nothing to switch, and a dead switch is worse than no row. -->
-      <div class="prow ui" id="realtimeVoiceRow" hidden><span>Talking with Hearth<span class="prow-sub" id="realtimeVoiceSub"></span></span><button type="button" id="realtimeVoiceToggle" class="ptog" role="switch" aria-label="Talking with Hearth" aria-checked="false" onclick="hearthToggleRealtimeVoice()"><i></i></button></div>
       <!-- Typed conversation, in three steps: set the address, agree to it, then reach it. The
            switch below stands for "off because you declined", which is a different sentence from
            "off because there is nothing to offer" — and that second sentence is this first row
@@ -306,11 +303,8 @@
     </div>
   </div>
 
-  <!-- Realtime Hearth lives over the current screen. Its visible and announced state
-       therefore sits outside every individual destination. -->
-  <div class="hearth-listening-line ui" id="hearthListeningLine" aria-hidden="true">
-    <span class="hll-dot"></span>the hearth is listening &middot; tap to finish
-  </div>
+  <!-- What Hearth says about opening itself from outside the app — "Tell Hearth" in Siri or
+       Shortcuts — announced over whichever destination is showing. -->
   <div class="quick-capture-live-status" id="quickCaptureLiveStatus" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <!-- BOTTOM NAV -->
@@ -344,12 +338,13 @@
      established decision is that the hearth is a control over whatever screen the user is
      already on, never a place they are sent to. So it sits outside the app shell now, at
      exactly the point in the bar it used to occupy, and stays there while sheets come and
-     go. It steps aside only for the few moments that are not a screen to talk over:
-     onboarding, importing contacts, and a full-screen affirmation — and for Writing to Hearth
-     while that sheet shows a hearth of its own, so one flame is on the screen and one thing
+     go. A tap opens the conversation with Hearth over the current screen; a hold opens it
+     listening. It steps aside only for the few moments that are not a screen to talk over:
+     onboarding, importing contacts, and a full-screen affirmation — and for the conversation
+     itself while it shows a hearth of its own, so one flame is on the screen and one thing
      holds the microphone. -->
 <div class="hearth-dock" id="hearthDock">
-  <button class="navspark" id="navSpark" aria-label="Hearth — hold to talk" aria-pressed="false">
+  <button class="navspark" id="navSpark" aria-label="Talk to Hearth" aria-haspopup="dialog">
     <svg class="spark-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">
       <!-- the hearth arch (our logo), framing the fire -->
       <g class="spark-arch" stroke="url(#sparkArchG)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none">
@@ -582,32 +577,6 @@
   <button type="button" class="reach-prompt-remind" onclick="closeDuplicatePersonSheet()">Never mind</button>
 </div>
 
-<!-- Speaking to Hearth. Configuration is the deployer's question; this is the user's, and
-     it is asked once per consent version, the first time they hold the hearth. It is a
-     plain .reach-prompt so it inherits the existing overlay, inert, and focus handling. -->
-<div class="reach-overlay" id="realtimeConsentOverlay"></div>
-<div class="reach-prompt showup-prompt" id="realtimeConsentSheet" role="dialog" aria-modal="true"
-     aria-labelledby="realtimeConsentTitle" aria-hidden="true" inert>
-  <div class="grab"></div>
-  <h2 class="reach-prompt-name showup-title" id="realtimeConsentTitle" tabindex="-1">Talk with Hearth?</h2>
-  <div class="reach-prompt-text">
-    Holding the hearth lets you speak instead of type. While you hold it, what you say is
-    sent to the service whoever set up your Hearth chose, along with a small summary of the
-    screen you are on — the people and plans already in front of you, so it can answer about
-    them. Nothing is recorded, and no audio is kept.
-  </div>
-  <div class="remove-person-choices">
-    <button type="button" class="remove-choice" onclick="hearthGrantRealtimeConsent()">
-      <b>Let Hearth listen</b>
-      <span>Only while you are holding it. You can turn this off in Settings, any time.</span>
-    </button>
-    <button type="button" class="remove-choice" onclick="closeRealtimeConsentSheet()">
-      <b>Not now</b>
-      <span>Hearth stays exactly as it is, and nothing leaves this device.</span>
-    </button>
-  </div>
-</div>
-
 <div class="reach-overlay" id="contactsImportOverlay"></div>
 <div class="reach-prompt showup-prompt" id="contactsImportSheet" role="dialog" aria-modal="true" aria-labelledby="contactsImportTitle" aria-hidden="true" inert>
   <div class="grab"></div>
@@ -666,10 +635,10 @@
   <div class="field ui" id="detailField">
     <div id="detailPrompt" class="detail-prompt"></div>
     <!-- There was a "Tell the Hearth" button here, one of several scattered through the
-         app, each starting its own small dictation. There is one hearth now and it is on
-         the screen wherever you are, so the way to speak is the same everywhere and the
-         field only has to say so. -->
-    <input id="detailInput" type="text" autocapitalize="sentences" placeholder="Hold the hearth button or write it here." oninput="checkDetail()">
+         app, each starting its own small dictation. There is one hearth now, and since
+         2026-09-28 holding it opens the conversation, which keeps what it is told itself and
+         never writes into this field, so the field no longer points at it. -->
+    <input id="detailInput" type="text" autocapitalize="sentences" placeholder="Write it here." oninput="checkDetail()">
   </div>
   <div class="field ui" id="dateField" style="display:none">
     <label>What's the occasion?</label>
@@ -769,18 +738,21 @@
   <button type="button" class="story-save ui" onclick="closeSheet()">Close</button>
 </div>
 
-<!-- Writing to Hearth.
+<!-- Talking to Hearth. The center hearth opens this over whatever screen the user is on.
 
-     Deliberately plain. It exists so the intelligence can be exercised and inspected, so it
-     reuses `.sheet` and its existing gesture, inert and aria handling, and adds no new visual
-     system. In the app it can be spoken to as well: a turn begun at the hearth beside the
-     field is answered aloud, in the words shown. What is not throwaway is the two things
-     below the transcript: a held action is answered here by a person, and the development
-     panel reads Hearth's own action records rather than the assistant's sentences. -->
+     Deliberately plain. It reuses `.sheet` and its existing gesture, inert and aria handling,
+     and adds no new visual system. In the app it can be spoken to as well: a turn begun at the
+     hearth beside the field is answered aloud in Hearth's natural voice, in the words shown.
+     What is not throwaway is the two things below the transcript: a held action is answered
+     here by a person, and the development panel reads Hearth's own action records rather than
+     the assistant's sentences. The title is Hearth's name, drawn by the sheet. -->
 <div class="sheet" id="conversationSheet" role="dialog" aria-modal="true" aria-labelledby="conversationTitle" aria-hidden="true" inert>
   <div class="grab"></div>
-  <div class="sheet-name" id="conversationTitle" tabindex="-1" style="margin-bottom:4px">Writing to Hearth</div>
+  <div class="sheet-name" id="conversationTitle" tabindex="-1" style="margin-bottom:4px">Hearth</div>
   <div class="sheet-meta ui" id="conversationNotice" role="status" aria-live="polite"></div>
+  <!-- The one step Hearth still needs before it can answer — an address, or the user's OK —
+       offered where they reached for it. Hidden once Hearth is ready. -->
+  <button type="button" class="btn primary conv-setup-action ui" id="conversationSetupAction" aria-describedby="conversationNotice" hidden></button>
   <!-- What the user tapped Ask Hearth on, said back so they can see Hearth knows. Empty and
        hidden when the conversation was opened from anywhere else. -->
   <p class="conv-about ui" id="conversationAbout" hidden></p>
@@ -917,7 +889,6 @@
 <script src="js/commands/hearth-commands.js"></script>
 <script src="js/calendar/calendar-surface.js"></script>
 <script src="js/agent/agent-kernel.js"></script>
-<script src="js/integrations/realtime-agent.js"></script>
 <script src="js/integrations/hearth-agent-bridge.js"></script>
 <script src="js/integrations/instant-capture.js"></script>
 <script src="js/integrations/spoken-replies.js"></script>

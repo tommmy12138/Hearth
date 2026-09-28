@@ -8,7 +8,7 @@
 
    **Downstream of the truth, and replaceable.** Nothing here decides whether anything was saved
    or what a reply says. A failure here costs only the voice: the reply is already on screen, the
-   turn already happened, and the caller falls back to the phone's own voice.
+   turn already happened, and the caller says nothing rather than reach for another voice.
 
    **The key is never here**, as in `openai-responses.js`. The address is the same proxy the
    conversation thinks through, with `/speech` added; the proxy holds the key. What may be sent

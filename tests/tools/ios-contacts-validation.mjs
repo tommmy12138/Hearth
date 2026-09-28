@@ -105,7 +105,8 @@ ${SCRIPTED_MODEL}
     const last = lines[lines.length - 1];
     const receipt = last && last.nextElementSibling && last.nextElementSibling.classList.contains('conv-receipt') ? [...last.nextElementSibling.querySelectorAll('li')].map(li => li.textContent.trim()) : [];
     const actions = HearthIntelligence.getStatus().actions.slice(before).map(a => ({ tool: a.tool, status: a.status, value: a.value }));
-    return { reply: last ? last.textContent.replace(/\\s+/g, ' ').trim().replace(/^Hearth\\s*/, '') : '', receipt, actions };
+    // Each line is labelled with the name the user gave their Hearth; the reply is what follows it.
+    return { reply: last ? last.textContent.replace(/\\s+/g, ' ').trim().slice((last.querySelector('b') ? last.querySelector('b').textContent : '').trim().length).trim() : '', receipt, actions };
   }
   const closeConversation = async () => { closeHearthConversation(); closeHearthSettings(); await sleep(250); };
   const talkable = () => {
@@ -179,11 +180,11 @@ ${SCRIPTED_MODEL}
         && alex.count === 1 && result.data.f.alexCard && result.data.f.alexCard.organization === 'Fathom', result.data.f);
 
       const g1 = await say('I met Mateo Silva tonight. Add him to Startup Network.');
-      const g2 = await say('Yes, add him.');
       await closeConversation();
       const mateo = person('Mateo Silva');
-      result.data.g = { first: flow(g1.actions), reply: g1.reply, second: flow(g2.actions), mateo };
-      check('G: not in Contacts — asked, then made Hearth-native on yes', /couldn't find Mateo Silva in your contacts/.test(g1.reply) && mateo.count === 1 && !mateo.contactId && mateo.providers.includes('manual'), result.data.g);
+      result.data.g = { first: flow(g1.actions), reply: g1.reply, mateo };
+      check('G: not in Contacts — brought up, so made Hearth-native at once, with no "add him anyway?"', result.data.g.first.join() === 'resolve_person:executed,add_hearth_person:executed,add_person_to_group:executed,remember_life_context:executed'
+        && !/anyway\\?|Do you want me to add/i.test(g1.reply) && mateo.count === 1 && !mateo.contactId && mateo.providers.includes('manual'), result.data.g);
       result.data.startup = HearthGroups.memberIds(HearthGroups.find('Startup Network').group.id).length;
       check('Startup Network holds Daniel, Kevin, Alex and Mateo', result.data.startup === 4, result.data.startup);
     }
@@ -225,7 +226,7 @@ ${SCRIPTED_MODEL}
       const blind = await say('I met Brian Lee tonight at the tech meetup. Add him to Startup Network.');
       await closeConversation();
       result.data.blind = { identities: blind.actions[0] && blind.actions[0].value && blind.actions[0].value.identities, reply: blind.reply, brian: person('Brian Lee') };
-      check('denied: Brian Lee, who is in the address book, is reported as unseen — not as absent — and nobody is made', result.data.blind.identities && result.data.blind.identities.status === 'unavailable' && result.data.blind.brian.count === 0 && /can't see your contacts/.test(blind.reply), result.data.blind);
+      check('denied: Brian Lee is reported to the model as unseen — never absent — and, brought up, joins My Folks as himself with no contact to link', result.data.blind.identities && result.data.blind.identities.status === 'unavailable' && /cannot look anyone up/.test(result.data.blind.identities.note || '') && !/not in your contacts|couldn't find/i.test(blind.reply) && result.data.blind.brian.count === 1 && !result.data.blind.brian.contactId, result.data.blind);
     }
   } catch (error) {
     result.error = String((error && error.stack) || error);

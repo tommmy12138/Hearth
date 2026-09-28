@@ -84,9 +84,10 @@ test('You and Settings are not destinations', () => {
 });
 
 test('the hearth stays a control over the four places and is not one of them', () => {
-  // Still on its own layer, outside the bar, where it was put so it survives every sheet.
+  // Still on its own layer, outside the bar, where it was put so it survives every sheet — and
+  // since 2026-09-28 it opens the conversation with Hearth over whichever of them is showing.
   assert.match(HTML, /<div class="hearth-dock" id="hearthDock">/);
-  assert.match(HTML, /<button class="navspark" id="navSpark" aria-label="Hearth — hold to talk" aria-pressed="false">/);
+  assert.match(HTML, /<button class="navspark" id="navSpark" aria-label="Talk to Hearth" aria-haspopup="dialog">/);
   // And still not inside the bar, which is the only way it could be counted as a fifth.
   const nav = HTML.match(/<nav class="navbar ui"[^>]*>([\s\S]*?)<\/nav>/)[1];
   assert.equal(nav.includes('navspark'), false, 'the hearth is not an item in the bar');
@@ -351,7 +352,6 @@ const SETTINGS_CONTROLS = [
   ['Backup export', /onclick="hearthExportBackup\(\)"/],
   ['Restore from backup', /id="hearthImportInput"[\s\S]*?onchange="hearthImportBackup\(event\)"/],
   ['Hearth intelligence', /onclick="hearthConfigureAI\(\)"/],
-  ['Realtime voice', /id="realtimeVoiceRow" hidden[\s\S]*?onclick="hearthToggleRealtimeVoice\(\)"/],
   ['Conversation setup', /id="conversationSetupRow" hidden[\s\S]*?onclick="hearthConfigureConversation\(\)"/],
   ['Conversation toggle', /id="conversationRow" hidden[\s\S]*?onclick="hearthToggleConversation\(\)"/],
   ['Open conversation', /id="conversationOpenRow" hidden[\s\S]*?onclick="openHearthConversation\(\)"/],
@@ -369,9 +369,10 @@ test('every control that was on You is inside the Settings presentation', () => 
   }
 });
 
-test('the two conditional groups are still conditional, and the Calendar row still syncs', () => {
-  // A dead switch is worse than no row: both stay hidden until a build actually has them.
-  assert.match(HTML, /id="realtimeVoiceRow" hidden/);
+test('the conditional conversation rows are still conditional, and the Calendar row still syncs', () => {
+  // A dead switch is worse than no row: they stay hidden until a build actually has them. The
+  // realtime voice row went with the realtime voice (2026-09-28): there is nothing to switch.
+  assert.equal(HTML.includes('realtimeVoiceRow'), false);
   assert.match(HTML, /id="conversationSetupRow" hidden/);
   assert.match(HTML, /id="conversationRow" hidden/);
   // The Gathering keeps the Calendar switch looking right, and now looks for it where it is.

@@ -10,8 +10,10 @@
    the receipts and the contacts stack — with a stand-in for the HearthSpeech plugin in the plugin's
    own shapes, and talks to it: the hearth is held, words arrive, the hearth is tapped, the turn
    runs, and what is said is compared with what the sheet shows. The model is scripted, as in
-   tests/contact-conversation.mjs; audio is never produced or heard. Apple's synthesizer and the
-   audio session are exercised in the simulator by tests/tools/ios-voice-validation.mjs. */
+   tests/contact-conversation.mjs. What is "said" is Hearth's natural voice — its only voice — whose
+   stand-in audio here carries its words (tests/support/voice-bench.mjs); nothing is ever reached,
+   and the phone's own voice is never used. The player and the audio session are exercised in the
+   simulator by tests/tools/ios-natural-voice-validation.mjs. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -194,28 +196,31 @@ test('a reply that is only machine text is not said at all, and nothing reaches 
 
 // ── The native facade ──────────────────────────────────────────────────────────────
 
-test('the native facade carries a line and its id to the plugin, and brings back what became of it', async () => {
+test('the native facade carries audio and its id to the plugin, brings back what became of it — and has no voice of its own', async () => {
   const listeners = new Map();
   const calls = [];
   const plugin = {
     addListener(name, handler) { listeners.set(name, handler); return Promise.resolve({ remove() {} }); },
+    async playAudio(options) { calls.push(['playAudio', options]); return { status: 'speaking', id: options.id }; },
     async speak(options) { calls.push(['speak', options]); return { status: 'speaking', id: options.id }; },
     async stopSpeaking() { calls.push(['stopSpeaking']); }
   };
   const output = NativeSpeech.createNativeSpeechOutput(plugin);
   assert.ok(listeners.has('speechOutput'), 'bound before any line, so nothing waits on it later');
   assert.equal(output.supported(), true);
+  assert.equal(output.speak, undefined, 'nothing here can synthesize speech: the phone’s own voice is not reachable from it');
   const heard = [];
   output.onEvent(event => heard.push(event));
-  assert.deepEqual(await output.speak('Hello.', { id: 'line-1' }), { status: 'speaking', id: 'line-1' });
+  assert.deepEqual(await output.playAudio('AAAA', { id: 'line-1', format: 'mp3' }), { status: 'speaking', id: 'line-1' });
   listeners.get('speechOutput')({ id: 'line-1', state: 'finished' });
   await output.stop();
-  assert.deepEqual(calls, [['speak', { text: 'Hello.', id: 'line-1' }], ['stopSpeaking']]);
+  assert.deepEqual(calls, [['playAudio', { audio: 'AAAA', format: 'mp3', id: 'line-1' }], ['stopSpeaking']]);
   assert.deepEqual(heard, [{ id: 'line-1', state: 'finished' }]);
 
-  const broken = NativeSpeech.createNativeSpeechOutput({ async speak() { throw new Error('bridge'); } });
-  assert.deepEqual(await broken.speak('Hello.', { id: 'x' }), { status: 'skipped', reason: 'unavailable', id: 'x' });
+  const broken = NativeSpeech.createNativeSpeechOutput({ async playAudio() { throw new Error('bridge'); } });
+  assert.deepEqual(await broken.playAudio('AAAA', { id: 'x' }), { status: 'skipped', reason: 'unavailable', id: 'x' });
   assert.equal(NativeSpeech.createNativeSpeechOutput({}).supported(), false);
+  assert.equal(NativeSpeech.createNativeSpeechOutput({ async speak() {} }).supported(), false, 'a plugin with only a synthesizer gives Hearth no voice');
 });
 
 // ── The conversation sheet, spoken to ─────────────────────────────────────────────
@@ -230,8 +235,9 @@ test('Scenario A — "I met Daniel tonight", spoken: Daniel is found and kept, a
   const { reply } = bench.shown();
   assert.equal(reply, 'I found Daniel Park in your contacts. I added him to My Folks and recorded that you met tonight.');
   assert.deepEqual(bench.plugin.spoken, [reply], 'said once, word for word what is shown');
-  assert.equal(bench.plugin.calls.indexOf('speak') > bench.plugin.calls.lastIndexOf('stopListening'), true, 'said only after the microphone closed');
+  assert.equal(bench.plugin.calls.indexOf('playAudio') > bench.plugin.calls.lastIndexOf('stopListening'), true, 'said only after the microphone closed');
   assert.equal(bench.plugin.spokeWhileListening, 0);
+  assert.deepEqual(bench.plugin.appleVoice, [], 'in Hearth’s natural voice, never the phone’s own');
 });
 
 test('a typed turn is shown and not said; the same conversation, spoken to next, is answered aloud', async () => {
@@ -452,26 +458,30 @@ test('Scenario E — a meeting that could not be saved is said as not saved, nev
   assert.match(said, /Not saved/);
 });
 
-test('a turn that could not reach Hearth’s intelligence says the notice the sheet shows — and never a diagnostic', async () => {
+test('a turn that could not reach Hearth’s intelligence shows the notice, and no other voice stands in to say it', async () => {
   const bench = voiceBench({ provider: scriptedProvider([{ httpStatus: 503 }]) });
   await bench.hold();
   bench.plugin.heard = 'I met Daniel tonight.';
   await bench.tapToFinish();
-  await until(() => bench.plugin.spoken.length === 1, { what: 'the failure to be said' });
-  assert.equal(bench.plugin.spoken[0], bench.shown().notice, 'the same words as the notice');
-  assert.match(bench.plugin.spoken[0], /Nothing was saved\. Your words are still in the box, so you can send them again\.$/,
-    'nothing was saved, so the words were given back — and the listener is told');
+  await until(() => bench.g.hearthLastVoiceReport() !== null, { what: 'the voice to be settled' });
+  assert.match(bench.shown().notice, /Nothing was saved\. Your words are still in the box, so you can send them again\.$/,
+    'nothing was saved, so the words were given back — and the screen says so');
+  assert.deepEqual(bench.plugin.spoken, [], 'the service that just failed is not asked to voice its own absence');
+  assert.deepEqual(bench.plugin.appleVoice, [], 'and the phone’s own voice does not stand in for it');
+  assert.equal(bench.transport.speechRequests.length, 0);
 
-  /* The address removed while the user was speaking: the screen names what is missing; aloud,
-     only what it means. */
+  /* The address removed while the user was speaking: the screen names what is missing, and with no
+     address there is no voice either. */
   const unconfigured = voiceBench({ provider: scriptedProvider([{ text: 'unused' }]) });
   await unconfigured.hold();
   unconfigured.g.localStorage.removeItem('hearth_intelligence_endpoint_v1');
   unconfigured.plugin.heard = 'I met Daniel tonight.';
   await unconfigured.tapToFinish();
-  await until(() => unconfigured.plugin.spoken.length === 1, { what: 'the unconfigured turn to be said' });
+  await until(() => unconfigured.g.hearthLastVoiceReport() !== null, { what: 'the unconfigured turn to settle' });
   assert.equal(unconfigured.el('conversationNotice').textContent, 'Hearth has no intelligence endpoint configured yet. Your words are still in the box, so you can send them again.');
-  assert.equal(unconfigured.plugin.spoken[0], 'Hearth can’t think here. Nothing was sent or saved. Your words are still in the box, so you can send them again.');
+  assert.deepEqual(unconfigured.plugin.spoken, []);
+  assert.deepEqual(unconfigured.plugin.appleVoice, []);
+  assert.equal(unconfigured.g.hearthLastVoiceReport().reason, 'natural_voice_not_set_up');
 });
 
 test('what is said never includes the development panels, tool names or records — only the reply', async () => {
@@ -584,33 +594,30 @@ test('iOS is never told Hearth reviews spoken words before saving, because a spo
   assert.match(usage('NSMicrophoneUsageDescription'), /hold the hearth/);
 });
 
-test('the native plugin never speaks over the microphone and hands the session back when it finishes', () => {
+test('the native plugin has no voice of its own, never plays over the microphone, and hands the session back when it finishes', () => {
   const swift = fs.readFileSync(new URL('../ios/App/App/HearthQuickCapture.swift', import.meta.url), 'utf8');
-  /* One answer to "would anything be said now", for the phone's own voice and the natural one. */
+  /* Apple's synthesizer is gone from the plugin (2026-09-28): there is no method a page could call,
+     and nothing in the file that could say a Hearth reply in the phone's own voice. */
+  assert.doesNotMatch(swift, /AVSpeechSynthesizer|AVSpeechUtterance|AVSpeechSynthesisVoice/, 'no synthesizer anywhere in the plugin');
+  assert.doesNotMatch(swift, /CAPPluginMethod\(name: "speak"/, 'and nothing a page could reach it by');
+  assert.equal(swift.includes('@objc public func speak('), false);
+  /* One answer to "would anything be played now". */
   const refusal = swift.slice(swift.indexOf('private func outputRefusal()'), swift.indexOf('@objc public func outputAvailability('));
   assert.match(refusal, /guard !listening && !settling else \{ return "listening" \}/);
   assert.match(refusal, /isVoiceOverRunning[^\n]*"screen-reader"/);
   assert.match(refusal, /applicationState == \.active else \{ return "not-foreground" \}/);
-  const speak = swift.slice(swift.indexOf('@objc public func speak('), swift.indexOf('@objc public func playAudio('));
-  assert.match(speak, /if let reason = self\.outputRefusal\(\) \{ skip\(reason\); return \}/);
-  assert.match(speak, /\.playback, mode: \.spokenAudio, options: \[\.duckOthers, \.interruptSpokenAudioAndMixWithOthers\]/);
   const play = swift.slice(swift.indexOf('@objc public func playAudio('), swift.indexOf('@objc public func stopSpeaking('));
-  assert.match(play, /if let reason = self\.outputRefusal\(\) \{ skip\(reason\); return \}/, 'the natural voice is refused for every reason the phone’s own voice is');
+  assert.match(play, /if let reason = self\.outputRefusal\(\) \{ skip\(reason\); return \}/, 'the natural voice is refused for every one of those reasons');
   assert.ok(play.indexOf('self.stopSpeakingNow(handingOver: true)') > -1 && play.indexOf('self.stopSpeakingNow(handingOver: true)') < play.indexOf('AVAudioPlayer(data:'),
     'whatever was being said stops before the new line plays, without handing the session back in between');
-  assert.match(speak, /self\.stopSpeakingNow\(handingOver: true\)/, 'the same for the phone’s own voice');
-  assert.match(play, /\.playback, mode: \.spokenAudio, options: \[\.duckOthers, \.interruptSpokenAudioAndMixWithOthers\]/, 'and it shares the same session');
+  assert.match(play, /\.playback, mode: \.spokenAudio, options: \[\.duckOthers, \.interruptSpokenAudioAndMixWithOthers\]/, 'music lowered, someone else’s spoken audio paused');
   const start = swift.slice(swift.indexOf('@objc public func startListening('), swift.indexOf('@objc public func stopListening('));
   assert.ok(start.indexOf('self.stopSpeakingNow()') > -1 && start.indexOf('self.stopSpeakingNow()') < start.indexOf('setCategory(.record'), 'silenced before the microphone takes the session');
-  assert.match(swift, /private func releaseSpeechAudio\(retry: Bool = true\) \{\s*guard speakingID == nil, !listening, !settling, synthesizer\?\.isSpeaking != true, audioPlayer\?\.isPlaying != true/);
+  assert.match(swift, /private func releaseSpeechAudio\(retry: Bool = true\) \{\s*guard speakingID == nil, !listening, !settling, audioPlayer\?\.isPlaying != true/);
   assert.match(swift, /guard retry else \{ return \}/, 'a refused release is tried once more, not left with the music turned down');
-  assert.match(swift, /guard let synthesizer, synthesizer\.isSpeaking \|\| synthesizer\.isPaused else \{ return \}\s*if let stopping \{ stoppedIDs\.insert\(stopping\) \}/,
-    'only a line actually being said is stopped, and marked as cut off');
-  assert.match(swift, /if stoppedIDs\.remove\(id\) != nil \{ reported = "cancelled" \}/,
-    'a line Hearth cut off is reported cut off, whichever of didFinish or didCancel iOS calls');
   assert.match(swift, /willResignActiveNotification[\s\S]{0,200}stopSpeakingNow\(\)/);
-  /* The natural voice's player goes wherever the synthesizer goes: every stop reaches it, and a
-     line it cut off is reported, because `stop()` never calls a player's delegate. */
+  /* Every stop reaches the player, and a line it cut off is reported, because `stop()` never calls
+     a player's delegate. */
   const stopNow = swift.slice(swift.indexOf('private func stopSpeakingNow('), swift.indexOf('private func stopAudioPlayer('));
   assert.match(stopNow, /stopAudioPlayer\(release: !handingOver\)/);
   const stopPlayer = swift.slice(swift.indexOf('private func stopAudioPlayer('), swift.indexOf('fileprivate func reportPlayer('));

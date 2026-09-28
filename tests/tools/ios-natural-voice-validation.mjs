@@ -1,5 +1,6 @@
-/* Hearth's natural voice, validated in the iOS simulator — the real app, the real Swift player and
-   Apple's own voice behind it, with a fake interpreter and a fake speech provider. Never OpenAI.
+/* Hearth's natural voice, validated in the iOS simulator — the real app and the real Swift player,
+   with a fake interpreter and a fake speech provider. Never OpenAI, and never Apple's voice: the
+   plugin has no synthesizer any more (2026-09-28), and a voice that cannot be had is silence.
 
    tests/natural-voice.mjs proves every step between a spoken sentence and the audio played back,
    against a stand-in plugin. It cannot prove that the Swift half — `playAudio` handing audio to
@@ -14,9 +15,10 @@
      C      the voice still on its way when the hearth is touched: it never plays, listening begins
      C2     the voice playing when the hearth is touched: the player reports it cut off at once
      D      the interpreter unreachable: nothing Hearth holds changes, the words come back to the
-            field, and the notice is said at once in Apple's voice with no request for a voice
-     E      the speech provider failing: the reply stays, what was kept stays kept, and Apple's
-            voice says it
+            field, the notice is on the screen, and nothing is said — no voice is asked of the
+            service that just failed, and the phone's own voice does not stand in
+     E      the speech provider failing: the reply stays, what was kept stays kept, nothing reads
+            it, and the sheet says quietly that Hearth's voice did not come through
      close  the voice on its way when the sheet closes: it never plays
      away   the app sent to the background mid-reply: the player is cut off, nothing resumes
 
@@ -73,7 +75,9 @@ const ADDRESS_BOOK = [
 /* ── Before any app script ─────────────────────────────────────────────────────────
    A returning user who has set up the address, its access code, and agreed to the current
    promise; the HearthSpeech plugin wrapped so the recognizer half is scripted and everything that
-   makes a sound — `speak`, `playAudio`, `outputAvailability`, `stopSpeaking` — is the real one. */
+   makes a sound — `playAudio`, `outputAvailability`, `stopSpeaking` — is the real one. `speak` is a
+   trap: the real plugin has none, and anything that reached for the phone's own voice would be
+   caught in `appleVoice`. */
 const BOOT = `(() => {
   if (!localStorage.getItem('hearth_has_onboarded')) {
     localStorage.setItem('hearth_has_onboarded', 'true');
@@ -92,7 +96,7 @@ const BOOT = `(() => {
   }
 
   const real = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.HearthSpeech;
-  const ledger = window.__voice = { wrapped: !!real, calls: [], lines: [], events: [], results: [], nativeStarts: [], heard: '', listening: false, blocked: [], urls: [] };
+  const ledger = window.__voice = { wrapped: !!real, calls: [], lines: [], events: [], results: [], nativeStarts: [], heard: '', listening: false, blocked: [], urls: [], appleVoice: [] };
   if (!real) return;
   const scripted = {};
   window.__voiceEmit = (name, data) => (scripted[name] || []).forEach(fn => fn(data));
@@ -116,12 +120,10 @@ const BOOT = `(() => {
     async stopListening() { ledger.calls.push('stopListening'); ledger.listening = false; return { text: ledger.heard }; },
     async cancelListening() { ledger.calls.push('cancelListening'); ledger.listening = false; },
     outputAvailability() { ledger.calls.push('outputAvailability'); return real.outputAvailability(); },
-    speak(options) {
+    async speak(options) {
       ledger.calls.push('speak');
-      ledger.lines.push({ id: options.id, voice: 'device', text: options.text, at: Date.now() });
-      const answered = real.speak(options);
-      answered.then(result => ledger.results.push({ via: 'speak', ...result }), error => ledger.results.push({ via: 'speak', status: 'error', reason: String(error && error.message || error) }));
-      return answered;
+      ledger.appleVoice.push(options && options.text);
+      return { status: 'skipped', reason: 'no-synthesizer', id: options && options.id };
     },
     playAudio(options) {
       ledger.calls.push('playAudio');
@@ -207,7 +209,8 @@ ${SCRIPTED_MODEL}
     const assistant = [...document.querySelectorAll('#conversationLog .conv-line.conv-assistant')].pop();
     const receipt = assistant && assistant.nextElementSibling && assistant.nextElementSibling.classList.contains('conv-receipt') ? assistant.nextElementSibling : null;
     const unfinished = receipt ? [...receipt.querySelectorAll('li.conv-receipt-not_saved, li.conv-receipt-waiting')].map(li => li.textContent.trim()) : [];
-    return [assistant ? assistant.textContent.replace(/\\s+/g, ' ').trim().replace(/^Hearth\\s*/, '') : '', ...unfinished].join(' ');
+    // Each line is labelled with the name the user gave their Hearth; the reply is what follows it.
+    return [assistant ? assistant.textContent.replace(/\\s+/g, ' ').trim().slice((assistant.querySelector('b') ? assistant.querySelector('b').textContent : '').trim().length).trim() : '', ...unfinished].join(' ');
   };
   const person = name => { const p = PEOPLE.find(x => x.name === name && !x.archived); return p ? { count: PEOPLE.filter(x => x.name === name && !x.archived).length, contactId: p.contactId || null, met: HearthCalendarStack.occurrences.interactions(String(p.id)).map(o => o.title), notes: HearthLifeContext.forPerson(String(p.id)).map(n => n.text) } : { count: 0 }; };
   const canonical = () => JSON.stringify(['fireside_people', 'hearth_life_context_v1', 'hearth_occurrences_v1', 'fireside_commitments', 'hearth_groups_v1', 'fireside_plans'].map(key => localStorage.getItem(key)));
@@ -223,6 +226,7 @@ ${SCRIPTED_MODEL}
     const turns = HearthIntelligence.getStatus().turns;
     const lines = V().lines.length;
     const requests = S().requests.length;
+    const reportedBefore = (hearthLastVoiceReport() || {}).at || 0;
     pointer('pointerdown');
     await sleep(450);
     pointer('pointerup');
@@ -235,6 +239,11 @@ ${SCRIPTED_MODEL}
     if (wait === 'request') {
       await until(() => S().requests.length > requests, 8000);
       return { shown: shown(), request: S().requests[S().requests.length - 1] || null };
+    }
+    /* A turn whose voice is expected not to come: wait for the voice's own report, not a line. */
+    if (wait === 'report') {
+      await until(() => ((hearthLastVoiceReport() || {}).at || 0) > reportedBefore, 15000);
+      return { shown: shown(), report: hearthLastVoiceReport(), request: S().requests.length > requests ? S().requests[S().requests.length - 1] : null, lines: V().lines.slice(lines) };
     }
     const line = await lineAfter(lines);
     const request = S().requests.length > requests ? S().requests[S().requests.length - 1] : null;
@@ -256,7 +265,8 @@ ${SCRIPTED_MODEL}
     const readyNow = await until(() => window.HearthIntelligence && window.HearthIdentity && window.HearthNaturalVoice && window.HearthOpenAISpeech && window.HearthCalendarStack && window.HearthLifeContext);
     check('the app installed its Hearth modules, the natural voice among them, in the WKWebView', readyNow);
     result.data.platform = { native: !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()), wrapped: V().wrapped };
-    check('the HearthSpeech plugin is present, and everything that makes a sound is the real one', V().wrapped && typeof window.__voiceReal.playAudio === 'function' && typeof window.__voiceReal.outputAvailability === 'function', result.data.platform);
+    result.data.platform.nativeSpeak = typeof window.__voiceReal.speak;
+    check('the HearthSpeech plugin is present, everything that makes a sound is the real one, and it has no synthesizer', V().wrapped && typeof window.__voiceReal.playAudio === 'function' && typeof window.__voiceReal.outputAvailability === 'function' && typeof window.__voiceReal.speak !== 'function', result.data.platform);
     const indexed = await until(() => HearthIdentity.appleContacts.describe().indexed >= 4, 25000);
     check('the index was built from CNContactStore at launch', indexed, HearthIdentity.appleContacts.describe());
     await openConversation();
@@ -324,23 +334,21 @@ ${SCRIPTED_MODEL}
       const before = canonical();
       const requestsBeforeD = S().requests.length;
       window.__modelDown = true;
-      const d = await speak('I met Jamie tonight.');
+      const d = await speak('I met Jamie tonight.', { wait: 'report' });
       window.__modelDown = false;
-      const dDone = await finished(d.id);
-      result.data.d = { ...d, events: eventsFor(d.id), notice: el('conversationNotice').textContent, field: el('conversationInput').value, speechRequests: S().requests.length - requestsBeforeD, unchanged: canonical() === before, panel: setupPanel() };
+      result.data.d = { ...d, notice: el('conversationNotice').textContent, field: el('conversationInput').value, speechRequests: S().requests.length - requestsBeforeD, unchanged: canonical() === before, panel: setupPanel() };
       check('D: nothing Hearth holds changed', result.data.d.unchanged, result.data.d);
-      check('D: the notice was said at once in Apple’s voice, and no voice was asked of the unreachable service', d.voice === 'device' && d.said === result.data.d.notice && /Nothing was saved\\. Your words are still in the box, so you can send them again\\.$/.test(d.said) && result.data.d.speechRequests === 0 && dDone, result.data.d);
+      check('D: the notice is on the screen, and nothing was said — no voice asked of the unreachable service, and not the phone’s own', /Nothing was saved\\. Your words are still in the box, so you can send them again\\.$/.test(result.data.d.notice) && result.data.d.speechRequests === 0 && d.lines.length === 0 && d.report && d.report.voice === 'none' && d.report.reason === 'service_just_unreachable' && V().appleVoice.length === 0, result.data.d);
       check('D: the sentence is back in the field, and the panel names the failure', result.data.d.field === 'I met Jamie tonight.' && /Last turn: model_unavailable \\(HTTP 503/.test(result.data.d.panel), result.data.d);
       el('conversationInput').value = '';
 
       /* E: the speech provider failing */
       S().mode = 'fail';
-      const e = await speak('I met Daniel Park tonight at the bookstore.');
+      const e = await speak('I met Daniel Park tonight at the bookstore.', { wait: 'report' });
       S().mode = 'ok';
-      const eDone = await finished(e.id);
-      result.data.e = { ...e, events: eventsFor(e.id), daniel: person('Daniel Park'), panel: setupPanel() };
-      check('E: the reply stayed, the meeting was kept, and Apple’s voice said the reply as shown', e.voice === 'device' && e.said === e.shown && result.data.e.daniel.met.length === 2 && eDone && eventsFor(e.id).join() === 'started,finished', result.data.e);
-      check('E: the development panel says why the phone’s own voice was used', /this iPhone’s own voice — the speech service couldn’t be reached/.test(result.data.e.panel), result.data.e.panel);
+      result.data.e = { ...e, daniel: person('Daniel Park'), panel: setupPanel(), hint: el('conversationSpeechHint').textContent };
+      check('E: the reply stayed and the meeting was kept, and nothing read it — never the phone’s own voice', !!e.shown && result.data.e.daniel.met.length === 2 && e.lines.length === 0 && e.report && e.report.voice === 'none' && V().appleVoice.length === 0, result.data.e);
+      check('E: the panel says why nothing was said, and the sheet says quietly that the voice did not come through', /Last reply said aloud: nothing — the speech service couldn’t be reached/.test(result.data.e.panel) && result.data.e.hint === 'Hearth’s voice didn’t come through this time. The reply is above.', result.data.e);
 
       /* Closing while the voice is on its way */
       S().mode = 'hold';
@@ -359,6 +367,7 @@ ${SCRIPTED_MODEL}
       check('Nothing tried to reach OpenAI, and every request went to the test address', V().blocked.length === 0 && V().urls.every(url => url.startsWith('https://hearth.test/')), { blocked: V().blocked, urls: result.data.urls });
       result.data.refused = V().results.filter(r => r.status !== 'speaking');
       check('No line the app meant to play was refused by the device', result.data.refused.length === 0, result.data.refused);
+      check('Across the whole conversation, nothing reached for the phone’s own voice', V().appleVoice.length === 0 && !V().calls.includes('speak'), V().appleVoice);
       await save();
       return;
     }
@@ -476,7 +485,7 @@ try {
   simctl('privacy', udid, 'grant', 'contacts', BUNDLE_ID);
   simctl('privacy', udid, 'grant', 'microphone', BUNDLE_ID);
 
-  log('Step: the spoken conversation, answered in the natural voice (silent audio) and in Apple’s voice');
+  log('Step: the spoken conversation, answered in the natural voice (silent audio) or not at all');
   report.steps.push(await step(udid, 'natural', {
     waitMs: 480000,
     async during(documents) {

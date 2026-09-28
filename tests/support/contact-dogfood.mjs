@@ -8,8 +8,12 @@
    Answers only requests to the configured endpoint, from the request body alone: the sentence,
    the situation Hearth wrote, and the receipts. It understands the dogfood sentences the way a
    competent model would, finds the person before writing anything, brings a contact in when
-   Hearth holds nobody, keeps the moment in one call, and answers from the receipts. On two
-   Alexes it first tries to pick one itself, which Hearth must refuse. */
+   Hearth holds nobody — or adds them to My Folks when nobody in Contacts has the name, without
+   asking, because the user brought them up — keeps the moment in one call, and answers from the
+   receipts. On two Alexes it first tries to pick one itself, which Hearth must refuse.
+
+   The conversation's `/speech` route is answered too, with the words themselves as the "audio",
+   so a stand-in player can say exactly what Hearth's natural voice was asked to say. */
 export const SCRIPTED_MODEL = `(() => {
   const realFetch = window.fetch.bind(window);
   window.__turns = [];
@@ -93,13 +97,12 @@ export const SCRIPTED_MODEL = `(() => {
     const held = situation(input);
     const heldWords = (held.match(/The user's words were: "([^"]+)"/) || [])[1] || '';
 
-    /* An answer to a question Hearth is holding: which contact, or yes to someone new. */
+    /* An answer to a question Hearth is holding: which contact. */
     const choice = held.match(/which "([^"]+)" in their contacts they meant — (.+?)\\. Neither is in Hearth yet/);
-    const addAnyway = held.match(/whether to add "([^"]+)" to My Folks/);
     /* After the first write of an answer turn the question is settled, and Hearth carries the
        request as the one being finished — so the rest of it is still readable. */
     const finishing = /Settled this turn:/.test(held);
-    const plan = understand((choice || finishing || (addAnyway && /^yes/i.test(said))) && heldWords ? heldWords : said);
+    const plan = understand((choice || finishing) && heldWords ? heldWords : said);
 
     if (!calls.length) {
       if (choice) {
@@ -107,7 +110,6 @@ export const SCRIPTED_MODEL = `(() => {
         const picked = options.find(option => said.toLowerCase().includes(option.organization.toLowerCase()));
         if (picked) return [call('promote_identity_to_person', { identity_key: picked.key, reason: 'The user met him and wants him in their groups' })];
       }
-      if (addAnyway && /^yes/i.test(said)) return [call('add_hearth_person', { name: addAnyway[1], reason: 'The user met them and wants them in My Folks' })];
       if (!plan.person) return [say('I heard you.')];
       return [call('resolve_person', { reference: plan.person, ...(Object.keys(plan.clues).length ? { clues: plan.clues } : {}) })];
     }
@@ -119,8 +121,8 @@ export const SCRIPTED_MODEL = `(() => {
       const identities = value.identities || {};
       if (identities.status === 'resolved') return [call('promote_identity_to_person', { identity_key: identities.candidates[0].identity_key, reason: 'The user told Hearth about them and wants to keep them close' })];
       if (identities.status === 'ambiguous') return [call('promote_identity_to_person', { identity_key: identities.candidates[0].identity_key, reason: 'The user met him tonight' })];
-      if (identities.status === 'unresolved') return [say("I couldn't find " + plan.person + ' in your contacts. Do you want me to add them to My Folks anyway?')];
-      return [say("I can't see your contacts right now, so I couldn't look " + plan.person + ' up.')];
+      /* Nobody by that name in Contacts, or no Contacts to look in: brought up, so into My Folks. */
+      return [call('add_hearth_person', { name: plan.person, reason: 'The user brought them up and told Hearth about them' })];
     }
     if (lastCall.name === 'promote_identity_to_person' || lastCall.name === 'add_hearth_person') {
       if (value.ok === false && value.status === 'needs_user_choice') {
@@ -135,9 +137,14 @@ export const SCRIPTED_MODEL = `(() => {
     return [say(answer(got))];
   }
 
+  window.__voiced = [];
   window.fetch = async (url, options) => {
     if (!String(url).startsWith('https://hearth.test/')) return realFetch(url, options);
     const body = JSON.parse(options.body);
+    if (/\\/speech$/.test(String(url))) {
+      window.__voiced.push(body.input);
+      return new Response(new TextEncoder().encode('hearth-voice:' + body.input), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
+    }
     window.__turns.push(body);
     return respond(decide(body));
   };

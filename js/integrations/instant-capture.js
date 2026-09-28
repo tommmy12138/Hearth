@@ -11,7 +11,7 @@ function createCaptureCoordinator({
   const TOKEN_TTL_MS = 10 * 60 * 1000;
   const INVOCATION_MAX_AGE_MS = 5 * 60 * 1000;
   const FUTURE_SKEW_MS = 30 * 1000;
-  const unavailableCopy = 'Hearth’s realtime voice isn’t available right now. Nothing was sent.';
+  const unavailableCopy = 'Hearth can’t open here. Nothing was sent.';
   let pendingRetryCount = 0;
   let listenersInstalled = false;
 
@@ -80,15 +80,30 @@ function createCaptureCoordinator({
     return blocker;
   }
 
-  async function toggleRealtime(origin) {
-    const agent = globalObject.HearthAgent;
-    if (!agent?.isAvailable?.() || typeof agent.toggle !== 'function') {
+  /* "Tell Hearth" — from Siri, Shortcuts or the Action Button — opens the same conversation the
+     center hearth does, over whatever the user was looking at, ready to speak or type. It does
+     not open the microphone by itself: listening starts when the user holds the hearth. It used
+     to start a realtime voice session instead, which no build ever configured, so all it could
+     do was say that voice was unavailable.
+
+     On a cold launch from Siri this can run before the conversation's own script has: it loads
+     after this one, and the native calls above may answer first. So it waits for the page to
+     finish loading before deciding there is nothing to open — and the request is acknowledged
+     only after that, so it is never used up on a page that was not ready. */
+  const pageLoaded = () => new Promise(resolve => {
+    if (!documentObject || documentObject.readyState !== 'loading' || typeof documentObject.addEventListener !== 'function') { resolve(); return; }
+    documentObject.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
+  });
+
+  async function openConversation(origin) {
+    if (typeof globalObject.openHearthConversation !== 'function') await pageLoaded();
+    const opened = typeof globalObject.openHearthConversation === 'function'
+      && globalObject.openHearthConversation({ listen: false }) !== false;
+    if (!opened) {
       announceUnavailable();
-      return { status: 'unavailable', state: 'disabled', available: false };
+      return { status: 'unavailable', origin };
     }
-    const result = await agent.toggle({ origin });
-    if (result?.available === false && result?.reason === 'transport_or_consent_unavailable') announceUnavailable();
-    return { status: agent.isActive?.() ? 'agent-started' : 'agent-stopped', ...result };
+    return { status: 'conversation-opened', origin };
   }
 
   async function open({ startWhenReady = false, authority = null, origin = 'in_app' } = {}) {
@@ -97,8 +112,7 @@ function createCaptureCoordinator({
     if (blocker) return { status: blocker.status };
     if (!startWhenReady) return { status: 'ready' };
     if (authority !== trustedInvocation) return { status: 'ignored-untrusted-autostart' };
-    if (origin === 'external') globalObject.go?.('home');
-    return toggleRealtime(origin === 'external' ? 'external_quick_action' : 'in_app_quick_action');
+    return openConversation(origin === 'external' ? 'external_quick_action' : 'in_app_quick_action');
   }
 
   async function processInvocation(invocation) {

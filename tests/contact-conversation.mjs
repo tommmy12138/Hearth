@@ -54,8 +54,8 @@ const calls = (...list) => ({ toolCalls: list.map(([name, args]) => ({ name, arg
 const recently = () => new Date(Date.now() - 60 * 1000).toISOString();
 const nextWeek = () => new Date(Date.now() + 7 * DAY).toISOString();
 
-function bench({ people = SEED_PEOPLE(), contacts = NETWORK_CONTACTS(), contactAccess = 'granted', contactCards = {}, provider, storage = null } = {}) {
-  const world = createWorld({ provider, people, contacts, contactAccess, contactCards, ...(storage ? { storage } : {}) });
+function bench({ people = SEED_PEOPLE(), contacts = NETWORK_CONTACTS(), contactAccess = 'granted', contactCards = {}, provider, storage = null, realtime = false } = {}) {
+  const world = createWorld({ provider, people, contacts, contactAccess, contactCards, realtime, ...(storage ? { storage } : {}) });
   const groups = () => JSON.parse(world.storage.get('hearth_groups_v1') || '{"version":1,"groups":[]}').groups.filter(group => group.state === 'active');
   const membersOf = name => {
     const group = groups().find(item => item.name === name);
@@ -309,16 +309,12 @@ test('Case B — what the user said about him tells two contacts apart; a clue t
 
 /* ── Case C: nobody by that name in Contacts ─────────────────────────────────────── */
 
-test('Case C — nobody in Contacts: Hearth asks, holds the request, and "yes" makes a Hearth-native person with all of it', async () => {
-  let answerSituation = '';
+test('Case C — nobody in Contacts: brought up, so added to My Folks at once — no "add them anyway?" — with all of it', async () => {
+  let note = '';
   const provider = scriptedProvider([
     call('resolve_person', { reference: 'Mateo Silva' }),
     body => {
-      const note = lastReceipt(body).value.identities.note;
-      return { text: /found nobody/.test(note) ? "I couldn't find Mateo Silva in your contacts. Do you want me to add him to My Folks anyway?" : 'hm' };
-    },
-    body => {
-      answerSituation = situationOf(body);
+      note = lastReceipt(body).value.identities.note;
       return call('add_hearth_person', { name: 'Mateo Silva', reason: 'Met him tonight; the user wants him in Startup Network' });
     },
     body => {
@@ -328,23 +324,30 @@ test('Case C — nobody in Contacts: Hearth asks, holds the request, and "yes" m
         ['remember_life_context', { mutation_id: 'met-mateo', interactions: [{ person_refs: ['Mateo Silva'], occurred_at: recently(), channel: 'in_person', title: 'Met tonight' }] }]
       );
     },
-    { text: 'Mateo Silva is in My Folks and Startup Network now.' }
+    { text: 'Mateo Silva is in My Folks and Startup Network now, with tonight’s meeting.' }
   ]);
   const { world, membersOf, named } = bench({ provider });
 
-  const asked = plain(await world.intelligence.send('I met Mateo Silva tonight. Add him to Startup Network.'));
-  assert.equal(asked.actions[0].value.identities.status, 'unresolved');
-  assert.equal(named('Mateo Silva').length, 0, 'nobody is made before the user answers');
+  const result = plain(await world.intelligence.send('I met Mateo Silva tonight. Add him to Startup Network.'));
+  assert.equal(result.ok, true);
+  assert.equal(result.actions[0].value.identities.status, 'unresolved', 'Hearth looked in Contacts and found nobody');
+  /* What the model is told to do about that: add them, and not ask. */
+  assert.match(note, /add them with add_hearth_person/);
+  assert.match(note, /without asking first/);
+  assert.doesNotMatch(note, /ask whether to add/i);
 
-  plain(await world.intelligence.send('Yes, add him.'));
-  assert.match(answerSituation, /Waiting on the user's answer: whether to add "Mateo Silva" to My Folks — Hearth looked in their contacts and found nobody by that name\./);
-  assert.ok(answerSituation.endsWith('The user\'s words were: "I met Mateo Silva tonight. Add him to Startup Network."'), 'the request the question is holding');
   const mateo = named('Mateo Silva');
-  assert.equal(mateo.length, 1);
+  assert.equal(mateo.length, 1, 'in My Folks after one sentence');
   assert.equal(mateo[0].contactId, null, 'a Hearth-native person, with no contact behind him');
   assert.equal(mateo[0].identities[0].provider, 'manual');
   assert.deepEqual(membersOf('Startup Network'), [String(mateo[0].id)]);
   assert.equal(world.interactionsFor(String(mateo[0].id)).length, 1);
+  /* Nothing is left waiting: there was no question. */
+  assert.equal(world.intelligence.getTurnOutcome(result.turnId).lines.some(line => line.tone === 'asked'), false);
+  const next = scriptedProvider([body => ({ text: situationOf(body) })]);
+  world.provider.fetch = next.fetch;
+  const after = plain(await world.intelligence.send('Thanks.'));
+  assert.doesNotMatch(after.text, /Waiting on the user's answer/, 'no request is being held for an answer that was never asked for');
 });
 
 test('one person, one identity — a name the user’s contacts hold is refused as a new person, until the user says it is somebody else', async () => {
@@ -755,7 +758,9 @@ test('the settled-question line leaves it to the model to judge whether the user
 });
 
 test('voice has turns too: a contact picked out of several in the same spoken breath is refused, and allowed once the user has spoken', async () => {
-  const { world, named } = bench({ provider: scriptedProvider([{ text: 'ok' }]) });
+  /* The realtime harness, loaded on purpose: the app no longer does (2026-09-28), but the turn
+     guard it relies on is the same one every conversation uses. */
+  const { world, named } = bench({ provider: scriptedProvider([{ text: 'ok' }]), realtime: true });
   const agent = world.globalObject.HearthAgent;
   let onEvent = null;
   const sent = [];

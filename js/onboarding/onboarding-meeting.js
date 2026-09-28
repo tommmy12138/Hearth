@@ -117,9 +117,9 @@
     await surface().pause(pauseAfter === null ? script().TIMING.betweenLines : pauseAfter);
   }
 
-  /* The voice the user chose, used for real. With no provider configured this plays through
-     the device, which is the same stand-in the voice screen was honest about; with neither,
-     the line is simply read on screen and nothing pretends otherwise. */
+  /* The voice the user chose, used for real — Hearth's own voice, where a provider is set up.
+     With none, the line is read on screen and nothing speaks it: never the device's voice in
+     Hearth's place. */
   async function speakAloud(text) {
     const voiceId = persona()?.getVoiceId();
     if (!voiceId || !voices()) return;

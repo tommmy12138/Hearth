@@ -1,11 +1,12 @@
-/* Hearth's natural voice — downstream of the truth, and never live.
+/* Hearth's natural voice — downstream of the truth, the only voice Hearth has, and never live.
 
    Three layers, each against stand-ins. The speech adapter (js/integrations/openai-speech.js): the
    request it makes of the proxy's `/speech` route and what it makes of the answer. The natural
-   voice (js/integrations/natural-voice.js): the natural voice first, the phone's own behind it, and
-   only the newest line ever making a sound. And the real conversation sheet, spoken to, with the
-   natural voice in place — where what is said is compared with what is shown, and what Hearth
-   holds is compared before and after the voice, which must never change it.
+   voice (js/integrations/natural-voice.js): the natural voice or silence — never the phone's own
+   voice, even on a device that still had one — and only the newest line ever making a sound. And
+   the real conversation sheet, spoken to, with the natural voice in place — where what is said is
+   compared with what is shown, and what Hearth holds is compared before and after the voice,
+   which must never change it.
 
    OpenAI is never reached: the speech route is answered by tests/support/openai-fixtures.mjs with
    silent MP3 audio, and the plugin that would play it is the stand-in in
@@ -126,10 +127,11 @@ test('what the adapter reports about a request is its size, never its words', as
   assert.doesNotMatch(JSON.stringify(reports), /Daniel/);
 });
 
-// ── The natural voice, the phone's behind it ────────────────────────────────────────
+// ── The natural voice, and nothing behind it ────────────────────────────────────────
 
-/* The device, as `createNativeSpeechOutput` presents it: plays audio, speaks with the phone's own
-   voice, and keeps the order of everything it was asked. */
+/* The device, as `createNativeSpeechOutput` presents it: plays audio, and keeps the order of
+   everything it was asked. It also has `speak` — the phone's own voice, as an older build of the
+   plugin had — so that every test here can show the natural voice never reaches for it. */
 function fakeDevice({ availability = { status: 'available' }, playResult = null } = {}) {
   const handlers = new Set();
   const device = {
@@ -182,31 +184,34 @@ test('the natural voice is asked first; the device only plays what came back', a
   assert.equal(reports.at(-1).voice, 'natural');
 });
 
-test('not set up, the phone’s own voice says it — and nothing is sent anywhere', async () => {
+test('not set up, nothing is said and nothing is sent — never the phone’s own voice', async () => {
   const device = fakeDevice();
   const speech = fakeSpeech({ ready: false });
   const reports = [];
   const voice = Natural.createNaturalVoiceOutput({ speech, native: device, onReport: report => reports.push(report) });
   const result = await voice.speak('Hello.', { id: 'a' });
-  assert.equal(result.voice, 'device');
+  assert.deepEqual({ ...result }, { status: 'skipped', reason: 'natural_voice_not_set_up', id: 'a' });
   assert.equal(speech.calls.length, 0);
-  assert.deepEqual(device.log, ['speak:a:Hello.']);
+  assert.deepEqual(device.log, [], 'the device was not asked to say anything, in any voice');
+  assert.equal(reports[0].voice, 'none');
   assert.equal(reports[0].reason, 'natural_voice_not_set_up');
 });
 
-test('24 — a natural voice that cannot be made falls back to the phone’s own, once, with the same words and the same line', async () => {
-  const device = fakeDevice();
-  const speech = fakeSpeech();
-  const reports = [];
-  const voice = Natural.createNaturalVoiceOutput({ speech, native: device, onReport: report => reports.push(report) });
-  const saying = voice.speak('Daniel is in My Folks now.', { id: 'a' });
-  await until(() => speech.calls.length === 1);
-  speech.fail(0, 'speech_unavailable');
-  const result = await saying;
-  assert.equal(result.voice, 'device');
-  assert.equal(speech.calls.length, 1, 'no retry');
-  assert.deepEqual(device.log, ['availability', 'speak:a:Daniel is in My Folks now.']);
-  assert.equal(reports.at(-1).reason, 'speech_unavailable');
+test('24 — a natural voice that cannot be made is silence: no retry, and never the phone’s own voice', async () => {
+  for (const status of ['speech_unavailable', 'speech_unauthorized', 'speech_rejected', 'speech_rate_limited', 'speech_malformed']) {
+    const device = fakeDevice();
+    const speech = fakeSpeech();
+    const reports = [];
+    const voice = Natural.createNaturalVoiceOutput({ speech, native: device, onReport: report => reports.push(report) });
+    const saying = voice.speak('Daniel is in My Folks now.', { id: 'a' });
+    await until(() => speech.calls.length === 1);
+    speech.fail(0, status);
+    assert.deepEqual({ ...(await saying) }, { status: 'skipped', reason: status, id: 'a' });
+    assert.equal(speech.calls.length, 1, `${status}: no retry`);
+    assert.deepEqual(device.log, ['availability'], `${status}: the phone’s own voice was never asked`);
+    assert.equal(reports.at(-1).voice, 'none');
+    assert.equal(reports.at(-1).reason, status);
+  }
 
   const undecodable = fakeDevice({ playResult: { status: 'skipped', reason: 'decode-failed' } });
   const second = fakeSpeech();
@@ -214,8 +219,13 @@ test('24 — a natural voice that cannot be made falls back to the phone’s own
   const saying2 = voice2.speak('Hello.', { id: 'b' });
   await until(() => second.calls.length === 1);
   second.answer(0);
-  assert.equal((await saying2).voice, 'device', 'audio the player could not use falls back too');
-  assert.deepEqual(undecodable.log, ['availability', 'play:b', 'speak:b:Hello.']);
+  assert.equal((await saying2).reason, 'natural_playback_decode-failed', 'audio the player could not use is silence too');
+  assert.deepEqual(undecodable.log, ['availability', 'play:b']);
+});
+
+test('a device with no player gives Hearth no voice at all, rather than a different one', () => {
+  const synthesizerOnly = { speak: async () => ({ status: 'speaking' }), stop: async () => {} };
+  assert.throws(() => Natural.createNaturalVoiceOutput({ speech: fakeSpeech(), native: synthesizerOnly }), /play audio/);
 });
 
 test('when the device would refuse anyway, nothing is sent away and nothing falls back', async () => {
@@ -327,7 +337,7 @@ test('16 — "I met Daniel tonight", spoken: the natural voice says the reply sh
   assert.equal(bench.transport.speechRequests[0].url, `${ENDPOINT}/speech`);
   assert.equal(bench.plugin.played[0].audio, b64(silentMp3()), 'the device played the audio that came back');
   assert.equal(bench.plugin.played[0].format, 'mp3');
-  assert.deepEqual(bench.plugin.spoken, [], 'the phone’s own voice was not needed');
+  assert.deepEqual(bench.plugin.appleVoice, [], 'the phone’s own voice was never asked');
   assert.ok(bench.plugin.calls.indexOf('playAudio') > bench.plugin.calls.lastIndexOf('stopListening'), 'only after the microphone closed');
   assert.equal(bench.voiceReport().voice, 'natural');
   assert.match(bench.el('conversationSetup').innerHTML, /Last reply said aloud: natural voice \(cedar\)/);
@@ -363,26 +373,33 @@ test('17 — the voice cannot change what Hearth holds: nothing is written while
     await until(() => bench.transport.speechRequests.length === 1, { what: 'the voice to be asked for' });
     const before = JSON.stringify(bench.world.state());
     gate.resolve();
-    await until(() => bench.plugin.played.length + bench.plugin.spoken.length === 1, { what: `the reply to be said (${outcome})` });
+    await until(() => bench.voiceReport() !== null, { what: `the voice to be settled (${outcome})` });
+    assert.equal(bench.plugin.played.length, outcome === 'works' ? 1 : 0);
+    assert.deepEqual(bench.plugin.appleVoice, [], `${outcome}: never the phone’s own voice`);
     assert.equal(JSON.stringify(bench.world.state()), before, `${outcome}: Hearth is exactly as the turn left it`);
     assert.deepEqual(Object.keys(bench.transport.speechRequests[0].body).sort(), ['input', 'instructions', 'model', 'response_format', 'voice'], 'only the reply went out, with how to say it');
   }
 });
 
-test('23–24 — when the natural voice fails, the reply stays on screen, what was kept stays kept, and the phone’s own voice says it', async () => {
+test('23–24 — when the natural voice fails, the reply stays on screen, what was kept stays kept, and nothing reads it — never the phone’s own voice', async () => {
   const bench = naturalBench({ steps: meetDaniel(), speech: () => ({ httpStatus: 503, body: '{"error":"The speech endpoint could not reach the provider."}' }) });
   await bench.say('I met Daniel tonight.');
-  await until(() => bench.plugin.spoken.length === 1, { what: 'the phone’s own voice' });
+  await until(() => bench.voiceReport() !== null, { what: 'the voice to be settled' });
   const { reply } = bench.shown();
   assert.equal(reply, 'I found Daniel Park in your contacts. I added him to My Folks and recorded that you met tonight.');
-  assert.deepEqual(bench.plugin.spoken, [reply]);
   assert.deepEqual(bench.plugin.played, []);
+  assert.deepEqual(bench.plugin.appleVoice, [], 'the phone’s own voice was never asked');
+  assert.equal(bench.plugin.calls.includes('speak'), false);
   assert.equal(bench.world.roster().filter(person => person.name === 'Daniel Park').length, 1, 'Daniel is still kept');
   assert.equal(bench.transport.speechRequests.length, 1, 'tried once, not again');
   const report = bench.voiceReport();
-  assert.equal(report.voice, 'device');
+  assert.equal(report.voice, 'none');
   assert.equal(report.reason, 'speech_unavailable');
-  assert.match(bench.el('conversationSetup').innerHTML, /this iPhone’s own voice — the speech service couldn’t be reached/);
+  assert.match(bench.el('conversationSetup').innerHTML, /Last reply said aloud: nothing — the speech service couldn’t be reached \(The speech endpoint could not reach the provider\.\)/);
+  /* The conversation carries on, and says quietly why it was not heard. */
+  assert.equal(bench.el('conversationSpeechHint').textContent, 'Hearth’s voice didn’t come through this time. The reply is above.');
+  assert.equal(bench.el('conversationSpeechStatus').textContent, '', 'for the eye, not announced');
+  assert.equal(bench.el('conversationSend').disabled, false, 'and the conversation is still there to use');
 });
 
 test('19 — reaching for the hearth while the voice is still on its way abandons it: it never plays', async () => {
@@ -395,7 +412,7 @@ test('19 — reaching for the hearth while the voice is still on its way abandon
   gate.resolve();
   await sleep(30);
   assert.deepEqual(bench.plugin.played, [], 'the late audio was never played');
-  assert.deepEqual(bench.plugin.spoken, [], 'and nothing fell back to the phone’s voice');
+  assert.deepEqual(bench.plugin.appleVoice, [], 'and nothing fell back to the phone’s voice');
   bench.spark.dispatch('pointerup');
 });
 
@@ -429,7 +446,7 @@ test('18, 20 and 22 — a newer turn abandons a voice still on its way, and late
   await sleep(30);
   assert.equal(bench.plugin.played.length, 1, 'only one reply was played');
   assert.equal(bench.transport.speechRequests[1].body.input, 'Second reply.');
-  assert.deepEqual(bench.plugin.spoken, []);
+  assert.deepEqual(bench.plugin.appleVoice, []);
 });
 
 test('21 — closing the sheet, or the app going to the background, abandons a voice on its way', async () => {
@@ -444,7 +461,7 @@ test('21 — closing the sheet, or the app going to the background, abandons a v
     gate.resolve();
     await sleep(30);
     assert.deepEqual(bench.plugin.played, [], `${leave}: never played`);
-    assert.deepEqual(bench.plugin.spoken, []);
+    assert.deepEqual(bench.plugin.appleVoice, []);
   }
 });
 
@@ -456,8 +473,10 @@ test('with VoiceOver reading the conversation, the reply is not sent to be voice
   await until(() => bench.voiceReport() !== null);
   assert.equal(bench.transport.speechRequests.length, 0);
   assert.deepEqual(plugin.played, []);
-  assert.deepEqual(plugin.spoken, []);
+  assert.deepEqual(plugin.appleVoice, []);
   assert.equal(bench.voiceReport().reason, 'screen-reader');
+  assert.notEqual(bench.el('conversationSpeechHint').textContent, 'Hearth’s voice didn’t come through this time. The reply is above.',
+    'VoiceOver reading the reply is not a voice that failed');
 });
 
 test('25 — spoken assent is still not approval: a held deletion is said as waiting, and a spoken "yes" deletes nothing', async () => {
@@ -479,13 +498,17 @@ test('25 — spoken assent is still not approval: a held deletion is said as wai
   assert.equal(bench.g.HearthIntelligence.getPendingActions().length, 1, 'the card still waits for a tap');
 });
 
-test('a service that could not be reached is said to be unreachable at once, in the phone’s own voice — not after waiting on it again', async () => {
+test('a service that could not be reached is not asked to voice its own absence, and nothing else speaks: the notice is on the screen', async () => {
   const bench = naturalBench({ steps: [{ networkError: true }] });
   await bench.say('I met Daniel tonight.');
-  await until(() => bench.plugin.spoken.length === 1, { what: 'the failure to be said' });
+  await until(() => bench.voiceReport() !== null, { what: 'the voice to be settled' });
   assert.equal(bench.transport.speechRequests.length, 0, 'the unreachable service was not asked to voice its own absence');
-  assert.equal(bench.plugin.spoken[0], bench.shown().notice);
-  assert.match(bench.plugin.spoken[0], /Nothing was saved\. Your words are still in the box, so you can send them again\.$/);
+  assert.deepEqual(bench.plugin.played, []);
+  assert.deepEqual(bench.plugin.appleVoice, [], 'and the phone’s own voice did not stand in');
+  assert.equal(bench.voiceReport().reason, 'service_just_unreachable');
+  assert.match(bench.shown().notice, /Nothing was saved\. Your words are still in the box, so you can send them again\.$/);
+  assert.notEqual(bench.el('conversationSpeechHint').textContent, 'Hearth’s voice didn’t come through this time. The reply is above.',
+    'the notice already says what happened; the voice line does not add a second failure');
 });
 
 test('a turn that saved nothing gives the words back, and sending them again is answered aloud', async () => {
@@ -623,7 +646,7 @@ test('a voice that took too long is not replaced by the phone’s own, out of no
   await until(() => speech.calls.length === 1);
   speech.fail(0, 'speech_timeout');
   assert.deepEqual({ ...(await saying) }, { status: 'skipped', reason: 'speech_timeout', id: 'a' });
-  assert.deepEqual(device.log, ['availability'], 'the phone’s own voice was not started late');
+  assert.deepEqual(device.log, ['availability'], 'the phone’s own voice was not started, late or otherwise');
   assert.equal(reports.at(-1).voice, 'none');
   assert.equal(reports.at(-1).reason, 'speech_timeout');
 });

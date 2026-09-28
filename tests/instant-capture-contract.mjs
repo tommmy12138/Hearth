@@ -14,7 +14,10 @@ function classList(initial = []) {
   };
 }
 
-function fixture({ reviewOpen = false, visibility = 'visible', blockingId = null, agent = false, agentActive = false } = {}) {
+/* `conversation`: the app has the conversation sheet to open (`openHearthConversation`), as every
+   build does since 2026-09-28. `agent`: a realtime agent is present anyway — it must never be
+   reached. */
+function fixture({ reviewOpen = false, visibility = 'visible', blockingId = null, conversation = false, agent = false, agentActive = false } = {}) {
   const calls = [];
   const elements = new Map();
   const documentListeners = new Map();
@@ -55,6 +58,9 @@ function fixture({ reviewOpen = false, visibility = 'visible', blockingId = null
     openAddPerson(initial) { calls.push('openAddPerson:' + JSON.stringify(initial || {})); },
     addEventListener(name, handler) { globalListeners.set(name, handler); }
   };
+  if (conversation) {
+    globalObject.openHearthConversation = options => { calls.push('openConversation:' + JSON.stringify(options)); return true; };
+  }
   if (agent) {
     let active = agentActive;
     globalObject.HearthAgent = {
@@ -97,26 +103,27 @@ function fixture({ reviewOpen = false, visibility = 'visible', blockingId = null
   };
 }
 
-test('only a trusted internal App Intent token may toggle the realtime agent', async () => {
-  const untrusted = fixture({ agent: true });
+test('only a trusted internal App Intent token may open the Hearth conversation', async () => {
+  const untrusted = fixture({ conversation: true });
   const result = await untrusted.coordinator.open({ source: 'url', startWhenReady: true });
   untrusted.flush();
   assert.equal(result.status, 'ignored-untrusted-autostart');
-  assert.equal(untrusted.calls.some(call => call.startsWith('agentToggle:')), false);
+  assert.equal(untrusted.calls.some(call => call.startsWith('openConversation:')), false);
   assert.equal(untrusted.calls.some(call => call.startsWith('go:')), false);
 
-  const trusted = fixture({ agent: true });
+  const trusted = fixture({ conversation: true });
   const invocation = { source: 'appIntent', token: 'token-1', requestedAt: Date.now() };
   trusted.quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   await trusted.coordinator.processInvocation(invocation);
   trusted.flush();
-  assert.equal(trusted.calls.filter(call => call === 'agentToggle:{"origin":"external_quick_action"}').length, 1);
-  assert.equal(trusted.calls.includes('go:home'), true);
+  assert.deepEqual(trusted.calls.filter(call => call.startsWith('openConversation:')), ['openConversation:{"listen":false}'],
+    'opened once, and the microphone waits for the user to hold the hearth');
+  assert.equal(trusted.calls.some(call => call.startsWith('go:')), false, 'over the screen the user left, not a different one');
   assert.equal(trusted.calls.includes('hearthTap'), false);
 });
 
 test('a repeated native delivery is idempotent and acknowledged once', async () => {
-  const { coordinator, quickPlugin, flush } = fixture({ agent: true });
+  const { coordinator, quickPlugin, flush } = fixture({ conversation: true });
   const invocation = { source: 'appIntent', token: 'same-token', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   assert.equal(await coordinator.processInvocation(invocation), true);
@@ -125,13 +132,14 @@ test('a repeated native delivery is idempotent and acknowledged once', async () 
   assert.deepEqual(quickPlugin.acknowledged, ['same-token']);
 });
 
-test('a second trusted invocation toggles an active realtime session off', async () => {
-  const { coordinator, calls, flush, quickPlugin } = fixture({ agent: true, agentActive: true });
+test('a realtime agent, even one that is present and running, is never reached', async () => {
+  const { coordinator, calls, flush, quickPlugin } = fixture({ conversation: true, agent: true, agentActive: true });
   const invocation = { source: 'appIntent', token: 'token-2', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   await coordinator.processInvocation(invocation);
   flush();
-  assert.equal(calls.filter(call => call === 'agentToggle:{"origin":"external_quick_action"}').length, 1);
+  assert.equal(calls.some(call => call.startsWith('agentToggle:')), false, 'the retired realtime voice is not in the path');
+  assert.equal(calls.filter(call => call.startsWith('openConversation:')).length, 1);
   assert.equal(calls.includes('hearthTap'), false);
 });
 
@@ -145,7 +153,7 @@ test('an existing Hearth review remains authoritative', async () => {
   assert.equal(calls.includes('focus:fsConfirmHeading'), true);
 });
 
-test('unavailable realtime access gives truthful feedback without opening a page or setup sheet', async () => {
+test('with no conversation to open, the feedback is truthful and nothing else opens', async () => {
   const { coordinator, calls, elements, flush, quickPlugin } = fixture();
   const invocation = { source: 'appIntent', token: 'token-4', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
@@ -153,15 +161,16 @@ test('unavailable realtime access gives truthful feedback without opening a page
   flush();
   assert.equal(accepted, true);
   assert.equal(elements.get('quickCaptureSheet').classList.contains('show'), false);
-  assert.match(elements.get('quickCaptureLiveStatus').textContent, /realtime voice isn’t available/);
-  assert.equal(calls.some(call => call.startsWith('toast:Hearth’s realtime voice')), true);
+  assert.equal(elements.get('quickCaptureLiveStatus').textContent, 'Hearth can’t open here. Nothing was sent.');
+  assert.equal(calls.includes('toast:Hearth can’t open here. Nothing was sent.'), true);
+  assert.equal(calls.some(call => /realtime/i.test(call)), false, 'the retired voice is never named');
   assert.equal(calls.includes('openHearth'), false);
   assert.equal(calls.includes('openHearthReview'), false);
   assert.equal(calls.includes('hearthTap'), false);
 });
 
 test('cold-launch invocation waits until Hearth is foreground-visible', async () => {
-  const setup = fixture({ visibility: 'hidden', agent: true });
+  const setup = fixture({ visibility: 'hidden', conversation: true });
   setup.quickPlugin.pendingInvocation = { pending: true, foreground: true, source: 'appIntent', token: 'cold-token', requestedAt: Date.now() };
   await setup.coordinator.initialize();
   setup.flush();
@@ -172,13 +181,33 @@ test('cold-launch invocation waits until Hearth is foreground-visible', async ()
   setup.emitDocument('visibilitychange');
   await new Promise(resolve => setImmediate(resolve));
   setup.flush();
-  assert.equal(setup.calls.filter(call => call.startsWith('agentToggle:')).length, 1);
+  assert.equal(setup.calls.filter(call => call.startsWith('openConversation:')).length, 1);
   assert.deepEqual(setup.quickPlugin.acknowledged, ['cold-token']);
 });
 
-test('unavailable external entry routes home but never opens legacy voice or typed surfaces', async () => {
-  const { coordinator, elements, flush, quickPlugin, calls } = fixture();
-  const invocation = { source: 'appIntent', token: 'unavailable-token', requestedAt: Date.now() };
+test('on a cold launch, "Tell Hearth" waits for the conversation to finish loading instead of giving up on it', async () => {
+  const setup = fixture();
+  setup.documentObject.readyState = 'loading';
+  const invocation = { source: 'appIntent', token: 'early-token', requestedAt: Date.now() };
+  setup.quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
+  const accepted = setup.coordinator.processInvocation(invocation);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(setup.quickPlugin.acknowledged, [], 'not used up while the page is still loading');
+  assert.equal(setup.calls.some(call => call.startsWith('toast:')), false, 'and not reported as unable to open');
+
+  // The conversation's own script has run, and the page has finished loading.
+  setup.globalObject.openHearthConversation = options => { setup.calls.push('openConversation:' + JSON.stringify(options)); return true; };
+  setup.documentObject.readyState = 'interactive';
+  setup.emitDocument('DOMContentLoaded');
+  assert.equal(await accepted, true);
+  setup.flush();
+  assert.deepEqual(setup.calls.filter(call => call.startsWith('openConversation:')), ['openConversation:{"listen":false}']);
+  assert.deepEqual(setup.quickPlugin.acknowledged, ['early-token']);
+});
+
+test('an external entry never opens the legacy voice or typed surfaces, and stays where the user was', async () => {
+  const { coordinator, elements, flush, quickPlugin, calls } = fixture({ conversation: true });
+  const invocation = { source: 'appIntent', token: 'external-token', requestedAt: Date.now() };
   quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
   await coordinator.processInvocation(invocation);
   flush();
@@ -186,20 +215,8 @@ test('unavailable external entry routes home but never opens legacy voice or typ
   assert.equal(calls.includes('openHearth'), false);
   assert.equal(calls.includes('openHearthReview'), false);
   assert.equal(calls.includes('closeHearth'), false);
-  assert.equal(calls.includes('go:home'), true);
-  assert.match(elements.get('quickCaptureLiveStatus').textContent, /realtime voice isn’t available/);
-});
-
-test('a configured realtime agent starts contextually without opening the full fire', async () => {
-  const setup = fixture({ agent: true });
-  const invocation = { source: 'appIntent', token: 'agent-token', requestedAt: Date.now() };
-  setup.quickPlugin.pendingInvocation = { ...invocation, pending: true, foreground: true };
-  await setup.coordinator.processInvocation(invocation);
-  setup.flush();
-  assert.equal(setup.calls.includes('go:home'), true);
-  assert.equal(setup.calls.includes('openHearth'), false);
-  assert.equal(setup.calls.some(call => call === 'agentToggle:{"origin":"external_quick_action"}'), true);
-  assert.equal(setup.calls.includes('hearthTap'), false);
+  assert.equal(calls.some(call => call.startsWith('go:')), false);
+  assert.equal(elements.get('quickCaptureLiveStatus').textContent, '', 'nothing to announce: the conversation itself is what opened');
 });
 
 test('a forged page token cannot autostart when the bridge reports no matching pending invocation', async () => {

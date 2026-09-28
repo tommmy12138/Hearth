@@ -199,11 +199,13 @@ test('bridge exposes compact home context and stays disabled without transport p
   assert.equal(JSON.stringify(snapshot).includes('private-photo'), false);
   assert.equal(setup.globalObject.HearthAgent.isAvailable(), false);
 
-  /* Nothing configured at all: there is no voice, and Hearth says so out loud. */
+  /* Nothing configured at all: there is no voice session, and nothing is announced. The center
+     hearth opens the conversation now (2026-09-28), so nothing in the app asks for one, and the
+     old "realtime voice isn't available" line can no longer reach the screen. */
   const noVoice = await setup.globalObject.HearthAgent.start();
   assert.equal(noVoice.reason, 'transport_or_consent_unavailable');
-  assert.match(setup.elements.get('quickCaptureLiveStatus').textContent, /realtime voice isn’t available/);
-  assert.equal(setup.surfaceCalls.some(call => call.startsWith('toast:Hearth’s realtime voice')), true);
+  assert.equal(setup.elements.get('quickCaptureLiveStatus').textContent || '', '');
+  assert.equal(setup.surfaceCalls.some(call => /realtime/i.test(call)), false);
 
   /* A transport whose consent is for an older version is a different situation, and gets a
      different answer: the voice exists and is waiting on the user, so the caller is told to

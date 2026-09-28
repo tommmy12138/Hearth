@@ -1,14 +1,17 @@
-/* The smallest surface that can exercise Hearth's intelligence honestly.
+/* Talking to Hearth: the one conversation, opened from the center hearth over whatever screen
+   the user is on.
 
-   Not the product. It exists so the conversational loop can be driven and inspected, and it
-   reuses `.sheet` and its existing gesture, inert and aria handling, so it adds no visual
-   system of its own and can be deleted without leaving a hole.
+   It reuses `.sheet` and its existing gesture, inert and aria handling, so it adds no visual
+   system of its own. The center hearth opens it with a tap, and a hold opens it already
+   listening (`app.js`, "The hearth opens Hearth"); Settings and Tending's "Ask Hearth" open the
+   same sheet. Closing it returns the user to exactly what was underneath.
 
    It can be spoken to as well as written to. Where the app has its on-device recognizer, the
    hearth beside the field is held to speak, and a turn that began there is answered aloud by
    `spoken-replies.js` — after the reply is shown, and in its words — in Hearth's natural voice
-   where that is set up (`natural-voice.js`), and the phone's own otherwise. Speech is a way
-   into this one conversation and a way of hearing what it already shows, never a second one.
+   (`natural-voice.js`) and in no other. When that voice cannot be had, the reply stays on the
+   screen and nothing reads it: never the phone's own voice. Speech is a way into this one
+   conversation and a way of hearing what it already shows, never a second one.
 
    Two things here are not throwaway, and both are the reason a development surface was worth
    building at all rather than testing only in Node.
@@ -175,14 +178,22 @@
     if (!agreed) return;
     api.grantConsent();
     renderRow();
-    if (typeof root.showToast === 'function') root.showToast('You can write to Hearth now.');
+    if (typeof root.showToast === 'function') root.showToast('You can talk to Hearth now.');
   };
 
   /* ── Opening and closing ─────────────────────────────────────────────── */
-  function open() {
+  const isOpen = () => !!q('conversationSheet')?.classList.contains('show');
+
+  /* `listen`: the user held the center hearth, so the microphone opens as the sheet does — the
+     same hold-to-begin, tap-to-finish the hearth has always meant. A tap opens it quietly. */
+  function open({ listen = false } = {}) {
     const sheet = q('conversationSheet');
     const api = intelligence();
-    if (!sheet || !api) return;
+    if (!sheet || !api) return false;
+    if (isOpen()) {
+      if (listen) listenIfAble();
+      return true;
+    }
     returnFocus = doc.activeElement;
     sheet.classList.add('show');
     sheet.removeAttribute('aria-hidden');
@@ -198,8 +209,25 @@
        the device — so the explanation was covered before it could be read, and the user
        was put in a hurry they had not asked for. Every other sheet in Hearth lands on its
        title and waits; this one now does too, and the keyboard arrives when someone taps
-       the field, which is when they have decided to write. */
-    requestAnimationFrame(() => q('conversationTitle')?.focus({ preventScroll: true }));
+       the field, which is when they have decided to write.
+
+       And the field and its hearth are in view. Once a conversation has some history, the sheet
+       is taller than the screen, and opening it at the top left the way to answer below the fold —
+       the one thing someone reaching for Hearth needs. So the sheet is scrolled just far enough
+       for Send to show, and not at all when everything already fits. */
+    requestAnimationFrame(() => {
+      q('conversationTitle')?.focus({ preventScroll: true });
+      q('conversationSend')?.scrollIntoView?.({ block: 'nearest' });
+    });
+    if (listen) listenIfAble();
+    return true;
+  }
+
+  /* Only when the sheet's own hearth could be held: drawn, and not waiting on setup, consent or
+     a turn in flight. Otherwise the sheet opens and says what it needs, and nothing listens. */
+  function listenIfAble() {
+    const spark = q('conversationSpark');
+    if (spark && !spark.hidden && !spark.disabled) beginListening();
   }
 
   function close() {
@@ -214,7 +242,10 @@
     sheet.classList.remove('show');
     sheet.setAttribute('aria-hidden', 'true');
     sheet.inert = true;
-    q('overlay')?.classList.remove('show');
+    /* Opened from the center hearth over a sheet that was already up — a person, a memory —
+       the conversation leaves that sheet as it found it, scrim and all. */
+    const underneath = [...doc.querySelectorAll('.sheet.show')].some(other => other !== sheet);
+    if (!underneath) q('overlay')?.classList.remove('show');
     /* A question asked about a card ends with the sheet. Opened again from anywhere else, the
        conversation should not still claim to be about that card. */
     if (typeof root.hearthSetConversationFocus === 'function') root.hearthSetConversationFocus(null);
@@ -232,30 +263,54 @@
      the pull-down gesture all end there — and it closes a fixed list of ids that this sheet
      was never added to. So all three gestures hid the overlay and left the sheet showing,
      open over an app it had already released focus to: no way back except relaunching.
-     Wrapped here, where the sheet is owned, rather than by adding another id to that list. */
+     Wrapped here, where the sheet is owned, rather than by adding another id to that list.
+
+     The conversation is the top layer whenever it is open, so it is the one dismissed, and
+     whatever it was opened over stays: the person the user was looking at is still there when
+     they are done talking, with anything half-written in it intact. */
   const baseCloseSheet = root.closeSheet;
   if (typeof baseCloseSheet === 'function') {
     root.closeSheet = function closeSheetIncludingConversation() {
-      if (q('conversationSheet')?.classList.contains('show')) close();
+      if (isOpen()) { close(); return undefined; }
       return baseCloseSheet.apply(this, arguments);
     };
   }
 
   /* ── Rendering ───────────────────────────────────────────────────────── */
+  /* Who the user is talking to: the name they gave their Hearth when they met it, or Hearth. */
+  function hearthName() {
+    try { return String(root.HearthPersona?.getName?.() || '').trim() || 'Hearth'; }
+    catch (error) { return 'Hearth'; }
+  }
+
   function render() {
     const api = intelligence();
     if (!api) return;
     const status = api.getStatus();
+    const name = hearthName();
 
+    const title = q('conversationTitle');
+    if (title) title.textContent = name;
+
+    /* What Hearth needs before it can answer, with the one step that gives it, right here: the
+       center hearth is the way in, so the way to finish setting it up is here too rather than
+       somewhere in Settings. */
     const notice = q('conversationNotice');
     if (notice) {
       notice.textContent = !status.configured
-        ? 'Hearth has no address to think at yet. You can set one in Settings.'
+        ? 'Hearth isn’t connected yet, so it can’t answer you.'
         : !status.consented
-          ? 'Switch on “Writing to Hearth” in Settings first.'
+          ? 'Hearth needs your OK before it reads what you write or say.'
           : status.calendarWrites
             ? 'Hearth can answer, remember, and change your calendar with your approval.'
             : 'Hearth can answer and remember. It cannot change your calendar yet.';
+    }
+    const setup = q('conversationSetupAction');
+    if (setup) {
+      const step = !status.configured ? 'address' : !status.consented ? 'consent' : null;
+      setup.hidden = !step;
+      setup.dataset.convSetup = step || '';
+      setup.textContent = step === 'address' ? 'Set up' : step === 'consent' ? 'Switch on' : '';
     }
 
     const about = q('conversationAbout');
@@ -271,7 +326,7 @@
     if (log) {
       const transcript = api.getTranscript();
       log.innerHTML = transcript.length
-        ? transcript.map(entry => `<p class="conv-line conv-${entry.role}"><b>${entry.role === 'user' ? 'You' : 'Hearth'}</b> ${esc(entry.text)}</p>${entry.role === 'assistant' ? receiptMarkup(api, entry) : ''}`).join('')
+        ? transcript.map(entry => `<p class="conv-line conv-${entry.role}"><b>${entry.role === 'user' ? 'You' : esc(name)}</b> ${esc(entry.text)}</p>${entry.role === 'assistant' ? receiptMarkup(api, entry) : ''}`).join('')
         : '<p class="conv-line conv-empty">Nothing said yet.</p>';
       log.scrollTop = log.scrollHeight;
     }
@@ -434,6 +489,8 @@
     speech_rejected: 'the speech service turned the request down',
     speech_malformed: 'the audio that came back could not be used',
     speech_not_configured: 'the natural voice isn’t set up',
+    speech_error: 'the speech service answered unexpectedly',
+    service_just_unreachable: 'Hearth’s service had just failed to answer, so it wasn’t asked to speak',
     'screen-reader': 'VoiceOver is reading the conversation',
     listening: 'the microphone was open',
     'not-foreground': 'Hearth wasn’t on screen',
@@ -458,7 +515,6 @@
     const why = String(report.reason || '');
     const because = VOICE_REASONS[why] || (why.startsWith('natural_playback_') ? 'the natural voice couldn’t be played' : why || 'unknown');
     const detail = report.detail ? ` (${report.detail})` : '';
-    if (report.voice === 'device') return `Last reply said aloud: this iPhone’s own voice — ${because}${detail}`;
     return `Last reply said aloud: nothing — ${because}${detail}`;
   }
   function renderSetup() {
@@ -476,7 +532,7 @@
           : `Last turn: ${last.status}${last.httpStatus ? ` (HTTP ${last.httpStatus}${turnHint(last) ? ` — ${turnHint(last)}` : ''})` : ''}${last.reason ? ` · ${last.reason}` : ''}${last.saved ? ' · kept some' : ' · nothing saved'}`,
       voice.natural === 'ready'
         ? `Voice: natural — ${voice.model}, ${voice.voice}`
-        : `Voice: this iPhone’s own (natural voice ${voice.natural})`,
+        : `Voice: none — the natural voice is ${voice.natural}, and nothing stands in for it`,
       voiceLine(lastVoiceReport)
     ];
     /* The lines only. The button beneath them is part of the page, so re-drawing the panel after
@@ -514,6 +570,10 @@
     cannotListen: 'Hearth can’t listen on this device. You can still type.',
     stopped: 'Hearth stopped listening. What it heard is still here — send it when you’re ready.',
     nothingHeard: 'Hearth didn’t hear anything. Hold the hearth to try again.',
+    /* What the reply's voice is doing. For the eye only: VoiceOver users hear the reply from the
+       log, and are never sent a voice of their own. */
+    speaking: 'Speaking — touch the hearth to stop.',
+    voiceMissed: 'Hearth’s voice didn’t come through this time. The reply is above.',
     /* Said, never shown: the card is already on the screen. Someone listening who hears that
        something waits for their OK would otherwise say "OK", and spoken assent is not approval. */
     approveOnScreen: 'When you’re ready, tap “Yes, do it” on the screen.'
@@ -528,23 +588,46 @@
       ? factory.createNativeSpeechFacade(speechPlugin()) : null;
     return recognizer;
   }
-  /* The voice a reply is said in: Hearth's natural voice where the conversation is set up and
-     the plugin can play audio, and the phone's own voice behind it — see natural-voice.js. The
-     controller above it is the same either way, and so is everything it decides. */
-  const deviceVoice = speechPlugin() && typeof root.HearthNativeSpeechFactory?.createNativeSpeechOutput === 'function'
+  /* The voice a reply is said in: Hearth's natural voice, played by the app's own player, and
+     nothing else — see natural-voice.js. Where there is no player (a browser) or no natural voice
+     to be had, `replies` is quiet and the conversation is the written one it always was. */
+  const player = speechPlugin() && typeof root.HearthNativeSpeechFactory?.createNativeSpeechOutput === 'function'
     ? root.HearthNativeSpeechFactory.createNativeSpeechOutput(speechPlugin()) : null;
-  const replyVoice = deviceVoice && typeof root.HearthNaturalVoice?.createNaturalVoiceOutput === 'function'
+  const replyVoice = player && typeof root.HearthNaturalVoice?.createNaturalVoiceOutput === 'function'
     ? root.HearthNaturalVoice.createNaturalVoiceOutput({
       speech: () => intelligence()?.speech || null,
-      native: deviceVoice,
+      native: player,
       onReport(report) {
         lastVoiceReport = report;
-        if (q('conversationSheet')?.classList.contains('show')) renderSetup();
+        showVoice(report);
+        if (isOpen()) renderSetup();
       }
     })
-    : deviceVoice;
+    : null;
   const replies = root.HearthSpokenReplies?.createSpokenReplies?.({ synthesizer: replyVoice }) || null;
   root.hearthLastVoiceReport = () => lastVoiceReport;
+
+  /* The reply's voice, in one quiet line under the field: speaking while it plays, and a plain
+     note when it could not be had — so a reply that goes unheard is never a mystery, and the
+     conversation carries on in text either way. A reply that was simply not the moment to say
+     (the microphone open, VoiceOver reading, a newer turn) is not a failure and says nothing. */
+  const VOICE_QUIET = Object.freeze(['cancelled', 'listening', 'screen-reader', 'not-foreground', 'empty', 'natural_voice_not_set_up', 'service_just_unreachable']);
+  let voicePlaying = null;   // the id of the line playing now
+  function showVoice(report) {
+    if (listening || settlingSpeech) return;
+    if (report.voice === 'natural') {
+      voicePlaying = report.id;
+      speechHint(VOICE_COPY.speaking, { quiet: true });
+      return;
+    }
+    if (!VOICE_QUIET.includes(String(report.reason || ''))) speechHint(VOICE_COPY.voiceMissed, { quiet: true });
+  }
+  replyVoice?.onEvent(event => {
+    if (!voicePlaying || String(event?.id ?? '') !== voicePlaying) return;
+    if (event.state !== 'finished' && event.state !== 'cancelled') return;
+    voicePlaying = null;
+    if (!listening && !settlingSpeech) speechHint('');
+  });
 
   let listening = false;
   let settlingSpeech = false;   // the user tapped to finish; the last words are still arriving
@@ -805,6 +888,18 @@
     if (event.target.closest?.('[data-conv-configure]')) {
       event.preventDefault();
       root.hearthConfigureConversation();
+      return;
+    }
+    const step = event.target.closest?.('[data-conv-setup]')?.getAttribute('data-conv-setup');
+    if (step) {
+      event.preventDefault();
+      if (step === 'address') root.hearthConfigureConversation();
+      else if (step === 'consent') root.hearthToggleConversation();
+      if (isOpen()) {
+        render();
+        // The step is done and its button has gone; focus goes back to the sheet, not nowhere.
+        if (q('conversationSetupAction')?.hidden) q('conversationTitle')?.focus({ preventScroll: true });
+      }
       return;
     }
     const approve = event.target.closest?.('[data-conv-approve]');

@@ -214,12 +214,14 @@ A plan the user reviews becomes a real event in their own calendar. Copy must sa
 
 ### Speaking to Hearth
 
-Holding the hearth is a conversation, and conversation copy is where an app is most tempted to overpromise.
+The center hearth opens a conversation, and conversation copy is where an app is most tempted to overpromise.
 
-- Say what leaves the device while they hold it: what they say, and a summary of the screen they are on. Not "some data."
-- Never imply the agent understands the relationship. It can see the screen and what the user has written down. Both of those are things the user gave it.
-- Never suggest the agent acted on its own for anything that touches a calendar, sends, deletes, or shares. The user answered a question; say that.
-- When there is no voice configured, say so once, plainly, and offer nothing in its place. Do not apologise, and do not hint that a feature is coming.
+- Say what leaves the device: what they type or say, what Hearth looks up to answer, and a reply it reads back in its natural voice. Not "some data."
+- Never imply Hearth understands the relationship. It can see what the user has told it and written down, which are things the user gave it.
+- Never suggest Hearth acted on its own for anything that touches a calendar, sends, deletes, or shares. The user answered a question; say that.
+- When Hearth cannot answer yet, say what it needs in one line and offer that one step where the user already is. Do not apologise, and do not hint that a feature is coming.
+- Hearth's voice is its natural voice. When that voice cannot be had, the reply stays on the screen and one quiet line says the voice didn't come through. No other voice ever reads it.
+- Never ask whether to add someone the user brought up. Ask only which person, when several could be meant, and name the one Hearth chose in full so a wrong guess is easy to catch.
 
 ## Writing Rules
 

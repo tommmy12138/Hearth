@@ -6721,30 +6721,6 @@ body.recording .navspark{
   56%{transform:scale(1)}
 }
 
-/* The visible companion to the live region: quiet, above the nav, only while recording. */
-.hearth-listening-line{
-  position:fixed;
-  left:0;right:0;
-  bottom:calc(84px + env(safe-area-inset-bottom));
-  z-index:60;
-  display:none;
-  align-items:center;
-  justify-content:center;
-  gap:8px;
-  pointer-events:none;
-  font:650 0.78125rem/1.3 'Figtree',sans-serif;
-  letter-spacing:.01em;
-  color:var(--brass,#f1cf91);
-  text-shadow:0 1px 10px rgba(0,0,0,.55);
-}
-body.recording .hearth-listening-line{display:flex;}
-.hll-dot{
-  width:6px;height:6px;border-radius:50%;
-  background:var(--ember,#e0713e);
-  animation:hllDot 1.6s ease-in-out infinite;
-}
-@keyframes hllDot{0%,100%{opacity:.35}50%{opacity:1}}
-
 @media (prefers-reduced-motion: reduce){
   /* Keep the meaning, drop the movement: the glow already says "recording". */
   body.recording .navspark{animation:none !important;}
@@ -6753,13 +6729,8 @@ body.recording .hearth-listening-line{display:flex;}
     border-color:rgba(255,211,122,.9);
     transform:scale(1);
   }
-  .hll-dot{animation:none !important;opacity:1;}
 }
 
-body[data-theme="day"] .hearth-listening-line{
-  color:#a8562c;
-  text-shadow:0 1px 8px rgba(255,250,242,.7);
-}
 /* iOS zoom guard: WKWebView/Safari auto-zooms (and shows an edge pan bar) when a
    focused text field's font-size is under 16px. A dozen component rules across this
    file set 13-15px on inputs; this single guard keeps every typing surface at the
@@ -7846,6 +7817,9 @@ body[data-theme="day"] .conv-receipt-not_saved,body[data-theme="day"] .conv-rece
    is drawn: the sheet grows from the bottom, so a line appearing under the field would lift the
    hearth out from under the finger holding it. */
 .conv-speech-hint{margin:8px 0 0;min-height:1.45em;font-family:"Figtree",sans-serif;font-size:0.78125rem;line-height:1.45;color:var(--muted)}
+/* The one step Hearth still needs — an address, or the user's OK — under the line that says so. */
+.conv-setup-action{margin:4px 0 14px}
+.conv-setup-action[hidden]{display:none}
 /* One hearth at a time, as in the first meeting: while this sheet shows its own, the dock's steps
    aside, so there is one flame on the screen and one thing that may hold the microphone. */
 body.conversation-hearth .hearth-dock{display:none}

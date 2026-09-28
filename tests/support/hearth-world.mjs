@@ -21,9 +21,12 @@ import './offline-guard.mjs';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
+/* The app's own modules, in `index.html`'s order. `realtime-agent.js` is not among them: the app
+   stopped loading it on 2026-09-28, so a world is built without it too, and the few tests that
+   still exercise that dormant harness ask for it with `realtime: true`. */
+const REALTIME_MODULE = '../../js/integrations/realtime-agent.js';
 const MODULES = [
   '../../js/agent/agent-kernel.js',
-  '../../js/integrations/realtime-agent.js',
   '../../js/domain/occurrence.js',
   '../../js/domain/calendar-link.js',
   '../../js/domain/plan-bridge.js',
@@ -205,7 +208,7 @@ export const SEED_CONTACTS = () => ([
 /* `contactCards` stands for what reading one contact in full returns — the photo, birthday and job
    title the index never holds — keyed by contactId. Promotion reads it the way js/app.js reads the
    card through the Contacts plugin, and a contact with no card promotes from the index alone. */
-export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS(), contactAccess = 'granted', contactCards = {}, provider, endpoint = 'https://hearth.example/intelligence', consent = true, storage: existingStorage = null } = {}) {
+export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS(), contactAccess = 'granted', contactCards = {}, provider, endpoint = 'https://hearth.example/intelligence', consent = true, storage: existingStorage = null, realtime = false } = {}) {
   const elements = new Map();
   const add = (id, options) => { const value = element(id, options); elements.set(id, value); return value; };
   const screens = [
@@ -302,7 +305,8 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
   globalObject.globalThis = globalObject;
 
   const context = vm.createContext(globalObject);
-  for (const module of MODULES.slice(0, MODULES.length - 1)) {
+  const modules = realtime ? [MODULES[0], REALTIME_MODULE, ...MODULES.slice(1)] : MODULES;
+  for (const module of modules.slice(0, modules.length - 1)) {
     vm.runInContext(fs.readFileSync(new URL(module, import.meta.url), 'utf8'), context);
   }
 

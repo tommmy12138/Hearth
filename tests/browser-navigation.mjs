@@ -268,6 +268,7 @@ const shell = await evaluate(`(() => {
     sparkInBar: bar.contains(spark),
     dockOutsideShell: !bar.contains(dock),
     sparkName: spark.getAttribute('aria-label'),
+    sparkPopup: spark.getAttribute('aria-haspopup'),
     sparkPressed: spark.getAttribute('aria-pressed'),
     settingsControl: !!document.getElementById('appSettingsButton'),
     settingsIsNavItem: document.getElementById('appSettingsButton').classList.contains('navitem')
@@ -280,7 +281,7 @@ check('Four destinations, in order, with the hearth beside them rather than amon
   && shell.current.length === 1 && shell.current[0] === 'home'
   && shell.navLabel === 'Primary'
   && !shell.sparkInBar && shell.dockOutsideShell
-  && shell.sparkName === 'Hearth — hold to talk' && shell.sparkPressed === 'false'
+  && shell.sparkName === 'Talk to Hearth' && shell.sparkPopup === 'dialog' && shell.sparkPressed === null
   && shell.settingsControl && !shell.settingsIsNavItem,
   shell);
 
@@ -447,18 +448,23 @@ const hearthControl = await probe(SCENARIO, `(async () => {
   await new Promise(r => setTimeout(r, 200));
   const before = document.querySelector('.navitem[aria-current="page"]').dataset.screen;
   const spark = document.getElementById('navSpark');
+  // A tap: the conversation with Hearth opens over Tales, and Tales is still there under it.
   spark.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+  await new Promise(r => setTimeout(r, 120));
+  spark.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
   await new Promise(r => setTimeout(r, 320));
   const during = {
     root: document.querySelector('.navitem[aria-current="page"]').dataset.screen,
     talesStillShown: document.getElementById('screen-tales').style.display !== 'none',
-    pressed: spark.getAttribute('aria-pressed'),
+    conversation: document.getElementById('conversationSheet').classList.contains('show'),
     recording: document.body.classList.contains('recording'),
-    captureLive: !!document.querySelector('#hearthCapture.show') || !!document.querySelector('.quick-capture-live-status')
+    oldCapture: !!document.querySelector('#hearthCapture.show')
   };
-  spark.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+  closeSheet();
   await new Promise(r => setTimeout(r, 320));
-  // Somewhere else, while whatever the hearth started is still whatever it is.
+  during.closedBackOnTales = !document.getElementById('conversationSheet').classList.contains('show')
+    && document.querySelector('.navitem[aria-current="page"]').dataset.screen === 'tales';
+  // Somewhere else: the hearth goes with the user.
   go('plan');
   await new Promise(r => setTimeout(r, 260));
   const after = {
@@ -470,12 +476,14 @@ const hearthControl = await probe(SCENARIO, `(async () => {
   await new Promise(r => setTimeout(r, 160));
   return { before, during, after, settled: !document.querySelector('#hearthCapture.show') };
 })()`);
-check('Activating the hearth does not change the destination, and it survives one',
+check('Activating the hearth opens the conversation over the destination without changing it, closes back onto it, and the hearth survives a change of destination',
   hearthControl.before === 'tales'
   && hearthControl.during.root === 'tales' && hearthControl.during.talesStillShown
+  && hearthControl.during.conversation && !hearthControl.during.recording && !hearthControl.during.oldCapture
+  && hearthControl.during.closedBackOnTales
   && hearthControl.after.root === 'plan'
   && hearthControl.after.sparkStillThere
-  && hearthControl.after.sparkName === 'Hearth — hold to talk'
+  && hearthControl.after.sparkName === 'Talk to Hearth'
   && hearthControl.settled,
   hearthControl);
 
@@ -741,7 +749,8 @@ const settingsFrom = async root => evaluate(`(async () => {
       backup: /Back up my Hearth/.test(text),
       restore: /Restore from backup/.test(text),
       intelligence: /Hearth intelligence/.test(text),
-      voiceRow: !!document.getElementById('realtimeVoiceRow'),
+      // The realtime voice row went with the realtime voice (2026-09-28); its absence is the control.
+      noRealtimeRow: !document.getElementById('realtimeVoiceRow'),
       conversationRow: !!document.getElementById('conversationRow'),
       feedback: /Tell us how Hearth is going/.test(text),
       appearance: document.querySelectorAll('.theme-opt').length === 3,

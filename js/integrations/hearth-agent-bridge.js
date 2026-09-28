@@ -2,8 +2,14 @@
   'use strict';
 
   const kernelFactory = globalObject.HearthAgentKernel;
-  const realtimeFactory = globalObject.HearthRealtimeAgent;
-  if (!kernelFactory || !realtimeFactory || !documentObject) return;
+  /* The realtime voice session, retired from the app on 2026-09-28: `index.html` no longer
+     loads `realtime-agent.js`, so in the app this is absent and nothing below it can start a
+     session or be given a transport. Hearth is spoken and written to through the one
+     conversation (`HearthIntelligence`, below), which never depended on it. The harness still
+     installs where something loads the module on purpose — the tests that exercise it — and is
+     otherwise inert. */
+  const realtimeFactory = globalObject.HearthRealtimeAgent || null;
+  if (!kernelFactory || !documentObject) return;
 
   const { POLICIES } = kernelFactory;
   const kernel = kernelFactory.createAgentKernel({
@@ -632,13 +638,15 @@
           source: note.provenance?.sourceType || null
         })),
         /* When they actually saw or spoke to each other — never `lastTended`, which is an
-           outreach clock and would report an unanswered text as a meeting. */
+           outreach clock and would report an unanswered text as a meeting — and what the user
+           said it was about, which is the answer to "what did we last talk about". */
         recentInteractions: recent.map(o => ({
           id: o.id,
           occurredAt: new Date(o.occurredAt).toISOString(),
           channel: o.channel,
           channelKnown: o.channel !== null,
-          title: o.title
+          title: o.title,
+          note: o.intention || null
         })),
         plans: standingPlansFor(person_id, 4),
         intentions: owed.slice(0, 4).map(item => ({
@@ -1668,8 +1676,10 @@
           if (result.status !== 'resolved') return result;
           const pending = choiceNotYetMade(result.personId);
           if (!pending) return result;
+          const samePerson = pending.kind === 'possible_duplicate';
           return {
-            status: 'ambiguous', reference: String(reference ?? ''), via: 'awaiting_choice',
+            status: 'ambiguous', reference: samePerson ? String(pending.reference || '') : String(reference ?? ''),
+            via: samePerson ? 'awaiting_same_person' : 'awaiting_choice',
             candidates: (pending.candidates || []).map(candidate => ({ personId: String(candidate.personId), name: candidate.name }))
           };
         }
@@ -1876,10 +1886,14 @@
   /* Only a match on the name is a match on the person. A contact found because the word the
      user said is where they work is a lead, never an identity. */
   const NAME_RUNGS = new Set(['exact_name', 'alias', 'first_name', 'name_part']);
-  /* How strong a single contact match is. A full name the user said is who they meant; a first
-     name alone may be somebody new who shares it, and is worth one question. */
+  /* How strong a single contact match is. A full name the user said is who they meant — and so,
+     for someone the user brought up, is the one contact in their phone with that first name: the
+     owner's rule of 2026-09-28, made safe by the reply naming them in full so a wrong Daniel is
+     caught at once. A surname alone, or a match on where someone works, may be somebody else
+     entirely, and is worth one question. */
   const matchStrength = via => (via === 'exact_name' || via === 'alias' || via === 'identity_key' || via === 'phone' || via === 'email' || String(via || '').startsWith('user_said')
-    ? 'strong' : via === 'first_name' ? 'first_name_only' : 'partial');
+    ? 'strong' : via === 'first_name' ? 'first_name' : 'partial');
+  const identityNote = via => IDENTITY_SEARCH_NOTES[matchStrength(via) === 'partial' ? 'weak' : 'found'];
 
   registerTool('resolve_person', 'Work out who a name the user said means. Always the first step before anything is kept about someone. Looks at the people Hearth already holds; if none of them match, it looks in the user\'s contacts and reports who is there — contacts are NOT yet people in Hearth. Returns one person, several to choose between, or nobody. Pass clues when the user said something that tells people with the same name apart (where they work, an email, a phone number), in the user\'s own words; Hearth uses a clue only if the user actually said it. Never creates or merges anyone.', POLICIES.READ,
     { type: 'object', properties: { reference: personRefSchema(), clues: clueSchema() }, required: ['reference'], additionalProperties: false },
@@ -1935,12 +1949,13 @@
       if (found.status === 'resolved') {
         return {
           ...result,
-          identities: { status: 'resolved', via: found.via || null, strength: matchStrength(found.via), candidates: (found.candidates || []).map(compactIdentity), note: IDENTITY_SEARCH_NOTES[matchStrength(found.via) === 'strong' ? 'found' : 'weak'] }
+          identities: { status: 'resolved', via: found.via || null, strength: matchStrength(found.via), candidates: (found.candidates || []).map(compactIdentity), note: identityNote(found.via) }
         };
       }
-      if (found.status === 'unresolved' && worthAsking(result)) {
-        holdQuestion({ key: questionKey('not_in_contacts', reference), kind: 'not_in_contacts', reference: String(reference) });
-      }
+      /* Nobody by that name anywhere. Nothing is held and nothing is asked: someone the user
+         brought up belongs in My Folks, and add_hearth_person is the way in (2026-09-28). A
+         pronoun with nobody to point at is not somebody to add. */
+      if (!worthAsking(result)) return { ...result, identities: { status: found.status, candidates: [] } };
       return { ...result, identities: { status: found.status, candidates: [], note: IDENTITY_SEARCH_NOTES[found.status] || IDENTITY_SEARCH_NOTES.unresolved } };
     });
 
@@ -1953,12 +1968,12 @@
      they had already given, which is both wrong and the specific kind of wrong that makes a
      person doubt everything else Hearth says about what it can see. */
   const IDENTITY_SEARCH_NOTES = Object.freeze({
-    unavailable: 'Hearth cannot look anyone up: it has not been given access to the user\'s contacts, or it was withdrawn. Do not claim someone is not in their contacts — say Hearth cannot see them. If the user plainly wants this person held, add_hearth_person.',
-    empty: 'Hearth can look, and there is nobody to find — access is granted and no contacts are stored on this device. Do not ask the user for access they have already given.',
-    unresolved: 'Hearth looked in the user\'s contacts and found nobody by that name. Say so, and ask whether to add them to My Folks anyway; Hearth holds their request until they answer. On yes, add_hearth_person.',
+    unavailable: 'Hearth cannot look anyone up: it has not been given access to the user\'s contacts, or it was withdrawn. Do not claim someone is not in their contacts — say Hearth cannot see them. Someone the user brought up still belongs in My Folks: add them with add_hearth_person, without asking first.',
+    empty: 'Hearth can look, and there is nobody to find — access is granted and no contacts are stored on this device. Do not ask the user for access they have already given. Someone the user brought up belongs in My Folks: add them with add_hearth_person, without asking first.',
+    unresolved: 'Hearth looked in the user\'s contacts and found nobody by that name. Someone the user brought up belongs in My Folks all the same: add them with add_hearth_person, by the name they said, without asking first.',
     ambiguous: 'Several of the user\'s contacts have that name, and none is in Hearth yet. Do not choose one — Hearth will refuse to bring in any of them until the user says which. Ask, naming what tells them apart (where they work). Hearth holds their request until they answer.',
-    weak: 'Only part of the name matched this contact. It may be somebody new who shares a name with them: say who you think it is and check with the user before bringing them in, unless the conversation already makes it clear.',
-    found: 'This is a contact, not yet a person in Hearth. If the conversation gives a reason to hold them, bring them in with promote_identity_to_person and this identity_key — do not ask first.'
+    weak: 'Only part of the name matched this contact — a surname, or where they work — so it may be somebody else entirely: say who you think it is and check with the user before bringing them in, unless the conversation already makes it clear.',
+    found: 'This is a contact, not yet a person in My Folks. The user brought them up, so bring them in with promote_identity_to_person and this identity_key and carry on — do not ask first. When only a first name matched, name them in full when you reply, so the user can tell you if they meant someone else.'
   });
 
   registerTool('search_identities', 'Look for a name, phone number, or email among the people Hearth can recognise — today that means the user\'s contacts. These are identities Hearth can put a name to, NOT people it is helping the user with; finding someone here does not put them in Hearth. resolve_person already looks here when Hearth holds nobody by a name, so use this only to look again another way — by a number or an email the user gave. Pass clues the same way as for resolve_person.', POLICIES.READ,
@@ -1987,7 +2002,7 @@
         // Says plainly that these are not Hearth People, so a model reading the result cannot
         // mistake an identity hit for someone already in the user's Hearth.
         note: found.status === 'resolved'
-          ? IDENTITY_SEARCH_NOTES[matchStrength(found.via) === 'strong' ? 'found' : 'weak']
+          ? identityNote(found.via)
           : IDENTITY_SEARCH_NOTES[found.status] || IDENTITY_SEARCH_NOTES.found
       };
     });
@@ -2004,22 +2019,54 @@
   const confirmedByUser = (sessionId, kind, name) => turnOf(sessionId) === null
     || !!askedEarlier(sessionId, question => question.kind === kind && namesMatch(question.reference, name));
 
-  registerTool('promote_identity_to_person', 'Bring someone from the user\'s contacts into Hearth as a person, so they can have memories, plans, groups and follow-ups. Pass the identity_key of the one contact resolve_person or search_identities found — or of the one the user chose when several matched. Hearth refuses a contact picked from several before the user has said which. Only for someone the conversation has given a real reason to hold: the user met them and told you about them, wants them in a group, wants to see them, misses them, promised them something, or told you something about them worth keeping. Never for someone mentioned in passing — a dentist, a colleague named only as background. If they are already in Hearth, this finds them rather than making a second one.', POLICIES.LOCAL_REVERSIBLE,
+  registerTool('promote_identity_to_person', 'Bring someone from the user\'s contacts into My Folks, linked to their contact, so they can have memories, plans, groups and follow-ups. Pass the identity_key of the one contact resolve_person or search_identities found — or of the one the user chose when several matched. Hearth refuses a contact picked from several before the user has said which. For anyone the user brought up: met, saw or talked to them, told you something about them, wants them in a group, promised them something, or asked about them. Do not ask first. Never for someone named only as part of something else — the dentist in a sentence about a checkup. If they are already in My Folks, this finds them rather than making a second one. If it says someone already in My Folks may be this contact, ask the user; if they say it is the same person, call again with same_person_id so the contact is linked to them, and if someone new, with confirm_possible_duplicate.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
         identity_key: identifierSchema,
         reason: promotionReasonSchema(),
-        confirm_possible_duplicate: { type: 'boolean' }
+        confirm_possible_duplicate: { type: 'boolean' },
+        same_person_id: idField()
       },
       required: ['identity_key', 'reason'], additionalProperties: false
     },
-    async ({ identity_key, reason, confirm_possible_duplicate }) => {
+    async ({ identity_key, reason, confirm_possible_duplicate, same_person_id }) => {
       const services = identityServices();
       if (!services) return { ok: false, status: 'unavailable', message: 'Hearth cannot reach any identity source in this build.' };
       const entry = services.registry.identityByKey(identity_key);
       if (!entry) return { ok: false, status: 'unknown_identity', message: 'No identity with that key. Search again with resolve_person or search_identities.' };
       const sessionId = executingSessionId;
+
+      /* The user said this contact is somebody already in My Folks. Their contact becomes that
+         person's link — one person, one identity, with everything already kept about them — and
+         nobody new is made. Only as an answer to Hearth's own question, asked on an earlier turn
+         ("Choosing is the user's"), and only onto someone with no contact of their own: two
+         contacts on one person is a merge, and a merge is the user's to make in My Folks. */
+      if (same_person_id !== undefined && same_person_id !== null && String(same_person_id).trim() !== '') {
+        const person = byPersonId(same_person_id);
+        if (!person || person.archived) return { ok: false, status: 'unknown_person', message: 'Nobody in My Folks has that person id. Nothing was changed.' };
+        /* Hearth asked about this contact and this person, together, and the user has spoken since. */
+        const askedAboutThem = question => question.kind === 'possible_duplicate' && namesMatch(question.reference, entry.displayName)
+          && (question.candidates || []).some(candidate => String(candidate.personId) === id(person.id));
+        if (turnOf(sessionId) !== null && !askedEarlier(sessionId, askedAboutThem)) {
+          trace?.record('identities:link', { status: 'needs_user_choice' });
+          return { ok: false, status: 'needs_user_choice', reference: entry.displayName, candidates: [{ personId: id(person.id), name: String(person.name || '') }], message: `Ask the user whether ${entry.displayName} in their contacts is ${person.name}, already in My Folks, before linking them. Nothing was changed.` };
+        }
+        const links = services.people.identitiesOf(person.id) || [];
+        if (links.some(link => link.provider === entry.provider && link.providerId !== entry.providerId)) {
+          return { ok: false, status: 'already_has_contact', message: `${person.name} is already linked to a different contact. Nothing was changed; the user can link contacts themselves in My Folks.` };
+        }
+        const linked = services.people.linkIdentity(person.id, entry);
+        trace?.record('identities:link', { status: linked.ok ? 'linked' : linked.reason });
+        if (!linked.ok) {
+          return linked.reason === 'identity_already_linked'
+            ? { ok: false, status: 'identity_already_linked', personId: linked.personId, name: linked.name, message: `That contact is already ${linked.name} in My Folks. Nothing was changed.` }
+            : { ok: false, status: linked.reason };
+        }
+        refreshRelationshipSurfaces();
+        settlePersonQuestions(sessionId, { personIds: [id(person.id)], identityKey: entry.key });
+        return { ok: true, status: 'linked', created: false, personId: id(person.id), name: String(person.name || ''), contactName: String(entry.displayName || '') };
+      }
 
       /* One of several contacts the user has not chosen between. */
       const unchosen = askedThisTurn(sessionId, question => question.kind === 'identity'
@@ -2051,9 +2098,10 @@
       trace?.record('identities:promote', { status: result.status || result.reason, created: !!result.created });
       if (!result.ok && result.reason === 'possible_duplicate') {
         holdQuestion({ key: questionKey('possible_duplicate', entry.displayName), kind: 'possible_duplicate', reference: entry.displayName, candidates: result.candidates }, sessionId);
+        const names = (result.candidates || []).map(candidate => `${candidate.name} (person id ${candidate.personId})`).join(' or ');
         return {
           ok: false, status: 'possible_duplicate', candidates: result.candidates,
-          message: `Someone called ${entry.displayName} is already in Hearth. Nothing was changed. Ask the user whether this is that person; call again with confirm_possible_duplicate only after they say it is someone new.`
+          message: `${names || 'Someone'}, already in My Folks, may be ${entry.displayName} from the user's contacts. Nothing was changed, and nothing can be kept about either until the user answers. Ask the user whether it is the same person. If it is, call again with same_person_id and that person id, so the contact is linked to them; if it is someone new, call again with confirm_possible_duplicate.`
         };
       }
       if (!result.ok) return { ok: false, status: result.reason };
@@ -2065,7 +2113,7 @@
       };
     });
 
-  registerTool('add_hearth_person', 'Add someone to My Folks who is not in the user\'s contacts — just a name they said. Same bar as promote_identity_to_person: only when the conversation gives a real reason to hold them. If Hearth looked in the user\'s contacts and found nobody by that name, ask first whether to add them anyway. If the user\'s contacts DO have that name, this refuses and names the contact: bring that one in with promote_identity_to_person instead, so Hearth keeps one identity for them; pass confirm_not_in_contacts only once the user says it is somebody else.', POLICIES.LOCAL_REVERSIBLE,
+  registerTool('add_hearth_person', 'Add someone to My Folks who is not in the user\'s contacts — just the name they said. For anyone the user brought up, the same as promote_identity_to_person, and without asking first: when resolve_person found nobody in Hearth or in their contacts, or Hearth cannot see their contacts, this is how that person joins My Folks. If the user\'s contacts DO have that name, this refuses and names the contact: bring that one in with promote_identity_to_person instead, so Hearth keeps one identity for them; pass confirm_not_in_contacts only once the user says it is somebody else.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
       properties: {
@@ -2110,9 +2158,10 @@
       trace?.record('identities:add_person', { status: result.status || result.reason });
       if (!result.ok && result.reason === 'possible_duplicate') {
         holdQuestion({ key: questionKey('possible_duplicate', name), kind: 'possible_duplicate', reference: String(name), candidates: result.candidates });
+        const names = (result.candidates || []).map(candidate => `${candidate.name} (person id ${candidate.personId})`).join(' or ');
         return {
           ok: false, status: 'possible_duplicate', candidates: result.candidates,
-          message: 'Someone with that name is already in Hearth. Nothing was changed. Ask the user whether they mean that person; call again with confirm_possible_duplicate only after they say it is someone new.'
+          message: `${names || 'Someone'}, already in My Folks, may be who the user means. Nothing was changed, and nothing can be kept about them until the user answers. Ask whether they mean that person. Once they say they do, keep what they said about them by that person id; call again with confirm_possible_duplicate only once they say it is someone new.`
         };
       }
       if (!result.ok) return { ok: false, status: result.reason };
@@ -2182,7 +2231,7 @@
       if (!forWrite || result.status !== 'resolved') return result;
       const pending = choiceNotYetMade(result.personId);
       if (!pending) return result;
-      return { status: 'ambiguous', reference: pending.reference, candidates: (pending.candidates || []).map(candidate => ({ personId: String(candidate.personId), name: candidate.name })), via: 'awaiting_choice' };
+      return { status: 'ambiguous', reference: pending.reference, candidates: (pending.candidates || []).map(candidate => ({ personId: String(candidate.personId), name: candidate.name })), via: pending.kind === 'possible_duplicate' ? 'awaiting_same_person' : 'awaiting_choice' };
     };
     if (person_id !== undefined && person_id !== null && String(person_id).trim() !== '') {
       const person = byPersonId(person_id);
@@ -2301,7 +2350,7 @@
   function describeAnswered({ question, chosen }) {
     const subject = question.kind === 'similar_group' || question.kind === 'ambiguous_group'
       ? `which group they meant by "${question.requested}"`
-      : question.kind === 'not_in_contacts' || question.kind === 'unknown_person' || question.kind === 'possible_duplicate' || question.kind === 'in_contacts'
+      : question.kind === 'unknown_person' || question.kind === 'possible_duplicate' || question.kind === 'in_contacts'
         ? `whether to hold "${question.reference}"`
         : `which "${question.reference}" they meant`;
     return `Earlier Hearth asked ${subject}, and this turn ${chosen ? `${chosen} was chosen` : 'that was settled'}. If the user's latest message was their answer, carry out the rest of that earlier request for that person — everything it asked for that has not been done yet. If their latest message was about something else, leave that earlier request alone.${quoteRequest(question.request)}`;
@@ -2360,8 +2409,12 @@
         noteAnswered(sessionId, question, label(reached[0]));
         return false;
       }
-      if (question.kind === 'not_in_contacts' || question.kind === 'possible_duplicate') {
-        const person = reached.find(candidate => namesMatch(question.reference, candidate.name))
+      if (question.kind === 'possible_duplicate') {
+        /* Answered by whoever the write reached: the person asked about ("yes, that's Josh") once
+           the user has spoken since the question, or somebody new of the name asked about. */
+        const answering = question.askedInTurn === null || question.askedInTurn !== turnOf(sessionId);
+        const person = (answering ? reached.find(candidate => (question.candidates || []).some(asked => String(asked.personId) === id(candidate.id))) : null)
+          || reached.find(candidate => namesMatch(question.reference, candidate.name))
           || (createdName && namesMatch(question.reference, createdName) ? reached[0] || null : null);
         if (!person && !(createdName && namesMatch(question.reference, createdName))) return true;
         noteAnswered(sessionId, question, label(person));
@@ -2419,9 +2472,6 @@
           `${candidate.name} (${candidate.organization ? `${candidate.organization}, ` : ''}identity_key ${candidate.identityKey})`).join(' or ');
         return `whether "${reference}" is the ${choices} in their contacts, or somebody else. Nothing about "${reference}" has been kept yet.${request}`;
       }
-      if (question.kind === 'not_in_contacts') {
-        return `whether to add "${reference}" to My Folks — Hearth looked in their contacts and found nobody by that name. Nothing about "${reference}" from their request has been kept yet.${request}`;
-      }
       if (question.kind === 'possible_duplicate') {
         const names = (question.candidates || []).map(candidate => `${candidate.name} (person id ${candidate.personId})`).join(' or ');
         return `whether "${reference}" is ${names}, already in Hearth, or somebody new. Nothing about "${reference}" has been kept yet.${request}`;
@@ -2478,15 +2528,33 @@
       && normalizeWords(other.name).join(' ') === full);
   }
 
-  /* A write about one of this turn's unanswered candidates, refused as the question it is. */
+  /* A write about one of this turn's unanswered candidates, refused as the question it is: "which
+     Alex?", and — since 2026-09-28 — "is Josh Park the Josh already in My Folks?". Until the user
+     answers, nothing is kept about anyone Hearth asked about, whatever the model calls them. */
   function choiceNotYetMade(personId, forSession = null) {
     const sessionId = forSession ?? executingSessionId;
-    const question = askedThisTurn(sessionId, entry => entry.kind === 'person'
+    const question = askedThisTurn(sessionId, entry => (entry.kind === 'person' || entry.kind === 'possible_duplicate')
       && (entry.candidates || []).some(candidate => String(candidate.personId) === String(personId)));
     if (!question) return null;
     const person = byPersonId(personId);
-    if (person && namedByUser(sessionId, { personId: id(person.id), name: person.name }, question.candidates)) return null;
+    /* Somebody the user named in full was not what Hearth asked about — unless every word of
+       their name is in the name it asked about, because that is the question itself: the user
+       who said "Josh Park" said "Josh" too. */
+    const partOfAsked = question.kind === 'possible_duplicate'
+      && normalizeWords(person?.name).every(word => normalizeWords(question.reference).includes(word));
+    if (person && !partOfAsked && namedByUser(sessionId, { personId: id(person.id), name: person.name }, question.candidates)) return null;
     return question;
+  }
+
+  /* The refusal for a write about somebody Hearth has just asked might be the person the user
+     named. The same question as the one held, so the receipt asks it once. */
+  function samePersonStillAsked({ reference, candidates }) {
+    const people = (candidates || []).map(candidate => ({ personId: String(candidate.personId), name: candidate.name }));
+    const names = people.map(candidate => candidate.name).filter(Boolean);
+    return {
+      ok: false, status: 'possible_duplicate', reference: String(reference || ''), candidates: people,
+      message: `Hearth has asked the user whether "${reference}" is ${names.join(' or ') || 'someone'}, already in My Folks, and they have not said. Nothing was changed. Wait for their answer.`
+    };
   }
 
   registerTool('list_person_groups', 'The user\'s groups — the named sets of people they keep, like "Startup Network" — with how many people are in each. Use it for "what groups do I have", or to find the group they mean when their words do not match a name exactly ("which investors do I know" when the group is called Potential Investors).', POLICIES.READ,
@@ -2596,6 +2664,7 @@
       if (!person_id && !person_ref) return { ok: false, status: 'person_required', message: 'Say who to add. Nothing was changed.' };
 
       const subject = resolveGroupSubject({ person_id, person_ref }, { forWrite: true });
+      if (subject.via === 'awaiting_same_person') return samePersonStillAsked(subject);
       if (subject.status === 'ambiguous') {
         const candidates = subject.candidates.map(candidate => groupCandidate(candidate.personId)).filter(Boolean);
         holdQuestion({ key: `add:person:${subject.reference.toLowerCase()}`, tool: 'add_person_to_group', kind: 'person', reference: subject.reference, candidates, groups: requested });
@@ -2689,6 +2758,7 @@
       const members = [...new Set(existing.flatMap(entry => store.memberIds(entry.result.group.id)))];
 
       const subject = resolveGroupSubject({ person_id, person_ref }, { preferIds: members, forWrite: true });
+      if (subject.via === 'awaiting_same_person') return samePersonStillAsked(subject);
       if (subject.status === 'ambiguous') {
         const candidates = subject.candidates.map(candidate => groupCandidate(candidate.personId)).filter(Boolean);
         holdQuestion({ key: `remove:person:${subject.reference.toLowerCase()}`, tool: 'remove_person_from_group', kind: 'person', reference: subject.reference, candidates, groups: requested });
@@ -2868,6 +2938,19 @@
       return result;
     });
 
+  /* A moment about somebody Hearth does not hold yet. What could be placed is kept; what was about
+     them is not, and the model is told the way in rather than left to guess it: find them, bring
+     them into My Folks — they were brought up, so they belong there — and keep that part again. A
+     pronoun with nobody to point at is not somebody to go and add. */
+  function unplacedMessage(receipt) {
+    const names = [...new Set((receipt?.questions || [])
+      .filter(question => question?.status === 'unresolved' && question.reason !== 'no_referent' && question.reason !== 'empty_reference')
+      .map(question => String(question.reference || '').trim())
+      .filter(Boolean))];
+    if (!names.length) return null;
+    return `Nothing was kept about ${names.map(name => `"${name}"`).join(' or ')}: nobody in My Folks is called that yet. Find them with resolve_person, bring them in (promote_identity_to_person, or add_hearth_person when they are not in the user's contacts), then keep that part again.`;
+  }
+
   registerTool('remember_life_context', 'Keep one moment the user told you about, as one change: notes (a fact, preference, life event, observation or context about a person), interactions (contact that actually happened — meeting someone, a call, a lunch — with when and how, a short title, and what it was about as its note), intentions (something the user said they would do: a promise to someone, their own intention, or a reminder, with when it is due), memories worth rereading, and aliases. Use it once for a sentence carrying several of these. Every person_ref must be somebody Hearth holds — bring them in first if they are only in the user\'s contacts. If Hearth cannot tell who a reference means, that part is not kept and the receipt says so. Writes nothing outside this device and contacts no one.', POLICIES.LOCAL_REVERSIBLE,
     {
       type: 'object',
@@ -2962,6 +3045,8 @@
         interactions: interactions || [],
         aliases: aliases || []
       });
+      const unplaced = unplacedMessage(receipt);
+      if (unplaced) receipt.message = unplaced;
       requestContextRefresh('life-context:written');
       globalObject.HearthStateSync?.refresh?.('people', 'hearth', 'gathering');
       /* The receipt travels back unedited, including its failures. A model that cannot see
@@ -3038,7 +3123,7 @@
     ? 'contact of an unrecorded kind'
     : ({ in_person: 'in person', phone: 'by phone', video: 'by video', text: 'by text', email: 'by email', other: 'some other way' })[channel];
 
-  registerTool('get_recent_interactions', 'When contact with one person actually happened, newest first. Answers "when did I last see them" and, with since and until, "what happened with them last month". Both bounds are local ISO times and both are inclusive; leave them out for the most recent contact of any date. Returns nothing when Hearth has no record rather than guessing from anything else — including when the period asked about is simply empty.', POLICIES.READ,
+  registerTool('get_recent_interactions', 'When contact with one person actually happened, newest first, each with its note — what the user said it was about when they told Hearth. Answers "when did I last see them", "what did I last talk to them about" and, with since and until, "what happened with them last month". Both bounds are local ISO times and both are inclusive; leave them out for the most recent contact of any date. Returns nothing when Hearth has no record rather than guessing from anything else — including when the period asked about is simply empty.', POLICIES.READ,
     {
       type: 'object',
       properties: {
@@ -3078,6 +3163,9 @@
           channelKnown: o.channel !== null,
           description: describeChannel(o.channel),
           title: o.title,
+          /* What the user said it was about — "talked about finding a technical cofounder" —
+             exactly as kept, or null when they said nothing about it. */
+          note: o.intention || null,
           participantIds: o.participantIds,
           fromPlan: o.legacyPlanId !== null || o.startDate !== null
         })),
@@ -3109,6 +3197,8 @@
         focusPersonIds: focusPersonIds(),
         interactions: [{ person_refs, occurred_at, channel, title, note, completes_commitment_id }]
       });
+      const unplaced = unplacedMessage(receipt);
+      if (unplaced) receipt.message = unplaced;
       requestContextRefresh('interaction:written');
       /* The same views a completion refreshes. Reporting the call can settle the promise it
          was, so Tending, the Gathering and the notification queue all have to be told —
@@ -3758,6 +3848,9 @@
          whichever tool reaches for them. */
       if (!isReadTool(name)) {
         const pending = unansweredChoiceIn(call?.arguments, execution?.sessionId);
+        if (pending?.kind === 'possible_duplicate') {
+          return Promise.resolve({ ok: true, status: 'completed', value: samePersonStillAsked(pending) });
+        }
         if (pending) {
           return Promise.resolve({
             ok: true, status: 'completed',
@@ -3815,6 +3908,7 @@
   });
 
   function configuredTransport() {
+    if (!realtimeFactory) return null;
     const consent = remoteConfiguration.consent;
     if (!remoteConfiguration.transport || consent?.granted !== true || consent?.version !== REMOTE_CONSENT_VERSION) return null;
     return remoteConfiguration.transport;
@@ -3830,7 +3924,6 @@
     error: 'Hearth lost the connection. Your saved changes are still here.'
   });
   const activeStates = new Set(['connecting', 'listening', 'thinking', 'speaking', 'awaiting_confirmation', 'interrupted']);
-  const unavailableCopy = 'Hearth’s realtime voice isn’t available right now. Nothing was sent.';
 
   function setVisibleStatus(message) {
     const line = documentObject.getElementById('hearthListeningLine');
@@ -3841,11 +3934,6 @@
     }
     const live = documentObject.getElementById('quickCaptureLiveStatus');
     if (live) live.textContent = message || '';
-  }
-
-  function announceUnavailable() {
-    setVisibleStatus(unavailableCopy);
-    if (typeof globalObject.showToast === 'function') globalObject.showToast(unavailableCopy);
   }
 
   /* The hearth environment. It answers to the quick action and nothing else: it rises
@@ -3895,7 +3983,7 @@
           : state === 'thinking' ? 'Hearth is thinking — activate to stop'
           : state === 'awaiting_confirmation' ? 'Hearth is waiting for your choice — activate to stop'
           : state === 'interrupted' ? 'Hearth is paused — activate to finish'
-          : 'Hearth — hold to talk';
+          : 'Talk to Hearth';   // the center hearth's own name since 2026-09-28 (index.html)
         spark.setAttribute('aria-label', label);
       }
       setVisibleStatus(stateCopy[state] || '');
@@ -3963,7 +4051,10 @@
     : baseRealtimeInstructions);
 
   let lastVoiceState = null;
-  const coordinator = realtimeFactory.createRealtimeSessionCoordinator({
+  /* Where the realtime module is not loaded — the app, since 2026-09-28 — a session that can
+     never start: disabled, with no id, and nothing to report a confirmation to. */
+  const DISABLED_SESSION = Object.freeze({ state: 'disabled', sessionId: null, available: false });
+  const coordinator = realtimeFactory ? realtimeFactory.createRealtimeSessionCoordinator({
     context: kernel.context,
     actions: voiceActions,
     getTransport: configuredTransport,
@@ -3975,6 +4066,12 @@
       }
       console.warn('[Hearth realtime]', metadata?.source || 'session', error);
     }
+  }) : Object.freeze({
+    start: async () => DISABLED_SESSION,
+    stop: async () => DISABLED_SESSION,
+    subscribe: () => () => false,
+    getStatus: () => DISABLED_SESSION,
+    reportConfirmation: async () => false
   });
 
   coordinator.subscribe(current => {
@@ -4081,8 +4178,9 @@
       if (HearthAgent.needsConsent()) {
         return { state: 'disabled', available: false, reason: 'consent_required' };
       }
+      /* Nothing is announced: nothing in the app reaches for this any more, and the center
+         hearth opens the conversation instead of a voice session. */
       if (!configuredTransport()) {
-        announceUnavailable();
         return { state: 'disabled', available: false, reason: 'transport_or_consent_unavailable' };
       }
       if (origin === 'external_quick_action' && currentRootScreen() !== 'home') globalObject.go?.('home');
@@ -4284,7 +4382,7 @@
      The same address, the same access code, the same consent: the speech route is the proxy's
      `/speech`. The voice is the one the user chose when they met Hearth, unless someone set
      `hearth_speech_voice_v1` to try another. `natural-voice.js` decides when it is asked, and
-     falls back to the phone's own voice when it cannot be. */
+     says nothing at all when it cannot be — there is no other voice behind it. */
   function speechVoice() {
     const override = readKey(SPEECH_VOICE_KEY);
     if (override) return override;
@@ -4304,8 +4402,9 @@
   /* Set up: in this build, and the conversation has an address and a current consent. */
   const naturalVoiceSetUp = () => !!speechAdapter && !!conversation && conversationReady();
   /* The service just failed to answer at all. The reply to that turn is the notice that it could
-     not be reached, and asking the same unreachable service to say so would keep the user
-     waiting to hear it; for a short while the phone's own voice says things at once instead. */
+     not be reached, already on the screen, and asking the same unreachable service to say it
+     would only spend another request on a voice that will not come; for a short while nothing is
+     sent to be voiced. */
   const serviceJustUnreachable = () => !!lastTurn && !lastTurn.ok
     && ['model_unavailable', 'model_timeout'].includes(lastTurn.status) && Date.now() - lastTurn.at < 30000;
 
@@ -4544,6 +4643,7 @@
        store or a tool. */
     speech: Object.freeze({
       isReady: () => naturalVoiceSetUp() && !serviceJustUnreachable(),
+      whyNotReady: () => (!naturalVoiceSetUp() ? 'natural_voice_not_set_up' : serviceJustUnreachable() ? 'service_just_unreachable' : null),
       synthesize(text, options) {
         if (!naturalVoiceSetUp()) {
           return Promise.reject(Object.assign(new Error('The natural voice is not set up.'), { status: 'speech_not_configured' }));

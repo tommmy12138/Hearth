@@ -120,19 +120,19 @@ function createNativeSpeechFacade(plugin) {
   };
 }
 
-/* The other half of the same plugin: the device saying something aloud. It carries a line to
-   the synthesizer and brings back what became of it — `started`, `finished`, `cancelled` — and
-   decides nothing. Whether a reply should be said is `spoken-replies.js`'s question.
+/* The other half of the same plugin: the device playing Hearth's reply aloud. It plays audio
+   that was made elsewhere — Hearth's natural voice, which `natural-voice.js` fetches — and brings
+   back what became of each line — `started`, `finished`, `cancelled` — and decides nothing.
+   Whether a reply should be said is `spoken-replies.js`'s question.
 
-   It also plays audio that was made elsewhere — Hearth's natural voice, which
-   `natural-voice.js` fetches — through the same plugin, the same audio session and the same
-   events, so a line is a line whichever voice says it and one `stopSpeaking` silences both.
-   `availability` asks whether the device would say anything right now, so a natural voice is
+   It cannot synthesize speech. The plugin has no voice of its own: Apple's synthesizer was taken
+   out of it on 2026-09-28, so the only thing this can ever play is audio in Hearth's own voice.
+   `availability` asks whether the device would play anything right now, so a natural voice is
    never requested for a line the device was always going to refuse.
 
-   The event listener is bound at creation rather than on the first line, so `speak` goes to
+   The event listener is bound at creation rather than on the first line, so `playAudio` goes to
    the plugin without waiting on anything: a stop sent a moment later must reach it after the
-   line it is stopping, and a `speak` held behind an `await` could arrive after its own stop. */
+   line it is stopping, and a line held behind an `await` could arrive after its own stop. */
 function createNativeSpeechOutput(plugin) {
   const handlers = new Set();
   try {
@@ -141,16 +141,7 @@ function createNativeSpeechOutput(plugin) {
         try { handler(event || {}); } catch (error) { /* one listener cannot silence another */ }
       }
     })).catch(() => {});
-  } catch (error) { /* a plugin that cannot report back still speaks */ }
-
-  async function speak(text, { id = null } = {}) {
-    try {
-      const result = await plugin.speak({ text: String(text || ''), ...(id ? { id: String(id) } : {}) });
-      return result && typeof result.status === 'string' ? result : { status: 'skipped', reason: 'unavailable', id };
-    } catch (error) {
-      return { status: 'skipped', reason: 'unavailable', id };
-    }
-  }
+  } catch (error) { /* a plugin that cannot report back still plays */ }
 
   /* `audio` is base64, `format` names what it is — mp3 unless the provider said otherwise. */
   async function playAudio(audio, { id = null, format = 'mp3' } = {}) {
@@ -162,8 +153,8 @@ function createNativeSpeechOutput(plugin) {
     }
   }
 
-  /* A plugin that cannot say is taken to be able to: `playAudio` and `speak` check again, and
-     are the answer that counts. */
+  /* A plugin that cannot say is taken to be able to: `playAudio` checks again, and is the
+     answer that counts. */
   async function availability() {
     if (typeof plugin?.outputAvailability !== 'function') return { status: 'available' };
     try {
@@ -186,9 +177,8 @@ function createNativeSpeechOutput(plugin) {
   }
 
   return {
-    supported: () => typeof plugin?.speak === 'function',
+    supported: () => typeof plugin?.playAudio === 'function',
     supportsAudio: () => typeof plugin?.playAudio === 'function',
-    speak,
     playAudio,
     availability,
     stop,

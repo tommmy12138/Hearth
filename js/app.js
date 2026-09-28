@@ -3333,7 +3333,7 @@ window.renderContactAccessRow=function(){
     return;
   }
   if(state.authorization===A.GRANTED||state.authorization===A.LIMITED){
-    sub.textContent=`Hearth can recognise the people you mention${state.indexed?` — ${state.indexed} ${state.indexed===1?'name it can place':'names it can place'}`:''}. No one is added to My Folks unless you or Hearth have a reason.`
+    sub.textContent=`Hearth can recognise the people you mention${state.indexed?` — ${state.indexed} ${state.indexed===1?'name it can place':'names it can place'}`:''}. No one is added to My Folks unless you add them or talk to Hearth about them.`
       +(state.authorization===A.LIMITED?' You’ve shared some of your contacts, not all.':'');
     value.textContent='On';
     return;
@@ -3358,7 +3358,7 @@ window.hearthOpenContactsImport=function(){
   // Already granted: the honest thing to show is what Hearth can do with it, and the way out.
   if(state&&(state.authorization===A.GRANTED||state.authorization===A.LIMITED)){
     title.textContent='Hearth can recognise your contacts';
-    body.textContent=`When you mention someone by name, Hearth can work out who you mean${state.indexed?` — it can place ${state.indexed} ${state.indexed===1?'name':'names'} right now`:''}. Nobody is in My Folks because of this. People join your Hearth when you add them, or when something you say makes it clear they belong there.${state.authorization===A.LIMITED?' You’ve shared some of your contacts rather than all of them, which is entirely fine.':''}`;
+    body.textContent=`When you mention someone by name, Hearth can work out who you mean${state.indexed?` — it can place ${state.indexed} ${state.indexed===1?'name':'names'} right now`:''}. Nobody is in My Folks because of this. People join your Hearth when you add them, or when you talk to Hearth about them.${state.authorization===A.LIMITED?' You’ve shared some of your contacts rather than all of them, which is entirely fine.':''}`;
     actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthForgetContactAccess()"><b>Stop using my contacts</b><span>Hearth forgets the names. Everyone already in My Folks stays.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>';
     hearthSetContactsImportOpen(true);
     return;
@@ -3367,7 +3367,9 @@ window.hearthOpenContactsImport=function(){
   title.textContent='Let Hearth recognise your contacts?';
   /* The promise this whole change exists to keep, said before the system sheet appears.
      Every field named here is a field the directory actually asks iOS for. */
-  body.textContent='Hearth reads the names in your contacts, with the numbers and email addresses attached to them, so that when you mention someone it knows who you mean. Your contacts are not added to My Folks, and nothing about them leaves this device. People join your Hearth one at a time — when you add them, or when something you tell Hearth makes it clear they belong there.';
+  /* What leaves is said as it is: the address book stays here, and when the user talks to Hearth
+     the name and workplace of a contact it matches go with their words (docs/COPY.md, Permissions). */
+  body.textContent='Hearth reads the names in your contacts, with the numbers and email addresses attached to them, so that when you mention someone it knows who you mean. Your contacts are not added to My Folks. People join your Hearth one at a time — when you add them, or when you talk to Hearth about them. Your address book stays on this device; when you talk to Hearth, the name and workplace of a contact it matches go with your words to the service it thinks with.';
   actions.innerHTML='<button type="button" class="remove-choice" onclick="hearthGrantContactAccess()"><b>Continue</b><span>iOS will ask what Hearth may see.</span></button><button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Not now</b><span>Hearth works without this.</span></button>';
   hearthSetContactsImportOpen(true);
 };
@@ -3417,7 +3419,7 @@ window.hearthGrantContactAccess=async function(){
      empty result never claims the address book is empty — only that Hearth found no names. */
   hearthSayContactsImport(token,result.ok&&result.count?{
     title:'Hearth can recognise your people now',
-    body:`${result.count} ${result.count===1?'name':'names'} Hearth can place when you mention them. None of them were added to My Folks — that stays yours to decide, and Hearth will suggest someone only when what you say makes it clear they belong there.${status===A.LIMITED?' This is the part of your contacts you chose to share.':''}`,
+    body:`${result.count} ${result.count===1?'name':'names'} Hearth can place when you mention them. None of them were added to My Folks. Someone joins when you add them, or when you talk to Hearth about them.${status===A.LIMITED?' This is the part of your contacts you chose to share.':''}`,
     actions:'<button type="button" class="remove-choice" onclick="hearthCloseContactsImport()"><b>Done</b></button>'
   }:{
     title:'Hearth didn’t find any names',
@@ -3840,7 +3842,7 @@ function renderPersonCaptureForm(container, opts={}){
     </div>
     <div class="field ui">
       <label>What Hearth should remember <span style="text-transform:none;letter-spacing:0;color:var(--faint)">(optional)</span></label>
-      <textarea class="ob-textarea" id="${detailId}" placeholder="Hold the hearth button or write it here.">${escapeHtml(initial.detail||'')}</textarea>
+      <textarea class="ob-textarea" id="${detailId}" placeholder="Write it here.">${escapeHtml(initial.detail||'')}</textarea>
       <div class="pf-hints" id="${hintsId}"></div>
     </div>`;
 
@@ -11815,9 +11817,16 @@ saveMemory = function(){
   if(typeof renderPeople==='function')renderPeople();
 })();
 
-/* ── The hearth as the realtime agent control ──
-   Hold to begin, tap to finish. It operates over the current screen and never navigates
-   or falls back to the retired local capture path. */
+/* ── The hearth opens Hearth ──
+   The center hearth is how the user talks to Hearth from anywhere. A tap opens the conversation
+   over whatever screen they are on; a hold opens it already listening — hold to begin, then tap
+   the conversation's own hearth to finish, the gesture Hearth has always taught. Closing the
+   conversation returns them to exactly where they were. It never navigates.
+
+   It used to be the control for a realtime voice session that no build ever configured, so on
+   every real device all it could do was say that the voice was unavailable. That path was
+   retired on 2026-09-28 (docs/DECISIONS.md): Hearth is spoken and written to in one
+   conversation, and this is its door. */
 (function(){
   const HOLD_MS = 350;
   const spark = document.getElementById('navSpark');
@@ -11827,25 +11836,16 @@ saveMemory = function(){
   let started = false;      // did this press cross the hold threshold?
   let pointerRun = 0;       // when the last pointer gesture resolved
 
-  const listening = () => !!window.HearthAgent?.isActive?.();
-  const toggleAgent = () => window.HearthAgent?.toggle?.({origin:'in_app_quick_action'});
-  /* Whether there is a voice to reach at all. Per the 2026-08-03 decision the transport
-     is supplied by whoever deploys Hearth, so absent is the normal resting state, and
-     per 2026-08-01 an absent transport opens no substitute UI. Neither decision asks the
-     spark to route a person through two dead ends to find that out: a tap used to answer
-     "Hold the hearth to talk", and the hold it invited then answered "not available".
-     When there is nothing to hold, the first answer is the true one. */
-  const voiceReachable = () => { try{ return window.HearthAgent?.isAvailable?.() !== false; }catch(e){ return true; } };
-  /* A transport is configured but this user has not agreed to it yet. That is a question,
-     not a failure, and it is asked before any audio is captured rather than after. */
-  const needsConsent = () => { try{ return !!window.HearthAgent?.needsConsent?.(); }catch(e){ return false; } };
-  const askConsent = () => { if(typeof window.openRealtimeConsentSheet === 'function') window.openRealtimeConsentSheet(); };
-  const buzz = () => { try{ window.dispatchEvent(new CustomEvent('hearth:native-feedback',{detail:{kind:'light'}})); }catch(e){} };
+  function openHearth(listen){
+    const opened = typeof window.openHearthConversation === 'function' && window.openHearthConversation({listen}) !== false;
+    if(!opened && typeof showToast === 'function') showToast('Hearth can’t open here. Nothing was sent.');
+  }
+  const buzz = () => { try{ document.dispatchEvent(new CustomEvent('hearth:native-feedback',{detail:{kind:'light'}})); }catch(e){} };
 
   /* A hold outlasts iOS's own long-press threshold, so WebKit may already have begun
-     selecting the bar underneath before the recording starts. A live selection turns the
-     next tap into a dismissal, which is what left My Folks, the spark, and Tales dead
-     after speaking. Drop anything selected as each gesture resolves. */
+     selecting the bar underneath before the hold resolves. A live selection turns the next
+     tap into a dismissal, which is what left My Folks, the spark, and Tales dead after
+     speaking. Drop anything selected as each gesture resolves. */
   function dropStraySelection(){
     try{
       const selection = window.getSelection && window.getSelection();
@@ -11859,20 +11859,16 @@ saveMemory = function(){
     spark.classList.remove('holding');
   }
 
-  // Reaching the threshold is itself the confirmation — the recording begins under the
+  // Reaching the threshold is itself the confirmation — Hearth opens listening under the
   // user's finger rather than waiting for them to let go.
   function beginHold(){
-    if(listening()) return;              // already recording: this press can only be a tap
-    // Asking comes before listening, never after. The hold is not armed until there is an
-    // answer, so no audio is captured on the press that raised the question.
-    if(needsConsent()) return;
     started = false;
     spark.classList.add('holding');
     holdTimer = setTimeout(()=>{
       holdTimer = null;
       started = true;
       buzz();
-      void toggleAgent();
+      openHearth(true);
     }, HOLD_MS);
   }
 
@@ -11882,14 +11878,8 @@ saveMemory = function(){
     started = false;
     pointerRun = Date.now();
     dropStraySelection();
-    if(crossed) return;                  // recording already began on the threshold
-    if(listening()){ void toggleAgent(); return; }
-    if(needsConsent()){ askConsent(); return; }
-    // A tap when there is nothing to hold goes straight to the agent, which announces the
-    // unavailable state truthfully through the existing visible/live status. Only when a
-    // voice is actually reachable is "hold" the useful thing to say.
-    if(!voiceReachable()){ void toggleAgent(); return; }
-    if(typeof showToast === 'function') showToast('Hold the hearth to talk.');
+    if(crossed) return;                  // the hold already opened Hearth, listening
+    openHearth(false);
   }
 
   spark.addEventListener('pointerdown', e => { if(e.button === 0 || e.pointerType !== 'mouse') beginHold(); });
@@ -11898,123 +11888,21 @@ saveMemory = function(){
   spark.addEventListener('pointerleave', () => { if(holdTimer) { clearHold(); started = false; } });
   spark.addEventListener('contextmenu', e => e.preventDefault());
   /* The one place a preventDefault is worth its cost. It tells WebKit not to run any of
-     its own gestures for this touch, which is what raises the magnifier mid-hold. Pointer
-     events are unaffected, and the click handler below still fires for keyboards and
-     VoiceOver, which never send touches. */
+     its own gestures for this touch, which is what raises the magnifier mid-hold — and it
+     keeps the touch from becoming a click on the scrim that appears under the finger when a
+     hold opens the conversation. Pointer events are unaffected, and the click handler below
+     still fires for keyboards and VoiceOver, which never send touches. */
   spark.addEventListener('touchstart', e => e.preventDefault(), {passive:false});
 
   /* Assistive tech and keyboards activate a button; they cannot hold one. For them the
-     spark stays a plain toggle, so voice capture never becomes gesture-only. A click that
-     merely follows a pointer gesture we already handled is ignored. */
+     spark opens Hearth, and the conversation's own hearth toggles listening, so speaking
+     never becomes gesture-only. A click that merely follows a pointer gesture we already
+     handled is ignored. */
   spark.addEventListener('click', e => {
     e.preventDefault();
     if(Date.now() - pointerRun < 700) return;
-    if(needsConsent()){ askConsent(); return; }
-    void toggleAgent();
+    openHearth(false);
   });
-})();
-
-/* ── Agreeing to speak to Hearth ──
-   The one question configuration cannot answer for the user. Asked the first time they
-   reach for the hearth with a transport present, and remembered by consent version, so a
-   wider promise asks again and an unchanged one never does.
-
-   Deliberately the same .reach-prompt presentation as the other confirm sheets rather
-   than a new modal system: same overlay, same inert treatment of the shell behind it,
-   same Escape and focus-trap behaviour. */
-(function(){
-  let returnFocus = null;
-  let hiddenEls = [];
-  function toggleInert(hide){
-    if(hide){
-      hiddenEls = Array.from(document.querySelectorAll('.screen, nav.navbar'));
-      hiddenEls.forEach(el=>{
-        el.dataset.rcPrevAriaHidden = el.getAttribute('aria-hidden')||'';
-        el.dataset.rcPrevInert = el.inert?'true':'false';
-        el.setAttribute('aria-hidden','true');
-        el.inert = true;
-      });
-    } else {
-      hiddenEls.forEach(el=>{
-        const prev = el.dataset.rcPrevAriaHidden;
-        if(prev) el.setAttribute('aria-hidden',prev); else el.removeAttribute('aria-hidden');
-        el.inert = el.dataset.rcPrevInert==='true';
-        delete el.dataset.rcPrevAriaHidden; delete el.dataset.rcPrevInert;
-      });
-      hiddenEls = [];
-    }
-  }
-  function keydown(e){
-    if(e.key==='Escape'){ e.preventDefault(); window.closeRealtimeConsentSheet(); return; }
-    if(e.key!=='Tab') return;
-    const sheet=document.getElementById('realtimeConsentSheet'); if(!sheet) return;
-    const focusables=Array.from(sheet.querySelectorAll('button,[tabindex]:not([tabindex="-1"])')).filter(el=>!el.disabled && el.offsetParent!==null);
-    if(!focusables.length) return;
-    const first=focusables[0], last=focusables[focusables.length-1];
-    if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
-    else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
-  }
-  window.openRealtimeConsentSheet=function(){
-    const overlay=document.getElementById('realtimeConsentOverlay'), sheet=document.getElementById('realtimeConsentSheet');
-    if(!overlay || !sheet) return;
-    returnFocus = document.activeElement;
-    overlay.classList.add('show');
-    sheet.classList.add('show'); sheet.removeAttribute('aria-hidden'); sheet.inert=false;
-    toggleInert(true);
-    document.addEventListener('keydown', keydown, true);
-    setTimeout(()=>{ document.getElementById('realtimeConsentTitle')?.focus(); }, 40);
-  };
-  window.closeRealtimeConsentSheet=function(){
-    const overlay=document.getElementById('realtimeConsentOverlay'), sheet=document.getElementById('realtimeConsentSheet');
-    if(overlay) overlay.classList.remove('show');
-    if(sheet){ sheet.classList.remove('show'); sheet.setAttribute('aria-hidden','true'); sheet.inert=true; }
-    document.removeEventListener('keydown', keydown, true);
-    toggleInert(false);
-    const target = returnFocus && document.contains(returnFocus) ? returnFocus : null;
-    if(target && typeof target.focus==='function') target.focus();
-    returnFocus = null;
-  };
-  /* Agreeing does not also start a session. The user answered a question; reaching for the
-     hearth is a separate act, and one they now make knowing what it does. */
-  window.hearthGrantRealtimeConsent=function(){
-    try{ window.HearthAgent?.grantConsent?.(); }catch(e){}
-    window.closeRealtimeConsentSheet();
-    if(typeof showToast === 'function') showToast('Hold the hearth to talk.');
-    if(typeof renderRealtimeVoiceRow === 'function') renderRealtimeVoiceRow();
-  };
-  document.getElementById('realtimeConsentOverlay')?.addEventListener('click', ()=>window.closeRealtimeConsentSheet());
-
-  /* The You row. It exists only where a voice was configured, and it says which of the two
-     states you are in — because "off" here means the user declined, not that the build has
-     no voice, and those deserve different sentences. */
-  window.renderRealtimeVoiceRow=function(){
-    const row=document.getElementById('realtimeVoiceRow');
-    const toggle=document.getElementById('realtimeVoiceToggle');
-    const sub=document.getElementById('realtimeVoiceSub');
-    if(!row || !toggle) return;
-    let configured=false, on=false;
-    try{ configured=!!window.HearthAgent?.hasTransport?.(); on=!!window.HearthAgent?.isAvailable?.(); }catch(e){}
-    row.hidden=!configured;
-    if(!configured) return;
-    toggle.classList.toggle('on', on);
-    toggle.setAttribute('aria-checked', on?'true':'false');
-    if(sub) sub.textContent = on
-      ? 'On. While you hold the hearth, what you say and a summary of the screen you are on go to the service your Hearth was set up with. No audio is kept.'
-      : 'Off. Holding the hearth does nothing, and nothing you say leaves this device.';
-  };
-  window.hearthToggleRealtimeVoice=function(){
-    let on=false;
-    try{ on=!!window.HearthAgent?.isAvailable?.(); }catch(e){}
-    if(on){
-      try{ window.HearthAgent?.revokeConsent?.(); }catch(e){}
-      window.renderRealtimeVoiceRow();
-      if(typeof showToast === 'function') showToast('Hearth will not listen. Nothing leaves this device.');
-      return;
-    }
-    window.openRealtimeConsentSheet();
-  };
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', ()=>window.renderRealtimeVoiceRow());
-  else window.renderRealtimeVoiceRow();
 })();
 
 /* ===== source: sheet dialog semantics (accessibility pass) ===== */
@@ -13653,12 +13541,11 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
   }
   function openMemoryFollowUp(plan,memory){
     ensureModal();activePlanId=String(plan.id);activeMemoryId=String(memory.id);
-    const agentAvailable=!!window.HearthAgent?.isAvailable?.();
     window.__hearthCompletedMemoryContext={planId:String(plan.id),memoryId:String(memory.id),personIds:planPersonIds(plan)};
     document.getElementById('hearthLifecycleBody').innerHTML=`<div class="lifecycle-sheet-head"><div><div class="lifecycle-sheet-kicker">Memory kept</div><h2 id="hearthLifecycleTitle" tabindex="-1">Add anything else?</h2></div><button type="button" class="lifecycle-close" data-lifecycle-modal="finish" aria-label="Finish for now">×</button></div>
       <p class="lifecycle-memory-fact">${esc(memory.factualText||memory.text)}</p>
       <p class="lifecycle-memory-invite">The factual memory is already safe. You can add detail without creating another record.</p>
-      <div class="lifecycle-follow-actions">${agentAvailable?'<button type="button" class="showup-option" data-lifecycle-modal="speak"><b>Speak or record details</b><span>Activate the Hearth agent to add what you remember.</span></button>':'<button type="button" class="showup-option" data-lifecycle-modal="manual"><b>Write details</b><span>Realtime voice is not available. Nothing was sent.</span></button>'}<button type="button" class="showup-option" id="hearthLifecycleMediaButton" data-lifecycle-modal="media"><b>Add a photo or video</b><span>Keep one attachment on this device in this prototype.</span></button><button type="button" class="showup-back" data-lifecycle-modal="finish">Finish for now</button></div>
+      <div class="lifecycle-follow-actions"><button type="button" class="showup-option" data-lifecycle-modal="manual"><b>Write details</b><span>Add what you remember to this memory.</span></button><button type="button" class="showup-option" id="hearthLifecycleMediaButton" data-lifecycle-modal="media"><b>Add a photo or video</b><span>Keep one attachment on this device in this prototype.</span></button><button type="button" class="showup-back" data-lifecycle-modal="finish">Finish for now</button></div>
       <input class="sr-only" id="hearthLifecycleMedia" type="file" tabindex="-1" aria-label="Choose one photo or video" accept="image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,video/mp4,video/webm,video/quicktime">
       <div id="hearthLifecycleManual"></div><div id="hearthLifecycleMediaPreview" class="lifecycle-media-preview"></div><p class="lifecycle-form-error" id="hearthLifecycleFollowError" role="alert"></p>`;
     presentModal('followup');
@@ -13817,16 +13704,6 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     host.innerHTML=`<label class="lifecycle-field"><span>Add details to this memory</span><textarea id="hearthLifecycleReflection" rows="4" maxlength="1200" placeholder="What else would you like to remember?"></textarea></label><button type="button" class="btn primary lifecycle-save-detail" data-lifecycle-modal="save-reflection">Save details</button>`;
     requestAnimationFrame(()=>document.getElementById('hearthLifecycleReflection')?.focus());
   }
-  async function startAgentForMemory(){
-    const error=document.getElementById('hearthLifecycleFollowError');if(error)error.textContent='';
-    let status=null;
-    try{status=await window.HearthAgent?.start?.({origin:'completed_plan_followup'});}catch(ignore){}
-    if(!status||status.available===false||status.state==='disabled'){
-      if(error)error.textContent='Realtime voice isn’t available right now. Nothing was sent. You can write the details here instead.';
-      manualReflection();return;
-    }
-    if(error)error.textContent='Hearth is listening. Anything the agent keeps for this completed plan updates this same memory.';
-  }
   function saveReflection(){
     const field=document.getElementById('hearthLifecycleReflection'),error=document.getElementById('hearthLifecycleFollowError');
     const reflection=field?.value.trim()||'';if(!reflection){if(error)error.textContent='Add a few words before saving.';field?.focus();return;}
@@ -13882,7 +13759,6 @@ window.hearthOpenCalendarFromGathering=hearthOpenCalendarFromGathering;
     const action=event.target.closest('[data-lifecycle-modal]')?.dataset.lifecycleModal;if(!action)return;
     event.preventDefault();
     if(action==='close'||action==='finish'){closeModal();return;}
-    if(action==='speak'){startAgentForMemory();return;}
     if(action==='manual'){manualReflection();return;}
     if(action==='media'){document.getElementById('hearthLifecycleMedia')?.click();return;}
     if(action==='remove-media'){removeMedia();return;}

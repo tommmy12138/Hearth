@@ -89,7 +89,7 @@ The shape:
 
 **Register: ARCHITECTURAL DIRECTION.** Do not implement this as part of any doctrine work. Do not let anything be built that would have to be undone to reach it. The specific thing to avoid: a design where the conversation is a thin skin over one screen's buttons, and the model's only job is to guess which button the user meant.
 
-The center hearth is already the control for this — held to speak, tapped to finish, over whatever screen the user is on, never a destination the user is sent to. That decision (2026-07-28, 2026-08-10) is correct and stands.
+The center hearth is the door to this — a tap opens the conversation over whatever screen the user is on, a hold opens it listening, and it is never a destination the user is sent to (2026-07-28, 2026-08-10, amended 2026-09-28). Today speech is turn-based: recognized on the device into the same text a typed turn is, and answered in Hearth's natural voice. The realtime transport is retired from the app. The direction above is unchanged, and whatever carries it next reuses the one conversation rather than standing beside it.
 
 ---
 

@@ -137,20 +137,13 @@ No Proposed, Draft, or future-native document becomes approved implementation au
 ### Shell
 
 - Capacitor `8.4.2` wraps the current browser experience without a framework conversion.
-- `Tell Hearth` is available to iOS through App Intents/App Shortcuts, with an idempotent pending-invocation bridge for cold and warm launches. A trusted invocation opens Tending and summons the realtime agent; it does not start a separate transcriber.
+- `Tell Hearth` is available to iOS through App Intents/App Shortcuts, with an idempotent pending-invocation bridge for cold and warm launches. A trusted invocation opens the conversation with Hearth over the current screen (since 2026-09-28; it used to summon the realtime agent); it does not open the microphone by itself or start a separate transcriber.
 
 ### Speaking to Hearth
 
-There are two different things in this repository that involve a microphone, and they are not alternatives to each other. Confusing them is the mistake this section exists to prevent.
+**Since 2026-09-28 the center hearth opens the conversation with Hearth** — a tap over whatever screen the user is on, a hold opening it already listening — and that one conversation is how Hearth is spoken and written to: speech recognized on the device into the same text a typed turn is, the same interpreter, tools and receipts, and a reply said in Hearth's natural voice or not at all. The phone's own voice is never used; the plugin has no synthesizer. On-device dictation also survives inside individual person and detail fields (`toggleDetailVoice`), where the 2026-08-01 decision left it.
 
-- **The realtime agent is Hearth's voice.** Holding the center hearth starts a session over the current screen; the agent answers, reads bounded context, and calls typed tools; tapping finishes. It is the only conversational path, and it opens no substitute UI when it is unavailable.
-- **On-device speech recognition is not a conversational path.** It survives only as dictation support inside individual person and detail fields (`toggleDetailVoice`), exactly where the 2026-08-01 decision left it.
-
-The realtime agent is **disabled until both a transport and a current-version consent exist**, and that is the intended resting state. No provider, key, or endpoint is bundled.
-
-- A transport is supplied by `HearthAgent.configure({ transport })`, or by setting `window.HearthRealtimeTransport` before the bridge installs. `configure` updates only the keys it is given.
-- Consent is the user's separate answer, granted in a sheet raised the first time they reach for the hearth, stored by version in `hearth_realtime_consent_v1`, withdrawable from the **Talking with Hearth** row in Settings, and cleared by Reset Hearth. That row appears only in a build where a transport was configured.
-- The harness is closed and exercised against a fake transport: context revisions, stale-call recovery, tool execution, confirmation approval and rejection, and teardown.
+**The realtime agent is retired from the app.** `index.html` no longer loads `js/integrations/realtime-agent.js`; the bridge installs without it, no transport can be configured, and its consent sheet and **Talking with Hearth** row are gone (`hearth_realtime_consent_v1` stays in the storage inventory so old installs reset cleanly). The dormant harness is kept and still exercised against a fake transport by the tests that load it on purpose: context revisions, stale-call recovery, tool execution, confirmation approval and rejection, and teardown.
 
 ### Meeting Hearth
 
@@ -259,9 +252,10 @@ transport. Realtime speech will be the second and will reuse it rather than dupl
   Never in the client. The app holds the address and the proxy's own access code
   (`hearth_intelligence_access_v1`, sent as `X-Hearth-Access`); both are cleared by Reset Hearth
   and deliberately absent from backup so a restore never silently reconnects anyone to an address.
-- **Voice (2026-09-26):** a reply to a spoken turn is voiced by `gpt-4o-mini-tts` through the
-  proxy's `/speech` route and played natively; Apple's synthesizer is the fallback only. Speech in
-  is still Apple's on-device recognizer, and the conversation is still turn-based.
+- **Voice (2026-09-26; the only voice since 2026-09-28):** a reply to a spoken turn is voiced by
+  `gpt-4o-mini-tts` through the proxy's `/speech` route and played natively, or not at all — Apple's
+  synthesizer is gone from the plugin. Speech in is still Apple's on-device recognizer, and the
+  conversation is still turn-based.
 - **Never used live:** building and validating this phase made no request to OpenAI, and tests are
   now offline by rule (`tests/support/offline-guard.mjs`); the first live request is the owner's, on
   their iPhone (`docs/INSTALL-ON-IPHONE.md`).
@@ -370,7 +364,7 @@ and from the clear-before-restore.
 
 - Action Button assignment, Siri/Shortcuts discovery, real microphone permissions, interruptions, and physical-device behavior remain unverified until the signed app is installed on an iPhone.
 - EventKit reads, writes, and change observation are verified against a fake adapter and remain unverified on a physical device.
-- No realtime transport has been attached to a live provider in this repository. The harness is verified; the provider integration is not.
+- No realtime transport has ever been attached to a live provider, and the realtime module is retired from the app (2026-09-28).
 - **No language model has driven the intelligence runtime.** The runtime, the OpenAI adapter, the tool whitelist and the fifteen-case evaluation suite are built and passing, but the suite runs against a scripted model emitting the tool sequences a competent one would. Model *judgment* — what it decides is durable, which person it thinks was meant, whether it declines to keep filler, and whether it sounds like Hearth — is entirely unverified. The suite grades a real model the moment `HEARTH_EVAL_ENDPOINT` is supplied, because its assertions are about the Life Model rather than the wording.
 - **EventKit is not device-verified**, so conversational calendar writes are gated off (`hearth_calendar_device_verified_v1`). Event creation, durable identifiers, external reschedule and deletion, permission revoke and restore, timezone behaviour, and reconciliation are all verified against a fake adapter only. Nothing in this repository may be read as device verification.
 - Latency figures from the evaluation suite are against a local scripted provider and are therefore a measure of Hearth's own overhead, not of a real turn.

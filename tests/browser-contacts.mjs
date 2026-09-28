@@ -344,12 +344,12 @@ await closeConversation();
 /* ── G ─────────────────────────────────────────────────────────────────────────────── */
 scenario('G — nobody in Contacts: "I met Mateo Silva tonight. Add him to Startup Network."');
 const g1 = await say('I met Mateo Silva tonight. Add him to Startup Network.');
-check('G: Hearth looked, found nobody, asked, and made nobody yet', g1.actions[0]?.value?.identities?.status === 'unresolved' && /couldn't find Mateo Silva in your contacts/.test(g1.reply) && (await personRecord('Mateo Silva')).count === 0, g1.reply);
-const g2 = await say('Yes, add him.');
 const mateo = await personRecord('Mateo Silva');
-check('G: on yes, one Hearth-native Mateo, in Startup Network, with the meeting', JSON.stringify(flow(g2)) === JSON.stringify(['add_hearth_person:executed', 'add_person_to_group:executed', 'remember_life_context:executed'])
+check('G: Hearth looked in Contacts, found nobody, and did not ask whether to add him — he was brought up, so he is in My Folks',
+  g1.actions[0]?.value?.identities?.status === 'unresolved' && !/anyway\?|Do you want me to add/i.test(g1.reply), g1.reply);
+check('G: one Hearth-native Mateo, in Startup Network, with the meeting — in the same turn', JSON.stringify(flow(g1)) === JSON.stringify(['resolve_person:executed', 'add_hearth_person:executed', 'add_person_to_group:executed', 'remember_life_context:executed'])
   && mateo.count === 1 && !mateo.contactId && mateo.providers.includes('manual')
-  && (await stored()).find(group => group.name === 'Startup Network').members.includes(mateo.id), { flow: flow(g2), mateo });
+  && (await stored()).find(group => group.name === 'Startup Network').members.includes(mateo.id), { flow: flow(g1), mateo });
 await closeConversation();
 
 /* ── Relaunch ──────────────────────────────────────────────────────────────────────── */
@@ -408,8 +408,11 @@ const off = await evaluate(`(() => { renderContactAccessRow(); return { sub: doc
 check('Off: the index is gone, the You row says Contacts are off, and everyone already held stays',
   off.described.authorization === 'denied' && off.described.indexed === 0 && off.value === 'Off' && /turned off for Hearth in iOS Settings/.test(off.sub) && off.kevinStill, off);
 const blind = await say('I met Brian Lee tonight at the tech meetup. Add him to Startup Network.');
-check('Off: Hearth says it cannot see Contacts rather than that Brian is not in them, and makes nobody',
-  blind.actions[0]?.value?.identities?.status === 'unavailable' && /can't see your contacts/.test(blind.reply) && (await personRecord('Brian Lee')).count === 0, { value: blind.actions[0]?.value, reply: blind.reply });
+const blindBrian = await personRecord('Brian Lee');
+check('Off: Hearth is told it cannot see Contacts — never that Brian is not in them — and, brought up, he joins My Folks as himself, with no contact to link',
+  blind.actions[0]?.value?.identities?.status === 'unavailable' && /cannot look anyone up/.test(blind.actions[0]?.value?.identities?.note || '')
+  && !/not in your contacts|couldn't find/i.test(blind.reply) && blindBrian.count === 1 && !blindBrian.contactId && blindBrian.providers.includes('manual'),
+  { value: blind.actions[0]?.value, reply: blind.reply, brian: blindBrian });
 await closeConversation();
 
 /* ── The page still behaves like a page ─────────────────────────────────────────────── */

@@ -21,7 +21,12 @@
    changed shape. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWorld, scriptedProvider } from './support/hearth-world.mjs';
+import { createWorld as createHearthWorld, scriptedProvider } from './support/hearth-world.mjs';
+
+/* These tests keep a typed conversation and a voice session apart, and the voice session is the
+   realtime harness the app no longer loads (2026-09-28). It is loaded here on purpose, so what it
+   still guarantees — that two conversations never share working state — stays proven. */
+const createWorld = options => createHearthWorld({ ...options, realtime: true });
 
 /* The world runs in a `vm` context, so anything read out of it carries that realm's
    prototypes and `deepStrictEqual` refuses it however identical the contents look. The

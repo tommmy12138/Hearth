@@ -46,7 +46,7 @@
 	     an identity provider now, not a roster: access lets Hearth work out who "Daniel"
 	     means, and creates nobody. The in-app row says the same thing in the same terms. -->
 	<key>NSContactsUsageDescription</key>
-	<string>Hearth reads your contacts so it can tell who you mean when you say a name. Nobody is added to Hearth unless you choose them, and your contacts stay on this device.</string>
+	<string>Hearth reads your contacts so it can tell who you mean when you say a name. Nobody is added to Hearth unless you add them or talk to Hearth about them. Your address book stays on this device; when you talk to Hearth, the name and workplace of a contact it matches go with your words to the service Hearth thinks with.</string>
 	<!-- iOS 27 will not open an app built with its SDK unless the app uses the scene life
 	     cycle: without this manifest, Hearth stopped at launch on the first iPhone that ran
 	     iOS 27. The one scene loads Main.storyboard, as UIMainStoryboardFile did, and

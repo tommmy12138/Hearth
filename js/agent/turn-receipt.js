@@ -73,6 +73,23 @@
     return day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   }
 
+  /* A line about something refused earlier in a turn stays, unless a later write in the same turn
+     did that very thing for that person. A part refused because nobody was called that yet, and
+     kept again once the model had brought them into My Folks, was not lost, and "Not saved" would
+     tell the user something untrue. But bringing someone in keeps nothing that was said about
+     them — only keeping it again does — so only a later write of the same kind counts, and every
+     word the user called them has to be in the name of the person that write was for. */
+  const words = value => String(value ?? '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+  const meant = (reference, names) => {
+    const wanted = words(reference);
+    return wanted.length > 0 && (names || []).some(name => {
+      const have = words(name);
+      return wanted.every(word => have.includes(word));
+    });
+  };
+  const doneLater = (context, kind, reference, also = () => true) =>
+    (context.later || []).some(effect => effect.kind === kind && meant(reference, effect.about) && also(effect));
+
   /* Someone's name, from the record Hearth holds when it can, from the receipt when it cannot. */
   const namer = nameFor => personId => {
     if (personId === null || personId === undefined) return '';
@@ -97,6 +114,10 @@
     return `Which ${subject} did you mean — ${either(labels)}?`;
   }
 
+  /* Asking whether someone just named is a person already in My Folks. */
+  const sameOrNew = (candidates, reference) =>
+    `Is this the ${either((candidates || []).map(candidate => candidate.name)) || clean(reference)} already in My Folks, or someone new?`;
+
   /* A question Hearth is holding, said to the user. The same questions the receipts ask, from the
      shape the conversation holds them in — so a reply Hearth composes itself can still ask what
      the turn needed to ask. */
@@ -106,14 +127,14 @@
       case 'person':
       case 'identity':
         return whichOne(reference, question.candidates || []);
-      case 'not_in_contacts':
-        return `I couldn’t find ${reference} in your contacts. Do you want me to add them to My Folks anyway?`;
       case 'in_contacts':
         return `Your contacts have ${either((question.candidates || []).map(candidateLabel))}. Is that who you mean?`;
       case 'possible_duplicate':
-        return `Is this the ${either((question.candidates || []).map(candidate => candidate.name)) || reference} already in My Folks, or someone new?`;
+        return sameOrNew(question.candidates, reference);
+      /* Never asked any more: someone the user brings up joins My Folks without a question
+         (2026-09-28). What did not happen is said from the receipt, as not saved. */
       case 'unknown_person':
-        return `${reference} isn’t in My Folks yet. Want me to add them?`;
+        return '';
       case 'similar_group':
         return `Did you mean ${either((question.candidates || []).map(group => group.name))}, or a new group called ${quoted(question.requested)}?`;
       case 'ambiguous_group':
@@ -126,7 +147,7 @@
   /* Statuses that are Hearth asking rather than Hearth failing. The call ran, nothing was
      written, and the right next sentence is a question — so they are never "not saved". */
   const QUESTION_STATUSES = new Set([
-    'ambiguous_person', 'ambiguous_group', 'similar_group', 'unknown_person',
+    'ambiguous_person', 'ambiguous_group', 'similar_group',
     'needs_user_choice', 'possible_duplicate', 'in_contacts'
   ]);
 
@@ -140,12 +161,8 @@
         return `Did you mean ${either((value.similar || []).map(group => group.name))}, or a new group called ${quoted(value.requested)}?`;
       case 'ambiguous_group':
         return `Which ${quoted(value.requested)} group did you mean?`;
-      case 'unknown_person':
-        return reference ? `${reference} isn’t in My Folks yet. Want me to add them?` : 'They’re not in My Folks yet. Want me to add them?';
-      case 'possible_duplicate': {
-        const names = (value.candidates || []).map(candidate => candidate.name);
-        return `Is this the ${either(names) || reference} already in My Folks, or someone new?`;
-      }
+      case 'possible_duplicate':
+        return sameOrNew(value.candidates, reference);
       case 'in_contacts': {
         const names = (value.candidates || []).map(candidateLabel);
         return `Your contacts have ${either(names)}. Is that who you mean?`;
@@ -223,13 +240,17 @@
             : item.what === 'interaction' ? (action.tool === 'record_interaction' ? args : args.interactions?.[item.index])
               : item.what === 'memory' ? args.memories?.[item.index] : null;
         const reference = clean(source?.person_ref || (source?.person_refs || [])[0] || '');
+        if (reference && doneLater(context, item.what, reference)) continue;
         lines.push({ tone: TONE.NOT_SAVED, text: sentence(`Not saved: ${reference ? `what you said about ${reference}` : 'part of that'} — I couldn’t tell who that is`) });
       } else if (item.reason === 'unreadable_time') {
         lines.push({ tone: TONE.NOT_SAVED, text: 'Not saved: part of that — the date didn’t make sense to me.' });
       }
     }
     for (const question of value.questions || []) {
-      if (question.status === 'ambiguous') lines.push({ tone: TONE.ASKED, text: whichOne(clean(question.reference), question.candidates || []) });
+      if (question.status !== 'ambiguous') continue;
+      lines.push({ tone: TONE.ASKED, text: question.via === 'awaiting_same_person'
+        ? sameOrNew(question.candidates, question.reference)
+        : whichOne(clean(question.reference), question.candidates || []) });
     }
     return lines;
   }
@@ -261,6 +282,19 @@
     }
     if (action.status === 'rejected') return [];
     if (action.status === 'failed' || action.status === 'refused') {
+      /* A group change for somebody not in My Folks yet. Not a question: the user brought them
+         up, so the model brings them in and puts them in the group. Said only when that did not
+         happen later in the turn — and "not in My Folks yet" only while it is still true. */
+      if (value?.status === 'unknown_person') {
+        const reference = clean(value.reference || args.person_ref || '');
+        const groups = (Array.isArray(args.groups) ? args.groups : []).map(group => clean(group)).filter(Boolean);
+        const wanted = groups.map(group => words(group).join(' '));
+        if (reference && doneLater(context, 'grouped', reference, effect => wanted.every(group => effect.groups.includes(group)))) return [];
+        const joined = !!reference && doneLater(context, 'joined', reference);
+        return [{ tone: TONE.NOT_SAVED, text: sentence(`Not saved: putting ${reference || 'them'} in ${list(groups) || 'that group'}${joined ? '' : ' — they aren’t in My Folks yet'}`) }];
+      }
+      /* "Your contacts have Daniel Kim" answers itself once that contact was brought in. */
+      if (value?.status === 'in_contacts' && doneLater(context, 'joined', clean(value.reference || args.name || ''))) return [];
       if (value && QUESTION_STATUSES.has(value.status)) {
         const line = questionLine(action.tool, value, args);
         return line ? [{ tone: TONE.ASKED, text: line }] : [];
@@ -278,6 +312,8 @@
 
     switch (action.tool) {
       case 'promote_identity_to_person':
+        // The answer to "is this the Josh already in My Folks?": one person, now with their contact.
+        if (value.status === 'linked') return [{ tone: TONE.KEPT, text: `${clean(value.name)} is now linked to ${clean(value.contactName) || 'their contact'} in your contacts.` }];
         return [{ tone: TONE.KEPT, text: value.created ? `${clean(value.name)} is in My Folks now.` : `${clean(value.name)} was already in My Folks.` }];
       case 'add_hearth_person':
         return [{ tone: TONE.KEPT, text: `${clean(value.name)} is in My Folks now.` }];
@@ -340,11 +376,55 @@
     });
   }
 
+  /* What one write did, and for whom by name: somebody joined My Folks; a note, a meeting, an
+     intention or a memory was kept about someone; somebody was put in groups. Read from the same
+     receipts as the lines above — a kept item is one the receipt did not refuse, counted no
+     further than the receipt counts. */
+  const MOMENT_KINDS = Object.freeze({ note: 'notes', interaction: 'interactions', intention: 'intentions', memory: 'memories' });
+  function effectsOf(action, name) {
+    if (action.status !== 'executed' && action.status !== 'confirmed') return [];
+    const value = action.value && typeof action.value === 'object' ? action.value : {};
+    if (value.ok === false) return [];
+    const args = action.arguments || {};
+    const named = (...refs) => refs.flat().filter(ref => ref !== null && ref !== undefined && ref !== '')
+      .map(ref => name(ref) || clean(ref)).filter(Boolean);
+    switch (action.tool) {
+      case 'promote_identity_to_person':
+      case 'add_hearth_person':
+        return [{ kind: 'joined', about: named(value.personId, value.name) }];
+      case 'add_person_to_group':
+        return [{ kind: 'grouped', about: named(value.person?.personId, value.person?.name),
+          groups: [...(value.added || []), ...(value.alreadyMember || [])].map(group => words(group?.name).join(' ')) }];
+      case 'remember_life_context':
+      case 'record_interaction':
+      case 'create_commitment': {
+        const written = value.written || {};
+        const rejected = Array.isArray(value.rejected) ? value.rejected : [];
+        // A moment about one person is about them in every part, however each part named them.
+        const only = Array.isArray(value.people) && value.people.length === 1 ? named(value.people[0]) : [];
+        const items = {
+          note: Array.isArray(args.notes) ? args.notes : [],
+          interaction: action.tool === 'record_interaction' ? [args] : (Array.isArray(args.interactions) ? args.interactions : []),
+          intention: action.tool === 'create_commitment' ? [args] : (Array.isArray(args.intentions) ? args.intentions : []),
+          memory: Array.isArray(args.memories) ? args.memories : []
+        };
+        return Object.entries(items).flatMap(([kind, proposed]) => {
+          const refused = new Set(rejected.filter(item => item.what === kind && Number.isInteger(item.index)).map(item => item.index));
+          return proposed.filter((item, index) => !refused.has(index)).slice(0, (written[MOMENT_KINDS[kind]] || []).length)
+            .map(item => ({ kind, about: [...named(item?.person_ref, item?.person_refs || [], item?.person_id, item?.owed_to_ref), ...only] }));
+        });
+      }
+      default:
+        return [];
+    }
+  }
+
   function describeTurnOutcome(actions, { nameFor = () => '', isRead = () => false, now = Date.now() } = {}) {
     const context = { name: namer(nameFor), isRead: tool => { try { return !!isRead(tool); } catch (e) { return false; } }, now: typeof now === 'function' ? now() : now };
     const records = Array.isArray(actions) ? actions.filter(Boolean) : [];
-    const lines = dedupe(records.flatMap(action => {
-      try { return linesFor(action, context); } catch (error) { return []; }
+    const effects = records.map(action => { try { return effectsOf(action, context.name); } catch (error) { return []; } });
+    const lines = dedupe(records.flatMap((action, index) => {
+      try { return linesFor(action, { ...context, later: effects.slice(index + 1).flat() }); } catch (error) { return []; }
     }));
     const byTone = tone => lines.filter(line => line.tone === tone);
     const kept = byTone(TONE.KEPT);

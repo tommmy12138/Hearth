@@ -4944,3 +4944,219 @@ inner offset applied; the card question answered above. Two polish notes were ch
 200% text Plan's "+" glyph grows past the gutter by about 4pt, and the focus rings of the gear and
 "Done" still fit on the screen (the gear's with 2.5pt to spare; "Done"'s ends exactly at the edge).
 Finishes the Phase 12 gutter decision of 2026-09-10 and supersedes nothing.
+
+## 2026-09-28 — People first: the center hearth opens Hearth, a person brought up joins My Folks, and Hearth speaks in its own voice or not at all
+
+### Context
+
+On the owner's iPhone, tapping the center hearth said "Hearth's realtime voice isn't available right
+now. Nothing was sent.", and there was no obvious place to simply talk to Hearth. The owner narrowed
+the MVP to one job done exceptionally well: the user talks naturally about a person; Hearth works out
+who they are, makes sure they are in My Folks, keeps what was said, and says what it actually kept —
+aloud, in a natural OpenAI voice. They asked for realtime voice to leave the path, for Apple's
+synthesizer never to speak a Hearth reply, and for a person the user brings up to join My Folks
+without a second confirmation, while who that person is stays the user's to settle.
+
+What the audit found, read before anything changed:
+
+- **The center hearth was wired only to the realtime session** (`HearthAgent.toggle`). No build
+  configures a realtime transport — no provider, no key, and `window.HearthRealtimeTransport` is never
+  set — so every tap reached `announceUnavailable()`. The same path served "Tell Hearth" from Siri and
+  Shortcuts (`instant-capture.js`), and the "Add anything else?" sheet after a plan happened showed
+  "Realtime voice is not available. Nothing was sent." every time.
+- **The conversation that works was hidden.** Typed and spoken turns, the Responses interpreter
+  through the proxy, the receipts, the held questions and the natural voice all existed, reachable
+  only through Settings → Writing to Hearth → Open, or Tending's "Ask Hearth".
+- **The bridge would not install without the realtime module**, so the conversation depended on code
+  it never used.
+- **Apple's synthesizer spoke as Hearth in three places**: `HearthSpeechPlugin.speak` behind the
+  natural voice when it was not set up or failed; the same for a failure notice after the service had
+  just been unreachable; and WebKit's `speechSynthesis` — Apple's synthesizer underneath — for the voice
+  sample and every line of the first meeting.
+- **The doctrine asked before adding.** "Nobody in their contacts: … ask whether to add them to My
+  Folks anyway", `resolve_person` held a "whether to add" question for it, and a first name matching
+  one contact was "checked first".
+- **"What did I last talk to Daniel about?" had nothing to answer from.** An interaction keeps what was
+  talked about as its note (`occurrence.intention`), and neither `get_recent_interactions` nor
+  `get_person_context` returned it.
+- **A first-name-only person and the same person from Contacts became two.** "Josh", kept before Josh
+  was in the address book, and the "Josh Park" brought up from Contacts later were made two people with
+  no question, and nothing in conversation could link a contact to someone already in My Folks.
+- **Reopened after some history, the conversation opened at the top**, with its field and hearth below
+  the fold.
+
+### Decision
+
+**The center hearth opens Hearth.** A tap opens the conversation over whatever screen the user is on;
+a hold opens it listening — hold to begin, then tap the conversation's own hearth to finish. Closing
+it returns the user exactly where they were: the conversation is the top layer whenever it is open, so
+dismissing closes only it, and a sheet it was opened over stays, scrim and all. "Tell Hearth" opens the
+same conversation over the current screen and does not open the microphone by itself. The sheet is
+titled with the name the user gave their Hearth. When Hearth still needs an address or the user's OK,
+the sheet says so and offers that one step in place ("Set up", "Switch on"). Opening scrolls the sheet
+just far enough for the field and Send to show. The hearth is `aria-haspopup="dialog"`, named "Talk to
+Hearth", with no pressed state, because it opens something rather than toggling it.
+
+**Realtime voice is out of the path.** `index.html` no longer loads `realtime-agent.js`; the bridge
+installs without it and stands in a session that can never start, and no transport can be given to
+it. The realtime consent sheet, the hidden "Talking with Hearth" row, the listening line and the
+"isn't available" copy are gone; the plan follow-up offers writing the details. `realtime-agent.js`
+and the tests that exercise it are kept, dormant, and loaded only by those tests.
+
+**Hearth's voice is its natural voice or nothing.** `HearthSpeechPlugin` has no synthesizer: `speak`
+and every `AVSpeech*` use are removed, so no page can ask for Apple's voice. `natural-voice.js` plays
+the natural voice or says nothing and reports why; `hearth-voice.js` no longer touches
+`speechSynthesis`, so the first meeting's lines and the voice sample are shown and not read — nothing
+in this build gives the first meeting the natural voice (see the open decisions) — and the voice step
+asks the user to choose by feel ("Pick whichever feels more like you — I'll remember it, and use it
+whenever I speak."). When the voice fails, the reply stays on screen, whatever was kept stays kept, the
+conversation carries on, and one quiet line under the field says Hearth's voice didn't come through.
+A service that has just failed to answer is not asked to voice its own absence.
+
+**A person the user brings up belongs in My Folks.** Met, saw or talked to them, told Hearth something
+about them, put them in a group, promised them something, or asked about them: bringing them up is the
+choice, and Hearth never asks whether to add them. Who they are comes first and is never guessed:
+
+- somebody already in My Folks is used as they are;
+- one contact by that name — even when only a first name was said — is brought in, linked to that
+  contact by its identifier, and the reply names them in full so a wrong Daniel is caught at once;
+- several people or several contacts by the name is a question, and nothing is written about any of
+  them until it is answered (unchanged);
+- nobody in Contacts, or no Contacts to look in, is a My Folks-only person made from what was said;
+- a surname alone, or a match on where someone works, is still checked first.
+
+Contacts stay a directory: nothing is imported from them, and granting access makes nobody. Someone
+named only as part of something else — the dentist in a sentence about a checkup — was not brought up.
+
+**Duplicates.** The possible-duplicate check gains one rung, used by the conversation's two roads into
+My Folks only: somebody held by a first name alone, with no contact of their own, may be the contact
+now named in full. That is a question. On "the same person", `promote_identity_to_person` with
+`same_person_id` links the contact to them — only as the answer to Hearth's own question from an
+earlier turn, never onto someone who already has a different contact, and never moving a contact that
+belongs to someone else. On "someone new", `confirm_possible_duplicate`, as before. The add form's own
+duplicate question is unchanged.
+
+**History answers "what did we talk about".** Both history reads return each interaction's note.
+Interactions are records of their own: a second meeting is added beside the first, never over it.
+
+**Receipts stay true when the model recovers.** A write about somebody not yet in My Folks is refused
+with the way in — find them, bring them in, keep it again. A "Not saved" line about it is left out
+only when a later write in the same turn kept that same kind of thing (a note, a meeting, an
+intention, a memory) for that person; bringing someone in keeps nothing that was said about them, so
+it never hides the line on its own. A group change for somebody not yet in My Folks is no longer
+"Want me to add them?": it is left out once the same groups were given to that person later in the
+turn, and otherwise said as not saved — with "they aren't in My Folks yet" only while that is true. A
+contact linked to the person already there is said as linked, in full.
+
+**Nothing is kept about someone while Hearth asks whether they are the person just named.** Asked
+"is Josh Park the Josh already in My Folks?", a write about that Josh in the same turn — by name or
+by id, a fact, a meeting or a group — is refused with the same question, which the receipt asks once.
+The answer comes in a later turn, as for "which Alex?".
+
+**Smaller.** The recognizer tries the phone's own locale, then each language the user prefers, for one
+that recognizes on the device, rather than refusing when `Locale.current` pairs a language with a
+region iOS has no recognizer for. The center hearth's haptic is dispatched where its listener is (seen
+and left on 2026-09-24). The App Intent reads "Open Hearth, ready for you to speak or type." The
+Contacts permission string, and the Contacts copy in the app, say people join Hearth when the user adds them or talks to Hearth about them — asking about someone included, as the rule above says.
+
+### Amends
+
+- 2026-07-28 and 2026-08-10: the center hearth is no longer the realtime agent's control that "opens
+  nothing in its place"; it opens the conversation. It is still never a destination.
+- 2026-09-23, "The three cases": nobody in Contacts is added without asking; one contact by first name
+  alone is brought in without checking, and named in full.
+- 2026-09-24 and 2026-09-26: the phone's own voice is no longer the fallback, or any voice of Hearth's.
+- The realtime agent as Hearth's voice (2026-08-03, 2026-08-16) no longer describes the app.
+
+### Rationale
+
+The conversation already did the job the owner described. What stood between them was a door wired to
+a voice no build ever had, and a doctrine asking a question the owner does not want asked. The owner's
+architecture was already the code's — the model decides what a sentence means, including whether a
+person was brought up; deterministic code settles identity, refuses guesses, writes, and reports what
+landed — so the changes are to the door, the doctrine, and the few places that were not yet true to it.
+Removing the synthesizer from the plugin, rather than only not calling it, makes "never the phone's
+voice" a property of the build instead of a promise in a comment.
+
+### Alternatives considered
+
+- **Keep loading `realtime-agent.js` and only unhook the controls.** Rejected: the conversation should
+  not depend on a module it never uses, and "out of the path" is only checkable when it is not loaded.
+- **Delete the realtime module and its tests.** Rejected for now: the owner asked that useful code not
+  be deleted without need. It is dormant and loaded only on purpose.
+- **Keep Apple's voice for the first meeting and the sample, labelled as a stand-in.** Rejected: the
+  rule is that Apple's voice never speaks as Hearth.
+- **One "ensure this person" tool that resolves and adds in a single call.** Rejected, as on
+  2026-09-23: another road beside promotion and adding; the guards live in the tools that exist.
+- **Ask before adding when Contacts cannot be seen.** Rejected: the owner's rule; if the contact is
+  seen later, the link path settles the question instead of a duplicate.
+
+### Open decisions for the owner
+
+- **The voice sample.** The voice step plays no sample, even once Hearth is connected: nothing gives
+  the first meeting a voice (`HearthVoice.configure` has no caller). Samples could be made through the
+  proxy (a request each), or recorded once and shipped with the app.
+- **"Tell Hearth" and listening.** It opens the conversation quietly. It could open it listening, as a
+  hold on the hearth does.
+- **Asking about someone only in Contacts adds them.** That follows the rule as given. If it proves too
+  eager for questions, a question could resolve without adding.
+- **A first name alone.** If Hearth links the wrong Daniel in practice, the rule can ask for a surname
+  or a clue before linking. Undoing a wrong link takes several steps today; there is no single
+  "that's the wrong Daniel".
+- **The contact identifier.** A contact Hearth matches reaches the model service as its name, its
+  workplace and its `identity_key`, which carries the Contacts record's identifier (meaningless off
+  this phone). The consent covers "whatever Hearth looks up"; the Contacts copy names only name and
+  workplace. Say so there too, or send a key made for the conversation instead.
+- **The language speech is heard in.** Recognition uses the phone's own language first, then the
+  others the user prefers. English spoken to a phone set to another language may be heard wrongly.
+- **"Writing to Hearth".** The Settings row that switches the conversation on also covers speaking to
+  it. It could be called "Talking to Hearth".
+- **`tests/tools/ios-voice-validation.mjs`** validated Apple's synthesizer and is retired; it exits at
+  once. Delete it when you are ready.
+
+### Consequences
+
+- Hearth is one tap away on every screen, and what it opens is the conversation that was already
+  built and tested; nothing new decides what a sentence means.
+- Realtime voice is out of the app. Bringing a realtime voice back would be wired deliberately, under
+  its own decision, not by setting a transport.
+- Hearth has no voice but its own. Until the natural voice is reachable, replies are read, not heard,
+  and the first meeting is silent.
+- More people join My Folks: everyone the user brings up, including someone they only asked about.
+  The Contacts copy says so ("when you add them or talk to Hearth about them").
+
+### Verification
+
+- **Tested, offline (Node):** 1,653 tests; 1,613 pass, 0 fail, 40 skipped — the live-model evals,
+  which are opt-in and were not run. `tests/my-folks-capture.mjs` (33) covers the owner's scenarios
+  A–J, both end-to-end cases with the spoken reply, duplicates and linking, receipts while the model
+  recovers, and the same-turn guard. One file failed once, without reporting a test, while the machine
+  was under heavy load; it passed alone and in the full run that followed.
+- **Tested, headless Chrome over CDP:** voice 32/32, contacts 37/37, groups 42/42, smoke 187/187,
+  navigation 43/43, core loop 112/112.
+- **Tested, iOS 26.5 simulator (Xcode 27):** Contacts 28/28 against the real Contacts framework.
+  Natural voice 29/29 in the morning, with the real `AVAudioPlayer`, a fake speech service and no
+  synthesizer. Three later runs, on the final code, passed the same 21 checks that do not need a sound
+  to start — the words sent to be voiced are the reply shown, nothing reaches for Apple's voice, a
+  voice that fails leaves the reply and says so quietly, nothing reached OpenAI — and failed the 8
+  that do: the simulator's own audio device timed out starting every sound, iOS's keyboard click
+  included ("skipping cycle due to overload", "timed out after 15.000s"), on a Mac also running
+  another simulator. The player and the voice's scripts did not change between the passing run and
+  these; the sound starting is re-verified on the iPhone.
+- **Reviewed:** Hearth Architect found one Blocking issue — a "Not saved" line hidden when a later
+  write had only brought the person in — and two Important: a write onto the person a possible-
+  duplicate question was about was not stopped in the same turn, and on a cold launch "Tell Hearth"
+  could run before the conversation had loaded. Hearth Experience found four Important: the old
+  "Want me to add them?" receipt line, Contacts copy promising less than the rule, two fields still
+  pointing at the hearth, and an install step describing the flame wrongly. All fixed; the Blocking
+  issue, the same-turn guard and the cold launch each have a test, and the first two were shown to
+  fail without their fix.
+- **Not verified:** anything on the iPhone — OpenAI accepting Hearth's requests, the model's judgment
+  (adding without asking, asking only when several could be meant, naming the one it chose in full),
+  the real voice, the microphone and on-device recognition, audio routes, iOS 27 on a device, and the
+  proxy running on Cloudflare.
+
+### Status
+
+Accepted — owner-directed, 2026-09-28, from the owner's brief. Structurally wired; the first live
+test on the owner's iPhone is next.
