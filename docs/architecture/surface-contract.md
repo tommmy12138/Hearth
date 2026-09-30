@@ -62,7 +62,7 @@ Visible at
   · Person → What Hearth remembers          up to 3 current notes, marked "you told Hearth"
   · Person → What Hearth remembers → See all  the complete current record
   · Person → What Hearth noticed            only where a current evidence note derives a surfaced opportunity
-  · Writing to Hearth → What Hearth kept     every note incl. superseded, with metadata
+  · Settings → Developer → What Hearth kept  every note incl. superseded, with metadata (development builds only)
 
 Backup
   · canonical, person-scoped. Cleared on restore even when the file carries no replacement.

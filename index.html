@@ -238,16 +238,15 @@
       <button type="button" class="prow ui prow-action" onclick="hearthExportBackup()"><span>Back up my Hearth<span class="prow-sub">Save everything — people, memories, plans — to a file you keep.</span></span><span class="pval">Export</span></button>
       <button type="button" class="prow ui prow-action" onclick="document.getElementById('hearthImportInput').click()"><span>Restore from backup<span class="prow-sub">Bring a saved Hearth file back onto this device.</span></span><span class="pval">Import</span></button>
       <input type="file" id="hearthImportInput" accept="application/json,.json" style="display:none" onchange="hearthImportBackup(event)">
-      <button type="button" class="prow ui prow-action" onclick="hearthConfigureAI()"><span>Hearth intelligence<span class="prow-sub" id="hearthAIStatus">Optional. While this is off, nothing you write leaves your device.</span></span><span class="pval" id="hearthAIStatusVal">Configure</span></button>
-      <!-- Typed conversation, in three steps: set the address, agree to it, then reach it. The
-           switch below stands for "off because you declined", which is a different sentence from
-           "off because there is nothing to offer" — and that second sentence is this first row
-           rather than silence. Once an address is set, the same row stays as the way to change
-           it or its access code. -->
-      <button type="button" class="prow ui prow-action" id="conversationSetupRow" hidden onclick="hearthConfigureConversation()"><span><span id="conversationSetupTitle">Writing to Hearth</span><span class="prow-sub" id="conversationSetupSub">Not set up on this device yet. Hearth needs an address to think at before it can answer you.</span></span><span class="pval" id="conversationSetupValue">Set up</span></button>
+      <!-- Talking to Hearth is switched on here, by the user, once this build can think. Where it
+           thinks is never asked here: a build comes with its address, and the address is changed
+           only from Developer. The switch stands for "off because you declined"; with nothing to
+           offer, there is no row at all. -->
       <div class="prow ui" id="conversationRow" hidden><span>Writing to Hearth<span class="prow-sub" id="conversationSub"></span></span><button type="button" id="conversationToggle" class="ptog" role="switch" aria-label="Writing to Hearth" aria-checked="false" onclick="hearthToggleConversation()"><i></i></button></div>
       <button type="button" class="prow ui prow-action" id="conversationOpenRow" hidden onclick="openHearthConversation()"><span>Write to Hearth<span class="prow-sub">Ask Hearth something, or tell it something.</span></span><span class="pval">Open</span></button>
       <button type="button" class="prow ui prow-action" onclick="hearthOpenFeedback()"><span>Tell us how Hearth is going<span class="prow-sub" id="hearthFeedbackSub">Anything that felt wrong, or right. It stays on this device until you choose to send it.</span></span><span class="pval">Write</span></button>
+      <!-- Drawn only in a development build: where Hearth is inspected, and its address changed. -->
+      <button type="button" class="prow ui prow-action" id="developerRow" data-open-developer hidden><span>Developer<span class="prow-sub">For testing Hearth on this device.</span></span><span class="pval">Open</span></button>
       <div class="settings-group-label ui">Appearance</div>
       <div class="prow ui appearance-row">
         <div class="theme-toggle">
@@ -743,15 +742,19 @@
      Deliberately plain. It reuses `.sheet` and its existing gesture, inert and aria handling,
      and adds no new visual system. In the app it can be spoken to as well: a turn begun at the
      hearth beside the field is answered aloud in Hearth's natural voice, in the words shown.
-     What is not throwaway is the two things below the transcript: a held action is answered
-     here by a person, and the development panel reads Hearth's own action records rather than
-     the assistant's sentences. The title is Hearth's name, drawn by the sheet. -->
+     What is not throwaway is below the transcript: a held action is answered here by a person.
+     The title is Hearth's name, drawn by the sheet.
+
+     A capture sheet, not a page: before anything is said it is the name, one line, the field
+     and Send. How Hearth is set up and what it did are for whoever is testing it, and live in
+     Developer (below). -->
 <div class="sheet" id="conversationSheet" role="dialog" aria-modal="true" aria-labelledby="conversationTitle" aria-hidden="true" inert>
   <div class="grab"></div>
   <div class="sheet-name" id="conversationTitle" tabindex="-1" style="margin-bottom:4px">Hearth</div>
   <div class="sheet-meta ui" id="conversationNotice" role="status" aria-live="polite"></div>
-  <!-- The one step Hearth still needs before it can answer — an address, or the user's OK —
-       offered where they reached for it. Hidden once Hearth is ready. -->
+  <!-- The user's OK, when it is the one step Hearth still needs before it can answer, offered
+       where they reached for it. Never an address: that comes with the build. Hidden once Hearth
+       is ready. -->
   <button type="button" class="btn primary conv-setup-action ui" id="conversationSetupAction" aria-describedby="conversationNotice" hidden></button>
   <!-- What the user tapped Ask Hearth on, said back so they can see Hearth knows. Empty and
        hidden when the conversation was opened from anywhere else. -->
@@ -771,6 +774,33 @@
   <p class="conv-speech-hint ui" id="conversationSpeechHint" aria-hidden="true" hidden></p>
   <p class="sr-only" id="conversationSpeechStatus" role="status" aria-live="polite"></p>
   <button class="save ui" id="conversationSend" onclick="hearthConversationSend()">Send</button>
+  <!-- Drawn once something has been said: before that there is nothing to start over from. -->
+  <button type="button" class="story-save ui" id="conversationReset" hidden onclick="hearthConversationReset()">Start over</button>
+</div>
+
+<!-- Developer. For whoever is testing Hearth on a device, and reachable only in a development
+     build — one made with hearth.local.json (docs/INSTALL-ON-IPHONE.md). Everything here used
+     to sit in the conversation and in Settings, where someone talking to Hearth met a proxy
+     address, model names and raw records. It is where Hearth is inspected, not part of it. -->
+<div class="sheet" id="developerSheet" role="dialog" aria-modal="true" aria-labelledby="developerTitle" aria-hidden="true" inert>
+  <div class="grab"></div>
+  <div class="sheet-name" id="developerTitle" tabindex="-1" style="margin-bottom:4px">Developer</div>
+  <div class="sheet-meta ui">For testing Hearth on this device. Nothing here is part of Hearth itself.</div>
+  <!-- The proxy Hearth thinks at, and its access code: the build's own, or one set here, which
+       wins until it is cleared. -->
+  <button type="button" class="prow ui prow-action" id="conversationSetupRow" hidden onclick="hearthConfigureConversation()"><span><span id="conversationSetupTitle">Hearth’s address</span><span class="prow-sub" id="conversationSetupSub">No proxy address, so Hearth can’t think.</span></span><span class="pval" id="conversationSetupValue">Set up</span></button>
+  <!-- Written reflections on a saved memory: an older, separate service with its own address,
+       not the proxy above. -->
+  <button type="button" class="prow ui prow-action" onclick="hearthConfigureAI()"><span>Written reflections<span class="prow-sub" id="hearthAIStatus">Optional. While this is off, nothing you write leaves your device.</span></span><span class="pval" id="hearthAIStatusVal">Configure</span></button>
+  <!-- Which interpreter and voice this Hearth is using, and how the last turn and the last spoken
+       reply went. Never shows the access code. -->
+  <details class="conv-dev ui" id="conversationSetupDev" open>
+    <summary>How Hearth is set up</summary>
+    <div id="conversationSetup"></div>
+  </details>
+  <!-- Hearth's own action records, with the status the kernel decided — not the assistant's
+       sentences. If the reply says it moved something and this says the write failed, this is
+       right, and seeing that disagreement is what makes a grounding failure findable. -->
   <details class="conv-dev ui" id="conversationDev">
     <summary>What Hearth actually did</summary>
     <div id="conversationTrace"></div>
@@ -784,14 +814,7 @@
     <summary>What Hearth kept</summary>
     <div id="conversationMemory"></div>
   </details>
-  <!-- Which interpreter and voice this Hearth is using, and how the last turn and the last spoken
-       reply went — for whoever is testing Hearth on a device. Never shows the access code. -->
-  <details class="conv-dev ui" id="conversationSetupDev">
-    <summary>How Hearth is set up</summary>
-    <div id="conversationSetup"></div>
-    <button type="button" class="btn" data-conv-configure>Change the address or access code</button>
-  </details>
-  <button type="button" class="story-save ui" onclick="hearthConversationReset()">Start over</button>
+  <button type="button" class="story-save ui" onclick="closeSheet()">Close</button>
 </div>
 
 <!-- The calendar. Closed by default; reached by a deliberate tap from Tending or a Gathering.

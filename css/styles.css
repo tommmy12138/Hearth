@@ -7768,7 +7768,6 @@ body.onboarding-active .hearth-dock{display:none}
 .conv-line:last-child{margin-bottom:0}
 .conv-line b{display:block;font-size:0.6875rem;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin-bottom:2px}
 .conv-user{color:var(--muted)}
-.conv-empty{color:var(--faint)}
 /* What a turn actually kept, read from its receipts and drawn beneath the reply. Quiet, because
    it is a record rather than a message; always present when something was kept, because a reply
    is an account and this is the truth. The words carry the meaning — "Not saved", "Waiting for
@@ -7820,6 +7819,12 @@ body[data-theme="day"] .conv-receipt-not_saved,body[data-theme="day"] .conv-rece
 /* The one step Hearth still needs — an address, or the user's OK — under the line that says so. */
 .conv-setup-action{margin:4px 0 14px}
 .conv-setup-action[hidden]{display:none}
+/* Before anything is said there is no transcript to frame and nothing to start over from, so the
+   sheet is only the name, one line, the field and Send — a capture sheet rather than a page. */
+.conv-log[hidden],#conversationReset[hidden]{display:none}
+/* Developer's rows sit inside a sheet that already has its own gutter, so they drop the one
+   `.prow` brings for the Settings list. */
+#developerSheet .prow{margin:0 !important}
 /* One hearth at a time, as in the first meeting: while this sheet shows its own, the dock's steps
    aside, so there is one flame on the screen and one thing that may hold the microphone. */
 body.conversation-hearth .hearth-dock{display:none}

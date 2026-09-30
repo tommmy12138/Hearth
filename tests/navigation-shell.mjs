@@ -351,8 +351,7 @@ const SETTINGS_CONTROLS = [
   ['Gentle reminders', /id="gentleToggleAll"[\s\S]*?onclick="toggleGentleReminder\('enabled'\)"/],
   ['Backup export', /onclick="hearthExportBackup\(\)"/],
   ['Restore from backup', /id="hearthImportInput"[\s\S]*?onchange="hearthImportBackup\(event\)"/],
-  ['Hearth intelligence', /onclick="hearthConfigureAI\(\)"/],
-  ['Conversation setup', /id="conversationSetupRow" hidden[\s\S]*?onclick="hearthConfigureConversation\(\)"/],
+  ['Developer, in a development build', /id="developerRow" data-open-developer hidden/],
   ['Conversation toggle', /id="conversationRow" hidden[\s\S]*?onclick="hearthToggleConversation\(\)"/],
   ['Open conversation', /id="conversationOpenRow" hidden[\s\S]*?onclick="openHearthConversation\(\)"/],
   ['Feedback', /onclick="hearthOpenFeedback\(\)"/],
@@ -369,12 +368,30 @@ test('every control that was on You is inside the Settings presentation', () => 
   }
 });
 
+/* The address Hearth thinks at, and the older reflection service's, are a developer's to set
+   (2026-09-29): Settings never asks the person using Hearth for an address. Both rows moved to
+   Developer, which only a development build draws. */
+test('the address rows moved from Settings to Developer, and are still reachable there', () => {
+  const layer = HTML.match(/<div class="settings-layer" id="hearthSettingsLayer"[\s\S]*?\n  <\/div>/)[0];
+  const developer = HTML.match(/<div class="sheet" id="developerSheet"[\s\S]*?\n<\/div>/);
+  assert.ok(developer, 'the Developer sheet is missing');
+  for (const [name, pattern] of [
+    ['Hearth’s address', /id="conversationSetupRow" hidden[\s\S]*?onclick="hearthConfigureConversation\(\)"/],
+    ['Written reflections', /onclick="hearthConfigureAI\(\)"/]
+  ]) {
+    assert.match(developer[0], pattern, `${name} is no longer reachable`);
+    assert.doesNotMatch(layer, pattern, `${name} is still in Settings`);
+  }
+  assert.doesNotMatch(layer, /address to think at|works fully without it/);
+});
+
 test('the conditional conversation rows are still conditional, and the Calendar row still syncs', () => {
   // A dead switch is worse than no row: they stay hidden until a build actually has them. The
   // realtime voice row went with the realtime voice (2026-09-28): there is nothing to switch.
   assert.equal(HTML.includes('realtimeVoiceRow'), false);
   assert.match(HTML, /id="conversationSetupRow" hidden/);
   assert.match(HTML, /id="conversationRow" hidden/);
+  assert.match(HTML, /id="developerRow" data-open-developer hidden/);
   // The Gathering keeps the Calendar switch looking right, and now looks for it where it is.
   assert.match(APP, /const profileRows=qa\('#hearthSettingsLayer \.prow'\);/);
 });

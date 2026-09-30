@@ -208,7 +208,7 @@ export const SEED_CONTACTS = () => ([
 /* `contactCards` stands for what reading one contact in full returns — the photo, birthday and job
    title the index never holds — keyed by contactId. Promotion reads it the way js/app.js reads the
    card through the Contacts plugin, and a contact with no card promotes from the index alone. */
-export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS(), contactAccess = 'granted', contactCards = {}, provider, endpoint = 'https://hearth.example/intelligence', consent = true, storage: existingStorage = null, realtime = false } = {}) {
+export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS(), contactAccess = 'granted', contactCards = {}, provider, endpoint = 'https://hearth.example/intelligence', consent = true, storage: existingStorage = null, realtime = false, build = null } = {}) {
   const elements = new Map();
   const add = (id, options) => { const value = element(id, options); elements.set(id, value); return value; };
   const screens = [
@@ -303,6 +303,9 @@ export function createWorld({ people = SEED_PEOPLE(), contacts = SEED_CONTACTS()
   };
   globalObject.window = globalObject;
   globalObject.globalThis = globalObject;
+  /* What a development build carries (`hearth-build.js`, written by `npm run cap:sync`), loaded
+     before any of the app's own scripts as it is in the app. */
+  if (build) globalObject.HearthBuild = build;
 
   const context = vm.createContext(globalObject);
   const modules = realtime ? [MODULES[0], REALTIME_MODULE, ...MODULES.slice(1)] : MODULES;

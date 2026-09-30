@@ -4256,6 +4256,26 @@
     } catch (e) { return false; }
   };
 
+  /* https, or plain http to this machine's own loopback address — the proxy run on the Mac for
+     the simulator (`proxy/serve.mjs`), which never leaves the machine it runs on. Anything else
+     over plain http would send what the user wrote across a network in the clear. */
+  const acceptableEndpoint = value => /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:[/?#]\S*)?$/i.test(value)
+    || /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:[/?#]\S*)?$/i.test(value);
+  const acceptableAccessCode = value => /^[\x21-\x7e]{1,200}$/.test(value);
+
+  /* What this build came with. A development build carries its proxy's address and access code
+     (`hearth.local.json`, written in by `npm run cap:sync` as `window.HearthBuild`), so the phone
+     running it can think from its first launch and nobody is asked for an address. An address set
+     on the device, from Settings → Developer, still wins, and the build's code is only ever sent
+     to the build's own address. Configuration, not consent: the user is still asked. */
+  const builtIntelligence = (() => {
+    const given = globalObject.HearthBuild?.intelligence || null;
+    const endpoint = String(given?.endpoint || '').trim();
+    const code = String(given?.accessCode || '').trim();
+    const usable = !!endpoint && acceptableEndpoint(endpoint);
+    return Object.freeze({ endpoint: usable ? endpoint : '', accessCode: usable && acceptableAccessCode(code) ? code : '' });
+  })();
+
   /* ── The durable half of the trace ────────────────────────────────────────────────
      `trace` above answers "what just happened" and dies with the tab, which is the right
      default and the wrong tool for the question that actually gets asked: Hearth filed
@@ -4318,7 +4338,8 @@
     } catch (e) { return null; }
   }
 
-  const intelligenceEndpoint = () => readKey(INTELLIGENCE_ENDPOINT_KEY);
+  const intelligenceEndpoint = () => readKey(INTELLIGENCE_ENDPOINT_KEY) || builtIntelligence.endpoint;
+  const addressFrom = () => (readKey(INTELLIGENCE_ENDPOINT_KEY) ? 'device' : builtIntelligence.endpoint ? 'build' : null);
   const calendarWritesEnabled = () => readKey(CALENDAR_WRITES_VERIFIED_KEY) === 'device-verified';
   const conversationReady = () => !!intelligenceEndpoint() && !!conversationConsent();
 
@@ -4345,7 +4366,8 @@
   const pricing = buildPricing();
 
   const intelligenceModel = () => readKey(INTELLIGENCE_MODEL_KEY) || globalObject.HearthOpenAIResponses?.DEFAULT_MODEL || null;
-  const accessCode = () => readKey(INTELLIGENCE_ACCESS_KEY);
+  const accessCode = () => readKey(INTELLIGENCE_ACCESS_KEY)
+    || (builtIntelligence.accessCode && intelligenceEndpoint() === builtIntelligence.endpoint ? builtIntelligence.accessCode : '');
 
   /* The production interpreter: the real Responses adapter, and nothing standing in for it. A
      turn it cannot answer fails and says so; there is no second model to fall back to, because a
@@ -4540,22 +4562,20 @@
        endpoint the deployer runs; that endpoint holds the OpenAI key and forwards to the
        Responses API. A key in a shipped client is a published key.
 
-       https, or plain http to this machine's own loopback address — the proxy run on the Mac
-       for the simulator (`proxy/serve.mjs`), which never leaves the machine it runs on.
-       Anything else over plain http would send what the user wrote across a network in the
-       clear.
+       The address must be `acceptableEndpoint`. An empty one lets go of the address set on this
+       device, and a development build goes back to the one it came with.
 
        `accessCode` is the proxy's, not OpenAI's: printable, no spaces, and let go of whenever
        the address changes so it can never be sent to an address it was not made for. */
     configure({ endpoint = undefined, model = undefined, accessCode: code = undefined, speechModel: voiceModel = undefined, speechVoice: voiceName = undefined } = {}) {
       const givenCode = code === undefined ? undefined : String(code || '').trim();
-      if (givenCode && !/^[\x21-\x7e]{1,200}$/.test(givenCode)) return { ok: false, reason: 'invalid_access_code' };
+      if (givenCode && !acceptableAccessCode(givenCode)) return { ok: false, reason: 'invalid_access_code' };
       if (endpoint !== undefined) {
         /* An address pasted after a scheme already typed — "https://https://…" — is the same
            address, and is taken as it. What is left must be a host, not something that merely
            begins with "https://". */
         const value = String(endpoint || '').trim().replace(/^(?:https?:\/\/)+(https?:\/\/)/i, '$1');
-        if (value && !/^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:[/?#]\S*)?$/i.test(value) && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:[/?#]\S*)?$/i.test(value)) return { ok: false, reason: 'insecure_endpoint' };
+        if (value && !acceptableEndpoint(value)) return { ok: false, reason: 'insecure_endpoint' };
         if (value !== intelligenceEndpoint()) writeKey(INTELLIGENCE_ACCESS_KEY, '');
         writeKey(INTELLIGENCE_ENDPOINT_KEY, value);
       }
@@ -4563,7 +4583,7 @@
       if (model !== undefined) writeKey(INTELLIGENCE_MODEL_KEY, String(model || '').trim());
       if (voiceModel !== undefined) writeKey(SPEECH_MODEL_KEY, String(voiceModel || '').trim().slice(0, 60));
       if (voiceName !== undefined) writeKey(SPEECH_VOICE_KEY, String(voiceName || '').trim().slice(0, 40));
-      return { ok: true, configured: !!intelligenceEndpoint(), accessCode: !!accessCode(), available: HearthIntelligence.isAvailable() };
+      return { ok: true, configured: !!intelligenceEndpoint(), addressFrom: addressFrom(), accessCode: !!accessCode(), available: HearthIntelligence.isAvailable() };
     },
     hasAccessCode: () => !!accessCode(),
     grantConsent() {
@@ -4659,6 +4679,7 @@
       thinking: Object.freeze({
         interpreter: openAIResponses ? 'openai-responses' : 'none',
         address: addressHost(intelligenceEndpoint()),
+        addressFrom: addressFrom(),
         model: intelligenceModel(),
         accessCode: accessCode() ? 'set' : 'not set',
         consented: !!conversationConsent(),

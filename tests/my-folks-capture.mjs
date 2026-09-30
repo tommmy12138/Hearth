@@ -716,26 +716,27 @@ test('opened by a hold, the conversation listens at once; by a tap, it waits', a
   assert.equal(tapped.plugin.calls.includes('startListening'), false);
 });
 
-test('not set up yet, the conversation says what it needs and offers that one step, and nothing listens', async () => {
+/* An address is not the user's to give (2026-09-29): a Hearth without one says it cannot answer
+   and asks for nothing. Their OK is theirs, and is still offered where they reached for it. */
+test('not set up yet, the conversation says it cannot answer, never asks for an address, and nothing listens', async () => {
   const bench = voiceBench({ provider: scriptedProvider([{ text: 'ok' }]), open: false });
   bench.g.HearthIntelligence.configure({ endpoint: '' });
+  let asked = 0;
+  bench.g.prompt = () => { asked += 1; return null; };
   bench.g.openHearthConversation({ listen: true });
   await sleep(20);
   assert.equal(bench.plugin.calls.includes('startListening'), false, 'nothing is captured for a Hearth that cannot answer');
   assert.equal(bench.el('conversationNotice').textContent, 'Hearth isn’t connected yet, so it can’t answer you.');
   const setup = bench.el('conversationSetupAction');
-  assert.equal(setup.hidden, false);
-  assert.equal(setup.textContent, 'Set up');
-  assert.equal(setup.dataset.convSetup, 'address');
-
-  let configured = 0;
-  bench.g.hearthConfigureConversation = () => { configured += 1; };
-  bench.dispatchDocument('click', { target: { closest: selector => (selector === '[data-conv-setup]' ? { getAttribute: () => setup.dataset.convSetup } : null) }, preventDefault() {} });
-  assert.equal(configured, 1, 'the step is taken from the sheet itself');
+  assert.equal(setup.hidden, true, 'no step is offered: there is nothing here the user could do');
+  assert.equal(setup.dataset.convSetup, '');
+  bench.dispatchDocument('click', { target: { closest: selector => (selector === '[data-conv-setup]' ? { getAttribute: () => 'address' } : null) }, preventDefault() {} });
+  assert.equal(asked, 0, 'and nothing on the sheet asks for an address');
 
   bench.g.HearthIntelligence.configure({ endpoint: 'https://hearth.example/intelligence' });
   bench.g.HearthIntelligence.revokeConsent();
   bench.g.renderHearthConversation();
+  assert.equal(setup.hidden, false);
   assert.equal(setup.textContent, 'Switch on');
   assert.equal(bench.el('conversationNotice').textContent, 'Hearth needs your OK before it reads what you write or say.');
   bench.g.HearthIntelligence.grantConsent();

@@ -2974,6 +2974,7 @@ function closeSheet(){
   const eps=document.getElementById('editPersonSheet'); if(eps) eps.classList.remove('show');
   const fbs=document.getElementById('feedbackSheet'); if(fbs) fbs.classList.remove('show');
   const abs=document.getElementById('aboutSheet'); if(abs) abs.classList.remove('show');
+  const dvs=document.getElementById('developerSheet'); if(dvs) dvs.classList.remove('show');
 }
 
 /* Native contact picking: Capacitor Contacts plugin first (real iOS picker),
@@ -9731,14 +9732,19 @@ saveMemory = function(){
       : 'Optional. While this is off, nothing you write leaves your device.';
     if(val) val.textContent = on ? 'On' : 'Configure';
   }
+  /* In Developer, not Settings. What it used to say — "Hearth works fully without it" — was
+     true only of this one garnish, and read as though it were true of Hearth's thinking, which
+     needs its proxy. It also said "connected" on saving an address nothing had reached. This
+     service is not Hearth's proxy: `ask` sends a different request, without the proxy's access
+     code, and the proxy refuses it. */
   window.hearthConfigureAI=function(){
     const cur=window.hearthAI.endpoint();
-    const url=prompt('Hearth can offer optional written reflections.\n\nWhen it is on, a reflection sends what you wrote, and the person’s first name, to the address below. Nothing else is sent.\n\nThis needs a web address set up by whoever configured Hearth for you. If you do not have one, you can leave this alone — Hearth works fully without it.', cur||'https://');
+    const url=prompt('Written reflections on a saved memory, from a separate service.\n\nWhen this is on, a reflection sends what you wrote, and the person’s first name, to the address below. Nothing else is sent.\n\nThis is not Hearth’s proxy, and the proxy will not answer it. Without an address, a saved memory keeps its usual note and nothing is sent.', cur||'https://');
     if(url===null) return;
     const clean=url.trim();
     if(clean && !/^https:\/\/.+/.test(clean)){ showToast('That doesn\u2019t look like a valid https:// address.'); return; }
     window.hearthAI.setEndpoint(clean);
-    showToast(clean ? 'Hearth intelligence connected.' : 'Hearth intelligence turned off.');
+    showToast(clean ? 'Reflection address saved.' : 'Written reflections turned off.');
   };
 
   /* AI-powered reflection: wraps fsKeepPending. The static card shows instantly

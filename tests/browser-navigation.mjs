@@ -748,7 +748,10 @@ const settingsFrom = async root => evaluate(`(async () => {
       reminders: !!document.getElementById('gentleToggleAll'),
       backup: /Back up my Hearth/.test(text),
       restore: /Restore from backup/.test(text),
-      intelligence: /Hearth intelligence/.test(text),
+      // The address rows moved to Developer (2026-09-29): Settings never asks for an address, and
+      // Developer's own row is there, hidden unless this is a development build.
+      noAddressRows: !/Hearth intelligence|Written reflections|address to think at/.test(text) && !layer.contains(document.getElementById('conversationSetupRow')),
+      developerRow: !!layer.querySelector('#developerRow'),
       // The realtime voice row went with the realtime voice (2026-09-28); its absence is the control.
       noRealtimeRow: !document.getElementById('realtimeVoiceRow'),
       conversationRow: !!document.getElementById('conversationRow'),

@@ -17,10 +17,14 @@ Hearth on your iPhone ──(address + access code)──▶ Hearth proxy ──
 | Thing | Where it goes | Never put it |
 |---|---|---|
 | OpenAI API key | Cloudflare Worker secret `OPENAI_API_KEY` (or an environment variable on your Mac, option B) | in the app, in Xcode, in a file in this repo, in a chat, in a screenshot |
-| Access code | Cloudflare Worker secret `HEARTH_ACCESS_CODE` **and** pasted into Hearth once | in a file in this repo, in a chat, in a screenshot |
-| Proxy address | pasted into Hearth once (Settings → Writing to Hearth) | nowhere else needed |
+| Access code | Cloudflare Worker secret `HEARTH_ACCESS_CODE` **and** `hearth.local.json` on this Mac, which builds it into your development build | in a committed file, in a chat, in a screenshot |
+| Proxy address | `hearth.local.json` on this Mac, which builds it into your development build | nowhere else needed |
 
-Never commit a `.env` or `.dev.vars` file. Both are already ignored by git.
+Never commit a `.env`, `.dev.vars` or `hearth.local.json` file. All three are already ignored by git.
+
+**A build made with `hearth.local.json` is for your own devices only.** Anyone who has the app file can read the access code inside it. That can't reveal your OpenAI key, but it could let them spend it through your proxy. Never send such a build to anyone else (TestFlight, an `.ipa`, the App Store). Hearth for other people will need each person to sign in to the proxy rather than share one code, and that isn't built yet.
+
+**Why not your Mac's Wi-Fi address?** The phone can't reach `127.0.0.1` on your Mac, because on the phone that means the phone itself. But `http://<your Mac's Wi-Fi address>:8787` isn't the answer either. Hearth refuses plain `http://` to anything but the machine it runs on, because your words would cross the Wi-Fi unencrypted. `proxy/serve.mjs` also listens on `127.0.0.1` only, and this Mac has no OpenAI key. Use the Worker (option A), or a tunnel's `https://` address (option B).
 
 ## What you need
 
@@ -72,7 +76,7 @@ It prints `Hearth proxy listening on http://127.0.0.1:8787`. Your phone can't re
 cloudflared tunnel --url http://127.0.0.1:8787
 ```
 
-It prints an `https://….trycloudflare.com` address. That is the address you give Hearth.
+It prints an `https://….trycloudflare.com` address. That is the address to put in `hearth.local.json` (Part 2, step 1).
 
 Typing a key into a Terminal command leaves it in your shell history. Run `history -c` afterwards, or put the key in a file outside this repository and `source` it.
 
@@ -80,39 +84,47 @@ Typing a key into a Terminal command leaves it in your shell history. Run `histo
 
 ## Part 2 — Build and install on your iPhone
 
-1. **Copy the latest web app into the iOS project.** In Terminal:
+1. **Tell the build where Hearth thinks (one time).** Create `hearth.local.json` in the repository's top folder. Git ignores it, so it never leaves this Mac:
+
+   ```json
+   {
+     "intelligence": {
+       "endpoint": "https://hearth-proxy.<your-subdomain>.workers.dev",
+       "accessCode": "your-access-code"
+     }
+   }
+   ```
+
+   Nobody has to type an address on the phone: the build brings it. Never put your OpenAI key here. The build refuses anything that looks like one.
+2. **Copy the latest web app into the iOS project.** In Terminal:
 
    ```bash
    cd ~/Desktop/Hearth
    npm run cap:sync
    ```
 
-   This rebuilds `www/` from the app's files and copies it into the Xcode project. Run it again any time the app's files change.
-2. **Open the project in Xcode:** `ios/App/App.xcodeproj` (the `.xcodeproj`; there is no workspace to open).
-3. Connect your iPhone with the cable. Unlock it, and tap **Trust** if it asks.
-4. At the top of Xcode, choose the scheme **App** and, as the destination, **your iPhone**.
-5. **Signing (one time):** in the left sidebar click **App** (the blue project icon), then the **App** target → **Signing & Capabilities**:
+   This rebuilds `www/` from the app's files and copies it into the Xcode project. It should print `Development build: Hearth will think at hearth-proxy.<your-subdomain>.workers.dev, with its access code.` If it doesn't, `hearth.local.json` wasn't found. If the file is wrong, it stops and says why. Run it again any time the app's files or `hearth.local.json` change.
+3. **Open the project in Xcode:** `ios/App/App.xcodeproj` (the `.xcodeproj`; there is no workspace to open).
+4. Connect your iPhone with the cable. Unlock it, and tap **Trust** if it asks.
+5. At the top of Xcode, choose the scheme **App** and, as the destination, **your iPhone**.
+6. **Signing (one time):** in the left sidebar click **App** (the blue project icon), then the **App** target → **Signing & Capabilities**:
    - Tick **Automatically manage signing**.
    - **Team:** choose your Apple ID. If it isn't listed, choose **Add an Account…** and sign in.
    - **Bundle Identifier** is `com.hearth.relationships`. If Xcode says it isn't available to your team, change it to something unique to you, like `com.yourname.hearth`. Change it only there. Nothing else needs to match it.
    - You don't need to add any capabilities.
-6. **On the iPhone (first time only):** turn on **Settings → Privacy & Security → Developer Mode**. The phone restarts. If you don't see Developer Mode, press Run once first (step 7); iOS shows it after that.
-7. Press **Run** (▶) in Xcode. The first build can take a few minutes while Xcode fetches Capacitor's Swift package. The first install may stop with an "untrusted developer" message. If so, on the iPhone go to **Settings → General → VPN & Device Management**, tap your Apple ID, tap **Trust**, then press Run again.
+7. **On the iPhone (first time only):** turn on **Settings → Privacy & Security → Developer Mode**. The phone restarts. If you don't see Developer Mode, press Run once first (step 8); iOS shows it after that.
+8. Press **Run** (▶) in Xcode. The first build can take a few minutes while Xcode fetches Capacitor's Swift package. The first install may stop with an "untrusted developer" message. If so, on the iPhone go to **Settings → General → VPN & Device Management**, tap your Apple ID, tap **Trust**, then press Run again.
 
 With a free Apple ID, the app stops opening after 7 days. Press Run again to renew it.
 
 ## Part 3 — Set Hearth up on the phone
 
-1. Open Hearth and go through the first meeting as usual. The voice you choose there ("Warm" or "Clear") is the natural voice Hearth will answer in. The voice step plays no sample, so pick by name: Hearth's voice comes through the proxy, which is connected in step 4, and Hearth never uses the iPhone's own voice in its place.
+1. Open Hearth and go through the first meeting as usual. The voice you choose there ("Warm" or "Clear") is the natural voice Hearth will answer in. The voice step plays no sample, so pick by name: Hearth's voice comes through the proxy, and Hearth never uses the iPhone's own voice in its place.
 2. Open **Settings**, the button in the header.
 3. Under **Connected → Contacts**, tap **Allow** and allow access. Hearth needs this to know who "Daniel" is.
-4. Under **Data & Intelligence → Writing to Hearth**, tap **Set up**:
-   - Paste your proxy address (`https://hearth-proxy.<your-subdomain>.workers.dev`). The box starts empty; paste the whole address. Tap OK.
-   - Paste your access code and tap OK.
-
-   The row now reads **Hearth's address**. Tap it any time to change the address or the code.
+4. There's no address to enter: the build came with it. To check, open **Developer** at the bottom of **Data & Intelligence**. That row appears only in a build made with `hearth.local.json`. **Hearth's address** there should read `hearth-proxy.<your-subdomain>.workers.dev · from this build`. You can also set a different address and code there to try another proxy, which wins until you clear it.
 5. Switch **Writing to Hearth** on and read what it says leaves the phone before you agree. One line says the service "may hold what it receives for up to 30 days to check for misuse". That's OpenAI's default for API customers even though Hearth asks it not to store your conversations. If you'd rather it kept nothing at all, OpenAI offers "zero data retention" on request (see `docs/DECISIONS.md`, 2026-09-26).
-6. Close Settings and **tap the hearth in the middle of the bottom bar**. That opens Hearth, over whatever screen you're on. (If you skipped step 4 or 5, Hearth says what it still needs and shows a **Set up** or **Switch on** button right there.)
+6. Close Settings and **tap the hearth in the middle of the bottom bar**. That opens Hearth, over whatever screen you're on. (If you skipped step 5, Hearth says it needs your OK and shows a **Switch on** button right there. If it says it isn't connected, the build was made without `hearth.local.json`: see Part 2, step 1.)
 7. The first time you hold a hearth to speak, Hearth explains listening. Then iOS asks for **Speech Recognition** and **Microphone**. Allow both.
 
 Permissions iOS will ask for:
@@ -125,13 +137,13 @@ Permissions iOS will ask for:
 
 **Talking to Hearth.** Tap the hearth in the middle of the bottom bar to open Hearth. To speak, hold the flame beside the text box until it starts listening, talk, then tap it once to finish — the tap sends what it heard. (Holding the bottom-bar hearth does both at once: it opens Hearth already listening.) Words appear in the text box as you speak, so you can check them as they arrive. You can always type instead.
 
-At the bottom of the conversation, **How Hearth is set up** shows which model answered and at which address, whether an access code is set, how the last turn ended, and which voice said the last reply (or why none did).
+The conversation shows only what you said, Hearth's reply, and what it kept. For the details, open **Settings → Developer**. **How Hearth is set up** shows which model answered and at which address, whether an access code is set, how the last turn ended, and which voice said the last reply (or why none did). **What Hearth actually did** and **What Hearth kept** are there too.
 
 Work through it in order and note anything that surprises you:
 
 1. Tap the bottom-bar hearth. Hearth opens over the screen you were on. Close it (pull it down, or tap outside it): you're back exactly where you were.
 2. Open it again and say: **"I met Daniel tonight at the tech meetup. He's a software engineer at Adobe. We talked about Hearth. Put him under Startup People."** Check the words in the box, then tap to finish.
-3. Hearth answers. The panel says `Last turn: answered`: that was OpenAI.
+3. Hearth answers. In Settings → Developer, the panel says `Last turn: answered`: that was OpenAI.
 4. **The right Daniel.** The reply names him in full. In My Folks there is exactly one Daniel, the one from your Contacts, with his number. It didn't ask you whether to add him — you brought him up.
 5. **What was kept.** The **Kept** list under the reply, and Daniel's page, show: he's in Startup People; "Met at the tech meetup" (with "talked about Hearth"); "Software engineer" and "Works at Adobe". Nothing you didn't say.
 6. **The voice.** The reply is spoken, word for word what's on screen, in a natural voice. The panel says `Last reply said aloud: natural voice (cedar)`, or `marin` if you chose Clear. Judge it: natural, warm, unhurried? How long did it take to start?
@@ -153,12 +165,12 @@ If you added temporary contacts, delete them. People Hearth added stay in My Fol
 
 ## If something goes wrong
 
-The **How Hearth is set up** panel is the first place to look.
+The **How Hearth is set up** panel, in **Settings → Developer**, is the first place to look.
 
 | What it says | What it usually means |
 |---|---|
-| `Thinking: no address set` | Part 3, step 4 wasn't finished. |
-| `Last turn: model_unauthorized (HTTP 401 — the proxy refused the access code)` | The code in Hearth doesn't match `HEARTH_ACCESS_CODE`. Paste it again from the Passwords app (Settings → Hearth's address). |
+| `Thinking: no address set` | The build was made without `hearth.local.json`, so `npm run cap:sync` didn't print the "Development build" line. Add the file (Part 2, step 1), sync and run again. |
+| `Last turn: model_unauthorized (HTTP 401 — the proxy refused the access code)` | The code in Hearth doesn't match `HEARTH_ACCESS_CODE`. Fix `accessCode` in `hearth.local.json`, then sync and run again. Or paste it in **Settings → Developer → Hearth's address**. |
 | `Last turn: model_unauthorized (HTTP 401 — OpenAI refused the key the proxy holds)` | The key in the Worker's `OPENAI_API_KEY` is wrong, revoked, or has no credit. |
 | `Last turn: model_unavailable (HTTP 503 …)` | The proxy isn't ready. Open its address in Safari to see why. |
 | `Last turn: model_unavailable` (no HTTP code) | The phone couldn't reach the proxy: no internet, a wrong address, or the tunnel stopped. |
@@ -173,7 +185,7 @@ The **How Hearth is set up** panel is the first place to look.
 - **Stop sending anything:** switch **Writing to Hearth** off in Settings.
 - **Stop all spending:** delete the key at [platform.openai.com](https://platform.openai.com) (API keys). Hearth and the proxy then fail safely: nothing is saved, and Hearth says so.
 - **Remove the proxy:** delete the Worker in Cloudflare, or stop `serve.mjs`.
-- **Forget everything on the phone:** Reset Hearth in Settings clears the address, the code and your agreement, along with everything else.
+- **Forget everything on the phone:** Reset Hearth in Settings clears your agreement, any address or code set in Developer, and everything else. A development build keeps the address it was built with. To remove that, delete `hearth.local.json` and build again.
 
 ## What has and has not been tested
 

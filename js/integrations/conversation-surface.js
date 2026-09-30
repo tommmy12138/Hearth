@@ -39,25 +39,26 @@
   const intelligence = () => root.HearthIntelligence || null;
 
   /* ── Setting the address ─────────────────────────────────────────────────
-     The door that was missing. The endpoint is the deployer's to supply, and until now it
-     could only be supplied from code — so on every real build the switch below stayed
-     hidden and a person looking at You found nothing at all where writing to Hearth should
-     have been. A row that is absent and a row that is broken look identical from outside.
+     The endpoint is the deployer's to supply. A development build comes with it
+     (`hearth.local.json`, docs/INSTALL-ON-IPHONE.md), so nobody talking to Hearth is asked for
+     one; this is the override, in Developer, for whoever is testing a different proxy.
 
-     Deliberately the same shape as the "Hearth intelligence" row it sits beside rather
-     than a new setup surface: this is a one-time configuration step, not a place anyone
-     returns to. */
+     It used to be asked from Settings and from the conversation itself, as "Hearth needs an
+     address to think at … Hearth works fully without it" — a question the person using Hearth
+     had no way to answer, and a promise that was not true: without its proxy Hearth keeps what
+     is already on the device, and cannot think at all. */
   root.hearthConfigureConversation = function hearthConfigureConversation() {
     const api = intelligence();
     if (!api) return;
     const current = api.getEndpoint?.() || '';
+    const fromBuild = api.describeSetup?.().thinking.addressFrom === 'build';
     /* Offered back when there is one, and otherwise empty. A field pre-filled with "https://" had
        the whole address pasted after it — iOS leaves the cursor at the end of the text — and
        saved "https://https://…". */
     const answer = root.prompt([
-      'Hearth needs an address to think at.',
+      'The address of Hearth’s proxy.',
       '',
-      'This is a web address set up by whoever configured Hearth for you. It holds the key and passes messages along; the key never lives on this device. If you do not have one, you can leave this alone — Hearth works fully without it.'
+      `The proxy holds the OpenAI key and passes Hearth’s requests to OpenAI; the key never lives on this device. Without it, Hearth can’t think: nothing you say or write can be answered.${fromBuild ? ' This build came with the address below.' : ''} Leave it empty to ${fromBuild ? 'keep using the build’s own' : 'clear it'}.`
     ].join('\n'), current);
     if (answer === null) return;
     const address = String(answer).trim();
@@ -89,18 +90,24 @@
     }
     renderRow();
     if (q('conversationSheet')?.classList.contains('show')) render();
+    renderDeveloper();
     if (typeof root.showToast === 'function') {
       root.showToast(!result.configured ? 'Address cleared.'
+        : !address && result.addressFrom === 'build' ? 'Back to the address this build came with.'
         : !result.accessCode ? 'Address saved, without an access code. Your proxy will ask for one.'
           : result.available ? 'Saved. Hearth will use it from your next message.'
             : 'Address saved. Switch on “Writing to Hearth” when you’re ready.');
     }
   };
 
-  /* ── The You row ─────────────────────────────────────────────────────────
-     Present only where an endpoint was configured, and it says which of the two off-states
-     the user is in: nothing to offer, versus something to offer they have not agreed to. */
+  /* ── The Settings rows ───────────────────────────────────────────────────
+     The switch is present only where there is an address to think at, and it says which of the
+     two off-states the user is in: nothing to offer, versus something to offer they have not
+     agreed to. The address itself is Developer's, drawn only in a development build. */
+  const developmentBuild = () => root.HearthBuild?.development === true;
   function renderRow() {
+    const developer = q('developerRow');
+    if (developer) developer.hidden = !developmentBuild();
     const row = q('conversationRow');
     const toggle = q('conversationToggle');
     const sub = q('conversationSub');
@@ -108,9 +115,8 @@
     const api = intelligence();
     const configured = !!api?.isConfigured?.();
     row.hidden = !configured;
-    /* Never a switch with nothing behind it: until there is an address, the row that sets one is
-       the only thing offered. Once there is, that row stays, as the way to change the address or
-       its access code — a mistyped address used to be put right only by resetting all of Hearth. */
+    /* In Developer: the address, where it came from, and whether it has a code — the way to put
+       right a mistyped address without resetting all of Hearth. */
     const setupRow = q('conversationSetupRow');
     if (setupRow) {
       setupRow.hidden = !api;
@@ -118,11 +124,11 @@
       const title = q('conversationSetupTitle');
       const detail = q('conversationSetupSub');
       const action = q('conversationSetupValue');
-      if (title) title.textContent = configured ? 'Hearth’s address' : 'Writing to Hearth';
+      if (title) title.textContent = 'Hearth’s address';
       if (detail) {
         detail.textContent = configured
-          ? `${setup?.address || 'Set'}${setup && setup.accessCode !== 'set' ? ' · no access code' : ''}`
-          : 'Not set up on this device yet. Hearth needs an address to think at before it can answer you.';
+          ? `${setup?.address || 'Set'}${setup?.addressFrom === 'build' ? ' · from this build' : ''}${setup && setup.accessCode !== 'set' ? ' · no access code' : ''}`
+          : 'No proxy address, so Hearth can’t think.';
       }
       if (action) action.textContent = configured ? 'Change' : 'Set up';
     }
@@ -292,9 +298,10 @@
     const title = q('conversationTitle');
     if (title) title.textContent = name;
 
-    /* What Hearth needs before it can answer, with the one step that gives it, right here: the
-       center hearth is the way in, so the way to finish setting it up is here too rather than
-       somewhere in Settings. */
+    /* What Hearth needs before it can answer. The user's OK is theirs to give, so it is offered
+       right here: the center hearth is the way in, and the way to finish is where they reached.
+       An address is not theirs to give — it comes with the build — so a Hearth without one says
+       plainly that it cannot answer, and asks for nothing it cannot use. */
     const notice = q('conversationNotice');
     if (notice) {
       notice.textContent = !status.configured
@@ -307,10 +314,10 @@
     }
     const setup = q('conversationSetupAction');
     if (setup) {
-      const step = !status.configured ? 'address' : !status.consented ? 'consent' : null;
+      const step = status.configured && !status.consented ? 'consent' : null;
       setup.hidden = !step;
       setup.dataset.convSetup = step || '';
-      setup.textContent = step === 'address' ? 'Set up' : step === 'consent' ? 'Switch on' : '';
+      setup.textContent = step === 'consent' ? 'Switch on' : '';
     }
 
     const about = q('conversationAbout');
@@ -322,14 +329,17 @@
       if (input) input.placeholder = focus?.headline ? 'Ask about this, or anything else' : 'Tell Hearth something, or ask';
     }
 
+    /* Nothing said yet is nothing drawn: no empty frame, and nothing to start over from. */
+    const transcript = api.getTranscript();
     const log = q('conversationLog');
     if (log) {
-      const transcript = api.getTranscript();
-      log.innerHTML = transcript.length
-        ? transcript.map(entry => `<p class="conv-line conv-${entry.role}"><b>${entry.role === 'user' ? 'You' : esc(name)}</b> ${esc(entry.text)}</p>${entry.role === 'assistant' ? receiptMarkup(api, entry) : ''}`).join('')
-        : '<p class="conv-line conv-empty">Nothing said yet.</p>';
+      log.hidden = !transcript.length;
+      log.innerHTML = transcript
+        .map(entry => `<p class="conv-line conv-${entry.role}"><b>${entry.role === 'user' ? 'You' : esc(name)}</b> ${esc(entry.text)}</p>${entry.role === 'assistant' ? receiptMarkup(api, entry) : ''}`).join('');
       log.scrollTop = log.scrollHeight;
     }
+    const reset = q('conversationReset');
+    if (reset) reset.hidden = !transcript.length;
 
     /* Held actions. One card each, with the sentence the user is answering — read from the
        runtime's record, because the assistant's description of what it wants is not what it
@@ -345,16 +355,7 @@
         </div>`).join('');
     }
 
-    const dev = q('conversationTrace');
-    if (dev) {
-      const rows = status.actions || [];
-      dev.innerHTML = rows.length
-        ? rows.map(action => `<p class="conv-act conv-act-${esc(action.status)}"><code>${esc(action.tool)}</code> → <b>${esc(action.status)}</b>${action.error ? ` · ${esc(action.error)}` : ''}${Number.isFinite(action.durationMs) ? ` · ${action.durationMs}ms` : ''}</p>`).join('')
-        : '<p class="conv-act">Nothing yet.</p>';
-    }
-
-    renderKept();
-    renderSetup();
+    renderDeveloper();
 
     const send = q('conversationSend');
     if (send) {
@@ -477,9 +478,9 @@
      For whoever is testing Hearth on a device: which interpreter it thinks with and at which
      host, whether an access code is set (never what it is), how the last turn ended and why,
      whether the natural voice is set up, and which voice said the last reply — or why none did.
-     A development panel like the two above it, closed unless opened, in the vocabulary of the
-     people fixing Hearth rather than the person using it. "The proxy" is the address Hearth was
-     set up with, as docs/INSTALL-ON-IPHONE.md calls it. */
+     A development panel like the two above it, in Developer, in the vocabulary of the people
+     fixing Hearth rather than the person using it. "The proxy" is the address Hearth was set up
+     with, as docs/INSTALL-ON-IPHONE.md calls it. */
   const VOICE_REASONS = Object.freeze({
     natural_voice_not_set_up: 'the natural voice isn’t set up',
     speech_unavailable: 'the speech service couldn’t be reached',
@@ -525,7 +526,7 @@
     const last = thinking.lastTurn;
     const lines = [
       thinking.address
-        ? `Thinking: ${thinking.model || 'no model'} at ${thinking.address} · access code ${thinking.accessCode}${thinking.consented ? '' : ' · not switched on'}`
+        ? `Thinking: ${thinking.model || 'no model'} at ${thinking.address}${thinking.addressFrom === 'build' ? ' (from this build)' : ''} · access code ${thinking.accessCode}${thinking.consented ? '' : ' · not switched on'}`
         : 'Thinking: no address set',
       !last ? 'Last turn: none yet'
         : last.ok ? 'Last turn: answered'
@@ -535,10 +536,42 @@
         : `Voice: none — the natural voice is ${voice.natural}, and nothing stands in for it`,
       voiceLine(lastVoiceReport)
     ];
-    /* The lines only. The button beneath them is part of the page, so re-drawing the panel after
-       a change — or after each spoken reply — never takes away the control someone just used. */
     host.innerHTML = lines.map(line => `<p class="conv-act">${esc(line)}</p>`).join('');
   }
+
+  /* What Hearth actually did: the runtime's action list, with the status the kernel decided. */
+  function renderTrace() {
+    const host = q('conversationTrace');
+    const api = intelligence();
+    if (!host || !api) return;
+    const rows = api.getStatus().actions || [];
+    host.innerHTML = rows.length
+      ? rows.map(action => `<p class="conv-act conv-act-${esc(action.status)}"><code>${esc(action.tool)}</code> → <b>${esc(action.status)}</b>${action.error ? ` · ${esc(action.error)}` : ''}${Number.isFinite(action.durationMs) ? ` · ${action.durationMs}ms` : ''}</p>`).join('')
+      : '<p class="conv-act">Nothing yet.</p>';
+  }
+
+  /* ── Developer ───────────────────────────────────────────────────────────
+     The three panels above, and the address, in a sheet of their own. Kept current after every
+     turn whether or not it is open, so it says what just happened the moment it is. Opened from
+     Settings, and only in a development build; it closes through `closeSheet` like About. */
+  function renderDeveloper() {
+    renderTrace();
+    renderKept();
+    renderSetup();
+  }
+
+  function openDeveloper() {
+    const sheet = q('developerSheet');
+    if (!sheet || !developmentBuild()) return false;
+    renderRow();
+    renderDeveloper();
+    q('overlay')?.classList.add('show');
+    sheet.classList.add('show');
+    root.syncHiddenStates?.();
+    requestAnimationFrame(() => q('developerTitle')?.focus({ preventScroll: true }));
+    return true;
+  }
+  root.hearthOpenDeveloper = openDeveloper;
 
   /* ── Speaking to Hearth, and hearing it answer ───────────────────────────
      The recognizer is the app's own, on this device: the native plugin through its facade in
@@ -885,16 +918,15 @@
 
   // Approving or rejecting a held action. Delegated, so no inline handlers in new code.
   doc.addEventListener('click', async event => {
-    if (event.target.closest?.('[data-conv-configure]')) {
+    if (event.target.closest?.('[data-open-developer]')) {
       event.preventDefault();
-      root.hearthConfigureConversation();
+      openDeveloper();
       return;
     }
     const step = event.target.closest?.('[data-conv-setup]')?.getAttribute('data-conv-setup');
     if (step) {
       event.preventDefault();
-      if (step === 'address') root.hearthConfigureConversation();
-      else if (step === 'consent') root.hearthToggleConversation();
+      if (step === 'consent') root.hearthToggleConversation();
       if (isOpen()) {
         render();
         // The step is done and its button has gone; focus goes back to the sheet, not nowhere.

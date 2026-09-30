@@ -172,10 +172,12 @@ export function sheetElement(id) {
 export const SHEET_IDS = [
   'conversationSheet', 'conversationTitle', 'conversationNotice', 'conversationSetupAction', 'conversationAbout', 'conversationLog',
   'conversationPending', 'conversationTrace', 'conversationMemory', 'conversationSetup', 'conversationInput', 'conversationSend',
-  'conversationSpark', 'conversationSpeechHint', 'conversationSpeechStatus', 'overlay',
+  'conversationSpark', 'conversationSpeechHint', 'conversationSpeechStatus', 'conversationReset', 'overlay',
   // The Settings rows that set the conversation up, switch it on, and open it.
   'conversationSetupRow', 'conversationSetupTitle', 'conversationSetupSub', 'conversationSetupValue',
-  'conversationRow', 'conversationToggle', 'conversationSub', 'conversationOpenRow'
+  'conversationRow', 'conversationToggle', 'conversationSub', 'conversationOpenRow',
+  // Developer: its row in Settings, and the sheet the address and the panels now live in.
+  'developerRow', 'developerSheet', 'developerTitle'
 ];
 
 /* What the app loads for the sheet, in its order (index.html). */
@@ -183,9 +185,9 @@ export const SHEET_FILES = Object.freeze(['native-speech.js', 'spoken-replies.js
 
 /* A whole Hearth with the real sheet installed over it, spoken to through `plugin`, and answered
    aloud by `speech` — the words themselves, unless a test says otherwise. */
-export function voiceBench({ provider, speech = undefined, plugin = fakeSpeechPlugin(), confirmAnswer = true, contacts = VOICE_CONTACTS(), people = undefined, files = SHEET_FILES, before = null, open = true } = {}) {
+export function voiceBench({ provider, speech = undefined, plugin = fakeSpeechPlugin(), confirmAnswer = true, contacts = VOICE_CONTACTS(), people = undefined, files = SHEET_FILES, before = null, open = true, endpoint = undefined, build = null } = {}) {
   const transport = withVoice(provider, speech);
-  const world = createWorld({ provider: transport, contacts, ...(people ? { people } : {}) });
+  const world = createWorld({ provider: transport, contacts, ...(people ? { people } : {}), ...(endpoint !== undefined ? { endpoint } : {}), build });
   const g = world.globalObject;
   const elements = new Map(SHEET_IDS.map(id => [id, sheetElement(id)]));
   const navSpark = sheetElement('navSpark');

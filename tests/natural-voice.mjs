@@ -601,7 +601,7 @@ test('setting up asks for the address and then its access code; cancelling the c
   assert.equal(bench.toasts.at(-1), 'Address saved, without an access code. Your proxy will ask for one.', 'a new address starts without the old one’s code, and says so');
 });
 
-test('once an address is set, Settings keeps a way to change it; before, only the way to set one', () => {
+test('once an address is set, Developer keeps a way to change it; before, only the way to set one', () => {
   const bench = naturalBench({ steps: [{ text: 'ok' }] });
   const el = bench.el;
   bench.g.renderConversationRow();
@@ -617,8 +617,8 @@ test('once an address is set, Settings keeps a way to change it; before, only th
 
   bench.g.HearthIntelligence.configure({ endpoint: '' });
   bench.g.renderConversationRow();
-  assert.equal(el('conversationSetupTitle').textContent, 'Writing to Hearth');
-  assert.equal(el('conversationSetupSub').textContent, 'Not set up on this device yet. Hearth needs an address to think at before it can answer you.');
+  assert.equal(el('conversationSetupTitle').textContent, 'Hearth’s address');
+  assert.equal(el('conversationSetupSub').textContent, 'No proxy address, so Hearth can’t think.');
   assert.equal(el('conversationSetupValue').textContent, 'Set up');
   assert.equal(el('conversationRow').hidden, true, 'never a switch with nothing behind it');
 });

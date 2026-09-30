@@ -1,9 +1,15 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUILD_SCRIPT_FILE, describeDevelopmentConfig, developmentBuildScript, readDevelopmentConfig } from './hearth-build-config.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const output = join(root, 'www');
+
+/* A development build carries the address it thinks at, from `hearth.local.json` when that file is
+   on this Mac (scripts/hearth-build-config.mjs), loaded before any of the app's own scripts. Read
+   before anything is touched, so a file that is wrong leaves the last build as it was. */
+const development = await readDevelopmentConfig(root);
 
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
@@ -27,9 +33,12 @@ for (const entry of ['css', 'js', 'assets']) {
   });
 }
 
+if (development) await writeFile(join(output, BUILD_SCRIPT_FILE), developmentBuildScript(development));
+
 let html = await readFile(join(root, 'index.html'), 'utf8');
 html = html.replace(
   '<meta name="theme-color" content="#1a1410">',
-  '<meta name="theme-color" content="#1a1410">\n<script src="capacitor.js"></script>'
+  `<meta name="theme-color" content="#1a1410">\n<script src="capacitor.js"></script>${development ? `\n<script src="${BUILD_SCRIPT_FILE}"></script>` : ''}`
 );
 await writeFile(join(output, 'index.html'), html);
+if (development) console.log(describeDevelopmentConfig(development));

@@ -5160,3 +5160,110 @@ voice" a property of the build instead of a promise in a comment.
 
 Accepted — owner-directed, 2026-09-28, from the owner's brief. Structurally wired; the first live
 test on the owner's iPhone is next.
+
+## 2026-09-29 — The build brings Hearth's address; the conversation is a capture sheet; diagnostics live in Developer
+
+### Context
+
+On the owner's iPhone, the center hearth opened the conversation and it read as a separate page. It
+had Hearth's name, "Hearth isn't connected yet…", **Set up**, the field, Send, three development
+panels (*What Hearth actually did*, *What Hearth kept*, *How Hearth is set up*) and **Start over**.
+**Set up** asked "Hearth needs an address to think at … If you do not have one, you can leave this
+alone — Hearth works fully without it." The owner didn't know what to type.
+
+What the audit found, read before anything changed:
+
+- **The address is the proxy's.** Hearth sends `POST <address>` (thinking, forwarded to OpenAI's
+  `/v1/responses`) and `POST <address>/speech` (the reply's voice, forwarded to `/v1/audio/speech`).
+  Each carries `X-Hearth-Access`, the proxy's access code. The address was held in `localStorage`
+  (`hearth_intelligence_endpoint_v1`, the code under `hearth_intelligence_access_v1`) and could be
+  set only by hand.
+- **A working proxy already existed.** `proxy/hearth-proxy.mjs` was deployed on 2026-09-27 as the
+  Cloudflare Worker `https://hearth-proxy.haosen2004.workers.dev`. Its health check (`GET /`, which
+  never calls OpenAI) reported `ready: true`, key set, code set. The OpenAI key lives only there, as
+  a Worker secret. It is in no app file, no xcconfig, and not in this Mac's environment.
+- **The Mac's Wi-Fi address was never the answer.** `proxy/serve.mjs` listens on `127.0.0.1:8787`,
+  nothing was listening there, and this Mac has no OpenAI key. The app refuses plain `http://` to
+  anything but loopback, so the words would not cross Wi-Fi unencrypted.
+- **"Works fully without it" was false for the conversation.** Without the proxy, Hearth keeps what is
+  on the device but cannot think. Nothing answers. The same sentence was on the older "Hearth
+  intelligence" reflection row. That row sends an Anthropic-shaped request with no access code,
+  which the proxy refuses, and it said "connected" on saving an address nothing had reached.
+- **The voice path was already right.** Replies are spoken only by the natural voice (the proxy's
+  `/speech`, played by `AVAudioPlayer`). No `AVSpeechSynthesizer` or `speechSynthesis` remains
+  (2026-09-28).
+
+### Decision
+
+- **A development build carries its proxy address and access code.** `hearth.local.json` (ignored by
+  git) is written into the build by `npm run cap:sync` as `hearth-build.js` → `window.HearthBuild`.
+  The bridge uses it as the default. An address set on the device wins, and the build's code is only
+  ever sent to the build's own address. The build step refuses an invalid address, and anything
+  shaped like an OpenAI key.
+- **The person using Hearth is never asked for an address.** The conversation offers one step only,
+  the user's OK. Without an address it says it can't answer and offers nothing.
+- **Configuration is still not consent.** A build with an address still asks before anything is sent.
+- **Diagnostics move to Developer**, a sheet opened from Settings and drawn only in a development
+  build. It holds Hearth's address (with where it came from), the reflection row, and the three
+  panels, unchanged in content.
+- **The conversation is a capture sheet.** Before anything is said it shows only the name, one line,
+  the field with its hearth, and Send. The transcript frame and **Start over** appear once there is a
+  conversation.
+- **The copy says what is true.** No "works fully without it", and no "connected" for a saved address.
+
+### Rationale
+
+Configuration and consent are separate questions (established): the deployer decides what is
+possible, the user decides what is permitted. Asking the user for the deployer's answer put a question
+in the consumer UI that only the deployer could answer. The Worker is https and reachable from any
+network. The Mac need not stay on, no App Transport Security exception or Local Network permission is
+needed, and nothing is weakened for development.
+
+### Alternatives considered
+
+- **The Mac's LAN address.** It needs the proxy bound to `0.0.0.0`, the key on the Mac, an ATS
+  exception, Local Network permission, and plain `http://` on Wi-Fi, which the app rightly refuses.
+  Rejected.
+- **Seeding `localStorage` on first launch.** Rejected: it hides where the address came from, and a
+  corrected `hearth.local.json` would never reach a phone that already had one.
+- **Closing the sheet automatically after a reply.** Not done. The reply on screen is what was said;
+  "Which Alex?" needs an answer; and the owner's first test reads the reply. A pull-down or a tap
+  outside returns the user to exactly where they were.
+
+### Consequences
+
+- A build made with `hearth.local.json` carries the access code. It is for the owner's own devices,
+  never for distribution. Hearth for other people needs per-person authentication at the proxy, and
+  that is not built.
+- Reset Hearth clears consent and any device-set address. A development build keeps the address it
+  was built with.
+- The reflection service remains, in Developer, and cannot work with the current proxy.
+
+### Verification
+
+- **Tested, offline (Node):** 1,674 tests; 1,633 pass, 40 skipped (the opt-in live evaluations,
+  not run). The one failure was `browser-navigation.mjs` still expecting "Hearth intelligence" in
+  Settings. It was updated to expect the row gone and Developer's row present, then passed 43/43
+  alone. `tests/development-build.mjs` (14) covers:
+  - the build file, its refusals, and the OpenAI-key guard
+  - the build's address and code
+  - device override, fallback, and never sending the build's code elsewhere
+  - consent still being asked
+  - the sheet without panels, the empty transcript, and Start over
+  - Developer drawn only in a development build
+- **Tested, headless Chrome over CDP:** smoke (the hearth opens the conversation over My Folks, no
+  address asked, no panels in the sheet, empty transcript and Start over hidden), voice, contacts,
+  groups, core loop and navigation all pass.
+- **Tested, against the deployed Worker, without reaching OpenAI:** `GET /` reported `ready: true`.
+  A `POST` carrying the Keychain's access code and a body with `store: true` came back
+  `400 Refusing to forward a request that would be stored upstream`. The code was accepted, and the
+  proxy refused the body itself before forwarding anything.
+- **Tested, build:** `npm run cap:sync` wrote `hearth-build.js` into `www/` and the iOS `public/`.
+  `xcodebuild` succeeded for the owner's iPhone, and the build was installed. There is no App
+  Transport Security exception in the built Info.plist.
+- **Not verified:** the app launching and the sheet on the iPhone (it was locked), and anything
+  that needs OpenAI. Those are the owner's first live test.
+
+### Status
+
+Accepted — owner-directed, 2026-09-29, from the owner's brief after the first on-device attempt.

@@ -1678,11 +1678,20 @@ const globalCapture = await evaluate(`(async () => {
     oldSurfaceGone: !document.getElementById('screen-insights') && !document.getElementById('homeHearth'),
     realtimeCopy: /realtime voice/i.test(document.body.innerText),
     setupStep: document.getElementById('conversationSetupAction').hidden ? '' : document.getElementById('conversationSetupAction').textContent,
+    notice: document.getElementById('conversationNotice').textContent,
+    developerInSheet: !!document.querySelector('#conversationSheet #conversationSetup, #conversationSheet #conversationTrace, #conversationSheet #conversationMemory'),
+    emptyLogHidden: document.getElementById('conversationLog').hidden && getComputedStyle(document.getElementById('conversationLog')).display === 'none',
+    startOverHidden: getComputedStyle(document.getElementById('conversationReset')).display === 'none',
   };
 })()`);
-check('Activating the hearth opens the conversation over My Folks — no realtime voice, no retired surface, and the one step it still needs offered in place',
+/* With no address in this build, the sheet says it cannot answer and asks for nothing (2026-09-29):
+   an address is not the user's to give. It is a capture sheet, not a page: no developer panels, and
+   no empty transcript or Start over before anything is said. */
+check('Activating the hearth opens the conversation over My Folks — no realtime voice, no retired surface, no address asked for, and nothing but the capture itself',
   globalCapture.screen === 'screen-circle' && globalCapture.conversation && !globalCapture.realtimeLoaded && !globalCapture.agentActive && !globalCapture.recording
-  && globalCapture.oldSurfaceGone && !globalCapture.realtimeCopy && globalCapture.setupStep === 'Set up', globalCapture);
+  && globalCapture.oldSurfaceGone && !globalCapture.realtimeCopy && globalCapture.setupStep === ''
+  && globalCapture.notice === 'Hearth isn’t connected yet, so it can’t answer you.'
+  && !globalCapture.developerInSheet && globalCapture.emptyLogHidden && globalCapture.startOverHidden, globalCapture);
 
 const captureSurvivesNav = await evaluate(`(() => {
   closeSheet();

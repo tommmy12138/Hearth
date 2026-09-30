@@ -7,6 +7,8 @@
 !.env.example
 # Cloudflare's local-secrets file, if the proxy is ever run with `wrangler dev`
 .dev.vars
+# A development build's proxy address and access code (scripts/hearth-build-config.mjs)
+hearth.local.json
 
 # Dependencies
 node_modules/
